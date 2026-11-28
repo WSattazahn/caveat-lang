@@ -9,6 +9,13 @@ writers of an unmarked one.
 The byte-equivalence statements below describe the replay-format addition;
 the later marker is omitted only for unaffected source.
 
+From 1.5.1: the saves of a fresh session of an affected routed-work program,
+and of a session restored from one of them, carry an optional
+[route reading](caveat-save-0.1.md#route-reading) marker as well. Every other
+save omits it, so the byte-equivalence statements below hold for those as they
+did. An unmarked save of such a program was written by 1.5.0 or by a session
+restored from a 1.5.0 save, and continues as 1.5.0 read the program.
+
 A [state save](caveat-save-0.1.md) holds everything an event can change, and
 for a small program that is more than its events. A program with three
 components, nine renewable evidences and three decision series saves 8,471
@@ -69,11 +76,14 @@ Schema `caveat-replay-save/0.1`, as JSON:
 The fields above are required. The optional `module_bindings` field selects
 `"scoped"` or `"legacy-hold-capture"` for affected module source, as
 [Save 0.1](caveat-save-0.1.md#module-binding-interpretation) specifies.
+The optional `routes` field, `"end-at-true"`, follows it where both are present
+and says how an affected routed-work program's routes are read, as
+[Save 0.1](caveat-save-0.1.md#route-reading) specifies.
 No other field is allowed.
 
 ## Restore
 
-Restoring selects the module interpretation, loads the source and sends each event to it in order, through the
+Restoring selects the module interpretation and the route reading, loads the source and sends each event to it in order, through the
 same path as `dispatch`. The restored session is the session those events
 make: its snapshot, view, state save and compact save are the ones the saved
 session gives, and so are the outcomes of later events. Its archive is empty,

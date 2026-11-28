@@ -1662,11 +1662,22 @@ impl Grounded {
 
 /// What a route term compares its name with: a number in the source, or a
 /// name, which the host reads at load if it names a fixed value. See
-/// [`Expr::route_terms`].
+/// [`Expr::compile_route_expr`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum RouteValue {
     Number(f64),
     Name(String),
+}
+
+/// How a guard's route reads a `true` in its leading `and` chain, whether it
+/// is written out, in parentheses or named by a define (finding D116).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrueInRoute {
+    /// The run ends at a `true`, as at any term other than `NAME == VALUE`
+    /// (spec/caveat-routed-work-0.1.md, "Routes").
+    Ends,
+    /// As 1.5.0 read it: a `true` neither joins the route nor ends it.
+    ReadPast,
 }
 
 /// A parsed expression with finite, canonical number literals.
@@ -2868,16 +2879,23 @@ impl Expr {
     /// consumed by the route or is trivially `true`) and the exact number of
     /// AST nodes stripped from the front.
     ///
-    /// Preserves `route_terms()` matching (including thresholds and signed
-    /// literals for `spec/caveat-routed-work-0.1.md`). If any matched term
-    /// contains a `Node::Threshold`, or if stripping would exceed
-    /// `MAX_EVALUATED_NODES`, the compiled `terms` are still returned for
-    /// routed-elsewhere skipping while the full expression is kept for
-    /// matching-route evaluation so threshold collection and node budgets stay
-    /// exact.
+    /// With [`TrueInRoute::Ends`] a `true` in the chain is a term of another
+    /// shape, so the terms are those of `route_terms()` (including thresholds
+    /// and signed literals for `spec/caveat-routed-work-0.1.md`) up to the
+    /// first that `accept` refuses. With
+    /// [`TrueInRoute::ReadPast`], 1.5.0's reading, a `true` is stripped and
+    /// the run goes on (finding D116). The two readings find the same terms
+    /// up to the first `true`, so the terms of the first are a prefix of the
+    /// second's. A guard that is only `true` has no terms and nothing left to
+    /// evaluate under either. If any matched term contains a
+    /// `Node::Threshold`, or if stripping would exceed `MAX_EVALUATED_NODES`,
+    /// the compiled `terms` are still returned for routed-elsewhere skipping
+    /// while the full expression is kept for matching-route evaluation so
+    /// threshold collection and node budgets stay exact.
     pub fn compile_route_expr(
         &self,
         accept: &impl Fn(&str, &RouteValue) -> Option<(usize, f64)>,
+        true_in_route: TrueInRoute,
     ) -> (Vec<(usize, f64)>, Option<Expr>, usize) {
         fn route_literal(expr: &Expr) -> Option<(f64, usize, bool)> {
             match &expr.node {
@@ -2897,9 +2915,10 @@ impl Expr {
         fn walk(
             expr: &Expr,
             accept: &impl Fn(&str, &RouteValue) -> Option<(usize, f64)>,
+            read_past_true: bool,
         ) -> (Vec<(usize, f64)>, Option<Expr>, usize, bool) {
             match &expr.node {
-                Node::Bool(true) => (Vec::new(), None, 1, false),
+                Node::Bool(true) if read_past_true => (Vec::new(), None, 1, false),
                 Node::Binary(Binary::Equal, left, right) => {
                     let Node::Variable(name) = &left.node else {
                         return (Vec::new(), Some(expr.clone()), 0, false);
@@ -2918,7 +2937,8 @@ impl Expr {
                     }
                 }
                 Node::Binary(Binary::And, left, right) => {
-                    let (mut terms, left_rem, left_nodes, left_thr) = walk(left, accept);
+                    let (mut terms, left_rem, left_nodes, left_thr) =
+                        walk(left, accept, read_past_true);
                     if let Some(left_rem) = left_rem {
                         if terms.is_empty() && left_nodes == 0 {
                             return (Vec::new(), Some(expr.clone()), 0, false);
@@ -2934,7 +2954,8 @@ impl Expr {
                             left_thr,
                         );
                     }
-                    let (right_terms, right_rem, right_nodes, right_thr) = walk(right, accept);
+                    let (right_terms, right_rem, right_nodes, right_thr) =
+                        walk(right, accept, read_past_true);
                     terms.extend(right_terms);
                     (
                         terms,
@@ -2946,7 +2967,12 @@ impl Expr {
                 _ => (Vec::new(), Some(expr.clone()), 0, false),
             }
         }
-        let (terms, remainder, stripped_nodes, saw_threshold) = walk(self, accept);
+        if matches!(self.node, Node::Bool(true)) {
+            // Every rule without `when` has this guard: it always holds.
+            return (Vec::new(), None, 1);
+        }
+        let read_past_true = true_in_route == TrueInRoute::ReadPast;
+        let (terms, remainder, stripped_nodes, saw_threshold) = walk(self, accept, read_past_true);
         if saw_threshold || stripped_nodes > MAX_EVALUATED_NODES {
             (terms, Some(self.clone()), 0)
         } else {

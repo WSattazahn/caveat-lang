@@ -11,7 +11,8 @@ use crate::game_session::GameSymbol;
 use crate::map::{CaveatMap, MapBudget, MapCommitment, MapRelation, MapWorld};
 use crate::presentation::Number;
 use crate::reactive_expr::{
-    self, EvalError, EvalFailure, Expr, FunctionDef, HistoryRead, Reads, Value, ValueType,
+    self, EvalError, EvalFailure, Expr, FunctionDef, HistoryRead, Reads, TrueInRoute, Value,
+    ValueType,
 };
 pub use crate::reactive_expr::{Marker, Name, NameSet, Provenance, Tracked};
 use crate::release_line::Release;
@@ -738,12 +739,14 @@ struct ExecutionBudget {
 /// matched the event payload.
 #[derive(Debug, Clone, Default)]
 enum RouteBody {
-    /// Every term of the guard was covered by `terms` (or the guard was `true`),
-    /// so a matching payload makes the guard `true` with empty provenance.
+    /// Every term of the guard was covered by `terms`, or was a `true` that
+    /// 1.5.0's reading strips (or the guard was `true`), so a matching
+    /// payload makes the guard `true` with empty provenance.
     #[default]
     AlwaysTrue,
     /// The remainder after stripping `stripped_nodes` AST nodes of leading
-    /// route terms from the front of the guard.
+    /// route terms, and of any `true` 1.5.0's reading strips, from the front
+    /// of the guard.
     Expr { expr: Expr, stripped_nodes: usize },
 }
 
@@ -2591,6 +2594,28 @@ where
         .map(Some)
 }
 
+/// How a save's session reads its routes, recorded only where 1.5.0 read
+/// them otherwise: in a program that declares `work skips other routes;`
+/// and has a `true` before a term that 1.5.0 took into a route (finding
+/// D116, spec/caveat-save-0.1.md "Route reading"). An unmarked save of such
+/// a program continues 1.5.0's reading. There is no other value, and no
+/// restore option: the marker, or its absence, decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RouteReading {
+    /// A `true` ends a guard's route, as spec/caveat-routed-work-0.1.md says.
+    EndAtTrue,
+}
+
+/// As `deserialize_module_bindings`: a present marker must be the string.
+fn deserialize_route_reading<'de, D>(deserializer: D) -> Result<Option<RouteReading>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    RouteReading::deserialize(serde::de::value::StrDeserializer::<D::Error>::new(&value)).map(Some)
+}
+
 #[derive(Debug, Clone)]
 pub struct ReactiveSession {
     source_id: Arc<str>,
@@ -2599,6 +2624,13 @@ pub struct ReactiveSession {
     /// Written only when corrected and historical linking differ. The raw
     /// source identity stays the same under either interpretation.
     module_bindings: Option<ModuleBindings>,
+    /// Written only by a session that reads its routes otherwise than 1.5.0
+    /// did: a fresh session of a program that declares `work skips other
+    /// routes;` and whose routes the two readings give different terms, or
+    /// one restored from its marked save. A session restored from an
+    /// unmarked save of such a program reads them as 1.5.0 did and writes
+    /// none (finding D116).
+    routes: Option<RouteReading>,
     sequence: u64,
     last_event: Option<String>,
     states: States,
@@ -2675,11 +2707,18 @@ pub struct ReactiveSession {
     /// Each event's rules, as indexes into `rules` in source order.
     rules_by_event: Arc<HashMap<String, Vec<usize>>>,
     /// For each of `rules`, its route (spec/caveat-routed-work-0.1.md):
-    /// the terms of its guard's route (`Expr::route_terms`) that compare one
-    /// of its event's parameters with a value fixed at load, compiled so that
-    /// an event skips the rules its payload routes elsewhere without
-    /// evaluating their guards.
+    /// the terms of its guard's route (`Expr::compile_route_expr`) that
+    /// compare one of its event's parameters with a value fixed at load,
+    /// compiled so that an event skips the rules its payload routes elsewhere
+    /// without evaluating their guards. Read as 1.5.0 read them, past a
+    /// `true`, unless `routes` says otherwise: the reading changes a count
+    /// only under `work skips other routes;` (finding D116).
     rule_routes: Arc<Vec<Route>>,
+    /// `rule_routes` as 1.5.0 read them, where they differ: every session of
+    /// such a program holds them, shared with the program cache, and
+    /// `continue_route_reading` takes them when the session is a restore. A
+    /// session opened fresh never reads them.
+    rule_routes_1_5_0: Option<Arc<Vec<Route>>>,
     /// `work skips other routes;`: a rule the payload routes elsewhere counts
     /// no work. See spec/caveat-routed-work-0.1.md.
     routed_work: bool,
@@ -2884,8 +2923,44 @@ impl ReactiveSession {
     /// is refused as such before a saved or requested choice is used, and
     /// before the choice is asked for, since no choice could restore it.
     /// `format` is the releases that wrote the save's format: no other
-    /// release can have written the save (finding D095).
+    /// release can have written the save (finding D095). `saved_routes` is
+    /// the save's route marker (`continue_route_reading`).
     fn load_for_restore(
+        source: &str,
+        saved_bindings: Option<ModuleBindings>,
+        saved_routes: Option<RouteReading>,
+        options: &RestoreOptions,
+        format: RangeInclusive<Release>,
+        identity: impl FnOnce() -> Result<(), String>,
+    ) -> Result<Self, String> {
+        let mut session =
+            Self::load_bindings_for_restore(source, saved_bindings, options, format, identity)?;
+        session.continue_route_reading(saved_routes);
+        Ok(session)
+    }
+
+    /// A save of a program whose routes 1.5.0 read otherwise
+    /// (spec/caveat-save-0.1.md "Route reading", finding D116). Every fresh
+    /// session of it marks its saves, and no release before 1.5.0 loads
+    /// `work skips other routes;`, so an unmarked one was written by 1.5.0,
+    /// or by a session that continued one: it goes on with 1.5.0's routes,
+    /// counting its events as 1.5.0 counted them, and writes no marker, so
+    /// its saves are those 1.5.0 would write. A marked one goes on as a fresh
+    /// session reads the program, and keeps the marker only where the
+    /// readings differ. The loaded program is a copy, so a restore leaves the
+    /// program cache to fresh loads.
+    fn continue_route_reading(&mut self, saved: Option<RouteReading>) {
+        let routes_1_5_0 = self.rule_routes_1_5_0.take();
+        if saved.is_none() {
+            if let Some(routes) = routes_1_5_0 {
+                self.rule_routes = routes;
+                self.routes = None;
+            }
+        }
+    }
+
+    /// The program `load_for_restore` continues, by its module bindings.
+    fn load_bindings_for_restore(
         source: &str,
         saved_bindings: Option<ModuleBindings>,
         options: &RestoreOptions,
@@ -3110,6 +3185,7 @@ impl ReactiveSession {
             source_sha256: Arc::from(source_digest(source)),
             source_unrecorded_through: 0,
             module_bindings,
+            routes: None,
             sequence: 0,
             last_event: None,
             states: States::default(),
@@ -3147,6 +3223,7 @@ impl ReactiveSession {
             rules: Arc::new(Vec::new()),
             rules_by_event: Arc::default(),
             rule_routes: Arc::default(),
+            rule_routes_1_5_0: None,
             routed_work: false,
             procedures: Arc::new(BTreeMap::new()),
             binding_rules: Arc::new(Vec::new()),
@@ -3751,12 +3828,45 @@ impl ReactiveSession {
         }
         session.rules_by_event = Arc::new(rules_by_event);
         let mut steps = HashMap::default();
-        let rule_routes = session
+        let rule_routes: Vec<Route> = session
             .rules
             .iter()
-            .map(|rule| session.compile_route(rule, &mut steps))
+            .map(|rule| session.compile_route(rule, &mut steps, TrueInRoute::ReadPast))
             .collect();
-        session.rule_routes = Arc::new(rule_routes);
+        // Finding D116: 1.5.0 read a route past a `true`, where Routed Work
+        // 0.1 ends it there. Only a program that declares the statement
+        // counts by its routes, and only one where the readings give some
+        // rule different terms counts differently: its fresh sessions read
+        // them as the spec does and mark their saves. Every other program
+        // keeps 1.5.0's routes, and its saves their bytes.
+        if session.routed_work {
+            let ending: Vec<Route> = session
+                .rules
+                .iter()
+                .map(|rule| session.compile_route(rule, &mut steps, TrueInRoute::Ends))
+                .collect();
+            debug_assert!(ending.iter().zip(&rule_routes).all(|(ends, read_past)| {
+                ends.terms.len() <= read_past.terms.len()
+                    && ends
+                        .terms
+                        .iter()
+                        .zip(&read_past.terms)
+                        .all(|(a, b)| a.0 == b.0 && a.1.to_bits() == b.1.to_bits())
+            }));
+            if ending
+                .iter()
+                .zip(&rule_routes)
+                .any(|(ends, read_past)| ends.terms.len() != read_past.terms.len())
+            {
+                session.rule_routes = Arc::new(ending);
+                session.rule_routes_1_5_0 = Some(Arc::new(rule_routes));
+                session.routes = Some(RouteReading::EndAtTrue);
+            } else {
+                session.rule_routes = Arc::new(rule_routes);
+            }
+        } else {
+            session.rule_routes = Arc::new(rule_routes);
+        }
         session.loaded = LoadedGraph {
             last_node: session.graph.nodes.keys().max().unwrap_or(0),
             edges: session.graph.edges.len(),
@@ -5548,9 +5658,15 @@ impl ReactiveSession {
     /// its guard's route whose name is a parameter of the rule's event,
     /// which no state shadows, compared with a number or a constant, which no
     /// state or parameter of the event shadows. The route ends at the first
-    /// other term. Every name here reads a plain value, so a term the payload
-    /// makes false makes the guard false with no dependency.
-    fn compile_route(&self, rule: &Rule, steps: &mut HashMap<String, usize>) -> Route {
+    /// other term, and at a `true` unless `true_in_route` is 1.5.0's reading.
+    /// Every name here reads a plain value, so a term the payload makes false
+    /// makes the guard false with no dependency.
+    fn compile_route(
+        &self,
+        rule: &Rule,
+        steps: &mut HashMap<String, usize>,
+        true_in_route: TrueInRoute,
+    ) -> Route {
         let steps = 1 + self.skipped_steps(&rule.effect, steps);
         let Some(parameters) = self.events.get(&rule.event) else {
             return Route {
@@ -5583,7 +5699,8 @@ impl ReactiveSession {
             };
             Some((place, value))
         };
-        let (terms, remainder, stripped_nodes) = rule.condition.compile_route_expr(&accept);
+        let (terms, remainder, stripped_nodes) =
+            rule.condition.compile_route_expr(&accept, true_in_route);
         let body = match remainder {
             None => RouteBody::AlwaysTrue,
             Some(expr) => RouteBody::Expr {

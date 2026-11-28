@@ -5,7 +5,11 @@ adds an optional interpretation marker and restore choice. A source digest
 identifies bytes, not which historical linker interpreted them. The choice
 is made before state validation or event replay; it does not bypass those
 checks. Neither a marker nor an explicit host choice authenticates the save
-or establishes that its recorded history happened.
+or establishes that its recorded history happened. The 1.5.1
+[route-reading correction](../spec/caveat-save-0.1.md#route-reading) adds a
+second optional marker, with no restore option: in an affected routed-work
+program its presence or absence says how the program's routes are read, and it
+authenticates nothing either.
 
 Status: design review written for rc.10 and updated for rc.11, which
 implements the source-capability check it proposed, for rc.12, which
