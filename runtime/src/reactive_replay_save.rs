@@ -373,6 +373,8 @@ impl ReactiveSession {
             source_sha256: &'a str,
             #[serde(skip_serializing_if = "Option::is_none")]
             module_bindings: Option<ModuleBindings>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            routes: Option<RouteReading>,
             events: Vec<Value>,
         }
         let text = serde_json::to_string(&Written {
@@ -380,6 +382,7 @@ impl ReactiveSession {
             source_id: &self.source_id,
             source_sha256: &self.source_sha256,
             module_bindings: self.module_bindings,
+            routes: self.routes,
             events: log
                 .entries
                 .iter()
@@ -411,6 +414,8 @@ impl ReactiveSession {
             sha256: String,
             #[serde(skip_serializing_if = "Option::is_none")]
             module_bindings: Option<ModuleBindings>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            routes: Option<RouteReading>,
             events: Value,
         }
         let mut values: Vec<Value> = Vec::new();
@@ -430,6 +435,7 @@ impl ReactiveSession {
             schema: POSITIONAL_REPLAY_SAVE_SCHEMA,
             sha256: base64url(&self.source_sha256)?,
             module_bindings: self.module_bindings,
+            routes: self.routes,
             events: digits.map_or(Value::Array(values), Value::String),
         })
         .ok()?;
@@ -493,6 +499,8 @@ impl ReactiveSession {
             source_sha256: String,
             #[serde(default, deserialize_with = "deserialize_module_bindings")]
             module_bindings: Option<ModuleBindings>,
+            #[serde(default, deserialize_with = "deserialize_route_reading")]
+            routes: Option<RouteReading>,
             events: Vec<Value>,
         }
         #[derive(Deserialize)]
@@ -503,6 +511,8 @@ impl ReactiveSession {
             sha256: String,
             #[serde(default, deserialize_with = "deserialize_module_bindings")]
             module_bindings: Option<ModuleBindings>,
+            #[serde(default, deserialize_with = "deserialize_route_reading")]
+            routes: Option<RouteReading>,
             events: Value,
         }
         #[derive(Deserialize)]
@@ -526,6 +536,10 @@ impl ReactiveSession {
             .as_ref()
             .and_then(|save| save.module_bindings)
             .or_else(|| named.as_ref().and_then(|save| save.module_bindings));
+        let saved_routes = positional
+            .as_ref()
+            .and_then(|save| save.routes)
+            .or_else(|| named.as_ref().and_then(|save| save.routes));
         // Whose save this is: what does not depend on the program the source
         // is read as, so it is checked before a historical reading is asked
         // for too.
@@ -557,9 +571,17 @@ impl ReactiveSession {
         } else {
             Release::V1_1..=Release::Later
         };
-        let mut session = Self::load_for_restore(source, saved_bindings, options, format, || {
-            identity(&source_identity(source), &source_digest(source))
-        })?;
+        // The route reading is chosen here too, before any event is sent
+        // again: an event 1.5.0 accepted may pass the work limit on the
+        // count a fresh session keeps (finding D116).
+        let mut session = Self::load_for_restore(
+            source,
+            saved_bindings,
+            saved_routes,
+            options,
+            format,
+            || identity(&source_identity(source), &source_digest(source)),
+        )?;
         identity(&session.source_id, &session.source_sha256)?;
         let mut entries = Vec::new();
         if let Some(saved) = positional {
