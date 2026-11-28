@@ -1,15 +1,16 @@
 //! D116: Routed Work 0.1 says a guard's route ends at the first term of any
 //! other form, and a `true` is one, but 1.5.0 read past a `true`, written out,
 //! in parentheses or named by a define. Under `work skips other routes;` it
-//! counted no work for the copies that such a `true` came before, where the
-//! text counts them. A fresh session now counts as the text says and marks
-//! its saves `"routes":"end-at-true"`. A save 1.5.0 wrote has no marker and
-//! continues as 1.5.0 would have continued it, its count and its bytes
-//! (spec/caveat-routed-work-0.1.md "Compatibility", spec/caveat-save-0.1.md
-//! "Route reading"). The saves below were written by the published 1.5.0
-//! package (sha256 96d62570…, docs/releases/v1.5.0-npm-publication.json).
+//! counted no work for the copies that a term after such a `true` routed
+//! elsewhere, where the text counts them. A fresh session now counts as the
+//! text says and marks its saves `"routes":"end-at-true"`. A save 1.5.0 wrote
+//! has no marker and continues as 1.5.0 would have continued it, its count and
+//! its bytes (spec/caveat-routed-work-0.1.md "Compatibility",
+//! spec/caveat-save-0.1.md "Route reading"). The saves and outcomes below
+//! marked as 1.5.0's were written by the published 1.5.0 package (sha256
+//! 96d62570…, docs/releases/v1.5.0-npm-publication.json).
 use caveat_runtime::link::{self, BundlePart};
-use caveat_runtime::reactive::ReactiveSession;
+use caveat_runtime::reactive::{ModuleBindings, ReactiveSession, RestoreOptions};
 use serde_json::Value;
 
 const DECLARATION: &str = "work skips other routes;\n";
@@ -330,7 +331,16 @@ fn marked(saved: &str) -> String {
 }
 
 fn restored(source: &str, saved: &str) -> ReactiveSession {
-    ReactiveSession::restore_json(source, saved).unwrap_or_else(|error| panic!("{saved}: {error}"))
+    restored_with(source, saved, None)
+}
+
+/// `saved` restored with the module bindings a host may name.
+fn restored_with(source: &str, saved: &str, bindings: Option<ModuleBindings>) -> ReactiveSession {
+    let options = RestoreOptions {
+        module_bindings: bindings,
+    };
+    ReactiveSession::restore_json_with_options(source, saved, &options)
+        .unwrap_or_else(|error| panic!("{saved} ({bindings:?}): {error}"))
 }
 
 const R7: &str = r#"{"report": "r7", "loud": 0}"#;
@@ -338,32 +348,31 @@ const R7: &str = r#"{"report": "r7", "loud": 0}"#;
 #[test]
 fn the_saves_1_5_0_wrote_continue_its_count_and_its_bytes() {
     let source = relies_on_it();
-    for (form, saved) in RETRACTED_1_5_0.into_iter().enumerate() {
-        assert_eq!(schema(saved), FORMS[form]);
-        let mut session = restored(&source, saved);
-        assert_eq!(
-            forms(&session),
-            rewritten(form, &RETRACTED_1_5_0),
-            "{}",
-            FORMS[form]
-        );
-        let result = outcome(&mut session, "retract", R7);
-        assert_eq!(
-            result["outcome"], "accepted",
-            "{}: {}",
-            FORMS[form], result["message"]
-        );
-        let values = &result["snapshot"]["values"];
-        assert_eq!(values["r5_v"], 0.0, "{}", FORMS[form]);
-        assert_eq!(values["r7_v"], 0.0, "{}", FORMS[form]);
-        assert_eq!(values["r4_v"], 1.0, "{}", FORMS[form]);
-        assert_eq!(values["n"], (2 * TOUCH_STEPS + 1) as f64, "{}", FORMS[form]);
-        assert_eq!(
-            forms(&session),
-            rewritten(form, &PLAYED_ON_1_5_0),
-            "{}",
-            FORMS[form]
-        );
+    // Module bindings a host names take restore another way, and change
+    // nothing else here: 1.5.0 writes the same bytes with each.
+    for bindings in [
+        None,
+        Some(ModuleBindings::Scoped),
+        Some(ModuleBindings::LegacyHoldCapture),
+    ] {
+        for (form, saved) in RETRACTED_1_5_0.into_iter().enumerate() {
+            assert_eq!(schema(saved), FORMS[form]);
+            let what = format!("{} ({bindings:?})", FORMS[form]);
+            let mut session = restored_with(&source, saved, bindings);
+            assert_eq!(forms(&session), rewritten(form, &RETRACTED_1_5_0), "{what}");
+            let result = outcome(&mut session, "retract", R7);
+            assert_eq!(
+                result["outcome"], "accepted",
+                "{what}: {}",
+                result["message"]
+            );
+            let values = &result["snapshot"]["values"];
+            assert_eq!(values["r5_v"], 0.0, "{what}");
+            assert_eq!(values["r7_v"], 0.0, "{what}");
+            assert_eq!(values["r4_v"], 1.0, "{what}");
+            assert_eq!(values["n"], (2 * TOUCH_STEPS + 1) as f64, "{what}");
+            assert_eq!(forms(&session), rewritten(form, &PLAYED_ON_1_5_0), "{what}");
+        }
     }
 }
 
@@ -430,23 +439,32 @@ fn only_a_program_whose_routes_the_readings_change_is_marked() {
 #[test]
 fn a_marker_where_the_readings_agree_is_dropped() {
     // As for `module_bindings`: both readings count such a program the same,
-    // so a marker on its save changes nothing and is not written again.
-    let source = reports(PLAY_MEMBERS, true, "", "report == report.$r and true");
-    let mut session = load(&source, "and true", true);
-    assert_eq!(
-        outcome(&mut session, "retract", PAYLOAD)["outcome"],
-        "accepted"
-    );
-    let written = forms(&session);
-    let written = written.each_ref().map(String::as_str);
-    for (form, saved) in written.into_iter().enumerate() {
-        let session = restored(&source, &marked(saved));
+    // so a marker on its save changes nothing and is not written again. The
+    // second program would be affected if it declared the statement.
+    for (declared, head, guard) in [
+        (true, "", "report == report.$r and true"),
+        (false, ENABLED, "enabled and report == report.$r"),
+    ] {
+        let source = reports(PLAY_MEMBERS, declared, head, guard);
+        let mut session = load(&source, guard, declared);
         assert_eq!(
-            forms(&session),
-            rewritten(form, &written),
-            "{}",
-            FORMS[form]
+            outcome(&mut session, "retract", PAYLOAD)["outcome"],
+            "accepted"
         );
+        let written = forms(&session);
+        let written = written.each_ref().map(String::as_str);
+        for (form, saved) in written.into_iter().enumerate() {
+            let what = format!("{guard} (declared {declared}): {}", FORMS[form]);
+            let mut session = restored(&source, &marked(saved));
+            assert_eq!(forms(&session), rewritten(form, &written), "{what}");
+            let mut unmarked = restored(&source, saved);
+            assert_eq!(
+                outcome(&mut session, "retract", R7),
+                outcome(&mut unmarked, "retract", R7),
+                "{what}"
+            );
+            assert_eq!(forms(&session), forms(&unmarked), "{what}");
+        }
     }
 }
 
@@ -533,5 +551,208 @@ fn a_bundle_whose_program_declares_it_is_read_the_same_way() {
             result["message"]
         );
         assert!(!session.save_json().unwrap().contains("routes"));
+    }
+}
+
+/// Module `m` of tests/fixtures/module-bindings/collision.bundle. The root
+/// below declares a `hold` too, so the module-binding correction reads the
+/// bundle, and 1.5.0 marks its saves `"module_bindings":"scoped"`.
+const COLLIDING: &str = "module m;\nstate hold = 7;\nstate v = 0;\nfn add(a,b) = a+b;\nevent go;\non go set v = add( hold , because );\n";
+
+/// `relies_on_it()` in a bundle that both corrections read.
+fn both_corrections() -> String {
+    link::bundle(&[
+        BundlePart {
+            name: "m".into(),
+            source: COLLIDING.into(),
+        },
+        BundlePart {
+            name: "main".into(),
+            source: format!(
+                "use m;\nstate because = 3;\nstate hold = 11;\n{}",
+                relies_on_it()
+            ),
+        },
+    ])
+}
+
+const SCOPED: &str = r#""module_bindings":"scoped""#;
+
+/// 1.5.0's saves of `both_corrections()` after `ping`.
+const BOTH_PINGED_1_5_0: [&str; 3] = [
+    r#"{"schema":"caveat-reactive-save/0.1","source_id":"fnv1a64:e45f3ca12b3930c5:4362","source_sha256":"07136cb61cf92a6e6527a642a04d787ac75b13b6e449012488d9dd75141ef906","module_bindings":"scoped","sequence":1,"last_event":"ping","elapsed":0.0,"states":{"n":{"value":1.0}},"graph":{}}"#,
+    r#"{"schema":"caveat-replay-save/0.1","source_id":"fnv1a64:e45f3ca12b3930c5:4362","source_sha256":"07136cb61cf92a6e6527a642a04d787ac75b13b6e449012488d9dd75141ef906","module_bindings":"scoped","events":[["ping"]]}"#,
+    r#"{"schema":"caveat-replay-save/0.2","sha256":"BxNsthz5Km5lJ6ZCoE14esdbE7bkSQEkiNnddRQe-QY","module_bindings":"scoped","events":"1"}"#,
+];
+
+/// 1.5.0's saves of `both_corrections()` after `ping` and then `PAYLOAD`.
+const BOTH_RETRACTED_1_5_0: [&str; 3] = [
+    r#"{"schema":"caveat-reactive-save/0.1","source_id":"fnv1a64:e45f3ca12b3930c5:4362","source_sha256":"07136cb61cf92a6e6527a642a04d787ac75b13b6e449012488d9dd75141ef906","module_bindings":"scoped","sequence":2,"last_event":"retract","elapsed":0.0,"states":{"n":{"value":41.0},"r5_v":{"value":0.0}},"graph":{}}"#,
+    r#"{"schema":"caveat-replay-save/0.1","source_id":"fnv1a64:e45f3ca12b3930c5:4362","source_sha256":"07136cb61cf92a6e6527a642a04d787ac75b13b6e449012488d9dd75141ef906","module_bindings":"scoped","events":[["ping"],["retract",{"loud":0,"report":6}]]}"#,
+    r#"{"schema":"caveat-replay-save/0.2","sha256":"BxNsthz5Km5lJ6ZCoE14esdbE7bkSQEkiNnddRQe-QY","module_bindings":"scoped","events":"1260"}"#,
+];
+
+/// What 1.5.0 writes once a session restored from one of
+/// `BOTH_RETRACTED_1_5_0` accepts `R7` and then `m__go`.
+const BOTH_PLAYED_ON_1_5_0: [&str; 3] = [
+    r#"{"schema":"caveat-reactive-save/0.1","source_id":"fnv1a64:e45f3ca12b3930c5:4362","source_sha256":"07136cb61cf92a6e6527a642a04d787ac75b13b6e449012488d9dd75141ef906","module_bindings":"scoped","sequence":4,"last_event":"m__go","elapsed":0.0,"states":{"m__v":{"value":10.0},"n":{"value":81.0},"r5_v":{"value":0.0},"r7_v":{"value":0.0}},"graph":{}}"#,
+    r#"{"schema":"caveat-replay-save/0.1","source_id":"fnv1a64:e45f3ca12b3930c5:4362","source_sha256":"07136cb61cf92a6e6527a642a04d787ac75b13b6e449012488d9dd75141ef906","module_bindings":"scoped","events":[["ping"],["retract",{"loud":0,"report":6}],["retract",{"loud":0,"report":8}],["m__go"]]}"#,
+    r#"{"schema":"caveat-replay-save/0.2","sha256":"BxNsthz5Km5lJ6ZCoE14esdbE7bkSQEkiNnddRQe-QY","module_bindings":"scoped","events":"12602800"}"#,
+];
+
+/// 1.5.0's saves once a session it restored from a replay save of
+/// `BOTH_PINGED_1_5_0`, without the module marker and with
+/// `legacy-hold-capture` named by the host, accepts `PAYLOAD`.
+const LEGACY_RETRACTED_1_5_0: [&str; 3] = [
+    r#"{"schema":"caveat-reactive-save/0.1","source_id":"fnv1a64:e45f3ca12b3930c5:4362","source_sha256":"07136cb61cf92a6e6527a642a04d787ac75b13b6e449012488d9dd75141ef906","module_bindings":"legacy-hold-capture","sequence":2,"last_event":"retract","elapsed":0.0,"states":{"n":{"value":41.0},"r5_v":{"value":0.0}},"graph":{}}"#,
+    r#"{"schema":"caveat-replay-save/0.1","source_id":"fnv1a64:e45f3ca12b3930c5:4362","source_sha256":"07136cb61cf92a6e6527a642a04d787ac75b13b6e449012488d9dd75141ef906","module_bindings":"legacy-hold-capture","events":[["ping"],["retract",{"loud":0,"report":6}]]}"#,
+    r#"{"schema":"caveat-replay-save/0.2","sha256":"BxNsthz5Km5lJ6ZCoE14esdbE7bkSQEkiNnddRQe-QY","module_bindings":"legacy-hold-capture","events":"1260"}"#,
+];
+
+/// What 1.5.0 writes once a session restored from one of
+/// `LEGACY_RETRACTED_1_5_0` accepts `R7` and then `m__go`.
+const LEGACY_PLAYED_ON_1_5_0: [&str; 3] = [
+    r#"{"schema":"caveat-reactive-save/0.1","source_id":"fnv1a64:e45f3ca12b3930c5:4362","source_sha256":"07136cb61cf92a6e6527a642a04d787ac75b13b6e449012488d9dd75141ef906","module_bindings":"legacy-hold-capture","sequence":4,"last_event":"m__go","elapsed":0.0,"states":{"m__v":{"value":14.0},"n":{"value":81.0},"r5_v":{"value":0.0},"r7_v":{"value":0.0}},"graph":{}}"#,
+    r#"{"schema":"caveat-replay-save/0.1","source_id":"fnv1a64:e45f3ca12b3930c5:4362","source_sha256":"07136cb61cf92a6e6527a642a04d787ac75b13b6e449012488d9dd75141ef906","module_bindings":"legacy-hold-capture","events":[["ping"],["retract",{"loud":0,"report":6}],["retract",{"loud":0,"report":8}],["m__go"]]}"#,
+    r#"{"schema":"caveat-replay-save/0.2","sha256":"BxNsthz5Km5lJ6ZCoE14esdbE7bkSQEkiNnddRQe-QY","module_bindings":"legacy-hold-capture","events":"12602800"}"#,
+];
+
+/// Sends `R7`, which only 1.5.0's count accepts after `PAYLOAD`, and then
+/// `m__go`, which sets the module's value from the `hold` the module reads.
+fn played_on(session: &mut ReactiveSession, module_value: f64, what: &str) {
+    let result = outcome(session, "retract", R7);
+    assert_eq!(
+        result["outcome"], "accepted",
+        "{what}: {}",
+        result["message"]
+    );
+    let result = outcome(session, "m__go", "{}");
+    assert_eq!(
+        result["outcome"], "accepted",
+        "{what}: {}",
+        result["message"]
+    );
+    let values = &result["snapshot"]["values"];
+    assert_eq!(values["m__v"], module_value, "{what}");
+    assert_eq!(values["n"], (2 * TOUCH_STEPS + 1) as f64, "{what}");
+}
+
+#[test]
+fn the_route_marker_follows_the_module_marker() {
+    let source = both_corrections();
+    let mut fresh = ReactiveSession::from_source(&source).unwrap();
+    assert_eq!(outcome(&mut fresh, "ping", "{}")["outcome"], "accepted");
+    for (form, saved) in forms(&fresh).into_iter().enumerate() {
+        // The bytes 1.5.0 wrote for the same history, with the route marker
+        // right after the module marker.
+        let expected = BOTH_PINGED_1_5_0[form].replacen(SCOPED, &format!("{SCOPED}{MARKER}"), 1);
+        assert_ne!(expected, BOTH_PINGED_1_5_0[form]);
+        assert_eq!(saved, expected, "{}", FORMS[form]);
+    }
+    // The module's rule comes first, so the text's count reaches the limit at
+    // rule 197.
+    let result = outcome(&mut fresh, "retract", PAYLOAD);
+    assert_eq!(result["code"], "work_limit", "{}", result["message"]);
+    assert_eq!(
+        result["message"],
+        "event retract, rule 197: event exceeds work limit 4096"
+    );
+}
+
+#[test]
+fn the_saves_1_5_0_wrote_with_module_bindings_continue_its_count_and_its_bytes() {
+    let source = both_corrections();
+    // A save that names its module bindings, whether or not the host names
+    // them too, takes restore the same way as a host's choice does.
+    for bindings in [None, Some(ModuleBindings::Scoped)] {
+        for (form, saved) in BOTH_RETRACTED_1_5_0.into_iter().enumerate() {
+            let what = format!("{} ({bindings:?})", FORMS[form]);
+            let mut session = restored_with(&source, saved, bindings);
+            assert_eq!(
+                forms(&session),
+                rewritten(form, &BOTH_RETRACTED_1_5_0),
+                "{what}"
+            );
+            played_on(&mut session, 10.0, &what);
+            assert_eq!(
+                forms(&session),
+                rewritten(form, &BOTH_PLAYED_ON_1_5_0),
+                "{what}"
+            );
+        }
+    }
+    // 1.5.0 also continued a save of the bundle without the module marker as
+    // `legacy-hold-capture` when the host named it, the module's `hold` read
+    // as the root's.
+    for (form, saved) in BOTH_PINGED_1_5_0.into_iter().enumerate() {
+        let unmarked = saved.replacen(&format!("{SCOPED},"), "", 1);
+        assert_ne!(unmarked, saved);
+        let mut session =
+            restored_with(&source, &unmarked, Some(ModuleBindings::LegacyHoldCapture));
+        let result = outcome(&mut session, "retract", PAYLOAD);
+        assert_eq!(
+            result["outcome"], "accepted",
+            "{}: {}",
+            FORMS[form], result["message"]
+        );
+        assert_eq!(
+            forms(&session),
+            rewritten(form, &LEGACY_RETRACTED_1_5_0),
+            "{}",
+            FORMS[form]
+        );
+    }
+    for (form, saved) in LEGACY_RETRACTED_1_5_0.into_iter().enumerate() {
+        let mut session = restored(&source, saved);
+        played_on(&mut session, 14.0, FORMS[form]);
+        assert_eq!(
+            forms(&session),
+            rewritten(form, &LEGACY_PLAYED_ON_1_5_0),
+            "{}",
+            FORMS[form]
+        );
+    }
+}
+
+/// Rules after the block of `relies_on_it()`, with the refusal 1.5.0 gave
+/// `PAYLOAD` after `ping`: one it found later in the event than the copies
+/// it did not count, a later rule's `reject` or a later block's work.
+const REFUSED_LATER: [(&str, &str, &str, &str); 2] = [
+    (
+        "on retract when loud >= 0 reject \"stop\";\n",
+        "policy",
+        "reject",
+        "stop",
+    ),
+    (
+        "for report as $q {\n    state $q_w = 0;\n    on retract when loud >= 0 set $q_w = 1;\n    on retract when loud >= 0 call touch();\n};\n",
+        "limit",
+        "work_limit",
+        "event retract, rule 395: procedure touch, step 21: event exceeds work limit 4096",
+    ),
+];
+
+#[test]
+fn a_refusal_found_later_in_the_event_can_become_the_work_limit() {
+    for (rules, origin, code, message) in REFUSED_LATER {
+        let source = relies_on_it() + rules;
+        let mut fresh = ReactiveSession::from_source(&source).unwrap();
+        assert_eq!(outcome(&mut fresh, "ping", "{}")["outcome"], "accepted");
+        let written = forms(&fresh);
+        // The text's count reaches the limit at rule 196 first.
+        refused_at_the_limit(&outcome(&mut fresh, "retract", PAYLOAD), rules);
+        for saved in &written {
+            let mut session = restored(&source, saved);
+            refused_at_the_limit(&outcome(&mut session, "retract", PAYLOAD), saved);
+            // Without the marker the same history is 1.5.0's, and goes on to
+            // 1.5.0's refusal.
+            let unmarked = saved.replacen(MARKER, "", 1);
+            assert_ne!(&unmarked, saved);
+            let result = outcome(&mut restored(&source, &unmarked), "retract", PAYLOAD);
+            assert_eq!(result["outcome"], "rejected", "{unmarked}");
+            assert_eq!(result["origin"], origin, "{unmarked}");
+            assert_eq!(result["code"], code, "{unmarked}");
+            assert_eq!(result["message"], message, "{unmarked}");
+        }
     }
 }

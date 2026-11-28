@@ -11,10 +11,12 @@ newest of them that could load its source linked it, where one of them could.
 The byte-equivalence statements below describe the positional-format
 addition; the later marker is omitted only for unaffected source.
 
-From 1.5.1: the saves of a fresh session of an affected routed-work program
-carry an optional [route reading](caveat-save-0.1.md#route-reading) marker.
-An unmarked one of such a program, which 1.5.0 or a session restored from its
-save wrote, continues as 1.5.0 read the program.
+From 1.5.1: the saves of a fresh session of an affected routed-work program,
+and of a session restored from one of them, carry an optional
+[route reading](caveat-save-0.1.md#route-reading) marker as well. Every other
+save omits it, so the byte-equivalence statements below hold for those as they
+did. An unmarked save of such a program was written by 1.5.0 or by a session
+restored from a 1.5.0 save, and continues as 1.5.0 read the program.
 
 A [replay save](caveat-replay-save-0.1.md) writes each event as its name and
 a payload object that names every parameter. For a program whose events carry

@@ -17,9 +17,11 @@ the `true` routed elsewhere cost no work in 1.5.0, where the text counts it.
 Both readings make every guard decide the same. Without the statement a route
 changes only speed: a copy it routes elsewhere is counted as its guard would
 have been. So the defect changes outcomes only in a program that declares the
-statement, and only through the work limit: such a program can have an event
-accepted in 1.5.0 that the text's count refuses with `limit/work_limit`. No
-tracked `.cav` file declares the statement.
+statement, and only through the work limit. In such a program the text's count
+can refuse with `limit/work_limit` an event 1.5.0 accepted, or one 1.5.0
+refused for something later in the event, such as a later rule's `reject`, and
+can reach the limit earlier in an event 1.5.0 also refused with `work_limit`,
+with another message. No tracked `.cav` file declares the statement.
 
 ## The correction
 
@@ -84,5 +86,10 @@ promise.
   read on 1.5.0's count. No release contains those builds.
 - Hosts that run 1.5.0, such as a service pinned to it, refuse the marked
   saves of a newer runtime until they move.
+- The marker's 23 bytes count toward a replay save's 4,096-byte bound, so near
+  it a fresh session of an affected program writes its state save as its
+  compact save where 1.5.0 wrote a replay save.
+- A restore refusal for an unknown field now lists `routes` among the expected
+  fields, for every program. Only the message text changes.
 - A marker, like its absence, is editable data. It authenticates nothing
   ([RESTORE_TRUST_BOUNDARY.md](../RESTORE_TRUST_BOUNDARY.md)).
