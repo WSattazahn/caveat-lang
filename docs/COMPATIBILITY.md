@@ -4,9 +4,11 @@ Status: **the promise for 1.0.0 and every 1.x release**, written under
 [Path to 1.0](releases/path-to-1.0.md) (PR A2, blocker B2). Changing it follows
 the policy below. The 0.1.0 release candidates came before this promise.
 
-The promise covers the `caveat-lang` npm package and the runtime it carries.
-It does not cover the games, the 3D profiles, the experiments, the Caveatist
-material or anything else that shares the repository.
+The promise covers the `caveat-lang` npm package and the runtime it carries,
+and, from its first release on PyPI, the `caveat-lang` Python package as the
+Python API row below states. It does not cover the games, the 3D profiles,
+the experiments, the Caveatist material or anything else that shares the
+repository.
 
 ## What is stable
 
@@ -16,6 +18,7 @@ material or anything else that shares the repository.
 | Dispatch outcomes | `accepted` or `rejected`; every rejection's `origin` and `code`; a fatal error is neither | [Dispatch 0.1](../spec/caveat-dispatch-0.1.md), "Origins and codes" |
 | CLI | The commands, their arguments, exit statuses and `--json` output. `check` reads a single-file program; it refuses a bundle (`#caveat-bundle 1`) with exit status 2, which `validate`, `test` and the library accept | `caveat-lang --help`; [kit README](../kit/README.md) |
 | Library | The package's exports: `./session`, `./node`, `./scenarios`, `./explain`, `./serve`, `./check`, `./types`, `./handoff` (sessions scoped to some events, and replay between sessions), `./saves` (from 1.4.0: a replay save's events read back by name, and replayed onto a changed program), and the integration starter's `./starter` and `./starter/node`, with their TypeScript declarations | `kit/package.json`, `kit/lib/*.d.mts` |
+| Python API | The `caveat_lang` module's public names (`__all__`): `DISPATCH_SCHEMA`, `ORIGINS`, `VIEW_FIELDS`, `Accepted`, `AcceptedDelta`, `AcceptedView`, `CaveatError`, `ClosedError`, `FatalError`, `LoadError`, `ModuleBindings`, `Origin`, `PayloadError`, `Rejected`, `RestoreError`, `Session`, `SessionState`, `ThreadError`, `ViewField`, `check`, `decision_history`, `interface`, `open`, `payload_text` and `restore`, with the arguments and results its README documents, on CPython 3.9 and later. Wheels: Linux x86_64 and Linux aarch64 (glibc 2.28 and later), macOS (one universal2 wheel for arm64 and x86_64) and Windows x86_64, and the source distribution. The Linux x86_64 wheel is held to the npm kit's bytes: for every scenario in the repository it returns what the kit returns; the other wheels run the session tests | [`python/README.md`](../python/README.md), "The API" and "Same bytes as the npm kit" |
 | `serve` | Its request and response lines and operations | [Serve 0.1](../spec/caveat-serve-0.1.md) |
 | MCP tools | `caveat_validate`, `caveat_check`, `caveat_test`, `caveat_explain`, `caveat_dependents`, as an authoring bridge, and from 1.5.0 `caveat_dispatch`, which continues one ledger through the save it returns, and `caveat_find`, which searches past decisions ([Find 0.1](../spec/caveat-find-0.1.md)) | [MCP tools](../kit/docs/MCP.md) |
 | Schemas | Every schema named below, by its name | the spec that defines it |
@@ -88,6 +91,10 @@ profiles define what the package does with it.
 - **Host conformance and `origin: "host"`.** These are future components. No
   1.0 integration depends on them, and they stay in the package README's
   "Not yet" list.
+- **The Python package's private modules and builds.** `caveat_lang._runtime`
+  (the native module) and `caveat_lang._display`, and how the wheels are built
+  and named. The Python package carries the npm package's runtime as native
+  code, so the WebAssembly sandbox does not cover it ([threat model](THREAT_MODEL.md)).
 - **Native Rust API.** The `runtime/` crate is not published. Its public items
   are not a promise, and neither are the profiles that exist only there:
   `caveat-rs-0.1` (a bootstrap experiment), `source-library-0.1` and the
@@ -161,6 +168,8 @@ something, that promise stands.
 - **Deprecation:** announced in the release notes at least one minor release
   before removal in 2.0.
 - The npm version and schema versions move independently.
+- The Python package's version is the npm package's version: a check holds
+  every version field in `python/` to `kit/package.json`.
 
 ## Saves, archives and source
 
@@ -252,16 +261,22 @@ change their numbers only upward:
 - Browsers through the WebAssembly build: CI runs the kit in current Chromium.
   The games' QA also runs WebKit, which does not test the kit. Firefox is
   expected to work but is not run in CI.
+- CPython 3.9 or later for the Python package (`requires-python` in
+  `python/pyproject.toml`), through the wheels the Python API row names. CI
+  installs each wheel and runs its session tests, on Python 3.9 and 3.13 for
+  the Linux wheels, and runs the differential test on the Linux x86_64 wheel.
 
 ## How each promise is checked
 
 Each row names the steps of the runtime workflow
 (`.github/workflows/runtime.yml`) that run its checks on every pull request
 and on the release candidate; `kit/test/compatibility.test.mjs` checks that
-each named step exists. On a push that only adds lines to the ledger's
-events, some of these steps carry round 1's result, from a tree that differs
-only by those lines, instead of running again ([round-1 carry](../scripts/ci-reuse/README.md)); a release
-pull request and the run on main always run them.
+each named step exists. The Python API's own tests run in the python
+workflow, and the runtime step its row names holds the row to the package.
+On a push that only adds lines to the ledger's events, some of these steps
+carry round 1's result, from a tree that differs only by those lines,
+instead of running again ([round-1 carry](../scripts/ci-reuse/README.md)); a
+release pull request and the run on main always run them.
 
 | Promise | Check | CI steps |
 | --- | --- | --- |
@@ -273,6 +288,7 @@ pull request and the run on main always run them.
 | Saves across versions | the published rc.15 C3 save restore (`experiments/departure-gate/cross-restore.mjs`); a fixture per release from rc.17 (`kit/test/fixtures/saves/`, written by `scripts/save-fixture.mjs` from the published package): this runtime restores each save, and the events after it give the outcomes, View 0.1 and View 0.2 that release gave, except that rc.18 lists binding-explanation evidence in first-observed order, which is held instead to the same events played live, and that 1.1 adds the caveats Caveat Sources 0.1 (D015) brings to `ordered.cav` and `readiness.cav`, whose views may differ only by those added caveats and are held to the same events played live; with each fixture's drained archive, `dependents` gives the reports the same events played live give (`kit/test/save-fixtures.test.mjs`) | "Departure save bound, exact rc.15 compatibility, and restore continuation"; "Developer kit session library and scenario runner" |
 | Replay saves | `runtime/tests/replay_save.rs`, and the kit's compact-save tests in `kit/test/session.test.mjs`: a compact save restores the session that wrote it, with the same snapshot, state save and later outcomes, and each malformed or unreplayable save is refused | "Test the reactive-only runtime"; "Developer kit session library and scenario runner" |
 | Browsers | the kit's session library and runner in Chromium | "Developer kit session library and runner in Chromium" |
+| Python API | the python workflow (`.github/workflows/python.yml`), on every pull request that changes `python/`, `runtime/` or the pinned toolchain and on every push to `main` or a release branch: each wheel installs and passes `python/tests/test_session.py`, and the Linux x86_64 wheel passes `python/tests/test_differential.py` against the kit. `scripts/pypi-publish.test.mjs` holds this row to `__all__`, to `requires-python` and to the wheels the python workflow builds and `publish-pypi.yml` uploads, and `python/` to the npm version | "Python package version rule, compatibility row and PyPI publish checks" |
 
 A promise without a check is not yet a promise. Each release from rc.17 on
 adds its save fixture once it is published.

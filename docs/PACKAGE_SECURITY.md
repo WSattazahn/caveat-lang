@@ -93,6 +93,35 @@ only the JavaScript files and no network use. The first scan of the packed
 tarball also found the Python example files above, the type declaration
 `lib/mcp.d.mts` and the wasm-bindgen loader's `fetch(`, so they are listed.
 
+## The Python package
+
+`publish-pypi.yml` checks the exact wheels and source distribution it is
+about to upload, before it asks for the owner's approval
+(`scripts/pypi-publish.mjs`; its receipts are kept in the
+`pypi-publish-candidate` artifact):
+
+- **Rust dependencies.** RustSec audits `python/Cargo.lock` from the release
+  revision, with the same pinned auditor, freshly fetched official database
+  and policy as the npm gate: every vulnerability and every unresolved
+  informational warning blocks, and there is no ignore list.
+- **Declared capabilities.** The Python files in each wheel declare no
+  filesystem, subprocess, environment or network capability. They may import
+  only `__future__`, `collections.abc`, `dataclasses`, `html`, `json`, `math`,
+  `operator`, `threading` and `typing`, the package's own modules and the
+  package itself, and may call no `open` but the package's own, and no
+  `exec`, `eval`, `compile`, `__import__`, `breakpoint` or `input`. As in the
+  npm scan the match is textual, so docstrings and comments count. A file
+  that needs more changes `PYTHON_IMPORTS` in `scripts/pypi-publish.mjs` and
+  this section in the same change.
+- **Contents.** Each wheel holds only the `caveat_lang` package and its
+  `.dist-info` metadata, so no `.pth` file can run code when Python starts,
+  and exactly one native module. Its metadata names `caveat-lang`, the release
+  version, Python 3.9 or later and no dependencies, and its tags match its
+  file name. The source distribution holds only its own directory.
+
+The native module is compiled Rust: the RustSec audit and the tests cover it,
+the capability scan does not.
+
 ## Findings and release decisions
 
 npm High or Critical findings block the gate. Lower severity findings remain in
