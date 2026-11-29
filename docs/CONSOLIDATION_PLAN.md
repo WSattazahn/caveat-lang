@@ -481,6 +481,31 @@ One-time setup, done by the owner before the first run:
   environment): name `npm-publish`; required reviewer `WSattazahn`; deployment
   branches and tags limited to the tag pattern `v*`. It needs no secrets.
 
+PyPI publication (`.github/workflows/publish-pypi.yml`) follows the same
+pattern for the Python package, whose version is the npm package's. It
+publishes only the wheels and source distribution that a python run pushed to
+`main` or to a `release/MAJOR.MINOR.x` branch built and tested, at a revision
+the release gate allows, after the owner approves in the `pypi-publish`
+environment. Run it from the release tag. A version npm already published
+from an earlier tag runs from `vVERSION-pypi`, whose shipped code must be the
+release tag's apart from the version fields. A dry run (`dry_run`) checks
+everything up to the upload and uploads nothing; it can also run from `main`
+or a release branch.
+
+One-time setup for PyPI, done by the owner before the first run:
+
+- **GitHub environment** first (repository Settings → Environments → New
+  environment): name `pypi-publish`; required reviewer `WSattazahn`;
+  deployment branches and tags limited to the tag pattern `v*`. It needs no
+  secrets. The workflow refuses to publish until it exists with these rules,
+  because GitHub creates a missing environment without protection.
+- **PyPI pending publisher** (pypi.org → Account settings → Publishing → Add
+  a new pending publisher → GitHub): PyPI project name `caveat-lang`, owner
+  `WSattazahn`, repository name `caveat-lang`, workflow name
+  `publish-pypi.yml`, environment name `pypi-publish`. The first publish
+  creates the project; until then the pending publisher does not reserve the
+  name.
+
 ## Distribution closeout
 
 Publication changes one npm dist-tag. A release is closed out only when every

@@ -3,9 +3,10 @@
 This page says what Caveat protects, which inputs it treats as untrusted,
 what stands between those inputs and the things it protects, and what it
 leaves to the host. It covers the `caveat-lang` npm package (CLI, Node and
-browser libraries, MCP server and WebAssembly runtime) and the hosted MCP
-server. The browser games and the site are demonstrations and hold no user
-data. Report a gap through the [security policy](../SECURITY.md).
+browser libraries, MCP server and WebAssembly runtime), the `caveat-lang`
+Python package on PyPI and the hosted MCP server. The browser games and the
+site are demonstrations and hold no user data. Report a gap through the
+[security policy](../SECURITY.md).
 
 Review this page whenever a change adds an input, a capability (filesystem,
 subprocess, environment or network), a dependency, a hosted service or a
@@ -37,6 +38,7 @@ outside itself.
 | Saves | Whoever stored them | Untrusted data checked against the program, not authenticated |
 | MCP requests (stdio or HTTP) | Any connected client | Untrusted JSON-RPC with size, depth and time limits |
 | npm tarball and crates | The release workflow and crates.io | Verified by hash, provenance and audit before publishing |
+| Python wheels, source distribution and crates | The PyPI publish workflow and crates.io | Verified by hash, RustSec audit and a capability scan before publishing, and uploaded with PyPI attestations |
 
 ## Threats and mitigations
 
@@ -48,6 +50,16 @@ outside itself.
   through the values a host reads from it. The runtime is Rust compiled to
   WebAssembly, so a runtime fault traps inside its sandbox instead of
   corrupting host memory.
+- **The Python package runs natively.** `caveat_lang` compiles the same
+  runtime into a native module that runs in the host's Python process, not in
+  WebAssembly, so the sandbox, and the fresh instance after memory
+  exhaustion, hold for the WebAssembly runtime only. In Python a runtime panic
+  raises `Trap` and leaves that session unusable
+  ([python/src/lib.rs](../python/src/lib.rs)), but a failed allocation ends
+  the whole process. The language and its work limits are the same, and so is
+  a refused event leaving the session as it was. A Python host that runs
+  programs or restores saves from a party it does not trust bounds their size
+  first, or uses the npm package's WebAssembly runtime instead.
 - **Resource exhaustion.** Each event and each procedure is bounded by a work
   limit (`MAX_EVENT_STEPS`, `MAX_PROCEDURE_STEPS` in
   [reactive.rs](../runtime/src/reactive.rs)) and refused when it exceeds it.
@@ -110,10 +122,22 @@ outside itself.
   subprocess, environment and network capabilities are checked against the
   files that use them.
 - npm publishing uses trusted publishing from one workflow and environment,
-  so no npm token is stored; it publishes only the tarball a Runtime run on
-  `main` tested, waits for the owner's approval, and attaches npm provenance.
+  so no npm token is stored; it publishes only the tarball that a Runtime run
+  pushed to `main` or to a `release/MAJOR.MINOR.x` maintenance branch tested,
+  waits for the owner's approval, and attaches npm provenance.
   The GitHub release refuses bytes whose SHA-256 differs from the tested
   tarball.
+- The Python package has no Python dependencies. Its compiled-in crates are
+  pinned by `python/Cargo.lock` (the runtime's crates and PyO3), listed in
+  [python/THIRD_PARTY_NOTICES.md](../python/THIRD_PARTY_NOTICES.md), and
+  audited with RustSec before each PyPI publication, and the Python files in
+  each wheel are scanned for the capabilities they declare, which are none
+  ([the Python package's checks](PACKAGE_SECURITY.md#the-python-package)).
+  PyPI publishing uses trusted publishing from one workflow and environment,
+  so no PyPI token is stored; it publishes only the wheels and source
+  distribution that a python run pushed to `main` or to a release branch
+  built and tested, at a revision the release gate allows, waits for the
+  owner's approval, and uploads a PyPI attestation (PEP 740) for each file.
 
 ### Sensitive data in records
 
@@ -144,4 +168,5 @@ Caveat.
   see [Sensitive data in records](#sensitive-data-in-records).
 - Authorizing the actions a host takes on a decision.
 - Side channels such as timing differences between programs.
-- Vulnerabilities in Node.js, browsers, WebAssembly engines or Cloudflare.
+- Vulnerabilities in Node.js, CPython, browsers, WebAssembly engines or
+  Cloudflare.
