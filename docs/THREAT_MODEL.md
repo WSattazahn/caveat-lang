@@ -110,8 +110,9 @@ outside itself.
   subprocess, environment and network capabilities are checked against the
   files that use them.
 - npm publishing uses trusted publishing from one workflow and environment,
-  so no npm token is stored; it publishes only the tarball a Runtime run on
-  `main` tested, waits for the owner's approval, and attaches npm provenance.
+  so no npm token is stored; it publishes only the tarball that a Runtime run
+  pushed to `main` or to a `release/MAJOR.MINOR.x` maintenance branch tested,
+  waits for the owner's approval, and attaches npm provenance.
   The GitHub release refuses bytes whose SHA-256 differs from the tested
   tarball.
 
