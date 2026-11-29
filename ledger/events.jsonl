@@ -572,3 +572,5 @@
 {"event":"branch_run","payload":{"green":1}}
 {"event":"approve","payload":{"item":151}}
 {"event":"ship_patch","payload":{"version":151}}
+{"event":"ci_run","payload":{"green":1}}
+{"event":"approve","payload":{"item":516}}
