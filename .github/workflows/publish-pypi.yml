@@ -1,0 +1,198 @@
+name: publish PyPI
+
+# Publishes to PyPI the caveat-lang wheels and source distribution that a
+# successful python run (.github/workflows/python.yml), pushed to main or to a
+# release/MAJOR.MINOR.x branch for a patch release, built and tested, at a
+# revision the npm release gate allows. Run it from the release tag itself
+# ("Use workflow from: v1.5.2") so PyPI's attestations name the tagged
+# revision; a version npm already published from an earlier tag runs from
+# vVERSION-pypi, whose shipped code must be the release tag's. The publish job
+# waits in the pypi-publish environment for the owner's approval: that approval
+# is the release authorization of docs/CONSOLIDATION_PLAN.md. PyPI trusted
+# publishing for caveat-lang accepts only this workflow file and environment,
+# so no PyPI token is stored in the repository. A dry run checks everything up
+# to the upload, from a tag or from main or a release branch, and uploads
+# nothing. scripts/pypi-publish.mjs makes every check.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish, such as v1.5.2 (run from this tag); empty only for a dry run from a branch
+        required: false
+        type: string
+      dry_run:
+        description: Check everything up to the upload, and upload nothing
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-pypi
+  cancel-in-progress: false
+
+jobs:
+  candidate:
+    name: Verify the tested distributions
+    if: github.repository == 'WSattazahn/caveat-lang'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.inputs.outputs.version }}
+    env:
+      PYPI_TAG: ${{ inputs.tag }}
+      PYPI_DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with: {node-version: 22}
+      - name: Check the inputs, the tag and the version rule
+        id: inputs
+        run: node scripts/pypi-publish.mjs inputs
+      - name: Require an annotated tag at this revision
+        if: inputs.tag != ''
+        shell: bash
+        run: |
+          git fetch --no-tags --depth=1 origin "+refs/tags/${PYPI_TAG}:refs/tags/${PYPI_TAG}"
+          test "$(git cat-file -t "refs/tags/${PYPI_TAG}")" = tag
+          test "$(git rev-parse "refs/tags/${PYPI_TAG}^{commit}")" = "$GITHUB_SHA"
+      - name: Require the release tag's shipped code, apart from the version fields
+        if: steps.inputs.outputs.same_code == 'true'
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.inputs.outputs.release_tag }}
+        run: |
+          git fetch --no-tags --depth=1 origin "+refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+          test "$(git cat-file -t "refs/tags/${RELEASE_TAG}")" = tag
+          node scripts/pypi-publish.mjs same-code
+      - name: Require the owner's review on the publish environment, for v* tags only
+        run: node scripts/pypi-publish.mjs environment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      # The release gate is a Caveat program (scripts/release-gate/release-gate.cav),
+      # run on a released kit pinned by its SHA256 in scripts/release-gate/pin.json,
+      # not on the runtime being released.
+      - name: Install the released Caveat kit the release gate runs on
+        shell: bash
+        run: |
+          eval "$(node scripts/release-gate/pin.mjs --shell)"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gate-kit.tgz" "$GATE_KIT_TARBALL"
+          echo "$GATE_KIT_SHA256  $RUNNER_TEMP/gate-kit.tgz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/gate-kit" && tar -xzf "$RUNNER_TEMP/gate-kit.tgz" -C "$RUNNER_TEMP/gate-kit"
+          echo "CAVEAT_GATE_KIT=$RUNNER_TEMP/gate-kit/package" >> "$GITHUB_ENV"
+      - name: Find the tested runs (the release gate decides on the Runtime run and keeps its record)
+        id: select
+        run: node scripts/pypi-publish.mjs select candidate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Download the exact tested wheels and source distribution
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ steps.select.outputs.artifact_ids }}
+          run-id: ${{ steps.select.outputs.python_run_id }}
+          github-token: ${{ github.token }}
+          path: candidate/dist
+          merge-multiple: true
+      - name: Verify names, metadata, contents, declared capabilities and that PyPI lacks this version
+        run: node scripts/pypi-publish.mjs verify candidate
+        env:
+          RUNTIME_RUN_ID: ${{ steps.select.outputs.runtime_run_id }}
+          PYTHON_RUN_ID: ${{ steps.select.outputs.python_run_id }}
+      # The same pinned auditor and fresh official advisories as the kit's
+      # security gate (runtime.yml, "packed kit dependency security").
+      - uses: actions/cache@v5
+        with:
+          path: test-results/security-tools/bin/cargo-audit
+          key: cargo-audit-0.22.2-${{ runner.os }}
+      - name: Install pinned Rust advisory checker locally
+        run: |
+          .github/ci/retry-download.sh rustup toolchain install
+          test -x test-results/security-tools/bin/cargo-audit || cargo install cargo-audit --version 0.22.2 --locked --root test-results/security-tools
+      - name: Fetch the current public RustSec advisory database
+        run: .github/ci/retry-download.sh bash -c 'rm -rf test-results/security-tools/advisory-db && git clone https://github.com/RustSec/advisory-db.git test-results/security-tools/advisory-db'
+      - name: Audit python/Cargo.lock at this revision with RustSec
+        run: node scripts/pypi-publish.mjs audit candidate --audit-bin "$PWD/test-results/security-tools/bin/cargo-audit" --advisory-db "$PWD/test-results/security-tools/advisory-db"
+      - uses: ./.github/actions/upload-artifact
+        if: always()
+        with:
+          name: pypi-publish-candidate
+          path: candidate/
+          if-no-files-found: warn
+          retention-days: 90
+
+  publish:
+    name: Publish to PyPI with attestations
+    needs: candidate
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: pypi-publish
+      url: https://pypi.org/project/caveat-lang/${{ needs.candidate.outputs.version }}/
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: pypi-publish-candidate
+          path: candidate
+      - name: Re-check the approved bytes
+        working-directory: candidate
+        run: sha256sum --check --strict SHA256SUMS
+      # PyPA's action, as PyPI's trusted publishing documentation gives it: it
+      # trades the job's OIDC token for a short-lived upload token, uploads
+      # every file in packages-dir, and makes a PEP 740 attestation for each.
+      - name: Publish
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: candidate/dist/
+          print-hash: true
+
+  verify-publication:
+    name: Verify PyPI, its attestations and a fresh install
+    needs: [candidate, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      PYPI_TAG: ${{ inputs.tag }}
+      PYPI_DRY_RUN: ${{ inputs.dry_run }}
+      PYPI_VERSION: ${{ needs.candidate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with: {node-version: 22}
+      - uses: actions/download-artifact@v8
+        with:
+          name: pypi-publish-candidate
+          path: candidate
+      - name: Verify that PyPI serves the approved bytes, attested by this workflow
+        run: node scripts/pypi-publish.mjs published candidate
+      - name: A fresh install from PyPI passes the session tests
+        shell: bash
+        run: |
+          python3 -m venv /tmp/fresh
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            /tmp/fresh/bin/pip install --no-cache-dir --only-binary :all: --index-url https://pypi.org/simple "caveat-lang==${PYPI_VERSION}" && break
+            test "$attempt" -lt 10 && sleep 30
+          done
+          /tmp/fresh/bin/python -c 'import sys, caveat_lang; assert caveat_lang.__version__ == sys.argv[1], caveat_lang.__version__' "$PYPI_VERSION"
+          /tmp/fresh/bin/python -m unittest discover -s python/tests -p 'test_session.py' -v
+      - uses: ./.github/actions/upload-artifact
+        if: always()
+        with:
+          name: pypi-publication-verification
+          path: test-results/pypi-publication/
+          if-no-files-found: warn
+          retention-days: 90
