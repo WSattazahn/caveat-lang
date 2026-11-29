@@ -49,11 +49,9 @@ rules its modules contribute. A module may still use the four words as names.
 
 ## Routes
 
-A top-level rule's **route** is the run of `NAME == VALUE` terms that its
-guard evaluates first, joined by `and`, however parenthesized. The run reads
-past a `true`, which is true whatever the payload is and rests on nothing, so
-a `true` neither joins the route nor ends it. The run ends at the first term
-that is neither `NAME == VALUE` nor `true`. In each term of the route:
+A top-level rule's **route** is the run of terms its guard evaluates first
+that have the form `NAME == VALUE`, joined by `and`, however parenthesized.
+The run ends at the first term of any other form. In each term:
 
 - `NAME` is a parameter of the rule's event.
 - `VALUE` is a number literal or a [threshold](caveat-thresholds-0.1.md),
@@ -66,20 +64,19 @@ that is neither `NAME == VALUE` nor `true`. In each term of the route:
   neither is a signed name such as `-reef.x`.
 
 Routes are read after `define`s are expanded, so a define written in a guard
-reads as the expression it names, and one that names `true`, such as
-`define enabled = true;`, is read past as `true` is. A function call is a
-term of another form, whatever its body.
+reads as the expression it names. A `true` is a term of another form, whether
+it is written out, in parentheses or named by a define, and so is a function
+call, whatever its body.
 
 A routed copy's guard starts with its route, `P == $index`
 ([Routed Repetition 0.1](caveat-routed-repetition-0.1.md), section 3). A guard
 written by hand, such as `target == $index and …` in a plain block or
-`report == report.r5 and …`, has one too. A guard has none when its first
-term past any `true` is of another form: `$index == target`, `target != 2`,
-`target == n` where `n` is a state, `loud > 0`, `n >= 0 and target == 2`, and
-`true and loud > 0`. A guard that is only `true` has none either. The route of
-`true and target == 2` is `target == 2`, and, where `loud` is a parameter of
-the event too, the route of `target == 2 and true and loud == 1` is
-`target == 2 and loud == 1`.
+`report == report.r5 and …`, has one too. A guard that starts with a term of
+any other form has none: `$index == target`, `target != 2`, `target == n` where
+`n` is a state, `loud > 0`, `n >= 0 and target == 2`, and
+`true and target == 2`. Where `loud` is a parameter of the event too, the
+route of `target == 2 and true and loud == 1` is `target == 2`. 1.5.0 read a
+route past a `true`; [Compatibility](#compatibility) says what changed.
 
 When the payload gives a term's parameter a value other than the term's, the
 rule is **routed elsewhere**. Its guard is then false and rests on nothing,
@@ -119,7 +116,8 @@ Adding the declaration to a program changes its source's identity, which is
 its `source_id`, its SHA-256 and the archive references made under them, and
 the events that the program without it refuses with `work_limit`. From the
 same state, every other event has the same outcome, state, view and save,
-apart from that identity. An event the program without the declaration
+apart from that identity and, where the program is affected, the route marker
+below. An event the program without the declaration
 refuses with `work_limit` may, with it, be accepted; or be refused by what the
 exhausted budget used to stop short of, such as a later rule, a later step of
 a procedure or a binding after the rules, with that refusal's own origin and
@@ -130,6 +128,26 @@ of the events after it.
 A save binds the exact source it was made under, so a save made without the
 declaration does not restore onto a source that adds it
 ([COMPATIBILITY.md](../docs/COMPATIBILITY.md#saves-archives-and-source)).
+
+**Corrected in 1.5.1 (finding D116).** 1.5.0 read a route past a `true`: a
+`true` in the run neither joined the route nor ended it, so the route of
+`true and target == 2` was `target == 2`. Under the declaration it counted no
+work for a copy that a term after a `true` routed elsewhere, where this text
+counts the copy. From 1.5.1 a fresh session reads routes as this text says. A
+program is **affected** when it declares the statement and some top-level
+rule's route, read as 1.5.0 read it, has more terms than its route here. In an
+affected program an event 1.5.0 accepted may be refused with
+`limit/work_limit`, and the events after it may then differ too. Every other
+program counts the same work as in 1.5.0, and its saves keep their bytes:
+without the declaration no route changes a count, and routes with the same
+terms count the same.
+
+The saves of a fresh session of an affected program carry
+`"routes":"end-at-true"` ([Save 0.1](caveat-save-0.1.md#route-reading)). A
+save of an affected program without it was written by 1.5.0, or by a session
+restored from one. Restore reads its routes as 1.5.0 did, so its events count
+as 1.5.0 counted them, and the session goes on writing the saves 1.5.0 would.
+1.5.0 refuses a save with the marker, as one with a field its schema lacks.
 
 ## Time
 
@@ -149,18 +167,25 @@ steps ([Reactive 0.7](caveat-reactive-0.7.md)).
    ([Saves, archives and source](../docs/COMPATIBILITY.md#saves-archives-and-source)).
    Counting rules routed elsewhere as free by default would turn some
    `work_limit` refusals into acceptances. Making it the default is a
-   candidate for 2.0, which would keep the statement loading.
+   candidate for 2.0, which would keep the statement loading. The 1.5.1
+   correction changes what a fresh session of an affected program refuses,
+   as a fix that makes the count match this text, and keeps 1.5.0's outcomes
+   for the saves 1.5.0 wrote ([Compatibility](#compatibility)).
 2. **The program's, not a block's.** A plain block with its selection written
    by hand, and a rule outside any block, run into the limit as a routed block
    does, and an event has one budget across the program.
-3. **Only leading `NAME == VALUE` terms, past any `true`.** Their result
-   follows from the payload alone and rests on nothing, so skipping the rule
-   is exactly what evaluating its guard would find. A `true` is true for every
-   payload and rests on nothing, so reading past it keeps the skip exact. A
-   term that reads a state, a history or a function call can rest on
-   something, and a skipped effect retains what its guard rests on.
-4. **No new code or field.** A refusal keeps its code. No view, save,
-   explanation or check result names the declaration.
+3. **Only leading `NAME == VALUE` terms.** Their result follows from the
+   payload alone and rests on nothing, so skipping the rule is exactly what
+   evaluating its guard would find. A term that reads a state, a history or a
+   function call can rest on something, and a skipped effect retains what its
+   guard rests on. A `true` rests on nothing, so reading a route past one, as
+   1.5.0 did, would be exact as well; the run ends at it because this text
+   said so when 1.5.0 shipped, and 1.5.1 made the count match
+   ([Compatibility](#compatibility)).
+4. **No new code.** A refusal keeps its code. No view, save, explanation or
+   check result names the declaration. From 1.5.1 the saves of an affected
+   program carry one field, `routes`, which says how its routes are read
+   ([Compatibility](#compatibility)).
 
 ## Not in this profile
 
@@ -179,10 +204,12 @@ same as well: none of their events reaches the limit.
 
 ## Changes
 
-- 2026-11-28 (D116): "Routes" says that the run reads past a `true`, written
-  out, in parentheses or named by a define, and gives examples, and
-  "Questions settled" 3 says why that keeps the skip exact. Before, "Routes"
-  said only that the run ends at the first term of any other form, a rule
-  that covers a `true`, but 1.5.0 reads past one. The text now says what
-  1.5.0 does, so no outcome, refusal or save of 1.5.0 changes. Test:
-  `runtime/tests/d116_a_true_does_not_end_a_route.rs`.
+- 2026-11-28 (D116): a `true` ends a route, written out, in parentheses or
+  named by a define, as "Routes" said when 1.5.0 shipped; 1.5.0 read a route
+  past one. "Routes" now gives examples, and "Compatibility" says what the
+  correction changes. A fresh session of an affected program counts the
+  copies that a term after a `true` used to route elsewhere, so an event
+  1.5.0 accepted may be refused with `limit/work_limit`, and its saves carry
+  `"routes":"end-at-true"`. A save 1.5.0 wrote continues on 1.5.0's count
+  and bytes. No other program changes. Test:
+  `runtime/tests/d116_a_true_ends_a_route.rs`.

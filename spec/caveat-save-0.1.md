@@ -202,6 +202,40 @@ corrected semantics. A marker is ordinary editable data, not proof of origin
 or authority. All source identity, state, provenance and replay checks still
 apply. See the [correction record](../docs/reviews/2026-11-14-module-binding-correction.md).
 
+## Route reading
+
+[Routed Work 0.1](caveat-routed-work-0.1.md) ends a guard's route at a `true`.
+1.5.0 read a route past one instead (finding D116). A program that declares
+`work skips other routes;` and has some top-level rule whose route, read as
+1.5.0 read it, has more terms is **affected**: from 1.5.1 a fresh session of
+it counts more work than 1.5.0 did
+([Compatibility](caveat-routed-work-0.1.md#compatibility)).
+
+For an affected program, the state save and both replay-save formats of a
+fresh session carry the optional field `"routes":"end-at-true"`, right after
+`module_bindings` where that is present and otherwise right after the source
+digest. A present marker must be that string. The saves of every other program
+omit it and keep their bytes.
+
+Restore selects the reading before applying saved state or replaying events.
+A marked save continues as a fresh session reads the program. An unmarked save
+of an affected program was written by 1.5.0, since no release before 1.5.0
+loads the statement and this runtime marks the saves of every fresh session of
+such a program, or by a session restored from such a save. It continues as
+1.5.0 read the program: its events are counted as 1.5.0 counted them, so a
+replay save 1.5.0 wrote is not refused for work 1.5.0 did not count, and the
+restored session writes no marker, so its later saves are the bytes 1.5.0
+would write. No restore option chooses the reading: the marker, or its
+absence, decides. A marked save of a program that is not affected restores as
+an unmarked one does, since both readings count it the same, and later saves
+omit the marker.
+
+1.5.0 refuses a marked save, as one with a field its schema lacks. Do not
+strip the marker to move a save back to it: the session would continue on
+1.5.0's count. Like the module marker, the route marker is ordinary editable
+data, not proof of origin, and every other restore check still applies. See
+the [correction record](../docs/reviews/2026-11-28-route-reading-correction.md).
+
 ## Restore validation
 
 A save is data a host stored and may hand back changed. Restoring loads the
@@ -665,6 +699,12 @@ validation and host trust mechanisms separately from this contract.
 
 ## Changes
 
+- 2026-11-28 (D116): saves of a fresh session of a program that declares
+  `work skips other routes;` and whose routes 1.5.0 read with more terms carry
+  `"routes":"end-at-true"` ([Route reading](#route-reading)). An unmarked save
+  of such a program continues as 1.5.0 read it, on its count and its bytes,
+  and the session it restores writes no marker. Tests:
+  `runtime/tests/d116_a_true_ends_a_route.rs`.
 - 2026-11-22 (D074, D105): under `journal window`, a reading stream or
   evidence named `journal` is read as itself where restore asks which
   take-back caveats grounds can keep. A take-back caveat on such a stream's

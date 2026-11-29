@@ -181,6 +181,18 @@ not a safe downgrade. See
 [the save contract](../spec/caveat-save-0.1.md#module-binding-interpretation)
 and [the evidence and limits](reviews/2026-11-14-module-binding-correction.md).
 
+**Route-reading correction (from 1.5.1).** [Routed Work 0.1](../spec/caveat-routed-work-0.1.md#compatibility)
+ends a guard's route at a `true`, and 1.5.0 read a route past one (finding
+D116). Fresh sessions now count work as the text says. This is a correction
+to a documented promise and can refuse an event 1.5.0 accepted, in a program
+that declares `work skips other routes;` and has a `true` before a term that
+1.5.0 read into a route. No other program changes. Saves 1.5.0 wrote restore
+with 1.5.0's count, with no choice to make, and a session restored from one
+writes the bytes 1.5.0 would. New saves of an affected program carry
+`"routes":"end-at-true"`. 1.5.0 refuses the marker; removing it is not a safe
+downgrade. See [the save contract](../spec/caveat-save-0.1.md#route-reading)
+and [the correction record](reviews/2026-11-28-route-reading-correction.md).
+
 - A save binds the exact source it was made under. Restore refuses a save made
   under any other source text, including one that differs only in a comment
   ("it belongs to a different program"). This stays as it is in 1.x.
@@ -193,7 +205,7 @@ and [the evidence and limits](reviews/2026-11-14-module-binding-correction.md).
   and otherwise the same state save `save()` writes. Later 1.x runtimes
   restore it like any save. A runtime before 1.1.0 does not, so a host that
   may move saves back to one keeps using `save()`, subject to the
-  module-marker restriction above.
+  marker restrictions above.
 - A save is not a promise across edited source. A host that changes its
   program starts new sessions, or migrates its own data outside Caveat.
 - Archives drained from a 1.x session stay readable by `explain` and

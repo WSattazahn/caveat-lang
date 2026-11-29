@@ -39,6 +39,16 @@ pub struct ReactiveSave {
         deserialize_with = "deserialize_module_bindings"
     )]
     pub module_bindings: Option<ModuleBindings>,
+    /// How the session reads its routes, where 1.5.0 read the program's
+    /// otherwise (spec/caveat-save-0.1.md "Route reading"). Absent in 1.5.0's
+    /// saves, in the saves of a session restored from one, and in those of
+    /// every program whose routes the readings do not change.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_route_reading"
+    )]
+    pub routes: Option<RouteReading>,
     /// The last sequence whose decisions have no recorded source digest.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub source_unrecorded_through: u64,
@@ -872,6 +882,7 @@ impl ReactiveSession {
             source_id: self.source_id.to_string(),
             source_sha256: Some(self.source_sha256.to_string()),
             module_bindings: self.module_bindings,
+            routes: self.routes,
             source_unrecorded_through: self.source_unrecorded_through,
             sequence: self.sequence,
             last_event: self.last_event.clone(),
@@ -1002,11 +1013,17 @@ impl ReactiveSession {
         } else {
             Release::Before1_1..=Release::Before1_1
         };
-        let mut session =
-            Self::load_for_restore(source, save.module_bindings, options, format, || {
+        let mut session = Self::load_for_restore(
+            source,
+            save.module_bindings,
+            save.routes,
+            options,
+            format,
+            || {
                 Self::save_identity(save, &source_identity(source), &source_digest(source))
                     .map_err(|error| format!("cannot restore save: {error}"))
-            })?;
+            },
+        )?;
         // The bound restore checks the save by comes from the program as it
         // loaded, so it is computed before the save is applied (D061).
         session.history_reach_bound();
