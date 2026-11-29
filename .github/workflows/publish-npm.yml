@@ -1,7 +1,8 @@
 name: publish npm
 
-# Publishes the exact caveat-lang tarball that a successful Runtime run on main
-# tested for a release tag, with an npm provenance attestation. Run it from the
+# Publishes the exact caveat-lang tarball that a successful Runtime run on main,
+# or on a release/MAJOR.MINOR.x branch for a patch release, tested for a
+# release tag, with an npm provenance attestation. Run it from the
 # tag itself ("Use workflow from: v0.1.0-rc.N") so the attestation names the
 # tagged revision. The publish job waits in the npm-publish environment for
 # the owner's approval: that approval is the release authorization of
