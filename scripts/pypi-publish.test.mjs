@@ -14,7 +14,7 @@ import { deflateRawSync } from 'node:zlib';
 import {
   ENVIRONMENT, PYTHON_IMPORTS, REQUIRES_PYTHON, SDIST_ARTIFACT, WHEELS, WORKFLOW, checkEnvironment, checkMetadata,
   checkProvenance, checkRelease, checkSdist, checkVersionRule, checkWheel, compareShipped, expandTags, parsePypiInputs,
-  readVersions, repositoryVersions, requireUnpublished, scanPython, sdistName, selectPythonRun, verifyDistributions,
+  readVersions, repositoryVersions, requireUnpublished, runRustAudit, scanPython, sdistName, selectPythonRun, verifyDistributions,
   verifyPublication, wheelName, withoutVersion, zipEntries, zipRead,
 } from './pypi-publish.mjs';
 
@@ -322,6 +322,21 @@ const reply = (status, body) => ({ status, ok: status === 200, json: async () =>
 test('a version already on PyPI is refused before approval', async () => {
   await requireUnpublished({ version: VERSION, fetch: async url => (assert.equal(url, 'https://pypi.org/pypi/caveat-lang/1.5.1/json'), reply(404)) });
   await assert.rejects(requireUnpublished({ version: VERSION, fetch: async () => reply(200) }), /already on PyPI \(HTTP 200\)/);
+});
+
+test('cargo-audit finds the lockfile from a relative directory, and a run with no report says why', () => {
+  // Like cargo-audit, read --file against the working directory the audit runs in.
+  const inputs = path.join('candidate', 'python-security', 'inputs');
+  const lockfile = path.resolve(inputs, 'Cargo.lock');
+  const cargoAudit = (executable, args, { cwd }) => path.resolve(cwd, args[args.indexOf('--file') + 1]) === lockfile
+    ? { status: 0, stdout: '{"database":{"advisory-count":1}}', stderr: '' }
+    : { status: 2, stdout: '', stderr: `error: not found: Couldn't load ${args[args.indexOf('--file') + 1]}\n` };
+  const audit = runRustAudit({ auditBin: 'cargo-audit', inputs, db: '/advisory-db', spawn: cargoAudit });
+  assert.deepEqual([audit.status, audit.response], [0, { database: { 'advisory-count': 1 } }]);
+  for (const [output, reason] of [
+    [{ status: 1, stdout: '', stderr: 'error: error loading advisory database: parse error\n' }, /\(exit 1\): error: error loading advisory database: parse error$/],
+    [{ status: null, signal: 'SIGKILL', stdout: '', stderr: '' }, /\(exit SIGKILL\): $/],
+  ]) assert.throws(() => runRustAudit({ auditBin: 'cargo-audit', inputs, db: '/advisory-db', spawn: () => output }), reason);
 });
 
 const published = [{ file: wheelName(VERSION, WHEELS[0]), bytes: Buffer.from('wheel bytes') }, { file: sdistName(VERSION), bytes: Buffer.from('sdist bytes') }]
