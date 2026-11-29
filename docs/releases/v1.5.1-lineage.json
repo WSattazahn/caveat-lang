@@ -1,0 +1,101 @@
+{
+  "schema": "caveat-release-lineage/0.1",
+  "version": "1.5.1",
+  "state": "npm-and-mcp-distribution-verified",
+  "published": true,
+  "releaseTag": "v1.5.1",
+  "preserveCommitAncestry": true,
+  "integrationReview": "https://github.com/WSattazahn/caveat-lang/pull/515",
+  "integrationBranch": "claude/project-thread-xlyg8i",
+  "maintenanceBranch": "release/1.5.x",
+  "integrationIdentity": "PR #515 merged the reviewed 1.5.1 candidate into release/1.5.x without squashing. release/1.5.x starts at v1.5.0 (50005f7) and carries nothing from main after it except picked commits, so main's later work, such as the Choices 0.1 draft (#511, #384) and the multi-agent demo (#510), is not an ancestor of 1.5.1. The candidate picks with git cherry-pick -x the publish gate commit of PR #514 (08640d8, merged on main as 30690fb), the D113 to D115 commit of PR #512 (5c677c0, merged as cacd33a) and the four D116 commits of PR #513 (2ba594a, 283bd1e, b2b0021 and b43a1f8, merged as 525de1d), leaving out the ledger lines they add on main. It adds the 1.5.0 speed record and its corrected note, sets the package and server.json versions to 1.5.1, and copies 1.5.0's publication record from main (25cdf4f) for a link D116's correction record makes. The annotated tag v1.5.1 (object 8f43ecf9a7e3766feebfefaaf2e4f2403657deba) peels to the exact tested release/1.5.x revision. v1.5.0 still peels to 50005f721bac6fd43fcb83cc824327b09cc8d72a, an ancestor of the 1.5.1 revision.",
+  "scope": "A patch release of 1.5.0 with the D113 to D116 fixes and nothing else from later work on main, and with the publish gate change that lets a release branch's tested run be published. No language syntax, runtime operation, CLI flag, export, MCP tool, tool argument or refusal code is added. The new saves of a program D116 affects carry \"routes\":\"end-at-true\", which 1.5.0 refuses.",
+  "publicationGate": "../CONSOLIDATION_PLAN.md#npm-publication-from-rc11-on",
+  "integratedRevision": "db40dfca498cb7dceebfcf1b42e1586111f1ef48",
+  "publicationRecord": "v1.5.1-npm-publication.json",
+  "distribution": {
+    "verifiedAt": "2026-11-29T16:28:18.574Z",
+    "record": "v1.5.1-distribution.json",
+    "channels": [
+      "npm-latest",
+      "npm-next",
+      "registry"
+    ],
+    "version": "1.5.1",
+    "installPathRecord": "v1.5.1-mcp-install.json"
+  },
+  "publicationVerifiedAt": "2026-11-29T16:15:59.421Z",
+  "publicationRun": "https://github.com/WSattazahn/caveat-lang/actions/runs/46281339967",
+  "publicationAttempt": 1,
+  "publicationArtifact": {
+    "id": 15319280209,
+    "name": "npm-publication-verification",
+    "digest": "sha256:bcdb0eb07a7a0a27856b2b902427be527a4fcfac07387ad7679716c63f1d590f"
+  },
+  "runtimeRun": "https://github.com/WSattazahn/caveat-lang/actions/runs/46242331018",
+  "runtimeRunAttempt": 1,
+  "runtimeRunNote": "Attempt 1 passed every job on the push of the 1.5.1 merge to release/1.5.x, the first Runtime run on a release branch, which PR #514 allows; round-1 carry was skipped, as it is when a run carries no earlier round. The candidate artifact is attempt 1's and is the one published.",
+  "runtimeArtifact": {
+    "id": 15302404072,
+    "name": "kit-package-candidate",
+    "url": "https://github.com/WSattazahn/caveat-lang/actions/runs/46242331018/artifacts/15302404072"
+  },
+  "testedTarball": {
+    "url": "https://registry.npmjs.org/caveat-lang/-/caveat-lang-1.5.1.tgz",
+    "bytes": 1966834,
+    "sha256": "ee625780717e2986c18c89c96201e46be9f13dd3dd63b320368549246e5e0034",
+    "sha512": "61558273403f2b866433cd43934eec92c62030546b4e29dfd2b56bdc264f53b0a3aa62dc9e8377244344a082474969ffcc3b1f7b5b69cc8e6511769319900770",
+    "integrity": "sha512-YVWCc0A/K4ZkM81Dk07sksYgMFRrTinf0rVr3CZPU7CjqmLcnoN3JENEoIJHSWn/zDsfe1tpzI5lEXaTGZAHcA=="
+  },
+  "stages": [
+    {
+      "id": "published-1.5.0",
+      "version": "1.5.0",
+      "revision": "50005f721bac6fd43fcb83cc824327b09cc8d72a",
+      "tag": "v1.5.0",
+      "published": true,
+      "record": "v1.5.0-npm-publication.json"
+    },
+    {
+      "id": "publish-gate-accepts-a-release-branch-on-main",
+      "revision": "08640d8547efed40509434dcc2d8c81f003f5dbb",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/514",
+      "mergedAs": "30690fb"
+    },
+    {
+      "id": "reused-view-fixes-d113-d115-on-main",
+      "revision": "5c677c0720f25bfe4e318d05e89ec8ffb1802c2c",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/512",
+      "mergedAs": "cacd33a"
+    },
+    {
+      "id": "route-reading-correction-d116-on-main",
+      "revision": "b43a1f8b7763d1a080e1bf71e83849695b426996",
+      "commits": [
+        "2ba594aba0acbef0eab0ba448c56d56eae857487",
+        "283bd1ea0e200631cf0505f970c96d5a6fb7e600",
+        "b2b0021b0613484411fbd031edcd99ea9999609d",
+        "b43a1f8b7763d1a080e1bf71e83849695b426996"
+      ],
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/513",
+      "mergedAs": "525de1d"
+    },
+    {
+      "id": "reviewed-1.5.1-candidate",
+      "revision": "a4f20d46d9cee26f8c19c3df621c5a2a9459a9b5",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/515"
+    },
+    {
+      "id": "published-1.5.1",
+      "version": "1.5.1",
+      "revision": "db40dfca498cb7dceebfcf1b42e1586111f1ef48",
+      "parents": [
+        "50005f721bac6fd43fcb83cc824327b09cc8d72a",
+        "a4f20d46d9cee26f8c19c3df621c5a2a9459a9b5"
+      ],
+      "tag": "v1.5.1",
+      "published": true,
+      "record": "v1.5.1-npm-publication.json"
+    }
+  ]
+}
