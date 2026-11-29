@@ -2625,10 +2625,11 @@ pub struct ReactiveSession {
     /// source identity stays the same under either interpretation.
     module_bindings: Option<ModuleBindings>,
     /// Written only by a session that reads its routes otherwise than 1.5.0
-    /// did: a fresh session of a program whose routes the two readings give
-    /// different terms, or one restored from its marked save. A session
-    /// restored from an unmarked save of such a program reads them as 1.5.0
-    /// did and writes none (finding D116).
+    /// did: a fresh session of a program that declares `work skips other
+    /// routes;` and whose routes the two readings give different terms, or
+    /// one restored from its marked save. A session restored from an
+    /// unmarked save of such a program reads them as 1.5.0 did and writes
+    /// none (finding D116).
     routes: Option<RouteReading>,
     sequence: u64,
     last_event: Option<String>,
@@ -2713,9 +2714,10 @@ pub struct ReactiveSession {
     /// `true`, unless `routes` says otherwise: the reading changes a count
     /// only under `work skips other routes;` (finding D116).
     rule_routes: Arc<Vec<Route>>,
-    /// `rule_routes` as 1.5.0 read them, kept while a fresh session of a
-    /// program they change could still become the restore of a 1.5.0 save
-    /// (`continue_route_reading`).
+    /// `rule_routes` as 1.5.0 read them, where they differ: every session of
+    /// such a program holds them, shared with the program cache, and
+    /// `continue_route_reading` takes them when the session is a restore. A
+    /// session opened fresh never reads them.
     rule_routes_1_5_0: Option<Arc<Vec<Route>>>,
     /// `work skips other routes;`: a rule the payload routes elsewhere counts
     /// no work. See spec/caveat-routed-work-0.1.md.
