@@ -1,7 +1,8 @@
 # The npm release gate, in Caveat
 
-`publish-npm.yml` publishes only the package that a successful Runtime run on
-main tested for the release tag. Which run and which package that is used to
+`publish-npm.yml` publishes only the package that a successful Runtime run
+pushed to main, or to a `release/MAJOR.MINOR.x` branch for a patch release,
+tested for the release tag. Which run and which package that is used to
 be decided by JavaScript in `scripts/release-publish.mjs`. It is now decided
 by [`release-gate.cav`](release-gate.cav): the script fetches what GitHub says
 about the Runtime runs and artifacts for the tagged revision and sends each

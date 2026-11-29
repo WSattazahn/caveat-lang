@@ -11,6 +11,13 @@ newest of them that could load its source linked it, where one of them could.
 The byte-equivalence statements below describe the positional-format
 addition; the later marker is omitted only for unaffected source.
 
+From 1.5.1: the saves of a fresh session of an affected routed-work program,
+and of a session restored from one of them, carry an optional
+[route reading](caveat-save-0.1.md#route-reading) marker as well. Every other
+save omits it, so the byte-equivalence statements below hold for those as they
+did. An unmarked save of such a program was written by 1.5.0 or by a session
+restored from a 1.5.0 save, and continues as 1.5.0 read the program.
+
 A [replay save](caveat-replay-save-0.1.md) writes each event as its name and
 a payload object that names every parameter. For a program whose events carry
 several parameters, the names take most of the bytes:
@@ -99,13 +106,16 @@ Schema `caveat-replay-save/0.2`, as JSON:
 The fields above are required. The optional `module_bindings` field selects
 `"scoped"` or `"legacy-hold-capture"` for affected module source, as
 [Save 0.1](caveat-save-0.1.md#module-binding-interpretation) specifies.
+The optional `routes` field, `"end-at-true"`, follows it where both are present
+and says how an affected routed-work program's routes are read, as
+[Save 0.1](caveat-save-0.1.md#route-reading) specifies.
 No other field is allowed.
 
 ## Restore
 
 Restore is 0.1's, except which releases count as the writers of an unmarked
 save ([Save 0.1](caveat-save-0.1.md#module-binding-interpretation)): the
-module interpretation is selected before decoding event positions, the source is loaded and each event is sent to it in order,
+module interpretation and the route reading are selected before decoding event positions, the source is loaded and each event is sent to it in order,
 through the same path as `dispatch`. The restored session holds both forms of
 replay save for the events it replayed, as far as each form fits.
 

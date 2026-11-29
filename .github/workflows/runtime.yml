@@ -2,7 +2,12 @@ name: runtime
 
 on:
   push:
-    branches: [main]
+    # A patch release of a published line is cut from its maintenance branch,
+    # release/MAJOR.MINOR.x, and publish-npm.yml publishes what a push run there
+    # tested (docs/CONSOLIDATION_PLAN.md).
+    branches:
+      - main
+      - 'release/[0-9]+.[0-9]+.x'
   pull_request:
   # A manual run re-validates a branch, for when GitHub drops a push event.
   # Pages still deploys only from a run started by a push to main.
