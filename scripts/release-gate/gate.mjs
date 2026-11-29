@@ -13,6 +13,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const PROGRAM = path.join(here, 'release-gate.cav');
 const RUNTIME_WORKFLOW = '.github/workflows/runtime.yml';
 const CANDIDATE_ARTIFACT = 'kit-package-candidate';
+// main, or a line's maintenance branch for a patch release; the legacy checks
+// keep their own copy, so a change to one alone refuses every release.
+const RELEASE_BRANCH = /^(?:main|release\/\d+\.\d+\.x)$/;
 const SHA = /^[0-9a-f]{40}$/;
 const same = (a, b) => typeof a === 'string' && a.toLowerCase() === b.toLowerCase();
 const bit = value => (value ? 1 : 0);
@@ -47,8 +50,8 @@ async function pages(api, url, key) {
 // pass through unchanged.
 function refuse(literal, { revision, run, artifacts }) {
   switch (literal) {
-    case 'No Runtime run from a push to main tested the revision.':
-      assert.fail(`No Runtime run from a push to main tested ${revision}.`);
+    case 'No Runtime run from a push to main or a release branch tested the revision.':
+      assert.fail(`No Runtime run from a push to main or a release branch tested ${revision}.`);
     case 'The newest Runtime run has not succeeded.':
       assert.fail(`The newest Runtime run for ${revision} (${run?.id}) has not succeeded.`);
     case 'The chosen run must have exactly one kit-package-candidate artifact.':
@@ -81,9 +84,9 @@ function recorder(session, context) {
   return { send, sent, snapshot: () => snapshot };
 }
 
-// The same answer as before (the newest Runtime run pushed to main for the
-// revision, and its one unexpired candidate artifact), now decided by
-// release-gate.cav. Returns the record with it.
+// The legacy checks' answer (the newest Runtime run pushed to main or a release
+// branch for the revision, and its one unexpired candidate artifact), decided
+// by release-gate.cav. Returns the record with it.
 export async function gateRuntimeCandidate({ api, repository, revision, kit }) {
   assert.match(revision, SHA, 'Invalid release revision.');
   const { runtime } = kit ?? await loadKit();
@@ -92,13 +95,17 @@ export async function gateRuntimeCandidate({ api, repository, revision, kit }) {
   const gate = recorder(session, context);
   try {
     const workflow = await api(`/repos/${repository}/actions/workflows/runtime.yml`);
-    const runs = (await pages(api, `/repos/${repository}/actions/workflows/runtime.yml/runs?event=push&branch=main&head_sha=${revision}`, 'workflow_runs'))
+    // Runs pushed to any other branch are not about a release and are left out,
+    // as the query's branch=main left them out before; the program still
+    // checks the branch of every run it is sent.
+    const runs = (await pages(api, `/repos/${repository}/actions/workflows/runtime.yml/runs?event=push&head_sha=${revision}`, 'workflow_runs'))
+      .filter(run => RELEASE_BRANCH.test(run.head_branch ?? ''))
       .sort((a, b) => a.id - b.id);
     for (const run of runs) {
       gate.send('run', { id: run.id,
         workflow: bit(run.workflow_id === workflow.id && run.path?.split('@')[0] === RUNTIME_WORKFLOW),
         repository: bit(same(run.repository?.full_name, repository) && same(run.head_repository?.full_name, repository)),
-        push: bit(run.event === 'push'), main: bit(run.head_branch === 'main'), revision: bit(run.head_sha === revision),
+        push: bit(run.event === 'push'), branch: bit(RELEASE_BRANCH.test(run.head_branch ?? '')), revision: bit(run.head_sha === revision),
         completed: bit(run.status === 'completed'), success: bit(run.conclusion === 'success') });
     }
     context.run = runs.at(-1) ?? null;
