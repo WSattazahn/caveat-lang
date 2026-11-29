@@ -35,13 +35,22 @@ The language itself is documented with the npm kit:
 
 ## Install
 
-Not yet on PyPI. From a clone of the repository, with a Rust toolchain:
+```sh
+pip install caveat-lang
+```
+
+Python 3.9 or later. Wheels cover Linux x86_64 and aarch64 (glibc 2.28 or
+later), macOS (arm64 and x86_64) and Windows x86_64. Elsewhere pip builds the
+source distribution, which needs a Rust toolchain and takes a few minutes.
+Each release has the npm package's version and carries the same runtime.
+
+From a clone of the repository, with a Rust toolchain:
 
 ```sh
 pip install ./python
 ```
 
-This builds the native module once (a few minutes). Python 3.9 or later.
+This builds the native module once (a few minutes).
 
 ## The API
 
