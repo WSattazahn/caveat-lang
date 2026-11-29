@@ -173,6 +173,8 @@ jobs:
           echo "$GATE_KIT_SHA256  $RUNNER_TEMP/gate-kit.tgz" | sha256sum --check
           mkdir -p "$RUNNER_TEMP/gate-kit" && tar -xzf "$RUNNER_TEMP/gate-kit.tgz" -C "$RUNNER_TEMP/gate-kit"
           CAVEAT_GATE_KIT="$RUNNER_TEMP/gate-kit/package" node --test scripts/release-publish.test.mjs scripts/release-gate/release-gate.test.mjs
+      - name: Python package version rule, compatibility row and PyPI publish checks
+        run: node --test scripts/pypi-publish.test.mjs
       - name: Slime glow WebAssembly policy checks
         run: npm run test:slime-glow
       - name: Elapsed clock WebAssembly checks
