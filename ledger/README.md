@@ -166,11 +166,16 @@ of the ledger is to find them on the project's own decisions.
   raised from 64 when D100 was the 65th finding filed. The event past a
   limit is refused (`limit/renewal_limit` or `limit/history_limit`), so a
   fuller record then needs a second renewable or stream.
-- **A patch from main is a `ship_minor`.** 1.4.1 was cut from `main`, so it
-  is recorded as `ship_minor` 141 on main's Runtime run, which supersedes
-  1.4.0 in `minor_release`; `release` and `ship` stay the 1.0.x line's, cut
-  from a release branch. The series name says minor because no patch had
-  shipped from main when it was written.
+- **A patch from main is a `ship_minor`, and one from a release branch a
+  `ship_patch`.** 1.4.1 was cut from `main`, so it is recorded as
+  `ship_minor` 141 on main's Runtime run, which supersedes 1.4.0 in
+  `minor_release`. 1.5.1 was cut from `release/1.5.x`, because `main`
+  already held 1.6 work, so it is recorded as `ship_patch` 151 on that
+  branch's Runtime run (`branch_run`, evidence `branch_tree`), which
+  supersedes 1.5.0 in `minor_release` the same way. `release` and `ship`
+  stay the 1.0.x line's, whose binding reads every version as 1.0.N. The
+  series name says minor because no patch had shipped from main when it was
+  written. `minor_release` holds at most 8 releases; after 1.5.1 it holds 7.
 - **A 1.0 sample needs a stance.** `sample approvals = item` must say what
   claim it bears on; `approved_by_owner` exists for that alone.
 

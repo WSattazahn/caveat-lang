@@ -352,6 +352,27 @@
             "/commitment_grounds/restore_size@1": { "evidence": ["restore_size_report"], "caveats": ["chosen_by_team"] }
         } }
       ]
+    },
+    {
+      "id": "L11",
+      "title": "A patch cut from its line's release branch needs a passing Runtime run on that branch and the owner's go, and supersedes the minor it patches; main's run is not its ground",
+      "steps": [
+        { "send": "main_run", "payload": { "green": 1 } },
+        { "send": "approve", "payload": { "item": 150 } },
+        { "send": "ship_minor", "payload": { "version": 150 } },
+        { "expect": { "/bindings/ledger/minor_release": "1.5.0 stands" } },
+        { "send": "ship_patch", "payload": { "version": 151 }, "rejected": "no release branch run to ship from" },
+        { "send": "branch_run", "payload": { "green": 0 } },
+        { "send": "ship_patch", "payload": { "version": 151 }, "rejected": "the release branch's last Runtime run did not pass" },
+        { "send": "branch_run", "payload": { "green": 1 } },
+        { "send": "ship_patch", "payload": { "version": 151 }, "rejected": { "origin": "policy", "code": "not_permitted" } },
+        { "expect": { "/bindings/ledger/minor_release": "1.5.0 stands" } },
+        { "send": "approve", "payload": { "item": 151 } },
+        { "send": "ship_patch", "payload": { "version": 151 } },
+        { "expect": { "/bindings/ledger/minor_release": "1.5.1 stands", "/bindings/ledger/release": "none yet" } },
+        { "send": "ship_patch", "payload": { "version": 151 }, "rejected": "that release has already shipped" },
+        { "send": "ship_patch", "payload": { "version": 150 }, "rejected": "that release has already shipped" }
+      ]
     }
   ]
 }
