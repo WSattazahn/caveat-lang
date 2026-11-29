@@ -52,7 +52,7 @@ function found(value, key) {
 const releases = [];
 async function capture(tag, revision, runtimeRun) {
   const workflow = await api(`/repos/${repository}/actions/workflows/runtime.yml`);
-  const runs = await all(`/repos/${repository}/actions/workflows/runtime.yml/runs?event=push&branch=main&head_sha=${revision}`, 'workflow_runs');
+  const runs = await all(`/repos/${repository}/actions/workflows/runtime.yml/runs?event=push&head_sha=${revision}`, 'workflow_runs');
   const artifacts = {};
   for (const { id } of runs) artifacts[id] = (await all(`/repos/${repository}/actions/runs/${id}/artifacts`, 'artifacts')).map(artifact);
   releases.push({ tag, revision, shipped_runtime_run: Number.isSafeInteger(runtimeRun) ? runtimeRun : null,

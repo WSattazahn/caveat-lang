@@ -38,12 +38,13 @@ test('every published release gets the same answer from the Caveat gate and the 
     const { caveat, legacy } = await both(release, release.revision);
     assert.equal(caveat, legacy, release.tag);
     if (release.runs.length) {
-      // Released from main: the gate allows the run the release shipped from.
+      // The gate allows the run the release shipped from.
       assert.match(caveat, new RegExp(`^allowed: run ${release.shipped_runtime_run}, `), release.tag);
     } else {
-      // 1.0.1 to 1.0.3 shipped from release/1.0.x under an older gate; today's
-      // gate, like the legacy one, accepts only a run from a push to main.
-      assert.equal(caveat, `refused: No Runtime run from a push to main tested ${release.revision}.`, release.tag);
+      // 1.0.1 to 1.0.3 shipped from release/1.0.x. The history was captured
+      // when the gate asked GitHub only for runs pushed to main, so it holds
+      // none of their runs and both refuse them; a new capture holds them.
+      assert.equal(caveat, `refused: No Runtime run from a push to main or a release branch tested ${release.revision}.`, release.tag);
     }
   }
 });
@@ -62,7 +63,9 @@ const changes = {
   'fork head': state => { state.runs[0].head_repository.full_name = 'fork/caveat-lang'; },
   'case of the name': state => { state.runs[0].repository.full_name = repository.toUpperCase(); },
   'pull request': state => { state.runs[0].event = 'pull_request'; },
-  'other branch': state => { state.runs[0].head_branch = 'release/1.0.x'; },
+  'release branch': state => { state.runs[0].head_branch = 'release/1.0.x'; },
+  'other branch': state => { state.runs[0].head_branch = 'release/1.5.0-candidate'; },
+  'newer run on another branch': state => { const run = { ...clone(state.runs[0]), id: state.runs[0].id + 1, head_branch: 'feature', conclusion: 'failure' }; state.runs.push(run); state.artifacts[run.id] = []; },
   'other revision': state => { state.runs[0].head_sha = 'c'.repeat(40); },
   'no artifact': state => { state.artifacts[state.runs[0].id] = state.artifacts[state.runs[0].id].filter(a => a.name !== 'kit-package-candidate'); },
   'two artifacts': state => { const list = state.artifacts[state.runs[0].id]; list.push({ ...clone(list.find(a => a.name === 'kit-package-candidate')), id: 1 }); },
@@ -101,7 +104,7 @@ test('randomized run histories get the same answer from both', async () => {
       ids.add(id);
       runs.push({ id, workflow_id: random() < 0.9 ? 7 : 8, path: pickOne(['.github/workflows/runtime.yml', '.github/workflows/runtime.yml@main', '.github/workflows/x.yml']),
         repository: { full_name: random() < 0.9 ? repository : 'fork/x' }, head_repository: { full_name: random() < 0.9 ? repository : 'fork/x' },
-        event: random() < 0.9 ? 'push' : 'workflow_dispatch', head_branch: random() < 0.9 ? 'main' : 'other', head_sha: random() < 0.9 ? revision : 'b'.repeat(40),
+        event: random() < 0.9 ? 'push' : 'workflow_dispatch', head_branch: pickOne(['main', 'main', 'main', 'main', 'main', 'main', 'release/1.5.x', 'release/1.5.x', 'release/1.5', 'other']), head_sha: random() < 0.9 ? revision : 'b'.repeat(40),
         status: random() < 0.85 ? 'completed' : 'in_progress', conclusion: pickOne(['success', 'success', 'success', 'failure', 'cancelled', null]) });
       artifacts[id] = Array.from({ length: pickOne([0, 1, 1, 1, 2]) }, (_, n) => ({ id: 100 * id + n, name: pickOne(['kit-package-candidate', 'kit-package-candidate', 'browser-dist']),
         expired: pickOne([false, false, false, true, undefined]), workflow_run: { id: random() < 0.9 ? id : id + 1, head_sha: random() < 0.95 ? revision : 'c'.repeat(40) } }));
@@ -112,6 +115,21 @@ test('randomized run histories get the same answer from both', async () => {
     answers.add(caveat.replace(/\d+/g, 'N'));
   }
   assert.ok(answers.size >= 8, `the histories reach every kind of answer (${[...answers].join(' | ')})`);
+});
+
+test('a patch release is allowed from the push run on its maintenance branch, and from no other branch', async () => {
+  const release = history.releases.find(entry => entry.tag === 'v1.4.1');
+  const moved = branch => { const state = clone(release); for (const run of state.runs) run.head_branch = branch; return state; };
+  for (const branch of ['release/1.4.x', 'release/10.12.x']) {
+    const { caveat, legacy } = await both(moved(branch), release.revision);
+    assert.equal(caveat, `allowed: run ${release.shipped_runtime_run}, artifact ${release.artifacts[release.shipped_runtime_run].find(a => a.name === 'kit-package-candidate').id}`, branch);
+    assert.equal(legacy, caveat, branch);
+  }
+  for (const branch of ['release/1.4.0-candidate', 'release/1.4', 'release/v1.4.x', 'mainline', 'feature/main', null]) {
+    const { caveat, legacy } = await both(moved(branch), release.revision);
+    assert.equal(caveat, `refused: No Runtime run from a push to main or a release branch tested ${release.revision}.`, String(branch));
+    assert.equal(legacy, caveat, String(branch));
+  }
 });
 
 test('1.3.0: a rerun of the failed jobs (attempt 2) is the run, with attempt 1\'s candidate artifact', async () => {

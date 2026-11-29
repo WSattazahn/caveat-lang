@@ -17,7 +17,7 @@ readings candidates from candidate_artifact limit 100;  # value: the artifact id
 state run_workflow = 0;
 state run_repository = 0;
 state run_push = 0;
-state run_main = 0;
+state run_branch = 0;
 state run_revision = 0;
 state run_completed = 0;
 state run_success = 0;
@@ -29,9 +29,11 @@ decisions tested_run limit 4;   # value: the Runtime run the release rests on
 # exactly one, so it reopens the release.
 decisions publish limit 4 reopened by candidates;  # value: the same run, once its package is found
 
+# branch: the run was pushed to main, or to a line's maintenance branch
+# release/MAJOR.MINOR.x for a patch release.
 event run id min 1 max 1000000000000,
     workflow min 0 max 1, repository min 0 max 1,
-    push min 0 max 1, main min 0 max 1, revision min 0 max 1,
+    push min 0 max 1, branch min 0 max 1, revision min 0 max 1,
     completed min 0 max 1, success min 0 max 1;
 event withdraw_run;   # the newest run cannot be trusted after all
 event choose_run;     # the script asks: does the newest run qualify?
@@ -41,16 +43,16 @@ event decide;         # the script asks: may the release be published?
 # Every run is recorded; the newest is the one that counts, so an older
 # success cannot hide a newer failure.
 on run when has_sample(runs) and id <= latest(runs) reject "Runtime runs must arrive oldest first.";
-on run when workflow == 1 and repository == 1 and push == 1 and main == 1 and revision == 1
+on run when workflow == 1 and repository == 1 and push == 1 and branch == 1 and revision == 1
     and completed == 1 and success == 1
     sample runs = id supports publishable;
-on run when not (workflow == 1 and repository == 1 and push == 1 and main == 1 and revision == 1
+on run when not (workflow == 1 and repository == 1 and push == 1 and branch == 1 and revision == 1
     and completed == 1 and success == 1)
     sample runs = id opposes publishable;
 on run set run_workflow = workflow;
 on run set run_repository = repository;
 on run set run_push = push;
-on run set run_main = main;
+on run set run_branch = branch;
 on run set run_revision = revision;
 on run set run_completed = completed;
 on run set run_success = success;
@@ -66,11 +68,11 @@ on withdraw_run when committed(publish) and not reopened(publish) and in_basis(p
 
 # The checks in the order the script has always made them; the first that
 # fails is the refusal.
-on choose_run when not has_sample(runs) reject "No Runtime run from a push to main tested the revision.";
+on choose_run when not has_sample(runs) reject "No Runtime run from a push to main or a release branch tested the revision.";
 on choose_run when run_workflow == 0 reject "The selected run is not the Runtime workflow.";
 on choose_run when run_repository == 0 reject "The Runtime run must belong to this repository.";
-on choose_run when run_push == 0 or run_main == 0 or run_revision == 0
-    reject "The Runtime run must be a push to main at the tagged revision.";
+on choose_run when run_push == 0 or run_branch == 0 or run_revision == 0
+    reject "The Runtime run must be a push to main or a release branch at the tagged revision.";
 on choose_run when run_completed == 0 or run_success == 0 reject "The newest Runtime run has not succeeded.";
 on choose_run when withdrawn(latest(runs)) reject "The newest Runtime run has been withdrawn.";
 on choose_run when committed(tested_run) and not reopened(tested_run) reject "A Runtime run is already chosen.";
