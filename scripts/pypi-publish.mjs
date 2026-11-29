@@ -425,6 +425,24 @@ export async function requireUnpublished({ fetch: get = fetch, version }) {
 }
 
 // --- RustSec on python/Cargo.lock -------------------------------------------
+// cargo-audit reads --file against the directory it runs in, so the lockfile
+// is named by its absolute path: the first dry run passed the relative
+// "candidate", and cargo-audit looked for candidate/python-security/inputs
+// inside that same directory. It writes its JSON report only when it audits;
+// any other exit (1 when the database does not load, 2 when the lockfile does
+// not) is refused with what it wrote to stderr.
+export function runRustAudit({ auditBin, inputs, db, spawn = spawnSync }) {
+  const cwd = path.resolve(inputs);
+  const result = spawn(auditBin, ['audit', '--file', path.join(cwd, 'Cargo.lock'), '--db', db, '--no-fetch', '--no-yanked', '--json'],
+    { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 300000 });
+  assert.ok(!result.error, `cargo-audit did not run: ${result.error?.message}`);
+  let response;
+  try { response = JSON.parse(result.stdout); } catch {
+    throw new Error(`cargo-audit gave no report (exit ${result.status ?? result.signal}): ${String(result.stderr ?? '').trim().slice(0, 800)}`);
+  }
+  return { response, status: result.status, stdout: result.stdout };
+}
+
 export async function auditPythonLockfile({ revision, auditBin, advisoryDb, directory }) {
   const out = path.join(directory, 'python-security');
   const inputs = path.join(out, 'inputs');
@@ -449,8 +467,8 @@ export async function auditPythonLockfile({ revision, auditBin, advisoryDb, dire
   await writeFile(path.join(inputs, 'Cargo.lock'), lock);
   // Project-local configuration takes precedence over a user's audit.toml.
   await writeFile(path.join(inputs, '.cargo/audit.toml'), '[advisories]\nignore = []\n[output]\nquiet = false\n');
-  const audit = run(auditBin, ['audit', '--file', path.join(inputs, 'Cargo.lock'), '--db', db, '--no-fetch', '--no-yanked', '--json'], { cwd: inputs });
-  const result = evaluateRustAudit(JSON.parse(audit.stdout), audit.status);
+  const audit = runRustAudit({ auditBin, inputs, db });
+  const result = evaluateRustAudit(audit.response, audit.status);
   assert.equal(await readFile(path.join(inputs, 'Cargo.lock'), 'utf8'), lock, 'python/Cargo.lock changed during the audit');
   assert.equal(dbGit('rev-parse', 'HEAD'), commit, 'the advisory database changed during the audit');
   const report = { schema: 'caveat-python-security/0.1', revision, lockfile: { file: 'python/Cargo.lock', sha256: sha256(lock) },
