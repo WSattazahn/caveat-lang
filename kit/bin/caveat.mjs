@@ -384,7 +384,7 @@ async function dependentsOf(options) {
   const { sent, snapshot, archive, failed } = sendAll(opened.session, opened.events);
   let result;
   try { result = dependents(snapshot, subject, { archive }); } catch (error) { console.error(error.message); return 2; }
-  const events = sent.map(({ event, payload, outcome }) => ({ event, payload, outcome }));
+  const events = sent.map(({ event, payload, agent, outcome }) => ({ event, payload, ...(agent === undefined ? {} : { agent }), outcome }));
   if (options.json) console.log(JSON.stringify({ program, events, ...result }, null, 2));
   else {
     console.log(formatDependents(result, path.basename(program), sent.length));
@@ -399,7 +399,7 @@ async function undoListOf(options) {
   if (!opened) return 2;
   const { sent, snapshot, failed } = sendAll(opened.session, opened.events);
   const result = undoList(snapshot);
-  const events = sent.map(({ event, payload, outcome }) => ({ event, payload, outcome }));
+  const events = sent.map(({ event, payload, agent, outcome }) => ({ event, payload, ...(agent === undefined ? {} : { agent }), outcome }));
   if (options.json) console.log(JSON.stringify({ program, events, ...result }, null, 2));
   else {
     console.log(formatUndoList(result, path.basename(program), sent.length));

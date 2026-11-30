@@ -81,11 +81,13 @@ check does not send events. `caveat_test` checks the program first and stops
 before scenarios if it finds an error-severity diagnostic; advisory diagnostics
 are included in its report and do not stop the scenarios.
 
-`source` is inline program text. Events are objects with `event` and optional
-`payload`. `scenarios` is a [scenario document](../../spec/caveat-scenarios-0.1.md)
-whose source, including per-scenario overrides, must be `inline.cav`. The bridge
-has no user-file lookup: the supplied text is its only virtual source file.
-Unknown argument fields are rejected.
+`source` is inline program text. Events are objects with `event`, optional
+`payload` and optional `agent` (naming a declared sender under
+[Agents 0.1](../../spec/caveat-agents-0.1.md)). `scenarios` is a
+[scenario document](../../spec/caveat-scenarios-0.1.md) whose source, including
+per-scenario overrides, must be `inline.cav`. The bridge has no user-file
+lookup: the supplied text is its only virtual source file. Unknown argument
+fields are rejected.
 
 For example, this tool name and arguments check an event's effect. Wrap them
 in your protocol's `tools/call` request; for 2026-07-28, also add the required
@@ -112,14 +114,17 @@ in your protocol's `tools/call` request; for 2026-07-28, also add the required
 }
 ```
 
-For `caveat_explain` or `caveat_dependents`, `events` defaults to `[]` (the
-initial state). Entries run in order; `event` names a declared event and
-`payload` supplies its declared parameters, defaulting to `{}`. A rejected
-event is recorded and replay continues; a fatal event ends replay at the last
-good snapshot. Inspect each reported outcome. For `caveat_dependents`,
-`subject` is an evidence name such as `probe`, a stream such as `readings`, a
-record ID such as `readings@1`, or a caveat name; an unknown subject returns
-`exitCode: 2`.
+For `caveat_explain`, `caveat_dependents`, `caveat_dispatch` and `caveat_find`,
+each event takes `event` (naming a declared event), optional `payload`
+(defaulting to `{}`), and optional `agent` (a non-empty string naming a
+declared agent when the program uses [Agents 0.1](../../spec/caveat-agents-0.1.md);
+an unlisted or undeclared agent is refused as `input/wrong_agent`). For
+`caveat_explain` or `caveat_dependents`, `events` defaults to `[]` (the initial
+state). Entries run in order. A rejected event is recorded and replay continues;
+a fatal event ends replay at the last good snapshot. Inspect each reported
+outcome. For `caveat_dependents`, `subject` is an evidence name such as `probe`,
+a stream such as `readings`, a record ID such as `readings@1`, or a caveat name;
+an unknown subject returns `exitCode: 2`.
 
 ## Keeping one ledger across calls
 
@@ -130,7 +135,8 @@ save text; the next call passes it back unchanged as `save`, with the same
 source, and sends only the new events. It is the smallest save the session
 holds: the positional replay save while the accepted events fit in one
 ([Replay save 0.2](../../spec/caveat-replay-save-0.2.md), 4,096 bytes), and the
-state save after that. Both restore to the same session. An agent writes the
+state save after that (including whenever an event names an `agent`, since
+replay saves carry no agents). Both restore to the same session. An agent writes the
 save back on every call, so the smaller save saves it tokens: a six-event
 ledger's save is about 80 tokens instead of 1,100. The server keeps nothing between calls,
 so the host or agent holds the ledger, and any number of independent ledgers

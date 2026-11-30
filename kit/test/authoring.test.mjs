@@ -404,6 +404,11 @@ test('the bridge accepts inline source only and refuses virtual source escapes b
     ['caveat_find', { source, records: [{ name: 'a', events: [] }, { name: 'a', events: [] }], query: 'plan' }],
     ['caveat_find', { source, records: [{ name: 'a', events: [], path: 'x' }], query: 'plan' }],
     ['caveat_find', { source, records: [{ name: 'a', events: [{ event: '' }] }], query: 'plan' }],
+    ['caveat_explain', { source, events: [{ event: 'read', agent: '' }] }],
+    ['caveat_explain', { source, events: [{ event: 'read', agent: 7 }] }],
+    ['caveat_dependents', { source, subject: 'values', events: [{ event: 'read', agent: null }] }],
+    ['caveat_dispatch', { source, events: [{ event: 'read', agent: '' }] }],
+    ['caveat_find', { source, records: [{ name: 'a', events: [{ event: 'read', agent: '' }] }], query: 'plan' }],
     ['caveat_whatif', { source }],
     [{ toString: null }, { source }],
   ]) assert.throws(() => validateAuthoringArguments(tool, args), error => error instanceof AuthoringError && error.kind === 'input');
@@ -431,6 +436,69 @@ test('source, data, event, scenario, step, expanded-send and depth limits apply 
   }
   assert.doesNotThrow(() => validateAuthoringArguments('caveat_validate', { source: 'x'.repeat(AUTHORING_LIMITS.sourceBytes) }));
   assert.doesNotThrow(() => validateAuthoringArguments('caveat_test', { source, scenarios: doc([{ send: 'read', repeat: 1000 }]) }));
+});
+
+test('events may name an agent across explain, dependents, dispatch and find', async () => {
+  const agentSource = `claim ready;
+evidence probe from "supplied fixture readings";
+readings values from probe limit 8;
+decisions plan limit 4 reopened by values;
+agent sub sends read;
+agent main sends assess;
+event read value min 0 max 100;
+event assess;
+on read sample values = value supports ready;
+on assess commit plan because enough using latest(values);
+`;
+  const agentEvents = [
+    { event: 'read', payload: { value: 85 }, agent: 'sub' },
+    { event: 'assess', agent: 'sub' },
+    { event: 'assess', agent: 'main' },
+  ];
+  const command = await cliFixture(agentSource, agentEvents);
+  const explained = await bridge('explain', { source: agentSource, events: agentEvents });
+  const cliExplain = command(['explain', '--json', 'inline.cav', 'events.jsonl']);
+  assert.equal(explained.exitCode, 0);
+  assert.deepEqual(explained.report, JSON.parse(cliExplain.stdout));
+  assert.deepEqual(explained.report.events.map(item => [item.agent, item.outcome.outcome, item.outcome.code ?? null]), [
+    ['sub', 'accepted', null],
+    ['sub', 'rejected', 'wrong_agent'],
+    ['main', 'accepted', null],
+  ]);
+  assert.equal(explained.report.evidence[0].agent, 'sub');
+  assert.equal(explained.report.decisions[0].revisions[0].history[0].agent, 'main');
+
+  const traced = await bridge('dependents', { source: agentSource, subject: 'values@1', events: agentEvents });
+  const cliDep = command(['dependents', '--json', 'inline.cav', 'values@1', 'events.jsonl']);
+  assert.equal(traced.exitCode, 0);
+  assert.deepEqual(traced.report, JSON.parse(cliDep.stdout));
+  assert.equal(traced.report.events[0].agent, 'sub');
+  assert.equal(traced.report.changes[0].agent, 'main');
+
+  const first = await bridge('dispatch', { source: agentSource, events: agentEvents.slice(0, 1) });
+  assert.equal(first.exitCode, 0);
+  assert.equal(JSON.parse(first.report.save).schema, 'caveat-reactive-save/0.1');
+  const second = await bridge('dispatch', { source: agentSource, save: first.report.save, events: agentEvents.slice(1) });
+  assert.equal(second.exitCode, 0);
+  assert.equal(second.report.restored, true);
+  assert.deepEqual(second.report.events.map(item => [item.agent, item.outcome.outcome, item.outcome.code ?? null]), [
+    ['sub', 'rejected', 'wrong_agent'],
+    ['main', 'accepted', null],
+  ]);
+  assert.equal(second.report.decisions[0].revisions[0].history[0].agent, 'main');
+
+  const found = await bridge('find', {
+    source: agentSource,
+    records: [
+      { name: 'run-1', events: agentEvents },
+      { name: 'run-2', events: [{ event: 'read', payload: { value: 40 }, agent: 'sub' }] },
+    ],
+    query: 'plan fixture',
+  });
+  assert.equal(found.exitCode, 0);
+  assert.equal(found.report.found.length, 1);
+  assert.equal(found.report.found[0].events, 'run-1');
+  assert.equal(found.report.found[0].history[0].agent, 'main');
 });
 
 test('one-shot worker distinguishes completed authoring failure from bridge failure without stray stdout', () => {
