@@ -10,7 +10,7 @@
 // caveat check [--runtime <dir>] [--json] [--strict] [--unused] [--names] [--records [--save <save.json>]] [--withdrawals] <program.cav>
 // caveat types [--runtime <dir>] [--json] [--from <module>] <program.cav>
 // caveat replay [--runtime <dir>] <program.cav> <events.jsonl>
-// caveat serve [--runtime <dir>] <program.cav>
+// caveat serve [--runtime <dir>] [--state <file>] [--http <port>] <program.cav>
 // caveat init [<directory>]
 import { existsSync, statSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -47,7 +47,8 @@ Usage:
                     [--records [--save <save.json>]] [--withdrawals] <program.cav>
   caveat-lang types [--runtime <dir>] [--json] [--from <module>] <program.cav>
   caveat-lang replay [--runtime <dir>] <program.cav> <events.jsonl>
-  caveat-lang serve [--runtime <dir>] [--state <file>] <program.cav>
+  caveat-lang serve [--runtime <dir>] [--state <file>] [--http <port>]
+                    [--allow-restore] [--allow-drain-archive] [--allow-close] <program.cav>
   caveat-lang init [<directory>]
   caveat-lang doctor [--runtime <dir>] [--json]
   caveat-lang demo agent [--runtime <dir>] [--json]
@@ -149,7 +150,12 @@ event. Exit status: 0 replayed, 1 an event failed fatally (its record is last),
 
 serve keeps one session of the program open and answers requests on standard
 input, one JSON object per line, with one JSON object per line on standard
-output (spec/caveat-serve-0.1.md). With --state, it starts from the file when
+output (spec/caveat-serve-0.1.md). With --http <port> (0..65535; 0 chooses an
+ephemeral port), it answers one request per POST / on 127.0.0.1 instead, prints
+the URL and secret bearer token on its ready line, refuses non-loopback Host
+headers, any Origin header and non-JSON requests, and leaves restore,
+drainArchive and close off unless --allow-restore, --allow-drain-archive or
+--allow-close enables them. With --state, it starts from the file when
 one exists and rewrites it after every accepted event and every restore, so a
 host that stops and starts again loses nothing and keeps no save logic of its
 own; the file holds the compact save where the runtime has one.
@@ -157,8 +163,8 @@ own; the file holds the compact save where the runtime has one.
 --state save and records the choice in that file before accepting requests.
 Exit status:
 0 closed, 1 a fatal outcome ended the session or the state file could not be
-written, 2 the program does not load, the state file is not a save of it, or
-the runtime failed restoring it.
+written, 2 the program does not load, the state file is not a save of it, the
+HTTP listener cannot bind, or the runtime failed restoring it.
 
 doctor checks Node, package/runtime identity, a real test session and PATH
 command ownership. It inspects other executables without running them.
@@ -180,6 +186,11 @@ into a directory (default: the current one). It refuses to overwrite a file.
   --state <file>   (serve) the session's save: read on start, rewritten on change
   --restore-module-bindings <scoped|legacy-hold-capture>
                    (serve) choose the interpretation of an existing --state save
+  --http <port>    (serve) answer one request per POST / on 127.0.0.1:<port>
+  --allow-restore  (serve, with --http) enable the restore operation over HTTP
+  --allow-drain-archive
+                   (serve, with --http) enable drainArchive over HTTP
+  --allow-close    (serve, with --http) enable the close operation over HTTP
   --json           print the machine report instead of text
   --strict         (check) exit 1 when there is a warning
   --unused         (check) also report claims, evidence, caveats and states
@@ -219,12 +230,12 @@ const COMMANDS = {
 };
 
 // Which command takes each option, as parseArguments reads them.
-const OPTIONS = ['--json', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--restore-module-bindings', '--runtime', '--withdrawals', '--later-caveats', '--lineage-notes'];
+const OPTIONS = ['--json', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--runtime', '--withdrawals', '--later-caveats', '--lineage-notes'];
 function optionFor(option, command) {
   return ({
     '--json': !['replay', 'serve', 'init', 'mcp'].includes(command),
     '--all': command === 'review', '--summary': command === 'review', '--strict': command === 'check', '--unused': command === 'check', '--names': command === 'check', '--records': command === 'check', '--save': command === 'check',
-    '--from': command === 'types', '--state': command === 'serve', '--restore-module-bindings': command === 'serve', '--runtime': command !== 'init',
+    '--from': command === 'types', '--state': command === 'serve', '--restore-module-bindings': command === 'serve', '--http': command === 'serve', '--allow-restore': command === 'serve', '--allow-drain-archive': command === 'serve', '--allow-close': command === 'serve', '--runtime': command !== 'init',
     '--withdrawals': command === 'check', '--later-caveats': command === 'explain', '--lineage-notes': command === 'explain',
   })[option];
 }
@@ -251,7 +262,7 @@ function parseArguments(argv) {
   if ((command === '--version' || command === '-v' || command === 'version') && rest.length === 0) return { command: 'version' };
   if (!command || command === 'help' || command === '--help' || command === '-h') return { command: 'help' };
   if (!Object.hasOwn(COMMANDS, command)) return { error: `unknown command ${command}${nearest(command, [...Object.keys(COMMANDS), 'help', 'version'])}` };
-  const options = { command, files: [], all: false, summary: false, json: false, strict: false, unused: false, names: false, records: false, withdrawals: false, laterCaveats: false, lineageNotes: false, save: null, runtime: null, from: null, state: null, restoreModuleBindings: null };
+  const options = { command, files: [], all: false, summary: false, json: false, strict: false, unused: false, names: false, records: false, withdrawals: false, laterCaveats: false, lineageNotes: false, save: null, runtime: null, from: null, state: null, restoreModuleBindings: null, http: null, httpAllow: [] };
   for (let index = 0; index < rest.length; index++) {
     const argument = rest[index];
     if (argument === '--json' && !['replay', 'serve', 'init', 'mcp'].includes(command)) options.json = true;
@@ -282,6 +293,16 @@ function parseArguments(argv) {
         return { error: '--restore-module-bindings needs scoped or legacy-hold-capture' };
       }
     }
+    else if (argument === '--http' && command === 'serve') {
+      const raw = rest[++index];
+      if (raw === undefined || !/^(?:0|[1-9]\d*)$/.test(raw) || Number(raw) > 65535) {
+        return { error: '--http needs a port between 0 and 65535' };
+      }
+      options.http = Number(raw);
+    }
+    else if (argument === '--allow-restore' && command === 'serve') options.httpAllow.push('restore');
+    else if (argument === '--allow-drain-archive' && command === 'serve') options.httpAllow.push('drainArchive');
+    else if (argument === '--allow-close' && command === 'serve') options.httpAllow.push('close');
     else if (argument === '--runtime' && command !== 'init') {
       options.runtime = rest[++index];
       if (!options.runtime) return { error: '--runtime needs a directory' };
@@ -293,6 +314,10 @@ function parseArguments(argv) {
   if (options.save && !options.records) return { error: '--save is read with --records' };
   if (options.summary && !options.all) return { error: '--summary is read with --all' };
   if (options.restoreModuleBindings !== null && options.state === null) return { error: '--restore-module-bindings requires --state' };
+  if (options.httpAllow.length > 0 && options.http === null) {
+    const flag = { restore: '--allow-restore', drainArchive: '--allow-drain-archive', close: '--allow-close' }[options.httpAllow[0]];
+    return { error: `${flag} requires --http` };
+  }
   return options;
 }
 
@@ -686,6 +711,28 @@ async function serveProgram(options) {
   // selecting an older save's bindings also checkpoints immediately, so the
   // next process can restore the recorded selection without another flag.
   const checkpoint = options.state === null ? null : () => writeState(options.state, server.save().text);
+  const readyBase = checkpoint === null ? server.ready : { ...server.ready, state: { path: options.state, restored: restore !== null } };
+  if (options.http !== null) {
+    const { HTTP_DEFAULT_DISABLED_OPS, httpListenError, startHttpServer } = await import('../lib/serve-http.mjs');
+    const disabledOps = HTTP_DEFAULT_DISABLED_OPS.filter(op => !options.httpAllow.includes(op));
+    let httpServer;
+    try {
+      httpServer = await startHttpServer({ server, port: options.http, disabledOps, checkpoint, statePath: options.state });
+    } catch (error) {
+      server.close();
+      write(httpListenError(options.http, error));
+      return 2;
+    }
+    if (checkpoint !== null && (restore === null || restoreOptions !== undefined)) {
+      try { await checkpoint(); } catch (error) {
+        await httpServer.close(true);
+        write({ schema: 'caveat-serve/0.1', ready: false, error: { kind: 'state', message: `cannot write ${options.state}: ${error.message}` } });
+        return 2;
+      }
+    }
+    write({ ...readyBase, http: httpServer.info });
+    return httpServer.wait();
+  }
   if (checkpoint !== null && (restore === null || restoreOptions !== undefined)) {
     try { await checkpoint(); } catch (error) {
       server.close();
@@ -693,7 +740,7 @@ async function serveProgram(options) {
       return 2;
     }
   }
-  write(checkpoint === null ? server.ready : { ...server.ready, state: { path: options.state, restored: restore !== null } });
+  write(readyBase);
   const lines = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   let status = 0;
   let stopped = false;

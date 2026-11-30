@@ -39,9 +39,11 @@ export const DECLARED_CAPABILITIES = {
     'examples/agent-evidence/caller.py',
     'lib/doctor.mjs',
   ],
+  // lib/serve-http.mjs listens on 127.0.0.1 only for `caveat serve --http`.
   // wasm-bindgen's loader fetches the .wasm when given a URL, as in a
   // browser. The kit's Node entry points pass the bytes instead.
   network: [
+    'lib/serve-http.mjs',
     'runtime/caveat_runtime.js',
   ],
 };

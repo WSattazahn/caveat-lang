@@ -260,11 +260,14 @@ test('every entry point names its declarations, which declare exactly its export
   }
 });
 
-// ledgers is used by the CLI rather than exported as a package entry point,
-// so the public-entry-point loop above does not cover its declarations.
-test('the private ledgers module declares exactly its runtime exports', async () => {
-  const exported = await import('../lib/ledgers.mjs');
-  assert.deepEqual(sorted([...declarations.ledgers.values]), sorted(Object.keys(exported)));
+// ledgers and serve-http are used by the CLI rather than exported as package
+// entry points, so the public-entry-point loop above does not cover their
+// declarations.
+test('the private CLI modules declare exactly their runtime exports', async () => {
+  for (const name of ['ledgers', 'serve-http']) {
+    const exported = await import(`../lib/${name}.mjs`);
+    assert.deepEqual(sorted([...declarations[name].values]), sorted(Object.keys(exported)), name);
+  }
 });
 
 test('generated runtime declarations name the library their disposal members require', async () => {
