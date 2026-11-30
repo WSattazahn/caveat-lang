@@ -210,6 +210,20 @@ compact save a state save where 1.5.0 wrote a replay save. 1.5.0 refuses the
 marker; removing it is not a safe downgrade. See [the save contract](../spec/caveat-save-0.1.md#route-reading)
 and [the correction record](reviews/2026-11-28-route-reading-correction.md).
 
+**Take-back display correction (from 1.5.0).** [Take-back 0.1](../spec/caveat-take-back-0.1.md)
+leaves a taken-back `qualifies` relation in the graph, marked by its record,
+and later reads no longer take the caveat through it. Before 1.5.0, `explain`
+and `dependents` read the relations alone, so after a take-back they still
+showed the caveat as carried by the evidence (finding D029). From 1.5.0, in
+`caveat-explain/0.1` an evidence item's `caveats` lists only caveats it
+carries through a live relation, and a taken-back one appears in the item's
+new `taken_back` list instead. In `caveat-dependents/0.1` a caveat now reaches
+only evidence that carries it live, the report gains a `taken_back` list, and
+a decision that keeps a caveat through its lineage, rather than through its
+grounds, has `basis` `"kept"` where it had `"retained"`. This is a correction
+to a documented promise. Only reports of sessions that took back a
+qualification change; decisions, values, refusals and saves do not.
+
 - A save binds the exact source it was made under. Restore refuses a save made
   under any other source text, including one that differs only in a comment
   ("it belongs to a different program"). This stays as it is in 1.x.
