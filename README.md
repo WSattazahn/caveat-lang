@@ -36,6 +36,8 @@ npm init -y
 npm install caveat-lang@1.5.1
 ```
 
+From Python 3.9 or later, `pip install caveat-lang` installs the same runtime at the same version ([Python guide](python/README.md)).
+
 Paste this "hello, world": one piece of evidence, one decision resting on it, and one event that withdraws the evidence and reopens the decision:
 
 ```sh
