@@ -84,6 +84,7 @@ In Python 3.10 and later, `match outcome:` with
 | `dispatch(event, payload=None, *, agent=None)` | `Accepted` (snapshot) or `Rejected` |
 | `dispatch_view(event, payload=None, *, fields=None, agent=None)` | `AcceptedView` (View 0.1, optionally only `fields`) or `Rejected` |
 | `dispatch_view_delta(event, payload=None, *, agent=None)` | `AcceptedDelta` (View 0.2 delta) or `Rejected` |
+| `what_if(event, payload=None, *, fields=None, agent=None)` | `AcceptedView` or `Rejected` on a dropped copy; leaves this session unchanged |
 | `snapshot()`, `snapshot_text()` | the state, as a dict or the runtime's text |
 | `view(schema="0.1")`, `view_text(schema="0.1")` | the per-event view, 0.1 or 0.2 |
 | `save(*, compact=False, positional=False)` | JSON text to store |
@@ -91,10 +92,14 @@ In Python 3.10 and later, `match outcome:` with
 | `close()` | nothing; the session is closed |
 | `state` | "open", "closed" or "fatal" |
 
-Module functions: `check(source, *, unused=False, records=False, save=None)`
-returns the advisory report, `interface(source)` the program's events and
-names, and `decision_history(snapshot_or_view, decision)` every revision of a
-decision series with what it was committed on and what reopened it.
+Module functions:
+
+- `check(source, *, unused=False, records=False, save=None)` returns the advisory report.
+- `interface(source)` returns the program's events and declared names.
+- `decision_history(snapshot_or_view, decision)` returns every revision of a decision series with what it was committed on and what reopened it.
+- `explain(snapshot, events=None, *, archive=None, later_caveats=False, lineage_notes=False)` builds a structured explanation (`EXPLAIN_SCHEMA = "caveat-explain/0.1"`) from a snapshot, matching the npm kit's `explain`; `format_explanation(report, title="the program")` renders it as text.
+- `dependents(snapshot, subject, *, archive=None)` lists every decision, decision change, value, display binding, claim, take-back and withdrawal resting on an evidence name, reading stream or caveat (`DEPENDENTS_SCHEMA = "caveat-dependents/0.1"`), raising `KeyError` when no such name is declared; `format_dependents(report, title="the program", events=0)` renders it as text.
+- `undo_list(snapshot)` lists every decision revision whose frozen grounds hold withdrawn evidence (`UNDO_SCHEMA = "caveat-undo/0.1"`); `format_undo_list(report, title="the program", events=0)` renders it as text.
 
 Errors are `CaveatError` subclasses: `LoadError` (the program does not load),
 `RestoreError` (the save does not restore with this source), `PayloadError`
@@ -165,10 +170,12 @@ keyword judge runs anywhere.
 
 `tests/test_differential.py` replays every scenario file in the repository
 through the npm kit's WebAssembly runtime and through this package, and
-requires identical output at every step: each dispatch outcome (turning
-through the three dispatch forms), the final snapshot, both views, all three
-saves and their restores, the archive, `check` and `interface`. It also
-compares payload number text with JavaScript's on 8,000 values.
+requires identical output at every step: each `what_if` and dispatch outcome
+(turning through the three dispatch forms), the final snapshot, both views,
+all three saves and their restores, the archive, `explain` and
+`format_explanation`, `dependents` and `format_dependents`, `undo_list` and
+`format_undo_list`, `check` and `interface`. It also compares payload number
+text with JavaScript's on 8,000 values.
 
 ```sh
 npm run build                                  # the WebAssembly runtime, dist/pkg-reactive
