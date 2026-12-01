@@ -70,8 +70,16 @@ export interface DeclarationOptions {
   from?: string;
 }
 
+export interface PythonDeclarationOptions {
+  /** Names the program in the header. */
+  program?: string;
+}
+
 /** The text of a .d.ts module for the program. Throws for anything but a caveat-interface/0.1 interface. */
 export declare function declarations(programInterface: ProgramInterface, options?: DeclarationOptions): string;
+
+/** The text of a Python typing module for the program (CPython 3.9+, stdlib only). Throws for anything but a caveat-interface/0.1 interface. */
+export declare function pythonDeclarations(programInterface: ProgramInterface, options?: PythonDeclarationOptions): string;
 
 /** The session itself; its type is the program's when the declarations give `T`. */
 export declare function typed<T extends ProgramTypes>(session: CaveatSession): TypedSession<T>;
