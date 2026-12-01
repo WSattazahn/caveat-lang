@@ -185,7 +185,20 @@ against `cross-spawn@7.0.6` (`>=7.0.0 <7.1.0`). The fixture's lockfile moves
 within `@modelcontextprotocol/sdk@1.32.1`'s existing ranges to
 `cross-spawn@7.1.2`, `@hono/node-server@2.1.11` (from `2.1.3`) and
 `hono@4.13.23` (from `4.13.12`), clearing all reported advisories in that
-scope. The published package is unaffected: it still has no npm dependencies.
+scope. A second December 1, 2026 sweep clears all remaining advisories across
+every other development-only lockfile in the repository: `hosted-mcp` overrides
+`miniflare`'s transitive `ws@8.21.0` with `8.23.1` for the high-severity
+advisory [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)
+(`>=8.0.0 <8.23.0`), and `editors/vscode` overrides `@vscode/vsce`'s transitive
+`minimatch@10.2.6` with `11.0.10` for
+[GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) and
+[GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4) and
+updates `qs` from `6.16.0` to `6.17.1` within `typed-rest-client`'s `^6.9.1`
+range for [GHSA-6pq8-jhm2-2vcw](https://github.com/advisories/GHSA-6pq8-jhm2-2vcw).
+Every JavaScript lockfile (root, `hosted-mcp`, `editors/vscode`,
+`scripts/fixtures/mcp-client`, `scripts/fixtures/cli-collision`) now audits at
+zero vulnerabilities; the published `caveat-lang` packages remain unaffected
+and dependency-free.
 
 The receipt records tool versions, command arguments, timestamps and exit codes;
 input manifest/lockfile hashes; the artifact and build identity; the RustSec
