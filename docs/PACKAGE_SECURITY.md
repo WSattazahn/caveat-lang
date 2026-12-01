@@ -178,6 +178,15 @@ pass and it still packages. The MCP client fixture's lockfile moves to patched
 others the audit lists). The published package is unaffected: it still has no
 npm dependencies.
 
+The December 1, 2026 follow-up clears the development-only `mcp-client-fixture`
+scope (`scripts/fixtures/mcp-client`) after the critical Windows batch-spawn
+advisory [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)
+against `cross-spawn@7.0.6` (`>=7.0.0 <7.1.0`). The fixture's lockfile moves
+within `@modelcontextprotocol/sdk@1.32.1`'s existing ranges to
+`cross-spawn@7.1.2`, `@hono/node-server@2.1.11` (from `2.1.3`) and
+`hono@4.13.23` (from `4.13.12`), clearing all reported advisories in that
+scope. The published package is unaffected: it still has no npm dependencies.
+
 The receipt records tool versions, command arguments, timestamps and exit codes;
 input manifest/lockfile hashes; the artifact and build identity; the RustSec
 commit; and the hash of every retained raw command response. npm exposes no
