@@ -12,7 +12,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
 import {
-  ENVIRONMENT, PYTHON_IMPORTS, REQUIRES_PYTHON, SDIST_ARTIFACT, WHEELS, WORKFLOW, checkEnvironment, checkMetadata,
+  ENVIRONMENT, PYTHON_FILE_IMPORTS, PYTHON_IMPORTS, REQUIRES_PYTHON, SDIST_ARTIFACT, WHEELS, WORKFLOW, checkEnvironment, checkMetadata,
   checkProvenance, checkRelease, checkSdist, checkVersionRule, checkWheel, compareShipped, expandTags, parsePypiInputs,
   readVersions, repositoryVersions, requireUnpublished, runRustAudit, scanPython, sdistName, selectPythonRun, verifyDistributions,
   verifyPublication, wheelName, withoutVersion, zipEntries, zipRead,
@@ -286,6 +286,15 @@ test('the Python files may import only the declared standard modules and call no
   assert.deepEqual(scan('exec("x")\ncompile("1", "f", "eval")\n__import__("os")\nbreakpoint()\ninput()\n'),
     ['m.py calls exec()', 'm.py calls compile()', 'm.py calls __import__()', 'm.py calls breakpoint()', 'm.py calls input()']);
   assert.deepEqual(scan('getattr(__builtins__, "open")\nimport importlib\n'), ['m.py imports importlib', 'm.py uses __builtins__', 'm.py uses importlib']);
+  // Per-file capabilities apply only to the declared file (e.g. caveat_lang/_store.py), never to other modules.
+  for (const [file, modules] of Object.entries(PYTHON_FILE_IMPORTS)) {
+    const source = own.get(file);
+    assert.ok(source, `${file} is declared in PYTHON_FILE_IMPORTS and must exist`);
+    for (const module of modules) {
+      assert.match(source, new RegExp(`^\\s*(?:import|from)\\s+${module}\\b`, 'm'), `${file} still uses ${module}`);
+      assert.deepEqual(scanPython(new Map([['caveat_lang/_other.py', `import ${module}\n`]])).failures, [`caveat_lang/_other.py imports ${module}`]);
+    }
+  }
 });
 
 test('the source distribution holds only its own directory and metadata for this version', () => {

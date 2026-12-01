@@ -104,15 +104,23 @@ about to upload, before it asks for the owner's approval
   revision, with the same pinned auditor, freshly fetched official database
   and policy as the npm gate: every vulnerability and every unresolved
   informational warning blocks, and there is no ignore list.
-- **Declared capabilities.** The Python files in each wheel declare no
-  filesystem, subprocess, environment or network capability. They may import
-  only `__future__`, `collections.abc`, `dataclasses`, `hashlib`, `html`,
-  `json`, `math`, `operator`, `re`, `threading` and `typing`, the package's own
-  modules and the package itself, and may call no `open` but the package's own,
-  and no `exec`, `eval`, `compile`, `__import__`, `breakpoint` or `input`. As
-  in the npm scan the match is textual, so docstrings and comments count. A
-  file that needs more changes `PYTHON_IMPORTS` in `scripts/pypi-publish.mjs`
-  and this section in the same change.
+- **Declared capabilities.** Apart from `caveat_lang/_store.py`, the Python
+  files in each wheel declare no filesystem, subprocess, environment or network
+  capability: they may import only `__future__`, `collections.abc`,
+  `dataclasses`, `hashlib`, `html`, `json`, `math`, `operator`, `re`,
+  `threading` and `typing`, the package's own modules and the package itself.
+  `caveat_lang/_store.py` alone is additionally permitted `errno`, `os`,
+  `pathlib`, `secrets`, `socket` and `sys` (`PYTHON_FILE_IMPORTS` in
+  `scripts/pypi-publish.mjs`) so `file_store` and `open_host` can read and
+  write the caller's store directory (`checkpoint.json`, `archive.jsonl`,
+  `events.jsonl`, `store.lock`) and hold the loopback-only (`127.0.0.1`)
+  single-writer lock compatible with Node's `lib/starter-node.mjs`. No file
+  may call `open` other than the package's own (`def open`), or `exec`,
+  `eval`, `compile`, `__import__`, `breakpoint` or `input`, or touch
+  `subprocess` or environment lookups. As in the npm scan the match is textual,
+  so docstrings and comments count. A file that needs more changes
+  `PYTHON_IMPORTS` or `PYTHON_FILE_IMPORTS` in `scripts/pypi-publish.mjs` and
+  this section in the same change.
 - **Contents.** Each wheel holds only the `caveat_lang` package and its
   `.dist-info` metadata, so no `.pth` file can run code when Python starts,
   and exactly one native module. Its metadata names `caveat-lang`, the release
@@ -169,6 +177,15 @@ pass and it still packages. The MCP client fixture's lockfile moves to patched
 [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5) and
 others the audit lists). The published package is unaffected: it still has no
 npm dependencies.
+
+The December 1, 2026 follow-up clears the development-only `mcp-client-fixture`
+scope (`scripts/fixtures/mcp-client`) after the critical Windows batch-spawn
+advisory [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)
+against `cross-spawn@7.0.6` (`>=7.0.0 <7.1.0`). The fixture's lockfile moves
+within `@modelcontextprotocol/sdk@1.32.1`'s existing ranges to
+`cross-spawn@7.1.2`, `@hono/node-server@2.1.11` (from `2.1.3`) and
+`hono@4.13.23` (from `4.13.12`), clearing all reported advisories in that
+scope. The published package is unaffected: it still has no npm dependencies.
 
 The receipt records tool versions, command arguments, timestamps and exit codes;
 input manifest/lockfile hashes; the artifact and build identity; the RustSec

@@ -100,12 +100,16 @@ Module functions:
 - `explain(snapshot, events=None, *, archive=None, later_caveats=False, lineage_notes=False)` builds a structured explanation (`EXPLAIN_SCHEMA = "caveat-explain/0.1"`) from a snapshot, matching the npm kit's `explain`; `format_explanation(report, title="the program")` renders it as text.
 - `dependents(snapshot, subject, *, archive=None)` lists every decision, decision change, value, display binding, claim, take-back and withdrawal resting on an evidence name, reading stream or caveat (`DEPENDENTS_SCHEMA = "caveat-dependents/0.1"`), raising `KeyError` when no such name is declared; `format_dependents(report, title="the program", events=0)` renders it as text.
 - `undo_list(snapshot)` lists every decision revision whose frozen grounds hold withdrawn evidence (`UNDO_SCHEMA = "caveat-undo/0.1"`); `format_undo_list(report, title="the program", events=0)` renders it as text.
+- `open_host(source, store, *, module_bindings=None, log=False)` opens a persisting `Host` backed by a `Store` (`file_store(directory)`, `memory_store()`, a directory path, or a custom store). `Host` exposes `send(event, payload=None, *, agent=None)`, `scope(events, *, agent=None)`, `permits(decision)`, `waiting_request(series)`, `assessment(decision)`, `history(decision)`, `dependents(name, *, archive=None)`, `archive()`, `resync(client_sequence)`, `flush()`, `view()`, `snapshot()` and `close()`. With `log=True`, accepted events append to `events.jsonl` beside a `caveat-starter-log-checkpoint/0.1` checkpoint (`LOG_CHECKPOINT_SCHEMA`), verified by `log_sha256`, and `file_store` holds the same `127.0.0.1` `store.lock` as Node's `caveat-lang/starter/node`: a ledger written by either opens in the other, and each refuses a store the other currently holds. `source_digest(source)` computes the SHA-256 checkpoints record.
+- `scope_session(session, events, *, agent=None)` returns a `ScopedSession` that refuses events outside `events` as `input/unknown_event` and records accepted events; `replay_onto(session, events)` replays accepted events onto another session and reports conflicts.
 
 Errors are `CaveatError` subclasses: `LoadError` (the program does not load),
 `RestoreError` (the save does not restore with this source), `PayloadError`
 (the payload cannot be sent as JSON; nothing changed), `FatalError` (the
-session failed and cannot be used again), `ClosedError`, and `ThreadError`
-(the session was used from another thread; nothing changed). A rejected event
+session failed and cannot be used again), `ClosedError`, `ThreadError`
+(the session was used from another thread; nothing changed), and
+`StarterError` (host/store errors from `open_host` with `.kind` in `"store"`,
+`"source"`, `"closed"`, `"fatal"` or `"unknown"`). A rejected event
 is never an error.
 
 The package is typed (`py.typed`) and checks clean under `mypy --strict` and
