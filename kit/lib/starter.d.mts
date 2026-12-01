@@ -1,9 +1,12 @@
 // Types for starter.mjs: one program's session behind a host that
-// checkpoints every accepted event and keeps the archive beside it.
+// checkpoints every accepted event and keeps the archive (and optionally an
+// append-only event log) beside it.
+import type { DependentsReport, ExplainOptions } from './explain.mjs';
 import type { ArchiveEntry, CaveatErrorKind, CaveatRuntime, DecisionHistoryEntry, Origin, RejectionCode, RestoreOptions, RuntimeIdentity, Snapshot, View } from './session.mjs';
 import type { PayloadArgument, ProgramTypes, TypedView } from './types.mjs';
 
 export declare const CHECKPOINT_SCHEMA: 'caveat-starter-checkpoint/0.1';
+export declare const LOG_CHECKPOINT_SCHEMA: 'caveat-starter-log-checkpoint/0.1';
 
 /** SHA-256 of the exact source text. It identifies the text; it authenticates nothing. */
 export declare function sourceDigest(source: string): string;
@@ -11,7 +14,8 @@ export declare function sourceDigest(source: string): string;
 /**
  * `store`: the store failed or holds something the host cannot use.
  * `source`: the checkpoint was made under other source text.
- * `unknown`: not a decision of the program. `fatal`: the session is unusable.
+ * `unknown`: not a decision, evidence, stream or caveat of the program.
+ * `fatal`: the session is unusable.
  * `closed`: the host was closed.
  */
 export type StarterErrorKind = 'store' | 'source' | 'unknown' | 'fatal' | 'closed';
@@ -30,7 +34,7 @@ export interface ArchiveChunk {
   entries: ArchiveEntry[];
 }
 
-/** What the store keeps after every accepted event. */
+/** What the store keeps after every accepted event without an event log. */
 export interface Checkpoint {
   schema: 'caveat-starter-checkpoint/0.1';
   /** SHA-256 of the source text the session runs from. */
@@ -43,6 +47,24 @@ export interface Checkpoint {
   pending: ArchiveChunk[];
 }
 
+/** What the store keeps after every accepted event when opened with `log: true`. */
+export interface LogCheckpoint {
+  schema: 'caveat-starter-log-checkpoint/0.1';
+  /** SHA-256 of the source text the session runs from. */
+  source_sha256: string;
+  runtime: Readonly<RuntimeIdentity>;
+  sequence: number;
+  /** SHA-256 of the LF-terminated lines 1..sequence of the event log (empty string at sequence 0). */
+  log_sha256: string;
+  save: string;
+  next_chunk: number;
+  /** Chunks not yet appended to the archive when the checkpoint was written. */
+  pending: ArchiveChunk[];
+}
+
+/** Releases a store's single-writer lock. */
+export type StoreUnlock = () => Promise<void> | void;
+
 /** What a host persists through. Each write resolves only once it is as durable as the store can make it. */
 export interface StarterStore {
   /** False for a store that keeps nothing past the process. */
@@ -53,10 +75,16 @@ export interface StarterStore {
   readChunks(): Promise<ArchiveChunk[]>;
   /** Appends in order. The same chunk may be appended again after a failure. */
   appendChunks(chunks: ArchiveChunk[]): Promise<void>;
+  /** Complete event log lines in sequence order, without trailing newlines. Required when `log: true`. */
+  readLog?(): Promise<string[]>;
+  /** Appends one JSON event line (without trailing newline) and syncs it. Required when `log: true`. */
+  appendLog?(line: string): Promise<void>;
+  /** Acquires the store's single-writer lock, refusing another holder. Required when `log: true`. */
+  acquireLock?(): Promise<StoreUnlock>;
   close?(): Promise<void>;
 }
 
-/** Persistence of a change: `durable` once its checkpoint is written, `archived` once no chunk waits. */
+/** Persistence of a change: `durable` once persisted (checkpoint without log, event line with log), `archived` once no chunk waits. */
 export interface Persisted {
   durable: boolean;
   archived: boolean;
@@ -91,6 +119,17 @@ export interface SendAccepted<V = View> extends Persisted {
 
 export type SendResult<V = View> = SendUnhandled | SendRejected | SendAccepted<V>;
 
+/** Optional sender for `send` (spec/caveat-agents-0.1.md). */
+export interface SendOptions {
+  /** The declared agent sending this event. */
+  agent?: string;
+}
+
+/** Options for `scope`: the declared agent every event of the scope is sent as. */
+export interface ScopeHostOptions {
+  agent?: string;
+}
+
 export type ResyncResult<V = View> = { resync: false; sequence: number } | { resync: true; sequence: number; view: V };
 
 /** The decision's last journal change in the current view, with the source it was made under. */
@@ -116,28 +155,69 @@ export interface Assessment {
   source_sha256?: string;
 }
 
+/** A handle on a host restricted to a fixed list of events (and optionally one agent). */
+export interface ScopedHost<V = View> {
+  readonly events: readonly string[];
+  readonly agent: string | null;
+  readonly state: 'open' | 'closed' | 'fatal';
+  readonly sourceSha256: string;
+  readonly sequence: number;
+  readonly durable: boolean;
+  send(event: string, payload?: object, options?: SendOptions): Promise<SendResult<V>>;
+  view(): V;
+  snapshot(): Snapshot;
+  resync(clientSequence: number | null): ResyncResult<V>;
+  assessment(decision: string): Assessment;
+  permits(decision: string): boolean;
+  /** The current revision when committed, not reopened and not resolved; otherwise null. */
+  waitingRequest(series: string): string | null;
+  history(decision: string): DecisionHistoryEntry[];
+  /** Everything in the current snapshot resting on `name` (evidence, reading stream or caveat). */
+  dependents(name: string, options?: ExplainOptions): DependentsReport;
+  archive(): Promise<ArchiveEntry[]>;
+}
+
+/** A typed scoped host whose `send` accepts only the subset `Allowed` of `T['events']`. */
+export interface TypedScopedHost<T extends ProgramTypes, Allowed extends keyof T['events'] & string = keyof T['events'] & string>
+  extends Omit<ScopedHost<TypedView<T>>, 'send' | 'events'> {
+  readonly events: readonly Allowed[];
+  send: {
+    <K extends Allowed>(event: K, payload: T['events'][K], options: SendOptions): Promise<SendResult<TypedView<T>>>;
+    <K extends Allowed>(event: K, ...payload: PayloadArgument<T, K>): Promise<SendResult<TypedView<T>>>;
+  };
+}
+
 export interface CaveatHost<V = View> {
   readonly state: 'open' | 'closed' | 'fatal';
   readonly sourceSha256: string;
   readonly sequence: number;
   readonly durable: boolean;
   readonly pendingChunks: number;
-  send(event: string, payload?: object): Promise<SendResult<V>>;
+  send(event: string, payload?: object, options?: SendOptions): Promise<SendResult<V>>;
+  scope(sends: readonly string[], options?: ScopeHostOptions): ScopedHost<V>;
   flush(): Promise<Persisted>;
   view(): V;
   snapshot(): Snapshot;
   resync(clientSequence: number | null): ResyncResult<V>;
   assessment(decision: string): Assessment;
   permits(decision: string): boolean;
+  /** The current revision when committed, not reopened and not resolved; otherwise null. */
+  waitingRequest(series: string): string | null;
   /** Every revision of one decision in the current view, oldest first. */
   history(decision: string): DecisionHistoryEntry[];
+  /** Everything in the current snapshot resting on `name` (evidence, reading stream or caveat). */
+  dependents(name: string, options?: ExplainOptions): DependentsReport;
   archive(): Promise<ArchiveEntry[]>;
   close(): Promise<void>;
 }
 
 /** A host whose events, payloads and bindings are the program's, from `caveat types`. */
-export interface TypedHost<T extends ProgramTypes> extends Omit<CaveatHost<TypedView<T>>, 'send'> {
-  send: <K extends keyof T['events'] & string>(event: K, ...payload: PayloadArgument<T, K>) => Promise<SendResult<TypedView<T>>>;
+export interface TypedHost<T extends ProgramTypes> extends Omit<CaveatHost<TypedView<T>>, 'send' | 'scope'> {
+  send: {
+    <K extends keyof T['events'] & string>(event: K, payload: T['events'][K], options: SendOptions): Promise<SendResult<TypedView<T>>>;
+    <K extends keyof T['events'] & string>(event: K, ...payload: PayloadArgument<T, K>): Promise<SendResult<TypedView<T>>>;
+  };
+  scope: <K extends keyof T['events'] & string>(sends: readonly K[], options?: ScopeHostOptions) => TypedScopedHost<T, K>;
 }
 
 export interface OpenHostOptions {
@@ -154,6 +234,13 @@ export interface OpenHostOptions {
    * no save to read that way, so openHost refuses the option there.
    */
   moduleBindings?: RestoreOptions['moduleBindings'];
+  /**
+   * Keep an append-only event log (`events.jsonl`) beside the checkpoint,
+   * hold the store's single-writer lock while open, verify the log against
+   * the checkpoint's `log_sha256` on open, and replay any lines past the
+   * checkpoint. Defaults to false.
+   */
+  log?: boolean;
 }
 
 export declare function openHost<T extends ProgramTypes = ProgramTypes>(options: OpenHostOptions): Promise<TypedHost<T>>;

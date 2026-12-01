@@ -39,9 +39,11 @@ export const DECLARED_CAPABILITIES = {
     'examples/agent-evidence/caller.py',
     'lib/doctor.mjs',
   ],
-  // wasm-bindgen's loader fetches the .wasm when given a URL, as in a
-  // browser. The kit's Node entry points pass the bytes instead.
+  // starter-node binds loopback 127.0.0.1 only for the opt-in event log's
+  // single-writer lock; wasm-bindgen's loader fetches the .wasm when given a
+  // URL, as in a browser. The kit's Node entry points pass the bytes instead.
   network: [
+    'lib/starter-node.mjs',
     'runtime/caveat_runtime.js',
   ],
 };

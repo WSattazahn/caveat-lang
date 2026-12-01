@@ -1,7 +1,22 @@
 // Types for types.mjs: declarations for one program from its interface
 // (spec/caveat-interface-0.1.md), and the typed session they describe.
 import type {
-  ArchiveEntry, BindingValue, CaveatSession, DispatchOutcome, DispatchRejected, DispatchViewAccepted, ProgramInterface, Provenance, SessionState, Snapshot, View,
+  ArchiveEntry,
+  BindingValue,
+  CaveatSession,
+  DeepReadonly,
+  DispatchOptions,
+  DispatchOutcome,
+  DispatchRejected,
+  DispatchViewAccepted,
+  DispatchViewOutcome,
+  ProgramInterface,
+  Provenance,
+  SessionState,
+  Snapshot,
+  View,
+  ViewField,
+  ViewSelection,
 } from './session.mjs';
 
 export declare const INTERFACE_SCHEMA: 'caveat-interface/0.1';
@@ -28,8 +43,16 @@ export type TypedDispatchViewOutcome<T extends ProgramTypes> =
 /** A `CaveatSession` whose events, payloads and bindings are the program's. */
 export interface TypedSession<T extends ProgramTypes> {
   readonly state: SessionState;
-  dispatch: <K extends keyof T['events'] & string>(event: K, ...payload: PayloadArgument<T, K>) => DispatchOutcome;
-  dispatchView: <K extends keyof T['events'] & string>(event: K, ...payload: PayloadArgument<T, K>) => TypedDispatchViewOutcome<T>;
+  dispatch: {
+    <K extends keyof T['events'] & string>(event: K, payload: T['events'][K], options: DispatchOptions): DispatchOutcome;
+    <K extends keyof T['events'] & string>(event: K, ...payload: PayloadArgument<T, K>): DispatchOutcome;
+  };
+  dispatchView: {
+    <K extends keyof T['events'] & string>(event: K, payload: T['events'][K], options: DispatchOptions & { fields: readonly ViewField[] }): DispatchViewOutcome<ViewSelection>;
+    <K extends keyof T['events'] & string>(event: K, payload: T['events'][K], options: DispatchOptions & { reuse: true }): DispatchViewOutcome<DeepReadonly<TypedView<T>>>;
+    <K extends keyof T['events'] & string>(event: K, payload: T['events'][K], options: DispatchOptions): TypedDispatchViewOutcome<T>;
+    <K extends keyof T['events'] & string>(event: K, ...payload: PayloadArgument<T, K>): TypedDispatchViewOutcome<T>;
+  };
   snapshotText: () => string;
   snapshot: () => Snapshot;
   viewText: () => string;

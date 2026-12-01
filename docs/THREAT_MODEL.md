@@ -36,6 +36,7 @@ outside itself.
 | Events and scenario files | Host, agent or test author | Untrusted data: each event is accepted or refused as a whole |
 | Agent named on an event (from 1.4.0) | Host | The host's word, not authenticated: the runtime checks that the program lets that agent send the event and records the name, not who really sent it ([Agents 0.1](../spec/caveat-agents-0.1.md)) |
 | Saves | Whoever stored them | Untrusted data checked against the program, not authenticated |
+| Starter event log and lock file (`events.jsonl`, `store.lock`) | Whoever writes the store directory | Untrusted JSON lines verified against the checkpoint's `log_sha256` and replayed through normal event rules; never authenticated |
 | MCP requests (stdio or HTTP) | Any connected client | Untrusted JSON-RPC with size, depth and time limits |
 | npm tarball and crates | The release workflow and crates.io | Verified by hash, provenance and audit before publishing |
 | Python wheels, source distribution and crates | The PyPI publish workflow and crates.io | Verified by hash, RustSec audit and a capability scan before publishing, and uploaded with PyPI attestations |
@@ -97,6 +98,27 @@ outside itself.
   and every session on it rather than being refused. A host that restores
   saves from a party it does not trust bounds their size first, as the MCP
   server's `caveat_dispatch` does at 2 MiB ([MCP server](../kit/docs/MCP.md)).
+
+### Starter event log and single-writer lock
+
+- When `openHost` opens a store with `{ log: true }`, the checkpoint uses
+  `caveat-starter-log-checkpoint/0.1` and records `log_sha256`, the SHA-256 of
+  the LF-terminated lines `1..sequence` of `events.jsonl`. Opening verifies the
+  log's line format, length and digest against the checkpoint before replaying
+  any lines past it, truncates a torn trailing incomplete line, and refuses a
+  store whose log conflicts with its checkpoint or whose replayed lines are
+  refused by the program. A host opened without `log: true` refuses a
+  log-backed checkpoint by its schema name. As with saves, `log_sha256` checks
+  consistency, not authenticity: anyone who can write both the checkpoint and
+  the log can rewrite history, so protect the store directory accordingly.
+- `fileStore` enforces a single writer across Node and Python processes with a
+  lock file (`store.lock`, `caveat-starter-lock/0.1`) paired with an ephemeral
+  loopback TCP listener bound to `127.0.0.1` only (never opened unless
+  `log: true`). Incoming connections receive a fixed one-line nonce banner and
+  are closed immediately without reading any input bytes; when the holder exits
+  or is killed, the OS closes the socket so the next opener detects the dead
+  lock and reclaims it atomically. The nonce identifies the lock instance on
+  loopback and grants no access to the store.
 
 ### The MCP server
 
