@@ -20,6 +20,9 @@ background, not required reading.
 - [Authoring guide](../../docs/AI_AUTHORING.md): the authoring loop, numeric
   ranges, the session clock, evidence that ages and decisions that are
   reconsidered.
+- [Use Caveat from your program](../../docs/USE_FROM_YOUR_PROGRAM.md): choose
+  between the JS/Python session library, persisting host, `caveat serve`
+  (stdio or `--http`), `caveat types` and MCP by language and trust boundary.
 
 - [Caveat in a game](GAMES.md): for a game developer, story knowledge as
   evidence, a player's choices as decisions, a betrayal as withdrawal, and the

@@ -2,6 +2,7 @@
   "note": "Repository files copied into the package when it is packed, each at docs/reference/ plus its repository path, so links between them keep working. The first 27 are the reference set the v2 authoring study used; the kit adds its four specs, identifiers, withdrawal, permission, reopening triggers, routed repetition and the thermostat example. Neutral Reveal 0.1 extends observation without a stance. rc.16 includes the history/departure specifications and the collector contract/root inventory; Withdrawal Collection 0.1 is that contract as specification. rc.17 adds View 0.2, which the save specification links. rc.18 adds Take-back 0.1.",
   "reference": [
     "docs/AI_AUTHORING.md",
+    "docs/USE_FROM_YOUR_PROGRAM.md",
     "docs/CAVEAT_ESSENCE.md",
     "runtime/prelude.cav",
     "spec/caveat-reactive-0.1.md",

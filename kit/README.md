@@ -135,6 +135,9 @@ reference and the thermostat example that ship in the package. These links
 open the current documentation on GitHub; the copies that shipped with this
 version are in the package's own `docs/` and `examples/` directories.
 
+To choose between the JavaScript library, the persisting host, the Python
+package, `caveat serve` (stdio or `--http`), `caveat types` and MCP, read
+[Use Caveat from your program](https://github.com/WSattazahn/caveat-lang/blob/main/docs/USE_FROM_YOUR_PROGRAM.md).
 To call Caveat from an agent or a tool, start with the [agent-evidence
 example](https://github.com/WSattazahn/caveat-lang/blob/main/kit/examples/agent-evidence/README.md). It drives `caveat serve` from Python and judges each attempt by
 the current assessment. Other projects are also named Caveat; see
