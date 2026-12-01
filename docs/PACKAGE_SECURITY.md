@@ -72,7 +72,7 @@ of the packed `caveat-lang` tarball that legitimately do so:
 | filesystem | `bin/caveat.mjs`, `examples/agent-evidence/caller.py`, `examples/agent-evidence/save-text.mjs`, `examples/agent-evidence/test_branching.py`, `examples/agent-evidence/test_caller.py`, `examples/agent-evidence/test_grounds.py`, `examples/agent-evidence/test_lifecycle.py`, `examples/agent-evidence/test_qualification.py`, `examples/handoff/host.mjs`, `examples/intel-betrayal/host.mjs`, `examples/readiness/run.mjs`, `lib/demo.mjs`, `lib/doctor.mjs`, `lib/mcp.mjs`, `lib/node.mjs`, `lib/starter-node.mjs` | The CLI and Node library read programs, events and scenarios and write saves and `init` files; the starter's Node store writes its checkpoint and archive to a directory; the examples store save text and a starter store, the handoff and intel examples read their programs, and their tests use temporary directories. |
 | subprocess | `examples/agent-evidence/caller.py`, `examples/agent-evidence/test_caller.py`, `lib/mcp.d.mts`, `lib/mcp.mjs` | The MCP server runs authoring work in an isolated worker process; the Python example starts `caveat serve`. The `.d.mts` file only declares the type. |
 | environment | `examples/agent-evidence/caller.py`, `lib/doctor.mjs` | `doctor` reports the runtime environment; the Python example reads `CAVEAT_COMMAND`. |
-| network | `lib/serve-http.mjs`, `runtime/caveat_runtime.js` | `lib/serve-http.mjs` listens on loopback (`127.0.0.1`) only when started with `caveat serve --http`; wasm-bindgen's loader fetches the `.wasm` file when given a URL, as in a browser (the kit's Node entry points pass the bytes instead). |
+| network | `lib/serve-http.mjs`, `lib/starter-node.mjs`, `runtime/caveat_runtime.js` | `lib/serve-http.mjs` listens on loopback (`127.0.0.1`) only when started with `caveat serve --http`; `lib/starter-node.mjs` binds an ephemeral loopback (`127.0.0.1`) listener only when a host opens with `{ log: true }`, for the cross-process single-writer store lock (reading no bytes from incoming connections); `runtime/caveat_runtime.js`'s wasm-bindgen loader fetches the `.wasm` file when given a URL, as in a browser, while the kit's Node entry points pass the bytes instead. |
 
 `scripts/kit-capabilities.mjs` holds the same table. The security gate scans
 every JavaScript, TypeScript and Python file in the tested tarball (patterns:
@@ -106,13 +106,13 @@ about to upload, before it asks for the owner's approval
   informational warning blocks, and there is no ignore list.
 - **Declared capabilities.** The Python files in each wheel declare no
   filesystem, subprocess, environment or network capability. They may import
-  only `__future__`, `collections.abc`, `dataclasses`, `html`, `json`, `math`,
-  `operator`, `threading` and `typing`, the package's own modules and the
-  package itself, and may call no `open` but the package's own, and no
-  `exec`, `eval`, `compile`, `__import__`, `breakpoint` or `input`. As in the
-  npm scan the match is textual, so docstrings and comments count. A file
-  that needs more changes `PYTHON_IMPORTS` in `scripts/pypi-publish.mjs` and
-  this section in the same change.
+  only `__future__`, `collections.abc`, `dataclasses`, `hashlib`, `html`,
+  `json`, `math`, `operator`, `re`, `threading` and `typing`, the package's own
+  modules and the package itself, and may call no `open` but the package's own,
+  and no `exec`, `eval`, `compile`, `__import__`, `breakpoint` or `input`. As
+  in the npm scan the match is textual, so docstrings and comments count. A
+  file that needs more changes `PYTHON_IMPORTS` in `scripts/pypi-publish.mjs`
+  and this section in the same change.
 - **Contents.** Each wheel holds only the `caveat_lang` package and its
   `.dist-info` metadata, so no `.pth` file can run code when Python starts,
   and exactly one native module. Its metadata names `caveat-lang`, the release

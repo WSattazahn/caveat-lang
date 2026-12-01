@@ -2,8 +2,9 @@
 
 Replays every scenario file in the repository through both runtimes
 (differential/trace.mjs on the kit's WebAssembly build, differential/trace.py
-on this package's native build) and requires identical traces: every
-dispatch outcome, snapshot, view, save, restore, check and interface text.
+on this package's native build) and requires identical traces: every what_if
+and dispatch outcome, snapshot, view, save, restore, explain, dependents,
+undo_list, check and interface text.
 
 Needs Node and the WebAssembly build (npm run build, at dist/pkg-reactive).
 Without them the test is skipped, unless CAVEAT_DIFFERENTIAL=1, which makes a

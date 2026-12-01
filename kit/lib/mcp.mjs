@@ -35,10 +35,11 @@ const sourceSchema = {
 };
 const eventSchema = {
   type: 'object', required: ['event'], additionalProperties: false,
-  description: 'One event to dispatch to the supplied program, for example {"event":"read","payload":{"value":85}} when source declares read with a value parameter.',
+  description: 'One event to dispatch to the supplied program, for example {"event":"read","payload":{"value":85}} when source declares read with a value parameter, with an optional "agent" naming a declared sender (Agents 0.1).',
   properties: {
     event: { type: 'string', minLength: 1, description: 'Event name declared in source, such as read or assess. Supply the name only, without Caveat syntax.' },
     payload: { type: 'object', description: 'Values keyed by the event parameter names declared in source, for example {"value":85}. Omit for an empty payload ({}). The runtime checks parameter names, types and declared bounds.' },
+    agent: { type: 'string', minLength: 1, description: 'Optional agent name declared in source (Agents 0.1), such as main or sub. Omit when the event names no agent; the runtime refuses an unlisted or undeclared agent as input/wrong_agent.' },
   },
 };
 const eventsSchema = {

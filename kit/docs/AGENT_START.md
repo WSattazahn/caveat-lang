@@ -119,7 +119,9 @@ The declarations only add checks. A value with a condition is optional,
 because a view shows it only while one of its conditions holds. An entity or
 member is typed by name, though the runtime also accepts its position.
 Decision, journal and grounds records keep their `string` keys. Regenerate
-the file when the program changes. `--json` prints the interface itself, and
+the file when the program changes. `--python` prints Python typing
+declarations (`TypedDict`, `Literal`, `Protocol` and `typed`) for a Python
+host instead of TypeScript, `--json` prints the interface itself, and
 `runtime.interface(source)` returns the same thing from code.
 
 ## Keep a small host small

@@ -68,8 +68,15 @@ A send answers each of these questions separately:
 | --- | --- |
 | `handled` | The request reached the session. False: the payload cannot be sent as JSON, or the session failed (`error.kind` is `payload` or `fatal`). Nothing changed. |
 | `accepted` | The program accepted the event. False: `rejection` holds the origin, code and message ([dispatch outcomes](../../spec/caveat-dispatch-0.1.md)), and the session is unchanged. |
-| `durable` | The store holds a checkpoint at the session's current sequence. Accepted but not durable means a restart would resume from the event before; `flush()` retries. |
-| `archived` | No drained archive item is still waiting for the store. An item that waits is in the checkpoint, so it is not lost, and it is retried. |
+| `durable` | Without `log: true`: the store holds a checkpoint at the session's current sequence. With `log: true`: the event log holds every accepted event up to the session's current sequence (an event whose checkpoint write failed still comes back after a restart). Accepted but not durable means a restart would not see the event; `flush()` retries. |
+| `archived` | No drained archive item is still waiting for the store (and with `log: true`, the checkpoint is also current). An item that waits is in the checkpoint, so it is not lost, and it is retried. |
+
+`host.send(event, payload, { agent })` sends an event as a declared agent
+([Agents 0.1](../../spec/caveat-agents-0.1.md)). `host.scope(sends, { agent })`
+returns a handle restricted to the event names in `sends` (and optionally bound
+to `agent`): sends run through the host's queue, event log, checkpoint and
+archive, while any event outside `sends` is refused as `input/unknown_event`
+without touching the session or store.
 
 A decision is a separate question. `host.assessment(name)` reads the current
 view. Its `status` is `none`, `in_force` or `reopened`, and it also gives the
@@ -78,13 +85,21 @@ and `source_sha256`. `host.permits(name)` is true only while the decision is in
 force. An approval made earlier never turns a later refused send into a
 success. Read `accepted` for the operation and `permits` for the decision.
 
+`host.waitingRequest(series)` returns the current revision (such as `refund@1`)
+when it is committed, not reopened and not resolved, and `null` otherwise.
+Unlike `permits`, which stays true after `resolve` records an outcome,
+`waitingRequest` clears once the revision has an outcome.
+
 `host.history(name)` lists every revision of the decision, oldest first: what
 each was committed on (`committed.because`, `caveats`, `value`) and, once
 reopened, what reopened it. Only the current revision is `in_force` or
 `reopened`; earlier ones are `superseded`. A revision whose journal entries a
 `journal window` retired is still listed, with `retired: true`. A host without
 the starter gets the same list from `decisionHistory(view, name)` in
-`caveat-lang/session`.
+`caveat-lang/session`. `host.dependents(name)` returns the `dependents` report
+from the current snapshot for one evidence item, reading stream or caveat
+(passing `{ archive: await host.archive() }` when departed records should be
+reconstructed).
 
 ## What the stores guarantee
 
@@ -114,10 +129,37 @@ chunk. Opening the store cuts off a torn last line. The kit's tests kill a
 process at random points during sends, then check that the reopened store
 matches a run that never stopped.
 
+### Opt-in event log (`log: true`)
+
+Pass `log: true` to `openHost` to keep an append-only event log (`events.jsonl`)
+beside the checkpoint:
+
+- Each accepted event appends one synced JSON line with only `event`, `payload`
+  and optional `agent`, so `caveat explain` reads `events.jsonl` directly. Line
+  N is the event at sequence N from the store's first event.
+- The checkpoint uses schema `caveat-starter-log-checkpoint/0.1` and records
+  `log_sha256`, the SHA-256 of the LF-terminated lines `1..sequence`. Opening
+  with `log: true` refuses a store without log/lock members, a checkpoint
+  without `log_sha256` (such as one written without `log: true`), a log shorter
+  than the checkpoint, or a digest mismatch. A host opened without `log: true`
+  refuses a log-backed store by its checkpoint schema name.
+- With `log: true`, an event is **durable** once its line is written to
+  `events.jsonl`. Opening cuts off any torn trailing incomplete line and replays
+  every complete line past the checkpoint, so an accepted event whose checkpoint
+  write failed still comes back after a restart. If appending to the log fails,
+  the host writes no checkpoint and re-reads the log before retrying so a line
+  that landed before reporting failure is never written twice.
+- A log-backed store has one writer. `fileStore` holds a lock (`store.lock`)
+  backed by an ephemeral loopback (`127.0.0.1`) listener while the host is open
+  and refuses a second writer in the same or another process. When the holding
+  process exits or is killed, the OS closes its listener so the next opener
+  reclaims the lock automatically. A host opened without `log: true` takes no
+  lock.
+
 `indexedDbStore(name)` puts the checkpoint and the chunks in IndexedDB
 transactions, and asks for strict durability. How durable a completed
 transaction is depends on the browser. `memoryStore()` keeps nothing past the
-process.
+process (and supports `log: true` in memory for tests).
 
 The starter does not claim more than this. A store is as durable as the disk
 or browser under it. The SHA-256 values identify the source and archive chunks;

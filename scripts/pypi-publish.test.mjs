@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -272,7 +272,9 @@ test('each platform\'s wheel holds only the package, one native module and metad
 
 test('the Python files may import only the declared standard modules and call no built-in that reaches outside', async () => {
   const own = new Map();
-  for (const name of ['__init__.py', '_display.py']) own.set(`caveat_lang/${name}`, await read(`python/caveat_lang/${name}`));
+  const packageFiles = (await readdir(path.join(root, 'python', 'caveat_lang'))).filter(name => name.endsWith('.py')).sort();
+  assert.ok(packageFiles.includes('__init__.py'));
+  for (const name of packageFiles) own.set(`caveat_lang/${name}`, await read(`python/caveat_lang/${name}`));
   assert.deepEqual(scanPython(own), { passed: true, failures: [] });
   const scan = text => scanPython(new Map([['m.py', text]])).failures;
   assert.deepEqual(scan(PYTHON_IMPORTS.map(module => `import ${module}`).join('\n')), []);

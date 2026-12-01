@@ -96,9 +96,21 @@ export function use(runtime: CaveatRuntime, source: string): void {
 }
 
 // The starter host takes the same declarations.
+import type { DependentsReport } from '../lib/explain.mjs';
 import { memoryStore, openHost } from '../lib/starter.mjs';
 import type { SendResult } from '../lib/starter.mjs';
 import { fileStore } from '../lib/starter-node.mjs';
+
+// 1.4-style callers that wrap each changed method through Parameters<...> and
+// ReturnType<...> must still compile after options overloads are added before
+// the 1.4 signatures.
+export function wrap14(
+  session: Session,
+  dispatchArgs: Parameters<Session['dispatch']>,
+  dispatchViewArgs: Parameters<Session['dispatchView']>,
+): [ReturnType<Session['dispatch']>, ReturnType<Session['dispatchView']>] {
+  return [session.dispatch(...dispatchArgs), session.dispatchView(...dispatchViewArgs)];
+}
 
 export async function host(runtime: CaveatRuntime, source: string, directory: string): Promise<void> {
   const typedHost = await openHost<Program>({ runtime, source, store: memoryStore() });
@@ -111,6 +123,25 @@ export async function host(runtime: CaveatRuntime, source: string, directory: st
     void code;
   }
   await typedHost.send('decide');
+  await typedHost.send('read', { celsius: 17 }, { agent: 'sensor' });
+  await typedHost.send('decide', {}, { agent: 'main' });
+  // 1.4-style wrapper reading Parameters<...> and ReturnType<...> of TypedHost.send.
+  const wrapSend = (...args: Parameters<typeof typedHost.send>): ReturnType<typeof typedHost.send> => typedHost.send(...args);
+  void wrapSend;
+  // Session dispatch/dispatchView options overloads.
+  const typedSession: Session = typed<Program>(runtime.open(source));
+  typedSession.dispatch('read', { celsius: 17 }, { agent: 'sensor' });
+  typedSession.dispatchView('read', { celsius: 17 }, { agent: 'sensor' });
+  typedSession.dispatchView('read', { celsius: 17 }, { fields: ['bindings'], agent: 'sensor' });
+  typedSession.dispatchView('read', { celsius: 17 }, { reuse: true, agent: 'sensor' });
+  // Scoped typed host, waitingRequest, dependents and opt-in log.
+  const scoped = typedHost.scope(['read'], { agent: 'sensor' });
+  await scoped.send('read', { celsius: 17 });
+  // @ts-expect-error decide is outside the scope's events
+  await scoped.send('decide');
+  const waiting: string | null = typedHost.waitingRequest('cover');
+  const dep: DependentsReport = typedHost.dependents('reads');
+  void [waiting, dep];
   // @ts-expect-error not an event of the program
   await typedHost.send('raed', { celsius: 17 });
   // @ts-expect-error read needs its payload
@@ -118,7 +149,7 @@ export async function host(runtime: CaveatRuntime, source: string, directory: st
   const status: 'none' | 'in_force' | 'reopened' = typedHost.assessment('cover').status;
   const history: DecisionHistoryEntry[] = typedHost.history('cover');
   void [status, history];
-  const onDisk = await openHost({ runtime, source, store: await fileStore(directory) });
+  const onDisk = await openHost({ runtime, source, store: await fileStore(directory), log: true });
   const entries: ArchiveEntry[] = await onDisk.archive();
   void entries;
 }

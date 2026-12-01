@@ -7,6 +7,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import {
+  dependents, explain, formatDependents, formatExplanation, formatUndoList, undoList,
+} from '../../../kit/lib/explain.mjs';
 import { payloadText } from '../../../kit/lib/session.mjs';
 
 const [runtimeDir, ...files] = process.argv.slice(2);
@@ -28,7 +31,23 @@ function program(source) {
   };
 }
 
-function ending(session, source) {
+const WHAT_IF_FIELDS = JSON.stringify(['bindings', 'commitments', 'decision_series']);
+
+function subjectsOf(snapshot, archive) {
+  const names = new Set();
+  for (const symbol of snapshot.symbols ?? []) {
+    if (symbol.kind === 'evidence' || symbol.kind === 'caveat') names.add(symbol.name);
+  }
+  for (const name of Object.keys(snapshot.reading_streams ?? {})) names.add(name);
+  for (const entry of archive ?? []) {
+    if (entry && typeof entry === 'object' && entry.kind !== 'provenance' && typeof entry.record === 'string') {
+      names.add(entry.record);
+    }
+  }
+  return [...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+function ending(session, source, events) {
   const end = {
     snapshot: attempt(() => session.snapshot()),
     view: attempt(() => session.view()),
@@ -46,19 +65,54 @@ function ending(session, source) {
       try { return restored.snapshot(); } finally { restored.free(); }
     });
   }
+  if (end.snapshot.text !== undefined) {
+    const snapshot = JSON.parse(end.snapshot.text);
+    const archive = end.archive.text !== undefined ? JSON.parse(end.archive.text) : [];
+    const explained = explain(snapshot, events, { archive });
+    const explainedOpts = explain(snapshot, events, { archive, laterCaveats: true, lineageNotes: true });
+    const undo = undoList(snapshot);
+    end.explain = explained;
+    end.explain_text = formatExplanation(explained, 'program');
+    end.explain_opts = explainedOpts;
+    end.explain_opts_text = formatExplanation(explainedOpts, 'program');
+    end.undo = undo;
+    end.undo_text = formatUndoList(undo, 'program', events.length);
+    end.dependents = {};
+    for (const subject of subjectsOf(snapshot, archive)) {
+      try {
+        const report = dependents(snapshot, subject, { archive });
+        end.dependents[subject] = { report, text: formatDependents(report, 'program', events.length) };
+      } catch (error) {
+        end.dependents[subject] = { error: String(error?.message ?? error) };
+      }
+    }
+  }
   return end;
 }
 
 function scenario(item, source) {
   const steps = [];
+  const events = [];
   let session = new Session(source);
   let checkpoint = null;
   let variant = 0;
+  let whatIfVariant = 0;
   for (const step of item.steps) {
     if ('send' in step) {
       const payload = 'payload' in step ? step.payload : {};
       const text = payloadText(payload);
+      const normalizedPayload = JSON.parse(text);
       for (let repetition = 0; repetition < (step.repeat ?? 1); repetition++) {
+        // Compare what-if (full view and selected fields) before sending.
+        whatIfVariant = (whatIfVariant + 1) % 2;
+        const whatIfRead = 'agent' in step
+          ? (whatIfVariant === 0
+            ? () => session.what_if_view_outcome_as(step.send, text, step.agent)
+            : () => session.what_if_view_fields_outcome_as(step.send, text, WHAT_IF_FIELDS, step.agent))
+          : (whatIfVariant === 0
+            ? () => session.what_if_view_outcome(step.send, text)
+            : () => session.what_if_view_fields_outcome(step.send, text, WHAT_IF_FIELDS));
+        const whatIf = attempt(whatIfRead);
         // Turn through the three dispatch forms so each is compared.
         variant = (variant + 1) % 3;
         const read = 'agent' in step
@@ -69,8 +123,23 @@ function scenario(item, source) {
             : variant === 1 ? () => session.dispatch_view_outcome(step.send, text)
               : () => session.dispatch_view_delta_outcome(step.send, text));
         const outcome = attempt(read);
-        steps.push({ payload: text, outcome });
+        steps.push({ payload: text, what_if: whatIf, outcome });
         if (outcome.error !== undefined) return { steps, fatal: true };
+        const parsed = JSON.parse(outcome.text);
+        const agentField = 'agent' in step ? { agent: step.agent } : {};
+        if (parsed.outcome === 'accepted') {
+          const entry = { event: step.send, payload: normalizedPayload, ...agentField, outcome: { outcome: 'accepted' } };
+          if (parsed.snapshot) {
+            entry.sequence = parsed.snapshot.sequence;
+            entry.effects = parsed.snapshot.effects;
+          }
+          events.push(entry);
+        } else if (parsed.outcome === 'rejected') {
+          events.push({
+            event: step.send, payload: normalizedPayload, ...agentField,
+            outcome: { outcome: 'rejected', origin: parsed.origin, code: parsed.code, message: parsed.message },
+          });
+        }
       }
     } else if ('checkpoint' in step) {
       checkpoint = attempt(() => session.save());
@@ -84,7 +153,7 @@ function scenario(item, source) {
       }
     }
   }
-  const end = ending(session, source);
+  const end = ending(session, source, events);
   session.free();
   return { steps, end };
 }
