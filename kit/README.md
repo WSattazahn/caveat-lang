@@ -385,7 +385,12 @@ The operations are `dispatch`, `snapshot`, `explain`, `dependents`, `save`,
 ```
 
 A malformed request gets an error response and changes nothing. A fatal
-outcome ends the server with status 1. [Serve 0.1](https://github.com/WSattazahn/caveat-lang/blob/main/spec/caveat-serve-0.1.md)
+outcome ends the server with status 1. With `--http PORT` (`0` for an
+ephemeral port), `caveat serve` instead listens on `127.0.0.1` and answers one
+request per `POST /` using a secret bearer token printed on its ready line,
+leaving `restore`, `drainArchive` and `close` off unless `--allow-restore`,
+`--allow-drain-archive` or `--allow-close` enables them.
+[Serve 0.1](https://github.com/WSattazahn/caveat-lang/blob/main/spec/caveat-serve-0.1.md)
 is the protocol. From code, `createServer` in `caveat-lang/serve` handles
 lines without any I/O.
 

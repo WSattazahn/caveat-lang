@@ -139,6 +139,86 @@ explicit restore atomically checkpoints the marked save before the ready
 line, even without a new event. A refused restore leaves the file unchanged.
 Later starts use the saved marker without the flag.
 
+## Local HTTP
+
+`caveat serve --http PORT PROGRAM` carries the same requests and responses over
+local HTTP, one request per `POST /`, so a program in another language or a
+shell script can call Caveat without driving standard input and output. `PORT`
+is an integer from `0` to `65535`; `0` asks the operating system for an
+ephemeral port. It combines with `--state FILE` and
+`--restore-module-bindings`.
+
+- **Loopback and secret token.** The listener binds `127.0.0.1` only. On start
+  it generates a random secret bearer token and writes the single ready line on
+  standard output with an added `"http"` object:
+
+  ```json
+  {"schema":"caveat-serve/0.1","ready":true,"program":"umbrella.cav","runtime":{"reactiveWasmSha256":"…"},"http":{"url":"http://127.0.0.1:54321","host":"127.0.0.1","port":54321,"token":"…","disabled":["restore","drainArchive","close"]}}
+  ```
+
+  If the listener cannot bind, the ready line is
+  `{"schema":"caveat-serve/0.1","ready":false,"error":{"kind":"http","message":"…"}}`
+  and the server exits with status 2 without serving. After writing the ready
+  line, the server does not read standard input (closing standard input does
+  not stop it) and writes no further lines to standard output.
+
+- **Request checks.** Every HTTP request is checked before touching the
+  session:
+  - `Host` must name the loopback listener (`127.0.0.1:PORT`, `localhost:PORT`,
+    case-insensitively, or `[::1]:PORT`; the port may be omitted only when
+    `PORT` is `80`). A missing or other `Host` is refused with HTTP `403`.
+  - Any request carrying an `Origin` header is refused with HTTP `403`. The
+    server never sends CORS headers.
+  - `Authorization` must be `Bearer <token>` matching the ready line's token
+    (checked in constant time). A missing or wrong token is refused with HTTP
+    `401` (`WWW-Authenticate: Bearer`). Whoever holds the token is the host and
+    may name any `agent` on `dispatch` requests, as on standard input.
+  - The method must be `POST` (other methods: HTTP `405` with `Allow: POST`)
+    and the request target must be `/` (other paths: HTTP `404`).
+  - `Content-Type` must have media type `application/json` (parameters such as
+    `; charset=utf-8` are allowed; missing or other: HTTP `415`).
+  - The body must be valid UTF-8 holding one JSON object (empty, non-JSON or
+    non-object bodies are refused with HTTP `400` and `kind: "request"`).
+
+- **Operations disabled by default.** `restore`, `drainArchive` and `close` are
+  off over HTTP unless enabled at start with `--allow-restore`,
+  `--allow-drain-archive` and `--allow-close` respectively. Those flags require
+  `serve` and `--http`. The ready line's `http.disabled` array lists the
+  operations that remain off. Sending a disabled operation is refused with HTTP
+  `403` and `{"id":…,"ok":false,"error":{"kind":"request","message":"…"}}`,
+  leaving the session unchanged and the server running.
+
+- **Responses and status codes.** Requests are executed in order, one at a
+  time. Every HTTP response carries `Content-Type: application/json;
+  charset=utf-8`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`,
+  and a Serve 0.1 response object as its body:
+  - `200`: `ok: true` (including a rejected event).
+  - `400`: `ok: false` with `error.kind` `"request"` (malformed body or Serve
+    0.1 request error).
+  - `401`: missing or invalid bearer token.
+  - `403`: disallowed `Host`, present `Origin`, or disabled operation.
+  - `404`: request path other than `/`.
+  - `405`: method other than `POST`.
+  - `415`: `Content-Type` other than `application/json`.
+  - `500`: fatal session error or `--state` write failure (`ok: false`,
+    `error.kind` `"fatal"`, `"state"`, or another non-`"request"` error).
+  - `503`: request arrived after shutdown began (`ok: false`, `error.kind`
+    `"closed"`).
+
+- **Ending the listener.**
+  - When `close` is enabled and received, the server writes the HTTP `200`
+    response (`{"id":…,"ok":true}`), closes the listener and session, and exits
+    with status `0`.
+  - When a request ends fatally or a `--state` write fails, the server writes
+    the HTTP `500` error response, closes the listener and session, and exits
+    with status `1`.
+  - On `SIGINT` or `SIGTERM`, the server stops accepting new connections,
+    finishes any request already running, closes the listener and session, and
+    exits with status `0`.
+
+A server started without `--http` binds no socket and answers on standard
+input and output byte for byte as before.
+
 ## Limits
 
 One server holds one session of one program. Requests are answered in order,
@@ -154,6 +234,13 @@ not a request error, and so is restoring the state file at start (see
 their size first.
 
 ## Changes
+
+- 2026-11-30: `--http PORT` carries Serve 0.1 over a loopback-only HTTP
+  listener with a secret bearer token on the ready line, `Host`, `Origin` and
+  JSON checks, and `restore`, `drainArchive` and `close` off unless
+  `--allow-restore`, `--allow-drain-archive` or `--allow-close` turns them on.
+  Additive: a server started without `--http` answers byte for byte as before.
+  Tests: `kit/test/serve.test.mjs`.
 
 - 2026-11-14 (D096): a state file that does not restore, of a bundle a fresh
   session does not load, is reported with `"kind":"state"` and the restore's

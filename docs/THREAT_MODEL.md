@@ -37,6 +37,7 @@ outside itself.
 | Agent named on an event (from 1.4.0) | Host | The host's word, not authenticated: the runtime checks that the program lets that agent send the event and records the name, not who really sent it ([Agents 0.1](../spec/caveat-agents-0.1.md)) |
 | Saves | Whoever stored them | Untrusted data checked against the program, not authenticated |
 | Starter event log and lock file (`events.jsonl`, `store.lock`) | Whoever writes the store directory | Untrusted JSON lines verified against the checkpoint's `log_sha256` and replayed through normal event rules; never authenticated |
+| Local HTTP requests (`caveat serve --http`) | Local caller holding the ready line's bearer token | Loopback-only, token-authenticated host requests; browser and DNS-rebinding requests refused before touching the session |
 | MCP requests (stdio or HTTP) | Any connected client | Untrusted JSON-RPC with size, depth and time limits |
 | npm tarball and crates | The release workflow and crates.io | Verified by hash, provenance and audit before publishing |
 | Python wheels, source distribution and crates | The PyPI publish workflow and crates.io | Verified by hash, RustSec audit and a capability scan before publishing, and uploaded with PyPI attestations |
@@ -119,6 +120,25 @@ outside itself.
   or is killed, the OS closes the socket so the next opener detects the dead
   lock and reclaims it atomically. The nonce identifies the lock instance on
   loopback and grants no access to the store.
+
+### The local HTTP server (`caveat serve --http`)
+
+- **Same-machine and browser exposure.** Binding `127.0.0.1` keeps out other
+  machines, not other local processes or a web page in a browser on the same
+  machine. The server therefore requires a fresh 256-bit random bearer token
+  emitted once on the ready line (checked in constant time), refuses any
+  request carrying an `Origin` header, refuses any `Host` header that does not
+  name the loopback listener (blocking DNS rebinding), requires `POST /` with
+  `Content-Type: application/json` and valid UTF-8 JSON object bodies, and
+  never sends CORS headers ([Serve 0.1](../spec/caveat-serve-0.1.md#local-http)).
+- **High-impact operations off by default.** `restore`, `drainArchive` and
+  `close` are refused over HTTP unless explicitly turned on at start
+  (`--allow-restore`, `--allow-drain-archive`, `--allow-close`). Leaving
+  `restore` off avoids exposing arbitrary save replacement and its unbounded
+  memory cost to HTTP callers unless the host asks for it.
+- **Token authority.** Whoever holds the bearer token is treated as the host
+  and may name any `agent` on `dispatch` requests, as on standard input. Keep
+  the token out of logs, command lines and untrusted processes.
 
 ### The MCP server
 
