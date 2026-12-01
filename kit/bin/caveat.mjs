@@ -8,7 +8,7 @@
 // caveat undo-list [--runtime <dir>] [--json] <program.cav> <events.jsonl>
 // caveat validate [--runtime <dir>] [--json] <program.cav>
 // caveat check [--runtime <dir>] [--json] [--strict] [--unused] [--names] [--records [--save <save.json>]] [--withdrawals] <program.cav>
-// caveat types [--runtime <dir>] [--json] [--from <module>] <program.cav>
+// caveat types [--runtime <dir>] [--json | --python] [--from <module>] <program.cav>
 // caveat replay [--runtime <dir>] <program.cav> <events.jsonl>
 // caveat serve [--runtime <dir>] <program.cav>
 // caveat init [<directory>]
@@ -25,7 +25,7 @@ import { formatReview } from '../lib/review.mjs';
 import { findDecisions, formatConsulted, formatFound, formatSummary, reviewLedgers, reviewWithConsulted, summarizeLedgers } from '../lib/ledgers.mjs';
 import { createServer } from '../lib/serve.mjs';
 import { CHECK_SCHEMA, formatCheck } from '../lib/check.mjs';
-import { declarations } from '../lib/types.mjs';
+import { declarations, pythonDeclarations } from '../lib/types.mjs';
 import { doctor, formatDoctor } from '../lib/doctor.mjs';
 import { runAgentDemo, formatAgentDemo } from '../lib/demo.mjs';
 import { serveMcp } from '../lib/mcp.mjs';
@@ -45,7 +45,7 @@ Usage:
   caveat-lang validate [--runtime <dir>] [--json] <program.cav>
   caveat-lang check [--runtime <dir>] [--json] [--strict] [--unused] [--names]
                     [--records [--save <save.json>]] [--withdrawals] <program.cav>
-  caveat-lang types [--runtime <dir>] [--json] [--from <module>] <program.cav>
+  caveat-lang types [--runtime <dir>] [--json | --python] [--from <module>] <program.cav>
   caveat-lang replay [--runtime <dir>] <program.cav> <events.jsonl>
   caveat-lang serve [--runtime <dir>] [--state <file>] <program.cav>
   caveat-lang init [<directory>]
@@ -138,8 +138,10 @@ reopens when it is withdrawn (C011).
 types prints TypeScript declarations for a program: each event's payload, the
 displayed values and their types, and its state, cue, decision, stream,
 evidence, caveat and claim names, read from its interface
-(spec/caveat-interface-0.1.md). With --json it prints the interface itself.
-Save the output as a .d.ts file beside the host code. Exit status: 0 printed,
+(spec/caveat-interface-0.1.md). With --python it prints Python typing
+declarations (CPython 3.9+, standard library only) for use with caveat_lang.
+With --json it prints the interface itself.
+Save the output as a .d.ts or .py file beside the host code. Exit status: 0 printed,
 2 the program does not load.
 
 replay sends the events and prints one JSON record per line: the initial
@@ -196,6 +198,7 @@ into a directory (default: the current one). It refuses to overwrite a file.
                    each decision's frozen grounds and retained caveats
   --lineage-notes  (explain) mark lineage evidence that came with the
                    revision before
+  --python         (types) print Python typing declarations instead of TypeScript
   --from <module>  (types) where the declarations import TypedSession from
                    (default caveat-lang/types)`;
 
@@ -219,10 +222,11 @@ const COMMANDS = {
 };
 
 // Which command takes each option, as parseArguments reads them.
-const OPTIONS = ['--json', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--restore-module-bindings', '--runtime', '--withdrawals', '--later-caveats', '--lineage-notes'];
+const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--restore-module-bindings', '--runtime', '--withdrawals', '--later-caveats', '--lineage-notes'];
 function optionFor(option, command) {
   return ({
     '--json': !['replay', 'serve', 'init', 'mcp'].includes(command),
+    '--python': command === 'types',
     '--all': command === 'review', '--summary': command === 'review', '--strict': command === 'check', '--unused': command === 'check', '--names': command === 'check', '--records': command === 'check', '--save': command === 'check',
     '--from': command === 'types', '--state': command === 'serve', '--restore-module-bindings': command === 'serve', '--runtime': command !== 'init',
     '--withdrawals': command === 'check', '--later-caveats': command === 'explain', '--lineage-notes': command === 'explain',
@@ -251,10 +255,11 @@ function parseArguments(argv) {
   if ((command === '--version' || command === '-v' || command === 'version') && rest.length === 0) return { command: 'version' };
   if (!command || command === 'help' || command === '--help' || command === '-h') return { command: 'help' };
   if (!Object.hasOwn(COMMANDS, command)) return { error: `unknown command ${command}${nearest(command, [...Object.keys(COMMANDS), 'help', 'version'])}` };
-  const options = { command, files: [], all: false, summary: false, json: false, strict: false, unused: false, names: false, records: false, withdrawals: false, laterCaveats: false, lineageNotes: false, save: null, runtime: null, from: null, state: null, restoreModuleBindings: null };
+  const options = { command, files: [], all: false, summary: false, json: false, python: false, strict: false, unused: false, names: false, records: false, withdrawals: false, laterCaveats: false, lineageNotes: false, save: null, runtime: null, from: null, state: null, restoreModuleBindings: null };
   for (let index = 0; index < rest.length; index++) {
     const argument = rest[index];
     if (argument === '--json' && !['replay', 'serve', 'init', 'mcp'].includes(command)) options.json = true;
+    else if (argument === '--python' && command === 'types') options.python = true;
     else if (argument === '--all' && command === 'review') options.all = true;
     else if (argument === '--summary' && command === 'review') options.summary = true;
     else if (argument === '--strict' && command === 'check') options.strict = true;
@@ -293,6 +298,8 @@ function parseArguments(argv) {
   if (options.save && !options.records) return { error: '--save is read with --records' };
   if (options.summary && !options.all) return { error: '--summary is read with --all' };
   if (options.restoreModuleBindings !== null && options.state === null) return { error: '--restore-module-bindings requires --state' };
+  if (options.python && options.json) return { error: '--python and --json cannot be used together' };
+  if (options.python && options.from !== null) return { error: '--from is for TypeScript declarations, not --python' };
   return options;
 }
 
@@ -384,7 +391,7 @@ async function dependentsOf(options) {
   const { sent, snapshot, archive, failed } = sendAll(opened.session, opened.events);
   let result;
   try { result = dependents(snapshot, subject, { archive }); } catch (error) { console.error(error.message); return 2; }
-  const events = sent.map(({ event, payload, outcome }) => ({ event, payload, outcome }));
+  const events = sent.map(({ event, payload, agent, outcome }) => ({ event, payload, ...(agent === undefined ? {} : { agent }), outcome }));
   if (options.json) console.log(JSON.stringify({ program, events, ...result }, null, 2));
   else {
     console.log(formatDependents(result, path.basename(program), sent.length));
@@ -399,7 +406,7 @@ async function undoListOf(options) {
   if (!opened) return 2;
   const { sent, snapshot, failed } = sendAll(opened.session, opened.events);
   const result = undoList(snapshot);
-  const events = sent.map(({ event, payload, outcome }) => ({ event, payload, outcome }));
+  const events = sent.map(({ event, payload, agent, outcome }) => ({ event, payload, ...(agent === undefined ? {} : { agent }), outcome }));
   if (options.json) console.log(JSON.stringify({ program, events, ...result }, null, 2));
   else {
     console.log(formatUndoList(result, path.basename(program), sent.length));
@@ -589,6 +596,7 @@ async function typesOf(options) {
     return 2;
   }
   if (options.json) console.log(JSON.stringify(programInterface, null, 2));
+  else if (options.python) process.stdout.write(pythonDeclarations(programInterface, { program: path.basename(program) }));
   else process.stdout.write(declarations(programInterface, { program: path.basename(program), ...(options.from ? { from: options.from } : {}) }));
   return 0;
 }

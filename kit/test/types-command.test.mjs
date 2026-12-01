@@ -8,8 +8,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { CaveatError } from '../lib/session.mjs';
-import { INTERFACE_SCHEMA, declarations, typed } from '../lib/types.mjs';
+import { INTERFACE_SCHEMA, declarations, pythonDeclarations, typed } from '../lib/types.mjs';
 import { real, thermostat } from './helpers.mjs';
+import { findPython } from './python.mjs';
 
 const kit = fileURLToPath(new URL('../', import.meta.url));
 const cli = path.join(kit, 'bin', 'caveat.mjs');
@@ -75,4 +76,111 @@ test('typed returns the session itself', () => {
   const session = real.open(thermostat);
   assert.equal(typed(session), session);
   session.close();
+});
+
+test('caveat types --python prints the declarations kit/type-tests checks, and Python imports them cleanly', async () => {
+  const result = caveat(['types', '--python', gauge]);
+  assert.equal(result.status, 0, result.stderr);
+  const expectedPath = path.join(kit, 'type-tests', 'gauge_types.py');
+  assert.equal(result.stdout, await readFile(expectedPath, 'utf8'),
+    'regenerate: node kit/bin/caveat.mjs types --python kit/type-tests/gauge.cav > kit/type-tests/gauge_types.py');
+
+  // The generated module imports on CPython 3.9+ with standard library only.
+  const [python, ...pyArgs] = findPython();
+  const imported = spawnSync(python, [
+    ...pyArgs, '-B', '-c',
+    `import importlib.util
+spec = importlib.util.spec_from_file_location("gauge_types", ${JSON.stringify(expectedPath)})
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+sentinel = object()
+assert mod.typed(sentinel) is sentinel
+assert set(mod.GaugeBindings.__required_keys__) == {"covered", "value"}
+assert set(mod.GaugeBindings.__optional_keys__) == {"label"}
+assert set(mod.PickPayload.__required_keys__) == {"bed", "size", "who"}
+assert set(mod.DecidePayload.__required_keys__) == set()`,
+  ], { encoding: 'utf8' });
+  assert.equal(imported.status, 0, imported.stderr);
+});
+
+test('pythonDeclarations handles single events, agents, keywords, collisions and long lists', async () => {
+  const [python, ...pyArgs] = findPython();
+  const directory = await mkdtemp(path.join(tmpdir(), 'caveat-types-py-'));
+  try {
+    // Single-event program omits @overload so mypy accepts it.
+    const single = pythonDeclarations(real.interface('event poke;'), { program: 'poke.cav' });
+    assert.doesNotMatch(single, /@overload/);
+    assert.doesNotMatch(single, /\boverload\b/);
+    assert.match(single, /def dispatch\(\n {8}self,\n {8}event: Literal\["poke"\],/);
+
+    // Agents narrow each event's agent parameter and omit NoReturn when all lists are populated.
+    const withAgents = pythonDeclarations(real.interface(`
+      claim ok;
+      evidence e from "e";
+      caveat c consequence low;
+      readings r from e limit 2;
+      decisions d limit 2;
+      cue ping sound 440 0.1 0.5;
+      state x = 0 min 0 max 10;
+      agent reader sends read;
+      agent controller sends decide;
+      event read v min 0 max 10;
+      event decide;
+      event host_only;
+      on read sample r = v supports ok;
+      on read set x = v;
+      on decide commit d because enough using latest(r);
+      bind hud.x = x;
+    `), { program: 'agents.cav' });
+    assert.doesNotMatch(withAgents, /\bNoReturn\b/);
+    assert.match(withAgents, /^AgentName = Literal\["controller", "reader"\]$/m);
+    assert.match(withAgents, /event: Literal\["read"\],[\s\S]*?agent: Optional\[Literal\["reader"\]\] = None,/);
+    assert.match(withAgents, /event: Literal\["host_only"\],[\s\S]*?agent: None = None,/);
+
+    // Python keywords, non-identifiers, colliding PascalCase names and long lists stay valid Python.
+    const weird = pythonDeclarations({
+      schema: INTERFACE_SCHEMA,
+      events: [
+        { name: 'from', parameters: [{ name: 'class', type: 'id' }, { name: 'in', type: 'member', members: ['a', 'b'] }] },
+        { name: 'a_b', parameters: [{ name: 'x', type: 'number', min: 0, max: 10 }] },
+        { name: 'a__b', parameters: [{ name: 'y', type: 'number', min: 0, max: 10 }] },
+      ],
+      states: [], cues: [], decisions: [], readings: [], evidence: [], caveats: [], claims: [],
+      bindings: [
+        { target: 'cave', property: 'why.absorb', type: 'text', always: false },
+        { target: 'from', property: 'ok', type: 'boolean', always: true },
+        { target: 'from', property: 'def', type: 'number', always: false },
+      ],
+    }, { program: 'weird.cav' });
+    assert.match(weird, /FromPayload = TypedDict\(/);
+    assert.match(weird, /class ABPayload\(TypedDict\):/);
+    assert.match(weird, /class ABPayload_2\(TypedDict\):/);
+    assert.match(weird, /CaveBindings = TypedDict\(/);
+    assert.match(weird, /"why\.absorb": str,/);
+    assert.match(weird, /Bindings = TypedDict\(/);
+
+    for (const [name, source] of [['single.py', single], ['agents.py', withAgents], ['weird.py', weird]]) {
+      const file = path.join(directory, name);
+      await writeFile(file, source);
+      const checked = spawnSync(python, [
+        ...pyArgs, '-B', '-c',
+        `import importlib.util; s = importlib.util.spec_from_file_location("m", ${JSON.stringify(file)}); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); assert m.typed(1) == 1`,
+      ], { encoding: 'utf8' });
+      assert.equal(checked.status, 0, `${name}: ${checked.stderr}`);
+    }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+
+  assert.throws(() => pythonDeclarations({ schema: 'caveat-check/0.1' }), /expected a caveat-interface\/0\.1 interface/);
+});
+
+test('caveat types --python rejects conflicting flags and unknown options', () => {
+  for (const [args, expected] of [
+    [['types', '--python', '--json', gauge], /--python and --json cannot be used together/],
+    [['types', '--python', '--from', 'other', gauge], /--from is for TypeScript declarations, not --python/],
+    [['validate', '--python', gauge], /unknown option --python for validate/],
+  ]) {
+    const result = caveat(args);
+    assert.equal(result.status, 2, args.join(' '));
+    assert.match(result.stderr, expected, args.join(' '));
+  }
 });
