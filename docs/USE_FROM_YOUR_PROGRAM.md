@@ -234,7 +234,7 @@ Regenerate the file whenever the `.cav` program changes.
 Use MCP when an AI agent or IDE tool host needs Caveat without custom host
 glue ([MCP setup and limits](../kit/docs/MCP.md)):
 
-- **Local stdio:** `npx -y caveat-lang@1.5.1 mcp` (or
+- **Local stdio:** `npx -y caveat-lang@1.6.0 mcp` (or
   `node /path/to/node_modules/caveat-lang/bin/caveat.mjs mcp`), speaking MCP
   `2026-07-28` and `2025-11-25`.
 - **Hosted Streamable HTTP:** `https://caveat-mcp.waltersattazahn.workers.dev/mcp`
@@ -274,7 +274,7 @@ for an external side effect ([Threat model](THREAT_MODEL.md)).
 Check which version you have installed (`caveat-lang --version` or
 `python -c "from importlib.metadata import version; print(version('caveat-lang'))"`)
 against the [compatibility commitment](COMPATIBILITY.md) and the latest
-release record ([1.5.1](releases/v1.5.1.md)):
+release record ([1.6.0](releases/v1.6.0.md)):
 
 - **1.5.1** ships the npm CLI, JS/TS session and starter libraries, `caveat
   serve` (stdio and `--state`), `caveat types` (TypeScript), all seven MCP

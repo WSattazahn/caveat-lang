@@ -1,0 +1,232 @@
+{
+  "schema": "caveat-npm-publication-record/0.1",
+  "status": "verified",
+  "verifiedAt": "2026-12-01T20:28:40.664Z",
+  "name": "caveat-lang",
+  "version": "1.6.0",
+  "revision": "1c0106e2536506e9015eb870110e4a96367cd33f",
+  "tag": "v1.6.0",
+  "registry": "https://registry.npmjs.org",
+  "tarball": {
+    "url": "https://registry.npmjs.org/caveat-lang/-/caveat-lang-1.6.0.tgz",
+    "bytes": 1998277,
+    "sha256": "b6aa64f81d9c3c70eb2db778999c1cd61ce9bc15267c2318c34307bf33da47b9",
+    "sha512": "a921423b5bbe0dbb5a648413c7cd42f838f7a9beeb48f9e08353895a60d366de82b2740bf4db7bf0c2f605c7e471c2888f2ff24b8a7aef26448bd1826bc56846",
+    "integrity": "sha512-qSFCO1u+DbtaZIQTx81C+Dj3qb7rSPngg1OJWmDTZt6CsnQL9Nt78ML2BcfkccKIjy/yS4p67yZEi9GCa8VoRg=="
+  },
+  "channelsAtVerification": {
+    "latest": "1.6.0",
+    "next": "1.5.1"
+  },
+  "publication": {
+    "method": "workflow",
+    "workflow": ".github/workflows/publish-npm.yml",
+    "run": "https://github.com/WSattazahn/caveat-lang/actions/runs/46736390573",
+    "runAttempt": 3,
+    "authentication": "npm trusted publishing (OIDC), environment npm-publish",
+    "approval": "npm-publish environment approved by WSattazahn using the GitHub deployment review API (deployment 8207481113); approval comment: Approve 1.6.0 release",
+    "registryPublishedAt": "2026-12-01T20:26:23.033Z",
+    "provenance": true,
+    "attestation": {
+      "url": "https://registry.npmjs.org/-/npm/v1/attestations/caveat-lang@1.6.0",
+      "predicateType": "https://slsa.dev/provenance/v1"
+    },
+    "provenanceStatement": {
+      "workflow": {
+        "ref": "refs/tags/v1.6.0",
+        "repository": "https://github.com/WSattazahn/caveat-lang",
+        "path": ".github/workflows/publish-npm.yml"
+      },
+      "revision": "1c0106e2536506e9015eb870110e4a96367cd33f",
+      "builder": "https://github.com/actions/runner/github-hosted"
+    },
+    "testedArtifact": {
+      "runtimeRun": "https://github.com/WSattazahn/caveat-lang/actions/runs/46732360182",
+      "runtimeRunEvent": "push",
+      "runtimeRunBranch": "main",
+      "runtimeRunAttempt": 1,
+      "artifact": "kit-package-candidate",
+      "artifactId": 15534308647,
+      "digest": "sha256:61b521d0a655d7ed22bd0cb4ffaa5059d775dc026df5e41aed8022c5a51cae44",
+      "sha256": "b6aa64f81d9c3c70eb2db778999c1cd61ce9bc15267c2318c34307bf33da47b9",
+      "bytes": 1998277,
+      "workflowChecksumCheck": true
+    },
+    "note": "Candidate validation (job 142967401128, 20:19:28Z–20:19:45Z) and publication (job 142967477025, 20:20:54Z–20:21:15Z) passed on attempt 1. After the owner approved the npm-publish environment, npm logged the provenance statement in the public transparency log at index 4204040353 and queued processing ('Your package is being processed and may take a few minutes to become available'); the registry records 1.6.0 as published at 20:26:23.033Z. Registry verification (job 142967400262) hit npm CDN propagation lag on attempts 1 (HTTP 404 on /caveat-lang/1.6.0) and 2 (ETARGET on npm install caveat-lang@1.6.0), and passed all 10 checks on attempt 3 (20:28:31Z–20:28:43Z, artifact 15535653599) once 1.6.0 had propagated. The tested artifact comes from the Runtime run on the push of the 1.6.0 merge (PR #530) to main, which passed on attempt 1. The workflow updated latest; the owner moved next to 1.6.0 and published the MCP Registry entry at 20:34:08.827175Z. GitHub release creation is a separate closeout step; it does not move the annotated release tag or replace the published package."
+  },
+  "verificationArtifact": {
+    "name": "npm-publication-verification",
+    "id": 15535653599,
+    "run": "https://github.com/WSattazahn/caveat-lang/actions/runs/46736390573",
+    "runAttempt": 3,
+    "digest": "sha256:4e9e4cabd392c8cd8231b9b7e89c370550709c2a41d1159ca5b81db7405987cb",
+    "file": "1.6.0/npm-publication-verification.json",
+    "fileSha256": "f6432579608412c17a3503faada9c67b95272b269eb8d4bc340c1efc1167aef5",
+    "attestationsFile": "1.6.0/attestations.json",
+    "attestationsFileSha256": "e46fa9f3968266d70b482838a924dd7f68d6f40ab5242d528d64e67e238ed691"
+  },
+  "checks": {
+    "registryBytesMatch": true,
+    "provenanceAttested": true,
+    "signaturesVerified": true,
+    "freshExactVersionInstall": true,
+    "freshCache": true,
+    "lockIntegrityAndOrigin": true,
+    "cliAliases": [
+      "caveat",
+      "caveat-lang"
+    ],
+    "doctor": true,
+    "demo": true,
+    "umbrellaScenarios": true,
+    "umbrellaExplanation": true,
+    "successfulCommands": 10
+  },
+  "tools": {
+    "node": "v24.22.3",
+    "platform": "linux",
+    "architecture": "x64",
+    "npm": "11.19.1"
+  },
+  "commands": [
+    {
+      "id": "01",
+      "executable": "npm",
+      "args": [
+        "--version"
+      ],
+      "exitCode": 0,
+      "stdoutSha256": "acb90e420303a6e949fec90f74faf64cc372894b3964e310a261689b898f41b0",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "02",
+      "executable": "npm",
+      "args": [
+        "install",
+        "caveat-lang@1.6.0",
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund",
+        "--registry",
+        "https://registry.npmjs.org",
+        "--cache",
+        "<consumer>/cache"
+      ],
+      "exitCode": 0,
+      "stdoutSha256": "da13ab9d025b19c91553bc7d4c450975d3e4e36dd7c5fef6f223f8008ba39547",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "03",
+      "executable": "npm",
+      "args": [
+        "audit",
+        "signatures",
+        "--registry",
+        "https://registry.npmjs.org",
+        "--cache",
+        "<consumer>/cache"
+      ],
+      "exitCode": 0,
+      "stdoutSha256": "d6c98d41303a1d4376e2bcaae38fbf34cdd05591f0902f99a4f485ac18f70c70",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "04",
+      "executable": "caveat",
+      "args": [
+        "--version"
+      ],
+      "exitCode": 0,
+      "stdoutSha256": "ebba5b7059d2fe232b0f625d4b60825a48a9263156ab6e72f8b13495de372409",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "05",
+      "executable": "caveat-lang",
+      "args": [
+        "--version"
+      ],
+      "exitCode": 0,
+      "stdoutSha256": "ebba5b7059d2fe232b0f625d4b60825a48a9263156ab6e72f8b13495de372409",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "06",
+      "executable": "caveat-lang",
+      "args": [
+        "doctor",
+        "--json"
+      ],
+      "exitCode": 0,
+      "stdoutSha256": "2ff1393af36b8d6240eab02899d22f74c0f83f6c9c804fd20874cb87c5e726cf",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "07",
+      "executable": "caveat-lang",
+      "args": [
+        "demo",
+        "agent",
+        "--json"
+      ],
+      "exitCode": 0,
+      "stdoutSha256": "1e861df5fbd04eaa0550a1c42a94eeaa60809a6f86ac8ee55bf311050f670719",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "08",
+      "executable": "caveat-lang",
+      "args": [
+        "init"
+      ],
+      "exitCode": 0,
+      "stdoutSha256": "7e7fbf91fa9eaacd811e2c9ebb9259f5788e88e00c413b723abf07d4967c0078",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "09",
+      "executable": "caveat-lang",
+      "args": [
+        "test",
+        "umbrella.scenarios.json"
+      ],
+      "exitCode": 0,
+      "stdoutSha256": "e046464220ae4e5280a7a31c823652e57e44e173e79347485e7d547620f3fcff",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "10",
+      "executable": "caveat-lang",
+      "args": [
+        "explain",
+        "umbrella.cav",
+        "events.jsonl"
+      ],
+      "exitCode": 0,
+      "stdoutSha256": "d2b557200e490022cdcb9eb539daf73ec1deaac90e2f25f88d8c4592d7605e64",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "independentVerification": {
+    "checkedAt": "2026-12-01T20:41:54Z",
+    "tools": {
+      "node": "v24.11.1",
+      "platform": "win32",
+      "architecture": "x64"
+    },
+    "registryPublishedAt": "2026-12-01T20:26:23.033Z",
+    "channels": {
+      "next": "1.6.0",
+      "latest": "1.6.0"
+    },
+    "registryTarballMatchesTestedBytes": true,
+    "registryTarballSha256": "b6aa64f81d9c3c70eb2db778999c1cd61ce9bc15267c2318c34307bf33da47b9",
+    "freshInstallLockIntegrityMatches": true,
+    "installedBuildRevision": "1c0106e2536506e9015eb870110e4a96367cd33f",
+    "doctorOk": true
+  },
+  "method": "Fields copied directly from the publish-npm.yml npm-publication-verification artifact (attempt 3, artifact 15535653599) downloaded by ID via gh api. The downloaded archive digest matches GitHub's reported SHA-256, and both 1.6.0/npm-publication-verification.json and 1.6.0/attestations.json were hashed locally after extraction. Separately, from a Windows x64 host on 2026-12-01: a fresh registry download of caveat-lang-1.6.0.tgz matched the tested tarball's size (1,998,277 bytes) and SHA-256, and a fresh install recorded the same integrity, build revision 1c0106e2 and doctor ok. Temporary consumer paths in command arguments are normalized to <consumer>.",
+  "scope": "Verification of the exact CI-tested 1.6.0 package, the sixth minor release of 1.x cut from main at the merge of PR #530. It promotes Choices 0.1 to stable and ships Step 1 of general work around a checked record (starter host agents/scoping/event log, caveat serve --http, caveat types --python, optional MCP event agents, Python parity and persisting host, and the Use Caveat from your program guide) plus the four 1.5.1 fixes D113–D116, as docs/releases/v1.6.0.md lists. This record does not establish a later GitHub release or directory listing."
+}
