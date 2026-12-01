@@ -1,6 +1,6 @@
 # CAVEAT Choices 0.1 — `lowest`, `highest` and `choose`, whose comparison is lineage, not grounds
 
-**Status:** not part of the [compatibility commitment](../docs/COMPATIBILITY.md#what-is-not-stable); it may change in any release. Draft for 1.6: it becomes stable when a 1.x release ships it. It adds to
+**Status:** stable from 1.6.0 under the [compatibility commitment](../docs/COMPATIBILITY.md); drafted for 1.6. It adds to
 [Only If 0.1](caveat-only-if-0.1.md) and [Reactive 0.7](caveat-reactive-0.7.md);
 it changes no program that loads today.
 
@@ -126,3 +126,4 @@ returned report under each part and overall bridge rating.
 - 0.1 (draft): first version.
 - 0.1 (draft, implemented for 1.6): implemented `choose`, `lowest` and `highest`
   in the runtime and VS Code grammar with `runtime/tests/choices.rs`.
+- 0.1 (1.6.0): promoted to stable under the compatibility commitment.

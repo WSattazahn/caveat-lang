@@ -279,11 +279,12 @@ release record ([1.5.1](releases/v1.5.1.md)):
 - **1.5.1** ships the npm CLI, JS/TS session and starter libraries, `caveat
   serve` (stdio and `--state`), `caveat types` (TypeScript), all seven MCP
   tools, and the PyPI `caveat-lang` session/check/interface package.
-- **Added on `main` for the next 1.x release:** `caveat serve --http`,
-  `caveat types --python`, starter `agent` / `scope` / `waitingRequest` /
-  `dependents` / `log: true` + `store.lock`, Python `explain` / `dependents` /
-  `undo_list` / `what_if` / `open_host` / `file_store` / `memory_store` /
-  `scope_session` / `replay_onto`, and optional `agent` on MCP events.
+- **1.6.0** adds `caveat serve --http`, `caveat types --python`, starter
+  `agent` / `scope` / `waitingRequest` / `dependents` / `log: true` +
+  `store.lock`, Python `explain` / `dependents` / `undo_list` / `what_if` /
+  `open_host` / `file_store` / `memory_store` / `scope_session` / `replay_onto`,
+  optional `agent` on MCP events, and Choices 0.1 (`choose`, `lowest`,
+  `highest`).
 
 ## Further reading
 

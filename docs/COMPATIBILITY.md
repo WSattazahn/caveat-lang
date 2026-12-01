@@ -32,7 +32,8 @@ repository.
 `caveat-reactive-save/0.1`, `caveat-replay-save/0.1` (from 1.1.0),
 `caveat-replay-save/0.2` (from 1.2.0), `caveat-explain/0.1`, `caveat-dependents/0.1`,
 `caveat-check/0.1`, `caveat-interface/0.1`, `caveat-archive-provenance/0.1`,
-`caveat-dispatch-step/0.1` (from 1.5.0), `caveat-find/0.1` (from 1.5.0).
+`caveat-dispatch-step/0.1` (from 1.5.0), `caveat-find/0.1` (from 1.5.0),
+`caveat-starter-checkpoint/0.1`, `caveat-starter-log-checkpoint/0.1` (from 1.6.0).
 Package 1.0 does not rename them. A schema changes its version only by a new
 name beside the old one.
 
@@ -66,8 +67,6 @@ checks that the two agree.
   `caveat-0.5-draft.md`, `caveat-member-symbols-0.1.md`,
   `caveat-reinstatement-0.1.md` and `caveat-evidence-triggers-0.1.md`, which
   nothing implements yet.
-- The 1.6 draft `caveat-choices-0.1.md`, which becomes stable when a 1.x
-  release ships it.
 - Games and presentation: `game-session-0.1.md`, `caveat3d-0.1.md`,
   `caveat3d-0.2.md` and `presentation.md`.
 - Native only: `caveat-rs-0.1.md`, `source-library-0.1.md` and

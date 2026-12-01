@@ -141,7 +141,7 @@ Features added alongside the profiles:
   [unset states](../../spec/caveat-unset-states-0.1.md): `sum`/`any`/`all`
   across members, `grounds_of(SERIES)`, conditional per-reading caveats,
   named thresholds, `work skips other routes;`, and `state … unset` / `is_set`.
-- [Choices 0.1](../../spec/caveat-choices-0.1.md) (1.6 draft): `choose`,
+- [Choices 0.1](../../spec/caveat-choices-0.1.md) (from 1.6.0): `choose`,
   `lowest` and `highest`, whose comparison enters lineage, not grounds.
 - [Standard functions](../../runtime/prelude.cav): the prelude every
   program can call.
@@ -191,7 +191,7 @@ Background:
 - [Dispatch outcomes 0.1](../../spec/caveat-dispatch-0.1.md): accepted,
   rejected and fatal outcomes, and rejection origins and codes.
 - [Serve 0.1](../../spec/caveat-serve-0.1.md): `caveat serve`, one session
-  driven by another program through JSON lines.
+  driven by another program through JSON lines or loopback HTTP (`--http PORT`, from 1.6.0).
 - [Agent evidence](../examples/agent-evidence/README.md): a Python caller for
   `caveat serve` that sends evidence, withdraws it and judges each attempt by
   the current assessment.
@@ -202,7 +202,7 @@ Background:
   warnings about patterns worth a second look, and how to allow one on purpose.
 - [Interface 0.1](../../spec/caveat-interface-0.1.md): a program's events,
   payload fields, displayed values and declared names, which `caveat types`
-  turns into TypeScript declarations.
+  turns into TypeScript declarations or (`--python`, from 1.6.0) Python typing declarations.
 - [Dependents 0.1](../../spec/caveat-dependents-0.1.md),
   [Review 0.1](../../spec/caveat-review-0.1.md),
   [Ledger Sets 0.1](../../spec/caveat-ledger-sets-0.1.md) and
