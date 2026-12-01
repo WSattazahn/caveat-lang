@@ -42,13 +42,25 @@ from ._explain import (
     format_undo_list,
     undo_list,
 )
+from ._handoff import ScopedSession, replay_onto, scope_session
+from ._host import (
+    CHECKPOINT_SCHEMA,
+    LOG_CHECKPOINT_SCHEMA,
+    Host,
+    ScopedHost,
+    open_host,
+    source_digest,
+)
 from ._json import format_payload, string_text
 from ._runtime import NativeSession, RuntimeFailure, Trap
+from ._store import FileStore, MemoryStore, Store, file_store, memory_store
 
 __all__ = [
+    "CHECKPOINT_SCHEMA",
     "DEPENDENTS_SCHEMA",
     "DISPATCH_SCHEMA",
     "EXPLAIN_SCHEMA",
+    "LOG_CHECKPOINT_SCHEMA",
     "ORIGINS",
     "UNDO_SCHEMA",
     "VIEW_FIELDS",
@@ -58,27 +70,40 @@ __all__ = [
     "CaveatError",
     "ClosedError",
     "FatalError",
+    "FileStore",
+    "Host",
     "LoadError",
+    "MemoryStore",
     "ModuleBindings",
     "Origin",
     "PayloadError",
     "Rejected",
     "RestoreError",
+    "ScopedHost",
+    "ScopedSession",
     "Session",
     "SessionState",
+    "StarterError",
+    "Store",
     "ThreadError",
     "ViewField",
     "check",
     "decision_history",
     "dependents",
     "explain",
+    "file_store",
     "format_dependents",
     "format_explanation",
     "format_undo_list",
     "interface",
+    "memory_store",
     "open",
+    "open_host",
     "payload_text",
+    "replay_onto",
     "restore",
+    "scope_session",
+    "source_digest",
     "undo_list",
 ]
 
@@ -129,10 +154,11 @@ class CaveatError(Exception):
 
     Catch the subclasses. ``kind`` names each as the JavaScript kit's
     ``CaveatError.kind`` does: "load", "restore", "payload", "fatal",
-    "closed" or "thread".
+    "closed", "thread" or a ``StarterError`` kind ("store", "source",
+    "closed", "fatal" or "unknown").
     """
 
-    kind: ClassVar[str] = "caveat"
+    kind: str = "caveat"
 
 
 class LoadError(CaveatError):
@@ -177,6 +203,14 @@ class ThreadError(CaveatError):
     """The session was used from a thread other than the one that made it. Nothing changed."""
 
     kind = "thread"
+
+
+class StarterError(CaveatError):
+    """Host or store error from ``open_host`` (kind: store, source, closed, fatal or unknown)."""
+
+    def __init__(self, kind: str, message: str) -> None:
+        super().__init__(message)
+        self.kind = kind
 
 
 @dataclass(frozen=True, repr=False)

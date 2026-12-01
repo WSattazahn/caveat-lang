@@ -313,25 +313,34 @@ export function expandTags(compressed) {
 }
 
 // --- Declared capabilities of the Python files ------------------------------
-// The wheels' Python files declare no filesystem, subprocess, environment or
-// network capability: they import only these standard modules, the package's
-// own modules, and the package itself (in a docstring's example), and call no
-// built-in that reaches outside (docs/PACKAGE_SECURITY.md, "The Python
-// package"). The match is textual, so docstrings and comments count.
+// Most Python files in the wheel declare no filesystem, subprocess, environment
+// or network capability: they import only PYTHON_IMPORTS, the package's own
+// modules, and the package itself (in a docstring's example), and call no
+// built-in that reaches outside. Modules that legitimately need filesystem or
+// loopback-socket access are declared per file in PYTHON_FILE_IMPORTS so no
+// other file in the wheel gains those imports (docs/PACKAGE_SECURITY.md, "The
+// Python package"). The match is textual, so docstrings and comments count.
 export const PYTHON_IMPORTS = ['__future__', 'collections.abc', 'dataclasses', 'hashlib', 'html', 'json', 'math', 'operator', 're', 'threading', 'typing'];
-const allowedImport = module => module.startsWith('.') || PYTHON_IMPORTS.includes(module)
+export const PYTHON_FILE_IMPORTS = {
+  // file_store persists checkpoint.json, archive.jsonl and events.jsonl in the
+  // caller's store directory, and holds the cross-process 127.0.0.1 store.lock
+  // compatible with kit/lib/starter-node.mjs.
+  'caveat_lang/_store.py': ['errno', 'os', 'pathlib', 'secrets', 'socket', 'sys'],
+};
+const allowedImport = (file, module) => module.startsWith('.') || PYTHON_IMPORTS.includes(module)
+  || (PYTHON_FILE_IMPORTS[file] ?? []).includes(module)
   || module === DISTRIBUTION || module.startsWith(`${DISTRIBUTION}.`);
 
 export function scanPython(files) {
   const failures = [];
   for (const [file, text] of [...files].sort(([a], [b]) => a.localeCompare(b))) {
     for (const [, module] of text.matchAll(/^[ \t]*from[ \t]+(\S+)[ \t]+import\b/gm)) {
-      if (!allowedImport(module)) failures.push(`${file} imports ${module}`);
+      if (!allowedImport(file, module)) failures.push(`${file} imports ${module}`);
     }
     for (const [, list] of text.matchAll(/^[ \t]*import[ \t]+([^#\n]+)/gm)) {
       for (const part of list.split(',')) {
         const module = part.trim().split(/\s+/)[0];
-        if (module && !allowedImport(module)) failures.push(`${file} imports ${module}`);
+        if (module && !allowedImport(file, module)) failures.push(`${file} imports ${module}`);
       }
     }
     // A module that defines its own open() calls that one; the package's

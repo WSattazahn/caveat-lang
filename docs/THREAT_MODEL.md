@@ -112,14 +112,20 @@ outside itself.
   log-backed checkpoint by its schema name. As with saves, `log_sha256` checks
   consistency, not authenticity: anyone who can write both the checkpoint and
   the log can rewrite history, so protect the store directory accordingly.
-- `fileStore` enforces a single writer across Node and Python processes with a
-  lock file (`store.lock`, `caveat-starter-lock/0.1`) paired with an ephemeral
-  loopback TCP listener bound to `127.0.0.1` only (never opened unless
-  `log: true`). Incoming connections receive a fixed one-line nonce banner and
-  are closed immediately without reading any input bytes; when the holder exits
-  or is killed, the OS closes the socket so the next opener detects the dead
-  lock and reclaims it atomically. The nonce identifies the lock instance on
-  loopback and grants no access to the store.
+- `fileStore` (Node `lib/starter-node.mjs`) and `file_store` (Python
+  `caveat_lang/_store.py`) read and write only the caller-supplied store
+  directory (`checkpoint.json`, `archive.jsonl`, and with `log: true` /
+  `log=True`, `events.jsonl`, `store.lock` and `store.lock.reclaim`); Caveat
+  program source cannot name or reach paths in the store. Both enforce a single
+  writer across Node and Python processes with `store.lock`
+  (`caveat-starter-lock/0.1`) paired with an ephemeral loopback TCP listener
+  bound to `127.0.0.1` only (never opened unless `log` is enabled). Incoming
+  connections receive a fixed one-line nonce banner and are closed immediately
+  without reading any input bytes; when the holder exits or is killed, the OS
+  closes the socket so the next opener detects the dead lock and reclaims it
+  atomically. The nonce identifies the lock instance on loopback and grants no
+  access to the store. `caveat_lang/_store.py` is the only Python module in the
+  wheel permitted filesystem or loopback socket imports.
 
 ### The local HTTP server (`caveat serve --http`)
 
@@ -173,8 +179,11 @@ outside itself.
   pinned by `python/Cargo.lock` (the runtime's crates and PyO3), listed in
   [python/THIRD_PARTY_NOTICES.md](../python/THIRD_PARTY_NOTICES.md), and
   audited with RustSec before each PyPI publication, and the Python files in
-  each wheel are scanned for the capabilities they declare, which are none
-  ([the Python package's checks](PACKAGE_SECURITY.md#the-python-package)).
+  each wheel are scanned per file for their declared capabilities (only
+  `caveat_lang/_store.py` declares filesystem and loopback-only socket imports
+  for `file_store` and `store.lock`; no other Python file declares any
+  filesystem, subprocess, environment or network capability; see
+  [the Python package's checks](PACKAGE_SECURITY.md#the-python-package)).
   PyPI publishing uses trusted publishing from one workflow and environment,
   so no PyPI token is stored; it publishes only the wheels and source
   distribution that a python run pushed to `main` or to a release branch

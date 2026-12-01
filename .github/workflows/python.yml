@@ -68,6 +68,7 @@ jobs:
             "$venv/bin/pip" install wheelhouse/*.whl
             "$venv/bin/python" -m unittest discover -s python/tests -p 'test_session.py' -v
             "$venv/bin/python" -m unittest discover -s python/tests -p 'test_explain.py' -v
+            "$venv/bin/python" -m unittest discover -s python/tests -p 'test_host.py' -v
           done
       - uses: ./.github/actions/upload-artifact
         with:
@@ -118,6 +119,7 @@ jobs:
           "$bin/pip" install wheelhouse/*.whl
           "$bin/python" -m unittest discover -s python/tests -p 'test_session.py' -v
           "$bin/python" -m unittest discover -s python/tests -p 'test_explain.py' -v
+          "$bin/python" -m unittest discover -s python/tests -p 'test_host.py' -v
       - uses: ./.github/actions/upload-artifact
         with:
           name: wheel-${{ runner.os }}
@@ -137,6 +139,7 @@ jobs:
           /tmp/test/bin/pip install dist-python/*.tar.gz
           /tmp/test/bin/python -m unittest discover -s python/tests -p 'test_session.py' -v
           /tmp/test/bin/python -m unittest discover -s python/tests -p 'test_explain.py' -v
+          /tmp/test/bin/python -m unittest discover -s python/tests -p 'test_host.py' -v
       - uses: ./.github/actions/upload-artifact
         with:
           name: sdist
