@@ -1,0 +1,277 @@
+"""Unit tests for explain, dependents and undo_list (runnable without Node).
+
+    python -m unittest discover -s python/tests -p 'test_explain.py' -v
+"""
+
+from __future__ import annotations
+
+import copy
+import unittest
+from pathlib import Path
+from typing import Any, Dict, List
+
+import caveat_lang as caveat
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+ASSESSMENT = (FIXTURES / "assessment.cav").read_bytes().decode("utf-8")
+AGENTS = (FIXTURES / "agents.cav").read_bytes().decode("utf-8")
+
+WINDOWED_PROGRAM = """
+claim ok;
+evidence sensor from "sensor";
+readings samples from sensor window 2;
+decisions verdict limit 8;
+journal window 1;
+
+event sample v min 0 max 100;
+event decide;
+
+on sample sample samples = v supports ok;
+on decide when committed(verdict) reopen verdict because latest(samples);
+on decide commit verdict because enough using history_count(samples);
+"""
+
+LATER_CAVEATS_PROGRAM = """
+claim ok;
+evidence reading from "sensor";
+caveat stale consequence material;
+caveat rough consequence low;
+decisions plan limit 4;
+
+event observe;
+event commit_plan;
+event mark_stale;
+event clear_stale;
+event reopen_and_recommit;
+
+on observe reveal reading supports ok;
+on commit_plan commit plan because enough using qualified(1, reading);
+on mark_stale qualify reading with stale;
+on clear_stale unqualify reading with stale;
+on reopen_and_recommit reopen plan because reading;
+on reopen_and_recommit qualify reading with rough;
+on reopen_and_recommit commit plan because enough using qualified(2, reading) retaining rough;
+"""
+
+THRESHOLDS_PROGRAM = """
+claim ready;
+evidence check_in from "sensor";
+readings scores from check_in limit 4;
+decisions launch limit 2;
+threshold floor = 70;
+
+event measure v min 0 max 100;
+event approve;
+
+on measure sample scores = v supports ready;
+on approve when latest(scores) >= floor commit launch because enough using latest(scores);
+on approve when latest(scores) < floor reject "below floor";
+"""
+
+
+class ExplainTests(unittest.TestCase):
+    def test_explain_and_format_with_events_and_observed_by(self) -> None:
+        events: List[Dict[str, Any]] = []
+        with caveat.open(ASSESSMENT) as session:
+            for name, payload in (
+                ("assess", {}),
+                ("observe", {"confidence": 85}),
+                ("assess", {}),
+                ("retract", {}),
+            ):
+                outcome = session.dispatch(name, payload)
+                if isinstance(outcome, caveat.Accepted):
+                    events.append({
+                        "event": name,
+                        "payload": payload,
+                        "outcome": {"outcome": "accepted"},
+                        "sequence": outcome.snapshot["sequence"],
+                        "effects": outcome.snapshot["effects"],
+                    })
+                else:
+                    events.append({
+                        "event": name,
+                        "payload": payload,
+                        "outcome": {
+                            "outcome": "rejected",
+                            "origin": outcome.origin,
+                            "code": outcome.code,
+                            "message": outcome.message,
+                        },
+                    })
+            snapshot = session.snapshot()
+
+        report = caveat.explain(snapshot, events)
+        self.assertEqual(report["schema"], caveat.EXPLAIN_SCHEMA)
+        self.assertEqual(report["sequence"], 3)
+        self.assertEqual(len(report["events"]), 4)
+        self.assertNotIn("effects", report["events"][1])
+        self.assertEqual(report["decisions"][0]["name"], "assessment")
+        revision = report["decisions"][0]["revisions"][0]
+        self.assertEqual(revision["id"], "assessment@1")
+        self.assertEqual(revision["status"], "reopened")
+        self.assertEqual(revision["observed_by"], [
+            {"evidence": "observations@1", "sequence": 1, "event": "observe", "payload": {"confidence": 85}},
+        ])
+        self.assertEqual(len(revision["withdrawn"]), 1)
+        self.assertEqual(revision["withdrawn"][0]["evidence"], "observations@1")
+
+        text = caveat.format_explanation(report, "assessment")
+        self.assertIn("assessment after 4 events (sequence 3)", text)
+        self.assertIn("refused (policy): No observation to assess.", text)
+        self.assertIn("observations@1: observed at #1 observe {\"confidence\":85}", text)
+        self.assertIn("observations@1 has since been withdrawn at #3 because recheck", text)
+
+    def test_explain_reports_agent_attribution(self) -> None:
+        events: List[Dict[str, Any]] = []
+        with caveat.open(AGENTS) as session:
+            for name, payload, agent in (
+                ("delegate", {}, "main"),
+                ("sub_report", {"n": 3}, "sub"),
+                ("note", {}, "reviewer"),
+                ("main_return", {}, "main"),
+            ):
+                outcome = session.dispatch(name, payload, agent=agent)
+                assert isinstance(outcome, caveat.Accepted)
+                events.append({
+                    "event": name,
+                    "payload": payload,
+                    "agent": agent,
+                    "outcome": {"outcome": "accepted"},
+                    "sequence": outcome.snapshot["sequence"],
+                    "effects": outcome.snapshot["effects"],
+                })
+            snapshot = session.snapshot()
+
+        report = caveat.explain(snapshot, events)
+        text = caveat.format_explanation(report, "agents")
+        self.assertIn("delegate by main", text)
+        self.assertIn("sub_report by sub", text)
+        self.assertIn("note by reviewer", text)
+
+    def test_later_caveats_take_back_and_lineage_notes(self) -> None:
+        with caveat.open(LATER_CAVEATS_PROGRAM) as session:
+            session.dispatch("observe")
+            session.dispatch("commit_plan")
+            session.dispatch("mark_stale")
+            snap_stale = session.snapshot()
+
+            without_opts = caveat.explain(snap_stale)
+            self.assertNotIn("qualified_since", without_opts["decisions"][0]["revisions"][0])
+            self.assertNotIn("lineage_from", without_opts["decisions"][0]["revisions"][0])
+
+            with_later = caveat.explain(snap_stale, later_caveats=True, lineage_notes=True)
+            rev1 = with_later["decisions"][0]["revisions"][0]
+            self.assertEqual(rev1["qualified_since"], [{"evidence": "reading", "caveats": ["stale"]}])
+            self.assertEqual(rev1["lineage_from"], [])
+            self.assertIn("reading now carries stale, absent from this record", caveat.format_explanation(with_later))
+
+            session.dispatch("clear_stale")
+            snap_cleared = session.snapshot()
+            cleared_report = caveat.explain(snap_cleared, later_caveats=True)
+            self.assertEqual(cleared_report["decisions"][0]["revisions"][0]["qualified_since"], [])
+            self.assertIn("stale taken back at #4 clear_stale", caveat.format_explanation(cleared_report))
+
+            dep_stale = caveat.dependents(snap_cleared, "stale")
+            self.assertEqual(len(dep_stale.get("taken_back") or []), 1)
+            self.assertIn("Taken back", caveat.format_dependents(dep_stale, "plan", 4))
+
+            session.dispatch("reopen_and_recommit")
+            snap_recommitted = session.snapshot()
+            lineage_report = caveat.explain(snap_recommitted, lineage_notes=True)
+            self.assertEqual(len(lineage_report["decisions"][0]["revisions"]), 2)
+
+    def test_thresholds_appear_in_explanation(self) -> None:
+        with caveat.open(THRESHOLDS_PROGRAM) as session:
+            session.dispatch("measure", {"v": 85})
+            session.dispatch("approve")
+            snapshot = session.snapshot()
+        report = caveat.explain(snapshot)
+        rev = report["decisions"][0]["revisions"][0]
+        self.assertEqual(rev["thresholds"], {"floor": 70.0})
+        text = caveat.format_explanation(report, "launch")
+        self.assertIn("thresholds: floor = 70", text)
+
+    def test_archive_reconstruction_and_conflict_refusal(self) -> None:
+        archive: List[Dict[str, Any]] = []
+        with caveat.open(WINDOWED_PROGRAM) as session:
+            for name, payload in (
+                ("sample", {"v": 10}),
+                ("decide", {}),
+                ("sample", {"v": 20}),
+                ("sample", {"v": 30}),
+                ("decide", {}),
+            ):
+                session.dispatch(name, payload)
+                archive.extend(session.drain_archive())
+            snapshot = session.snapshot()
+
+        without_archive = caveat.explain(snapshot)
+        rev_without = without_archive["decisions"][0]["revisions"][0]
+        self.assertEqual(rev_without["grounds"]["departed"][0]["archive_status"], "unavailable")
+
+        with_archive = caveat.explain(snapshot, archive=archive)
+        rev_with = with_archive["decisions"][0]["revisions"][0]
+        self.assertEqual(rev_with["grounds"]["departed"][0]["archive_status"], "complete")
+        self.assertEqual(rev_with["grounds"]["departed"][0]["records"], ["samples@1"])
+        self.assertIn("archive membership reconstructed", caveat.format_explanation(with_archive))
+
+        dep_with = caveat.dependents(snapshot, "samples@1", archive=archive)
+        self.assertEqual(dep_with["schema"], caveat.DEPENDENTS_SCHEMA)
+        self.assertTrue(dep_with.get("departed"))
+        self.assertEqual(dep_with["decisions"][0]["basis"], "grounds")
+        self.assertEqual(dep_with["decisions"][0]["via"], ["samples@1"])
+
+        dep_without = caveat.dependents(snapshot, "samples@1")
+        self.assertEqual(dep_without["decisions"][0]["basis"], "may rest on")
+
+        tampered = copy.deepcopy(archive)
+        for item in tampered:
+            if item.get("record") == "samples@1":
+                item["departed_at"] = 999
+                break
+        with_tampered = caveat.explain(snapshot, archive=tampered)
+        self.assertEqual(with_tampered["decisions"][0]["revisions"][0]["grounds"]["departed"][0]["archive_status"],
+                         "unavailable")
+
+
+class DependentsAndUndoTests(unittest.TestCase):
+    def test_dependents_and_undo_list_on_withdrawal(self) -> None:
+        with caveat.open(ASSESSMENT) as session:
+            session.dispatch("observe", {"confidence": 85})
+            session.dispatch("assess")
+            session.dispatch("retract")
+            snapshot = session.snapshot()
+
+        dep = caveat.dependents(snapshot, "observations")
+        self.assertEqual(dep["schema"], caveat.DEPENDENTS_SCHEMA)
+        self.assertEqual(dep["subject"], "observations")
+        self.assertEqual(dep["kind"], "evidence")
+        self.assertEqual(len(dep["withdrawals"]), 1)
+        self.assertEqual(dep["decisions"][0]["id"], "assessment@1")
+        self.assertEqual(dep["decisions"][0]["basis"], "grounds")
+        text = caveat.format_dependents(dep, "assessment", 3)
+        self.assertIn("What rests on observations in assessment after 3 events (sequence 3)", text)
+        self.assertIn("observations@1 withdrawn at #3 during retract because recheck", text)
+
+        dep_reason = caveat.dependents(snapshot, "recheck")
+        self.assertEqual(len(dep_reason["reasonForWithdrawals"]), 1)
+        self.assertIn("Withdrawals resting on this reason", caveat.format_dependents(dep_reason, "assessment", 3))
+
+        with self.assertRaises(KeyError):
+            caveat.dependents(snapshot, "no_such_symbol")
+
+        undo = caveat.undo_list(snapshot)
+        self.assertEqual(undo["schema"], caveat.UNDO_SCHEMA)
+        self.assertEqual(len(undo["withdrawals"]), 1)
+        self.assertEqual(len(undo["decisions"]), 1)
+        self.assertEqual(undo["decisions"][0]["id"], "assessment@1")
+        self.assertEqual(undo["decisions"][0]["status"], "reopened")
+        undo_text = caveat.format_undo_list(undo, "assessment", 3)
+        self.assertIn("What rests on withdrawn evidence in assessment after 3 events (sequence 3)", undo_text)
+        self.assertIn("Reopened", undo_text)
+        self.assertIn("rests on observations@1 withdrawn at #3 during retract because recheck", undo_text)
+
+
+if __name__ == "__main__":
+    unittest.main()

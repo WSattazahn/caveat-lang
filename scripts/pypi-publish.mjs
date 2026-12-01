@@ -318,7 +318,7 @@ export function expandTags(compressed) {
 // own modules, and the package itself (in a docstring's example), and call no
 // built-in that reaches outside (docs/PACKAGE_SECURITY.md, "The Python
 // package"). The match is textual, so docstrings and comments count.
-export const PYTHON_IMPORTS = ['__future__', 'collections.abc', 'dataclasses', 'html', 'json', 'math', 'operator', 'threading', 'typing'];
+export const PYTHON_IMPORTS = ['__future__', 'collections.abc', 'dataclasses', 'hashlib', 'html', 'json', 'math', 'operator', 're', 'threading', 'typing'];
 const allowedImport = module => module.startsWith('.') || PYTHON_IMPORTS.includes(module)
   || module === DISTRIBUTION || module.startsWith(`${DISTRIBUTION}.`);
 

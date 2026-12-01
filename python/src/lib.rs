@@ -161,6 +161,40 @@ impl NativeSession {
         self.with(|inner| inner.dispatch_view_delta_outcome_as(event, payload_json, agent))
     }
 
+    fn what_if_view_outcome(&mut self, event: &str, payload_json: &str) -> PyResult<String> {
+        self.with(|inner| inner.what_if_view_outcome(event, payload_json))
+    }
+
+    fn what_if_view_fields_outcome(
+        &mut self,
+        event: &str,
+        payload_json: &str,
+        fields_json: &str,
+    ) -> PyResult<String> {
+        self.with(|inner| inner.what_if_view_fields_outcome(event, payload_json, fields_json))
+    }
+
+    fn what_if_view_outcome_as(
+        &mut self,
+        event: &str,
+        payload_json: &str,
+        agent: &str,
+    ) -> PyResult<String> {
+        self.with(|inner| inner.what_if_view_outcome_as(event, payload_json, agent))
+    }
+
+    fn what_if_view_fields_outcome_as(
+        &mut self,
+        event: &str,
+        payload_json: &str,
+        fields_json: &str,
+        agent: &str,
+    ) -> PyResult<String> {
+        self.with(|inner| {
+            inner.what_if_view_fields_outcome_as(event, payload_json, fields_json, agent)
+        })
+    }
+
     fn snapshot(&mut self) -> PyResult<String> {
         self.with(|inner| Ok(inner.snapshot()))
     }

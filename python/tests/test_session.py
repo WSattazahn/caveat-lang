@@ -138,6 +138,35 @@ class DispatchTests(unittest.TestCase):
         assert isinstance(outcome, caveat.AcceptedDelta)
         self.assertIsInstance(outcome.delta, dict)
 
+    def test_what_if_leaves_session_unchanged(self) -> None:
+        before = self.session.save()
+        preview = self.session.what_if("observe", {"confidence": 85})
+        assert isinstance(preview, caveat.AcceptedView)
+        self.assertEqual(preview.view["sequence"], 1)
+        self.assertEqual(self.session.snapshot()["sequence"], 0)
+        self.assertEqual(self.session.save(), before)
+
+        selected = self.session.what_if("observe", {"confidence": 85}, fields=["bindings"])
+        assert isinstance(selected, caveat.AcceptedView)
+        self.assertEqual(set(selected.view), {"schema", "sequence", "last_event", "bindings"})
+        self.assertEqual(self.session.save(), before)
+
+        rejected = self.session.what_if("assess")
+        self.assertEqual(rejected, caveat.Rejected("policy", "reject", "No observation to assess."))
+        self.assertEqual(self.session.save(), before)
+
+        with self.assertRaises(ValueError):
+            self.session.what_if("observe", {"confidence": 85}, fields=["bindings", "bindings"])
+        with self.assertRaises(ValueError):
+            self.session.what_if("observe", {"confidence": 85}, fields=["nonsense"])  # type: ignore[list-item]
+        with self.assertRaises(caveat.PayloadError):
+            self.session.what_if("observe", {"confidence": float("nan")})
+        self.assertEqual(self.session.state, "open")
+        self.assertEqual(self.session.save(), before)
+
+        actual = self.session.dispatch_view("observe", {"confidence": 85})
+        self.assertEqual(actual, preview)
+
     def test_views(self) -> None:
         self.assertEqual(self.session.view()["schema"], json.loads(self.session.view_text())["schema"])
         self.assertIn("schema", self.session.view(schema="0.2"))
@@ -255,6 +284,40 @@ class LifecycleTests(unittest.TestCase):
             session.dispatch("observe", {"confidence": 1})
         self.assertEqual(session.state, "fatal")
 
+    def test_what_if_runtime_failure_keeps_session_open_but_trap_marks_fatal(self) -> None:
+        session = caveat.open(SOURCE)
+
+        class CopyFails:
+            def what_if_view_outcome(self, event: str, payload: str) -> str:
+                report = {"schema": caveat.DISPATCH_SCHEMA, "outcome": "fatal", "code": "invariant",
+                          "message": "copy failed"}
+                raise _runtime.RuntimeFailure(json.dumps(report))
+
+        session._native = CopyFails()  # type: ignore[assignment]
+        with self.assertRaises(caveat.FatalError) as caught:
+            session.what_if("observe", {"confidence": 1})
+        assert caught.exception.report is not None
+        self.assertEqual(caught.exception.report["code"], "invariant")
+        self.assertEqual(session.state, "open")
+
+        class BadJson:
+            def what_if_view_outcome(self, event: str, payload: str) -> str:
+                return "not json"
+
+        session._native = BadJson()  # type: ignore[assignment]
+        with self.assertRaises(caveat.FatalError):
+            session.what_if("observe", {"confidence": 1})
+        self.assertEqual(session.state, "open")
+
+        class Panics:
+            def what_if_view_outcome(self, event: str, payload: str) -> str:
+                raise _runtime.Trap("panic in copy")
+
+        session._native = Panics()  # type: ignore[assignment]
+        with self.assertRaises(caveat.FatalError):
+            session.what_if("observe", {"confidence": 1})
+        self.assertEqual(session.state, "fatal")
+
 
 class AgentTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -273,6 +336,15 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(accepted.snapshot["last_agent"], "main")
 
     def test_every_dispatch_form_takes_an_agent(self) -> None:
+        preview_refused = self.session.what_if("delegate", agent="sub")
+        assert isinstance(preview_refused, caveat.Rejected)
+        self.assertEqual((preview_refused.origin, preview_refused.code), ("input", "wrong_agent"))
+        preview_ok = self.session.what_if("delegate", agent="main")
+        self.assertIsInstance(preview_ok, caveat.AcceptedView)
+        preview_fields = self.session.what_if("delegate", fields=["bindings"], agent="main")
+        assert isinstance(preview_fields, caveat.AcceptedView)
+        self.assertEqual(set(preview_fields.view), {"schema", "sequence", "last_event", "bindings"})
+        self.assertEqual(self.session.snapshot()["sequence"], 0)
         self.session.dispatch("delegate", agent="main")
         view = self.session.dispatch_view("sub_report", {"n": 3}, agent="sub")
         self.assertIsInstance(view, caveat.AcceptedView)

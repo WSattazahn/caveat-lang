@@ -24,8 +24,6 @@ after which the session cannot be used.
 from __future__ import annotations
 
 import json
-import math
-import operator
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -33,11 +31,26 @@ from html import escape
 from typing import Any, Callable, ClassVar, Dict, Iterable, List, Literal, Optional, Tuple, TypeVar, Union
 
 from ._display import state_html
+from ._explain import (
+    DEPENDENTS_SCHEMA,
+    EXPLAIN_SCHEMA,
+    UNDO_SCHEMA,
+    dependents,
+    explain,
+    format_dependents,
+    format_explanation,
+    format_undo_list,
+    undo_list,
+)
+from ._json import format_payload, string_text
 from ._runtime import NativeSession, RuntimeFailure, Trap
 
 __all__ = [
+    "DEPENDENTS_SCHEMA",
     "DISPATCH_SCHEMA",
+    "EXPLAIN_SCHEMA",
     "ORIGINS",
+    "UNDO_SCHEMA",
     "VIEW_FIELDS",
     "Accepted",
     "AcceptedDelta",
@@ -57,10 +70,16 @@ __all__ = [
     "ViewField",
     "check",
     "decision_history",
+    "dependents",
+    "explain",
+    "format_dependents",
+    "format_explanation",
+    "format_undo_list",
     "interface",
     "open",
     "payload_text",
     "restore",
+    "undo_list",
 ]
 
 __version__ = "1.5.0"
@@ -178,7 +197,7 @@ class Accepted:
 
 @dataclass(frozen=True, repr=False)
 class AcceptedView:
-    """An accepted event, from ``Session.dispatch_view``: the view after it."""
+    """An accepted event, from ``Session.dispatch_view`` or ``Session.what_if``: the view after it."""
 
     view: JsonObject
     accepted: ClassVar[Literal[True]] = True
@@ -219,94 +238,6 @@ class Rejected:
 
 # --- payloads ---------------------------------------------------------------
 
-_SAFE_INTEGER = 2**53
-
-
-def _number_text(value: float) -> str:
-    """``value`` as JavaScript's ``JSON.stringify`` writes it.
-
-    The runtime reads ``1`` and ``1.0`` as different numbers, so a payload
-    must be written as the JavaScript kit writes it for the two to agree.
-    Both languages find the same shortest digits; only the layout differs
-    (ECMAScript Number::toString).
-    """
-    if value == 0:
-        return "0"
-    sign = "-" if value < 0 else ""
-    mantissa, _, exponent = repr(abs(value)).partition("e")
-    whole, _, fraction = mantissa.partition(".")
-    digits = (whole + fraction).lstrip("0").rstrip("0")
-    # ECMAScript's n: the value is 0.DIGITS times ten to the power `point`.
-    point = int(exponent or 0)
-    if whole == "0":
-        point -= len(fraction) - len(fraction.lstrip("0"))
-    else:
-        point += len(whole)
-    count = len(digits)
-    if count <= point <= 21:
-        return sign + digits + "0" * (point - count)
-    if 0 < point <= 21:
-        return sign + digits[:point] + "." + digits[point:]
-    if -6 < point <= 0:
-        return sign + "0." + "0" * -point + digits
-    shown = digits[0] + ("." + digits[1:] if count > 1 else "")
-    power = point - 1
-    return f"{sign}{shown}e{'+' if power > 0 else '-'}{abs(power)}"
-
-
-def _string_text(value: str, at: str) -> str:
-    try:
-        value.encode("utf-8")
-    except UnicodeEncodeError:
-        raise PayloadError(f"payload {at or 'value'} has a lone surrogate, which UTF-8 cannot carry") from None
-    return json.dumps(value, ensure_ascii=False)
-
-
-def _write(value: object, at: str, out: List[str]) -> None:
-    if value is None:
-        out.append("null")
-    elif value is True:
-        out.append("true")
-    elif value is False:
-        out.append("false")
-    elif isinstance(value, str):
-        out.append(_string_text(value, at))
-    elif isinstance(value, float):
-        if not math.isfinite(value):
-            raise PayloadError(f"payload {at or 'value'} is not a finite number")
-        out.append(_number_text(value))
-    elif isinstance(value, (list, tuple)):
-        out.append("[")
-        for index, item in enumerate(value):
-            if index:
-                out.append(",")
-            _write(item, f"{at}/{index}", out)
-        out.append("]")
-    elif isinstance(value, Mapping):
-        out.append("{")
-        for index, (key, item) in enumerate(value.items()):
-            if not isinstance(key, str):
-                raise PayloadError(f"payload {at or 'value'} has a key that is not a string: {key!r}")
-            if index:
-                out.append(",")
-            out.append(_string_text(key, at))
-            out.append(":")
-            _write(item, f"{at}/{key}", out)
-        out.append("}")
-    else:
-        _write_integer(value, at, out)
-
-
-def _write_integer(value: object, at: str, out: List[str]) -> None:
-    """An int, or anything that is one (such as numpy.int64), as JSON."""
-    try:
-        integer = operator.index(value)  # type: ignore[arg-type]
-    except TypeError:
-        raise PayloadError(f"payload {at or 'value'} cannot be sent as JSON: {type(value).__name__}") from None
-    if abs(integer) > _SAFE_INTEGER:
-        raise PayloadError(f"payload {at or 'value'} is an integer JSON numbers cannot hold exactly")
-    out.append(_number_text(float(integer)))
-
 
 def payload_text(payload: object) -> str:
     """The payload as JSON text, with the meaning the JavaScript kit's would have.
@@ -318,9 +249,7 @@ def payload_text(payload: object) -> str:
     2**53, which JSON numbers do not hold exactly, and for a string UTF-8
     cannot carry. Negative zero is written as 0, as JavaScript writes it.
     """
-    out: List[str] = []
-    _write(payload, "", out)
-    return "".join(out)
+    return format_payload(payload, PayloadError)
 
 
 # --- reading the runtime's text ---------------------------------------------
@@ -350,9 +279,14 @@ def _parsed(text: str, what: str) -> Any:
 Outcome = TypeVar("Outcome", Accepted, AcceptedView, AcceptedDelta)
 
 
-def _outcome(text: str, field: str, accepted: Callable[[JsonObject], Outcome]) -> Union[Outcome, Rejected]:
+def _outcome(
+    text: str,
+    field: str,
+    accepted: Callable[[JsonObject], Outcome],
+    what: str = "dispatch",
+) -> Union[Outcome, Rejected]:
     """Read one dispatch outcome. Anything Dispatch 0.1 does not allow is fatal."""
-    outcome = _parsed(text, "dispatch")
+    outcome = _parsed(text, what)
     if isinstance(outcome, dict) and outcome.get("schema") == DISPATCH_SCHEMA:
         if outcome.get("outcome") == "accepted" and isinstance(outcome.get(field), dict):
             return accepted(outcome[field])
@@ -377,7 +311,7 @@ def _fields_text(fields: Iterable[ViewField]) -> str:
 def _event_text(event: str) -> str:
     if not isinstance(event, str) or not event:
         raise ValueError("event must be a non-empty string")
-    _string_text(event, "event name")
+    string_text(event, "event name", PayloadError)
     return event
 
 
@@ -386,7 +320,7 @@ def _agent_text(agent: Optional[str]) -> Optional[str]:
         return None
     if not isinstance(agent, str) or not agent:
         raise ValueError("agent must be a non-empty string")
-    _string_text(agent, "agent name")
+    string_text(agent, "agent name", PayloadError)
     return agent
 
 
@@ -554,6 +488,42 @@ class Session:
             lambda native, name, text: native.dispatch_view_delta_outcome_as(name, text, sender), "delta",
             AcceptedDelta, event, payload,
         )
+
+    def what_if(
+        self,
+        event: str,
+        payload: Optional[Payload] = None,
+        *,
+        fields: Optional[Iterable[ViewField]] = None,
+        agent: Optional[str] = None,
+    ) -> Union[AcceptedView, Rejected]:
+        """What ``dispatch_view`` would return for this event, run on a copy.
+
+        This session, its save and its archive are unchanged, whatever the
+        outcome. A runtime failure on the copy raises ``FatalError`` without
+        making this session unusable; a runtime panic (``Trap``) marks this
+        session fatal. ``fields`` and ``agent`` are as for ``dispatch_view``.
+        """
+        native = self._usable()
+        sender = _agent_text(agent)
+        chosen = None if fields is None else _fields_text(fields)
+        name = _event_text(event)
+        text = payload_text({} if payload is None else payload)
+        try:
+            if sender is None:
+                if chosen is None:
+                    raw = native.what_if_view_outcome(name, text)
+                else:
+                    raw = native.what_if_view_fields_outcome(name, text, chosen)
+            elif chosen is None:
+                raw = native.what_if_view_outcome_as(name, text, sender)
+            else:
+                raw = native.what_if_view_fields_outcome_as(name, text, chosen, sender)
+        except Trap as error:
+            raise self._fail(error) from None
+        except RuntimeFailure as error:
+            raise _fatal_from(error) from None
+        return _outcome(raw, "view", AcceptedView, what="what_if")
 
     def snapshot(self) -> JsonObject:
         """The session's full state, as a new dict."""
