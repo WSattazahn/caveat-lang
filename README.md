@@ -95,7 +95,7 @@ npx --no-install caveat-lang explain umbrella.cav events.jsonl
 | **Walk through Caveat step by step** | [Getting started](kit/docs/GETTING_STARTED.md) · [Worked example](kit/docs/WORKED_EXAMPLE.md) |
 | **Connect an agent over MCP (local or hosted)** | [MCP server](#mcp-server) · [MCP setup & limits](kit/docs/MCP.md) |
 | **Write `.cav` programs cleanly** | [Authoring card](kit/docs/AUTHORING_CARD.md) · [Caveat on one page](kit/docs/REFERENCE.md) · [Authoring guide](docs/AI_AUTHORING.md) |
-| **Embed Caveat in Node, browser, or Python** | [Agent quickstart](kit/docs/AGENT_START.md) · [Integration starter](kit/docs/STARTER.md) · [Python `caveat serve` example](kit/examples/agent-evidence/README.md) · [Python native package](python/README.md) |
+| **Use Caveat from your program (JS, Python, HTTP, MCP)** | [Use Caveat from your program](docs/USE_FROM_YOUR_PROGRAM.md) · [Integration starter](kit/docs/STARTER.md) · [Python native package](python/README.md) · [Python `caveat serve` example](kit/examples/agent-evidence/README.md) · [Agent quickstart](kit/docs/AGENT_START.md) |
 | **Use Caveat in a game** | [Caveat in a game](kit/docs/GAMES.md) · [Intel betrayal example](kit/examples/intel-betrayal/README.md) |
 | **See three agents share one ledger in your browser** | [Three agents, one record](https://wsattazahn.github.io/caveat-lang/agents.html) |
 | **Test withdrawal guarantees in your browser** | [Try to break this](https://wsattazahn.github.io/caveat-lang/break.html) |

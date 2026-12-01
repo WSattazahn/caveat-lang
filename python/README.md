@@ -32,6 +32,9 @@ with caveat.open(source) as session:
 The language itself is documented with the npm kit:
 [Caveat on one page](https://github.com/WSattazahn/caveat-lang/blob/main/kit/docs/REFERENCE.md) and the
 [worked example](https://github.com/WSattazahn/caveat-lang/blob/main/kit/docs/WORKED_EXAMPLE.md).
+To compare the Python package with JavaScript, `caveat serve` (stdio or
+`--http`), `caveat types` and MCP, read
+[Use Caveat from your program](https://github.com/WSattazahn/caveat-lang/blob/main/docs/USE_FROM_YOUR_PROGRAM.md).
 
 ## Install
 

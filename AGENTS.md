@@ -10,6 +10,9 @@ says what the proofs and tests cover and where they stop.
 
 - Read [the authoring guide](docs/AI_AUTHORING.md) and
   [the language in brief](kit/docs/REFERENCE.md) before writing Caveat source.
+- Read [Use Caveat from your program](docs/USE_FROM_YOUR_PROGRAM.md) to pick
+  between the JS/Python session library, the persisting host, `caveat serve`
+  (stdio or `--http`), `caveat types` and MCP.
 - Use the [agent quickstart](kit/docs/AGENT_START.md) for an installed package,
   without Rust; it links to the full getting-started and authoring guides.
 - For an agent or tool integration, start with the
