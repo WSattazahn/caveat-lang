@@ -71,9 +71,10 @@ export function validateAuthoringArguments(toolName, args) {
     if (!Array.isArray(events)) fail('events must be an array');
     limit(events.length <= AUTHORING_LIMITS.events, 'events exceeds 1000 entries');
     for (const event of events) {
-      knownFields(event, ['event', 'payload'], 'event');
+      knownFields(event, ['event', 'payload', 'agent'], 'event');
       if (typeof event.event !== 'string' || !event.event) fail('event must name a non-empty event');
       if ('payload' in event && !object(event.payload)) fail('event payload must be an object');
+      if ('agent' in event && (typeof event.agent !== 'string' || !event.agent)) fail('event agent must be a non-empty string');
     }
   };
   if ('events' in args) {
@@ -146,17 +147,20 @@ function replay(runtime, source, events, open = () => runtime.open(source)) {
   let failed = false;
   try {
     snapshot = session.snapshot();
-    for (const { event, payload = {} } of events) {
+    for (const { event, payload = {}, agent } of events) {
+      const agentField = agent === undefined ? {} : { agent };
       try {
-        const { snapshot: after, ...outcome } = session.dispatch(event, payload);
-        sent.push({ event, payload, outcome,
+        const { snapshot: after, ...outcome } = agent === undefined
+          ? session.dispatch(event, payload)
+          : session.dispatch(event, payload, { agent });
+        sent.push({ event, payload, ...agentField, outcome,
           ...(outcome.outcome === 'accepted' ? { sequence: after.sequence, effects: after.effects } : {}) });
         if (outcome.outcome === 'accepted') {
           snapshot = after;
           for (const item of session.drainArchive()) archive.push(item);
         }
       } catch (error) {
-        sent.push({ event, payload, outcome: { outcome: 'fatal', kind: error.kind ?? null, message: error.message } });
+        sent.push({ event, payload, ...agentField, outcome: { outcome: 'fatal', kind: error.kind ?? null, message: error.message } });
         failed = true;
         break;
       }
@@ -241,7 +245,7 @@ export async function runAuthoringOperation(toolName, args, { runtimeDirectory }
     }
     // Each record is a ledger of the one program, named by the record.
     const ledgers = args.records.map(record => ({ program, name: record.name, events_file: record.name, source: args.source,
-      events: record.events.map(({ event, payload = {} }) => ({ event, payload })) }));
+      events: record.events.map(({ event, payload = {}, agent }) => ({ event, payload, ...(agent === undefined ? {} : { agent }) })) }));
     const report = findDecisions(source => runtime.open(source), ledgers, args.query);
     const failed = report.searched.find(entry => entry.error);
     if (failed) throw new AuthoringError('runtime', failed.error);
@@ -256,7 +260,7 @@ export async function runAuthoringOperation(toolName, args, { runtimeDirectory }
   const { snapshot, sent, archive, failed } = replayed;
   if (operation === 'explain') return wrap(failed ? 1 : 0, { program, ...explain(snapshot, sent, { archive }) });
   try {
-    const events = sent.map(({ event, payload, outcome }) => ({ event, payload, outcome }));
+    const events = sent.map(({ event, payload, agent, outcome }) => ({ event, payload, ...(agent === undefined ? {} : { agent }), outcome }));
     return wrap(failed ? 1 : 0, { program, events, ...dependents(snapshot, args.subject, { archive }) });
   } catch (error) {
     return wrap(2, { program, subject: args.subject, error: error.message });
@@ -330,8 +334,11 @@ function dispatchStep(runtime, args, wrap) {
   let save;
   const session = open();
   try {
-    for (const { event, payload, outcome } of sent) {
-      if (outcome.outcome === 'accepted') session.dispatch(event, payload);
+    for (const { event, payload, agent, outcome } of sent) {
+      if (outcome.outcome === 'accepted') {
+        if (agent === undefined) session.dispatch(event, payload);
+        else session.dispatch(event, payload, { agent });
+      }
     }
     save = compactSave(session);
   } catch (error) { throw new AuthoringError('runtime', `cannot save the step: ${error.message}`); }

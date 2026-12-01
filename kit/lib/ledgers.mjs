@@ -19,14 +19,17 @@ function run(open, events) {
   const sent = [];
   let snapshot = session.snapshot();
   try {
-    for (const [index, { event, payload = {} }] of events.entries()) {
+    for (const [index, { event, payload = {}, agent }] of events.entries()) {
+      const agentField = agent === undefined ? {} : { agent };
       try {
-        const { snapshot: after, ...outcome } = session.dispatch(event, payload);
-        sent.push({ index, event, payload, outcome,
+        const { snapshot: after, ...outcome } = agent === undefined
+          ? session.dispatch(event, payload)
+          : session.dispatch(event, payload, { agent });
+        sent.push({ index, event, payload, ...agentField, outcome,
           ...(outcome.outcome === 'accepted' ? { sequence: after.sequence, effects: after.effects } : {}) });
         if (outcome.outcome === 'accepted') snapshot = after;
       } catch (error) {
-        sent.push({ index, event, payload, outcome: { outcome: 'fatal', kind: error.kind ?? null, message: error.message } });
+        sent.push({ index, event, payload, ...agentField, outcome: { outcome: 'fatal', kind: error.kind ?? null, message: error.message } });
         break;
       }
     }

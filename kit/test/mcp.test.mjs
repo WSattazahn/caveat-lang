@@ -287,6 +287,65 @@ test('each tool advertises the arguments the bridge takes, caveat_dispatch its m
   assert.deepEqual(Object.keys(dispatch.properties), ['source', 'save', 'moduleBindings', 'events']);
   assert.deepEqual(dispatch.properties.moduleBindings.enum, ['scoped', 'legacy-hold-capture']);
   assert.deepEqual(dispatch.required, ['source']);
+  for (const name of ['caveat_explain', 'caveat_dependents', 'caveat_dispatch']) {
+    const props = MCP_TOOLS.find(tool => tool.name === name).inputSchema.properties.events.items.properties;
+    assert.equal(props.agent.type, 'string', `${name} event schema advertises agent`);
+    assert.equal(props.agent.minLength, 1);
+  }
+  const findEventProps = MCP_TOOLS.find(tool => tool.name === 'caveat_find').inputSchema.properties.records.items.properties.events.items.properties;
+  assert.equal(findEventProps.agent.type, 'string', 'caveat_find record event schema advertises agent');
+});
+
+test('MCP tools accept optional agent on events and refuse invalid agent without spawning', async () => {
+  const agentSource = `claim ready;
+evidence probe from "sensor";
+readings values from probe limit 4;
+decisions go limit 2;
+agent sub sends read;
+agent main sends decide;
+event read v min 0 max 100;
+event decide;
+on read sample values = v supports ready;
+on decide commit go because enough using latest(values);`;
+  const client = connection();
+  try {
+    await client.initialize();
+    const evs = [{ event: 'read', payload: { v: 75 }, agent: 'sub' }, { event: 'decide', agent: 'sub' }, { event: 'decide', agent: 'main' }];
+    client.send(call(1, 'caveat_explain', { source: agentSource, events: evs }));
+    const explained = (await client.wait(1)).result.structuredContent;
+    assert.equal(explained.exitCode, 0);
+    assert.deepEqual(explained.report.events.map(item => [item.agent, item.outcome.outcome]), [['sub', 'accepted'], ['sub', 'rejected'], ['main', 'accepted']]);
+    assert.equal(explained.report.events[1].outcome.code, 'wrong_agent');
+
+    client.send(call(2, 'caveat_dependents', { source: agentSource, subject: 'values', events: evs }));
+    const deps = (await client.wait(2)).result.structuredContent;
+    assert.equal(deps.exitCode, 0);
+    assert.equal(deps.report.changes[0].agent, 'main');
+
+    client.send(call(3, 'caveat_dispatch', { source: agentSource, events: evs.slice(0, 1) }));
+    const step1 = (await client.wait(3)).result.structuredContent;
+    assert.equal(step1.exitCode, 0);
+    client.send(call(4, 'caveat_dispatch', { source: agentSource, save: step1.report.save, events: evs.slice(2) }));
+    const step2 = (await client.wait(4)).result.structuredContent;
+    assert.equal(step2.exitCode, 0);
+    assert.equal(step2.report.decisions[0].revisions[0].history[0].agent, 'main');
+
+    client.send(call(5, 'caveat_find', { source: agentSource, records: [{ name: 'r1', events: evs }], query: 'go sensor' }));
+    const found = (await client.wait(5)).result.structuredContent;
+    assert.equal(found.exitCode, 0);
+    assert.equal(found.report.found[0].history[0].agent, 'main');
+  } finally { assert.equal(await client.close(), 0); }
+
+  let spawns = 0;
+  const guarded = connection({ spawnWorker() { spawns++; throw new Error('must not spawn'); } });
+  try {
+    await guarded.initialize();
+    guarded.send(call(1, 'caveat_explain', { source: agentSource, events: [{ event: 'read', agent: '' }] }));
+    const bad = (await guarded.wait(1)).result;
+    assert.equal(bad.isError, true);
+    assert.equal(bad.structuredContent.error.kind, 'input');
+    assert.equal(spawns, 0);
+  } finally { assert.equal(await guarded.close(), 0); }
 });
 
 test('caveat_dispatch takes a module binding reading over MCP and returns a save that names it (D094)', async () => {
