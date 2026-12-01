@@ -1,0 +1,291 @@
+{
+  "schema": "caveat-release-lineage/0.1",
+  "version": "1.6.0",
+  "state": "npm-pypi-and-mcp-distribution-verified",
+  "published": true,
+  "releaseTag": "v1.6.0",
+  "preserveCommitAncestry": true,
+  "integrationReview": "https://github.com/WSattazahn/caveat-lang/pull/530",
+  "integrationBranch": "release/1.6.0-candidate",
+  "maintenanceBranch": null,
+  "integrationIdentity": "PR #530 merged the reviewed 1.6.0 candidate into main without squashing. The annotated tag v1.6.0 (object c39066ffa3f54df71e672e2fbc50fa250e68f57b) peels to the exact tested main revision 1c0106e2536506e9015eb870110e4a96367cd33f. v1.5.0 still peels to 50005f721bac6fd43fcb83cc824327b09cc8d72a, an ancestor of the 1.6.0 revision, and every PR merged to main between the two releases is in 1.6.0 (including D113–D116 and the release-branch publish gate that were cherry-picked to release/1.5.x for 1.5.1). Both npm and PyPI published 1.6.0 from the same release tag v1.6.0.",
+  "scope": "Verification of the exact CI-tested 1.6.0 npm and PyPI packages, the sixth minor release of 1.x cut from main at the merge of PR #530. It promotes Choices 0.1 (choose, lowest, highest) to stable, completes Step 1 of general work around a checked record (Python explain/dependents/undo_list/what_if/open_host/file_store/handoff sharing Node's disk format and loopback store.lock, starter host agents/scoping/waitingRequest/dependents/opt-in event log, caveat serve --http, caveat types --python, optional agent on MCP event inputs, and docs/USE_FROM_YOUR_PROGRAM.md), and includes the four 1.5.1 fixes (D113–D116). This record does not establish a later GitHub release or directory listing.",
+  "publicationGate": "../CONSOLIDATION_PLAN.md#npm-publication-from-rc11-on",
+  "integratedRevision": "1c0106e2536506e9015eb870110e4a96367cd33f",
+  "publicationRecord": "v1.6.0-npm-publication.json",
+  "pypiPublicationRecord": "v1.6.0-pypi-publication.json",
+  "distribution": {
+    "verifiedAt": "2026-12-01T20:42:29.020Z",
+    "record": "v1.6.0-distribution.json",
+    "channels": [
+      "npm-latest",
+      "npm-next",
+      "registry",
+      "pypi"
+    ],
+    "version": "1.6.0",
+    "installPathRecord": "v1.6.0-mcp-install.json"
+  },
+  "publicationVerifiedAt": "2026-12-01T20:28:40.664Z",
+  "publicationRun": "https://github.com/WSattazahn/caveat-lang/actions/runs/46736390573",
+  "publicationAttempt": 3,
+  "publicationArtifact": {
+    "id": 15535653599,
+    "name": "npm-publication-verification",
+    "digest": "sha256:4e9e4cabd392c8cd8231b9b7e89c370550709c2a41d1159ca5b81db7405987cb"
+  },
+  "pypiPublicationVerifiedAt": "2026-12-01T20:21:54.650Z",
+  "pypiPublicationRun": "https://github.com/WSattazahn/caveat-lang/actions/runs/46736396779",
+  "pypiPublicationAttempt": 1,
+  "pypiPublicationArtifact": {
+    "id": 15534149014,
+    "name": "pypi-publication-verification",
+    "digest": "sha256:1c89aca2a659e901b624c204ad810e253ab0dd692d38fa929aad5e7acac994d6"
+  },
+  "runtimeRun": "https://github.com/WSattazahn/caveat-lang/actions/runs/46732360182",
+  "runtimeRunAttempt": 1,
+  "runtimeRunNote": "Attempt 1 passed every job on the push of the 1.6.0 merge (PR #530) to main; round-1 carry was skipped as it is when a run carries no earlier round. The candidate artifact is attempt 1's and is the one published.",
+  "runtimeArtifact": {
+    "id": 15534308647,
+    "name": "kit-package-candidate",
+    "url": "https://github.com/WSattazahn/caveat-lang/actions/runs/46732360182/artifacts/15534308647"
+  },
+  "pythonRun": "https://github.com/WSattazahn/caveat-lang/actions/runs/46732360191",
+  "pythonRunAttempt": 1,
+  "testedTarball": {
+    "url": "https://registry.npmjs.org/caveat-lang/-/caveat-lang-1.6.0.tgz",
+    "bytes": 1998277,
+    "sha256": "b6aa64f81d9c3c70eb2db778999c1cd61ce9bc15267c2318c34307bf33da47b9",
+    "sha512": "a921423b5bbe0dbb5a648413c7cd42f838f7a9beeb48f9e08353895a60d366de82b2740bf4db7bf0c2f605c7e471c2888f2ff24b8a7aef26448bd1826bc56846",
+    "integrity": "sha512-qSFCO1u+DbtaZIQTx81C+Dj3qb7rSPngg1OJWmDTZt6CsnQL9Nt78ML2BcfkccKIjy/yS4p67yZEi9GCa8VoRg=="
+  },
+  "stages": [
+    {
+      "id": "published-1.0.0",
+      "version": "1.0.0",
+      "revision": "e2a1350024352ca707e74491d9405507b166ca23",
+      "tag": "v1.0.0",
+      "published": true,
+      "record": "v1.0.0-npm-publication.json"
+    },
+    {
+      "id": "published-1.0.3",
+      "version": "1.0.3",
+      "revision": "f7131edaf03a8c0d34a34ced47c8ee51f4a555ff",
+      "tag": "v1.0.3",
+      "published": true,
+      "record": "v1.0.3-npm-publication.json",
+      "branch": "release/1.0.x",
+      "ancestorOfRelease": false
+    },
+    {
+      "id": "published-1.1.0",
+      "version": "1.1.0",
+      "revision": "8e25b301c67ab946b2071cdaee14d83b7ce2250a",
+      "tag": "v1.1.0",
+      "published": true,
+      "record": "v1.1.0-npm-publication.json"
+    },
+    {
+      "id": "published-1.2.0",
+      "version": "1.2.0",
+      "revision": "75dbaf5519de5b0dac5bd0c810fdb0bbbbc07966",
+      "tag": "v1.2.0",
+      "published": true,
+      "record": "v1.2.0-npm-publication.json"
+    },
+    {
+      "id": "published-1.3.0",
+      "version": "1.3.0",
+      "revision": "753c8e700b0cf9d6661c185e9ec0faa0ee5ae020",
+      "tag": "v1.3.0",
+      "published": true,
+      "record": "v1.3.0-npm-publication.json"
+    },
+    {
+      "id": "published-1.4.0",
+      "version": "1.4.0",
+      "revision": "1c3d80e41fd2f1788ca41e9855b8d0bdb4f3b48a",
+      "tag": "v1.4.0",
+      "published": true,
+      "record": "v1.4.0-npm-publication.json"
+    },
+    {
+      "id": "published-1.4.1",
+      "version": "1.4.1",
+      "revision": "5e31e83beb097499212965a142207cc800ff46b5",
+      "tag": "v1.4.1",
+      "published": true,
+      "record": "v1.4.1-npm-publication.json"
+    },
+    {
+      "id": "published-1.5.0",
+      "version": "1.5.0",
+      "revision": "50005f721bac6fd43fcb83cc824327b09cc8d72a",
+      "tag": "v1.5.0",
+      "published": true,
+      "record": "v1.5.0-npm-publication.json"
+    },
+    {
+      "id": "published-1.5.1",
+      "version": "1.5.1",
+      "revision": "db40dfca498cb7dceebfcf1b42e1586111f1ef48",
+      "tag": "v1.5.1",
+      "published": true,
+      "record": "v1.5.1-npm-publication.json",
+      "pypiRecord": "v1.5.1-pypi-publication.json",
+      "branch": "release/1.5.x",
+      "ancestorOfRelease": false
+    },
+    {
+      "id": "record-the-1-5-0-publication-and-enforce-server-json-description-limit",
+      "revision": "25cdf4f01f75fa783df243b6933a51b385c0f346",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/507",
+      "mergedAs": "8cfcb73"
+    },
+    {
+      "id": "docs-and-plugin-refresh-1-5-0-docs-web-and-clear-claude-plugin-policy-findings",
+      "revision": "bf86510b6fa37f173bc4a26fbefa8a4f393b065d",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/508",
+      "mergedAs": "d0e6218"
+    },
+    {
+      "id": "docs-refresh-all-1-5-0-guides-fix-broken-links-and-sharpen-discoverability",
+      "revision": "3ba7025d830ef61021683e8daf5016f539bbcb67",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/509",
+      "mergedAs": "a2ddc3e"
+    },
+    {
+      "id": "add-interactive-three-agent-shared-record-demo-agents-html",
+      "revision": "7aa05c0054047d399b316e4af5f804589d4d771b",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/510",
+      "mergedAs": "35db9ed"
+    },
+    {
+      "id": "implement-choices-0-1-choose-lowest-highest-as-a-1-6-draft",
+      "revision": "02b3d05ab77854845834269138b4c733615be510",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/511",
+      "mergedAs": "c12d67c"
+    },
+    {
+      "id": "break-html-show-the-claim-and-the-five-rules-as-pictures",
+      "revision": "0217d454ab26f28336321333c02f88d0ba9fb825",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/384",
+      "mergedAs": "63e1913"
+    },
+    {
+      "id": "keep-a-reused-view-the-same-as-a-fresh-one-d113-d114-d115",
+      "revision": "5c677c0720f25bfe4e318d05e89ec8ffb1802c2c",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/512",
+      "mergedAs": "cacd33a"
+    },
+    {
+      "id": "routed-work-a-true-ends-a-guard-s-route-and-1-5-0-s-saves-keep-its-count-d116",
+      "revision": "b43a1f8b7763d1a080e1bf71e83849695b426996",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/513",
+      "mergedAs": "525de1d"
+    },
+    {
+      "id": "publish-accept-a-tested-run-pushed-to-a-release-major-minor-x-branch",
+      "revision": "8fca5f185465fbc3b8c2767d31e112e32f16ccc5",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/514",
+      "mergedAs": "30690fb"
+    },
+    {
+      "id": "record-the-1-5-1-publication",
+      "revision": "237681e1d9b9b7e7d37e199c71d088dfd8804d87",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/516",
+      "mergedAs": "276dbe1"
+    },
+    {
+      "id": "publish-the-python-package-to-pypi-with-trusted-publishing",
+      "revision": "1ef81461254db62faf4a3b4e7681df53838c9969",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/517",
+      "mergedAs": "aa7243a"
+    },
+    {
+      "id": "publish-pypi-name-the-lockfile-by-its-absolute-path-for-cargo-audit",
+      "revision": "a65dd1f21da37f8d6f01a59f51b1eb92c0d923da",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/518",
+      "mergedAs": "612a5b7"
+    },
+    {
+      "id": "release-record-the-1-5-1-pypi-publication",
+      "revision": "7f8cf392fc27ad0d163c089dc6901eb0355f8e50",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/520",
+      "mergedAs": "5ff2ef7"
+    },
+    {
+      "id": "docs-record-the-take-back-display-correction-d029-in-compatibility",
+      "revision": "d38f84414f00e90438cec97e39ec6a0ede58a640",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/521",
+      "mergedAs": "ee0d178"
+    },
+    {
+      "id": "docs-move-the-about-page-and-llms-txt-to-1-5-1-and-add-the-pip-line",
+      "revision": "b16c199b61859189cca29587815dac3d4ceea448",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/522",
+      "mergedAs": "9c8cf21"
+    },
+    {
+      "id": "python-parity-what-if-explain-dependents-and-undo-list",
+      "revision": "fde2a25e0a6c5b953a7ac454a7f45fe4a42ab0f5",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/523",
+      "mergedAs": "9c3ae8a"
+    },
+    {
+      "id": "mcp-tools-optional-agent-on-events",
+      "revision": "16e7ede79b219dbdab6bc5a04e153df96c68fb99",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/524",
+      "mergedAs": "e66a6da"
+    },
+    {
+      "id": "starter-host-agent-support-scope-waiting-request-dependents-and-opt-in-event-log",
+      "revision": "6ed77810a6a735ccf5416539823b292ec6f951c9",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/525",
+      "mergedAs": "d9ca212"
+    },
+    {
+      "id": "feat-types-add-python-typing-declaration-generator-caveat-types-python",
+      "revision": "0588b72f6d9cfe9c1f2221af2624c5f350429087",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/527",
+      "mergedAs": "80afd05"
+    },
+    {
+      "id": "feat-serve-add-local-loopback-http-mode-caveat-serve-http",
+      "revision": "fb7ec9e9ad0003dc400ca33d436d86cd636f357f",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/526",
+      "mergedAs": "17b1e29"
+    },
+    {
+      "id": "feat-python-add-persisting-host-cross-process-store-lock-and-handoff",
+      "revision": "291074dd844d77039bfb1268d257f8d57f192174",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/528",
+      "mergedAs": "f0d1488"
+    },
+    {
+      "id": "docs-add-use-caveat-from-your-program-guide-and-catch-up-ledger",
+      "revision": "740b5eb1bd32ddc1b9cc893ffe502b63939cf531",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/529",
+      "mergedAs": "d4de040"
+    },
+    {
+      "id": "reviewed-1.6.0-candidate",
+      "revision": "b1cb49b6454d23459b7ef25007603d4cabe240e1",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/530"
+    },
+    {
+      "id": "published-1.6.0",
+      "version": "1.6.0",
+      "revision": "1c0106e2536506e9015eb870110e4a96367cd33f",
+      "parents": [
+        "d4de040d592d5b924a347895aee1a7c8acc2130f",
+        "b1cb49b6454d23459b7ef25007603d4cabe240e1"
+      ],
+      "tag": "v1.6.0",
+      "published": true,
+      "record": "v1.6.0-npm-publication.json",
+      "pypiRecord": "v1.6.0-pypi-publication.json"
+    }
+  ]
+}

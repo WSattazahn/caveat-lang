@@ -10,9 +10,9 @@ Caveat is an embeddable rules language and WebAssembly runtime (Node.js, browser
 
 [Limits](docs/LIMITS.md) states up front what Caveat does **not** do (verify that evidence is true, sign saves, or authenticate who sent an event) and what it costs.
 
-> **Published release: `caveat-lang@1.5.1`** (a patch release of 1.5.0, the fifth minor release of 1.x; stable under the [1.x compatibility commitment](docs/COMPATIBILITY.md)).
-> npm publication verified `2026-11-29T16:15:59.421Z`, tested Linux tarball SHA-256 `ee625780717e2986c18c89c96201e46be9f13dd3dd63b320368549246e5e0034`, published by `publish-npm.yml` from tag `v1.5.1` with npm provenance. npm `latest` and `next` and the MCP Registry (`io.github.WSattazahn/caveat-lang`) are verified at `1.5.1`.
-> [1.5.1 release record](docs/releases/v1.5.1.md) · [1.5.0 release record](docs/releases/v1.5.0.md) · [Publication receipt](docs/releases/v1.5.1-npm-publication.json) · [What Caveat is for (one page)](https://wsattazahn.github.io/caveat-lang/about.html)
+> **Published release: `caveat-lang@1.6.0`** (the sixth minor release of 1.x; stable under the [1.x compatibility commitment](docs/COMPATIBILITY.md)).
+> npm publication verified `2026-12-01T20:28:40.664Z` (tested Linux tarball SHA-256 `b6aa64f81d9c3c70eb2db778999c1cd61ce9bc15267c2318c34307bf33da47b9`, published by `publish-npm.yml` from tag `v1.6.0` with npm provenance) and PyPI publication verified `2026-12-01T20:21:54.650Z` (four wheels + sdist with PEP 740 attestations from the same `v1.6.0` tag). npm `latest` and `next`, PyPI, and the MCP Registry (`io.github.WSattazahn/caveat-lang`) are all verified at `1.6.0`.
+> [1.6.0 release record](docs/releases/v1.6.0.md) · [npm receipt](docs/releases/v1.6.0-npm-publication.json) · [PyPI receipt](docs/releases/v1.6.0-pypi-publication.json) · [What Caveat is for (one page)](https://wsattazahn.github.io/caveat-lang/about.html)
 
 ## When Caveat is useful
 
@@ -33,7 +33,7 @@ In an empty directory with Node 20 or later (no Rust installation needed):
 
 ```sh
 npm init -y
-npm install caveat-lang@1.5.1
+npm install caveat-lang@1.6.0
 ```
 
 From Python 3.9 or later, `pip install caveat-lang` installs the same runtime at the same version ([Python guide](python/README.md)).
@@ -199,13 +199,13 @@ The package includes a local MCP server, `caveat-lang mcp`, that gives an agent 
   "mcpServers": {
     "caveat-language": {
       "command": "npx",
-      "args": ["-y", "caveat-lang@1.5.1", "mcp"]
+      "args": ["-y", "caveat-lang@1.6.0", "mcp"]
     }
   }
 }
 ```
 
-A free, stateless Streamable HTTP copy of the same seven tools (running published `caveat-lang@1.5.1`) is also hosted at `https://caveat-mcp.waltersattazahn.workers.dev/mcp` ([source and limits](hosted-mcp/README.md)).
+A free, stateless Streamable HTTP copy of the same seven tools (running published `caveat-lang@1.6.0`) is also hosted at `https://caveat-mcp.waltersattazahn.workers.dev/mcp` ([source and limits](hosted-mcp/README.md)).
 
 | Tool | Inputs | Result |
 | --- | --- | --- |
@@ -272,6 +272,7 @@ Run `npm run build` before the Node and Playwright suites (`npm run test:kit`, `
 
 All 1.x releases honor the [compatibility commitment](docs/COMPATIBILITY.md): 1.x minors only add, and earlier 1.x saves continue restoring. Full verification receipts and checksums live in [`docs/releases/`](docs/releases/).
 
+- **1.6.0** ([release record](docs/releases/v1.6.0.md)): promotes **Choices 0.1** (`choose`, `lowest`, `highest`) to stable; adds starter host `agent` / `scope` / `waitingRequest` / `dependents` and opt-in `events.jsonl` logging with loopback `store.lock`; adds loopback HTTP mode (`caveat serve --http PORT`), Python typing declarations (`caveat types --python`), optional `agent` on MCP event inputs, full Python package parity (`what_if`, `explain`, `dependents`, `undo_list`, `open_host`, `file_store`, `memory_store`, `scope_session`, `replay_onto` sharing Node's disk format and lock), and the [Use Caveat from your program](docs/USE_FROM_YOUR_PROGRAM.md) guide; includes all four 1.5.1 fixes (D113–D116).
 - **1.5.1** ([release record](docs/releases/v1.5.1.md)): a reused view keeps a leading U+FEFF, rounds an examine cost of 2^56 or more as `JSON.parse` does, and gives each empty list its own array (D113–D115). Under `work skips other routes;`, a `true` ends a guard's route, as Routed Work 0.1 says, and saves 1.5.0 wrote keep 1.5.0's count (D116).
 - **1.5.0** ([release record](docs/releases/v1.5.0.md)): adds six language profiles (`sum`/`any`/`all` across members, `grounds_of`, `sample … with` reading caveats, named `threshold`s, `work skips other routes;`, and `state … unset` / `is_set` with refusal code `evaluation/unset_state`), `caveat find` and `caveat_find`, the `caveat_dispatch` MCP tool, incremental reused views (`dispatchView(..., { reuse: true })`) with compact binary wire patching, opt-in `check` (`--withdrawals`, `--names`), `explain` (`--later-caveats`, `--lineage-notes`) and `review --all --summary` flags, and `whatIf(..., { agent })`. Delivers the module-binding correction (`moduleBindings` restore option), removes restore's 16 MiB state-save cap, fixes runtime and restore validation findings (D027–D105), and speeds up event dispatch and view patching.
 - **1.4.1** ([release record](docs/releases/v1.4.1.md)): fixes `withdrawn` propagation through `committed(D)`, `reopened(D)`, and `in_basis(D, E)` (D026), and refuses oversized computed text as `limit/text_limit` instead of ending the session (D025).

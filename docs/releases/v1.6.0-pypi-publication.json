@@ -1,0 +1,198 @@
+{
+  "schema": "caveat-pypi-publication-record/0.1",
+  "status": "verified",
+  "verifiedAt": "2026-12-01T20:21:54.650Z",
+  "project": "caveat-lang",
+  "version": "1.6.0",
+  "index": "https://pypi.org",
+  "page": "https://pypi.org/project/caveat-lang/1.6.0/",
+  "tag": "v1.6.0",
+  "tagObject": "c39066ffa3f54df71e672e2fbc50fa250e68f57b",
+  "revision": "1c0106e2536506e9015eb870110e4a96367cd33f",
+  "branch": "main",
+  "releaseTag": "v1.6.0",
+  "releaseRevision": "1c0106e2536506e9015eb870110e4a96367cd33f",
+  "sameCode": "Both npm and PyPI published 1.6.0 from the same annotated release tag v1.6.0 at main revision 1c0106e2536506e9015eb870110e4a96367cd33f.",
+  "files": [
+    {
+      "file": "caveat_lang-1.6.0-cp39-abi3-manylinux_2_28_x86_64.whl",
+      "platform": "Linux x86_64",
+      "bytes": 2461515,
+      "sha256": "71d96521ddabffdeb4ba605f45a41f3362e3e4b5167d1ce81bd83e621ef948e2",
+      "url": "https://files.pythonhosted.org/packages/18/60/8bc071bc5b514bbfa8cf5b8da7258a513abd40a2ee09359585f1ca90d7da/caveat_lang-1.6.0-cp39-abi3-manylinux_2_28_x86_64.whl",
+      "uploadTime": "2026-12-01T20:21:26.541655Z",
+      "attestations": 1,
+      "transparencyLogIndex": 4204040843
+    },
+    {
+      "file": "caveat_lang-1.6.0-cp39-abi3-manylinux_2_28_aarch64.whl",
+      "platform": "Linux aarch64",
+      "bytes": 2196685,
+      "sha256": "512bea541284e0a29693ce00c08fe7ccfdf8e821a691c4892ca4a6bd95532ca2",
+      "url": "https://files.pythonhosted.org/packages/45/61/006059355b2a02c6a629149a91c9a1a0298a5f37dc4765aac14dda02c431/caveat_lang-1.6.0-cp39-abi3-manylinux_2_28_aarch64.whl",
+      "uploadTime": "2026-12-01T20:21:24.879391Z",
+      "attestations": 1,
+      "transparencyLogIndex": 4204040852
+    },
+    {
+      "file": "caveat_lang-1.6.0-cp39-abi3-macosx_10_12_x86_64.macosx_11_0_arm64.macosx_10_12_universal2.whl",
+      "platform": "macOS",
+      "bytes": 4490434,
+      "sha256": "54097983160a8b83638f0d6143b7dadb0da0a36107a333484fb51dbcc10fe92e",
+      "url": "https://files.pythonhosted.org/packages/5d/21/ec0e2f4c60a322bdf5f50551a1f0c160486fb6ce07c32409726ff78b720b/caveat_lang-1.6.0-cp39-abi3-macosx_10_12_x86_64.macosx_11_0_arm64.macosx_10_12_universal2.whl",
+      "uploadTime": "2026-12-01T20:21:23.354069Z",
+      "attestations": 1,
+      "transparencyLogIndex": 4204040888
+    },
+    {
+      "file": "caveat_lang-1.6.0-cp39-abi3-win_amd64.whl",
+      "platform": "Windows x86_64",
+      "bytes": 2535151,
+      "sha256": "751ef461d7f7a01c7d860657219471e99de3ed550040e8ef87c1ace630645ca2",
+      "url": "https://files.pythonhosted.org/packages/87/3d/6c32375752b13d72af5e73c6faabfa4094abe3cbfa4f335fa7e586b71437/caveat_lang-1.6.0-cp39-abi3-win_amd64.whl",
+      "uploadTime": "2026-12-01T20:21:28.728746Z",
+      "attestations": 1,
+      "transparencyLogIndex": 4204040875
+    },
+    {
+      "file": "caveat_lang-1.6.0.tar.gz",
+      "platform": "source",
+      "bytes": 1327197,
+      "sha256": "2fbe4a96b304321feb80af28cfb868dcd2fa4700a60d291fb924aecc0b16d182",
+      "url": "https://files.pythonhosted.org/packages/aa/b1/7318bc4893cc1bee9ccd0884db2d240676ce8475d14426214d6e63b70c19/caveat_lang-1.6.0.tar.gz",
+      "uploadTime": "2026-12-01T20:21:30.855746Z",
+      "attestations": 1,
+      "transparencyLogIndex": 4204040839
+    }
+  ],
+  "publication": {
+    "method": "workflow",
+    "workflow": ".github/workflows/publish-pypi.yml",
+    "run": "https://github.com/WSattazahn/caveat-lang/actions/runs/46736396779",
+    "runAttempt": 1,
+    "event": "workflow_dispatch",
+    "ref": "refs/tags/v1.6.0",
+    "inputs": {
+      "tag": "v1.6.0",
+      "dry_run": false
+    },
+    "authentication": "PyPI trusted publishing (OIDC), environment pypi-publish; no PyPI token is stored",
+    "approval": "pypi-publish environment approved by WSattazahn using the GitHub deployment review API (deployment 8207486670); approval comment: Approve 1.6.0 release",
+    "action": {
+      "uses": "pypa/gh-action-pypi-publish@release/v1",
+      "commit": "7245906fb61fa33a13554f9d5fb856fe61758086",
+      "image": "ghcr.io/pypa/gh-action-pypi-publish:release-v1@sha256:411241df99067c98b6d08fd8e26d14e86740a22460599c2af571e6dc26e27ffc",
+      "inputs": {
+        "packages-dir": "candidate/dist/",
+        "attestations": true,
+        "print-hash": true,
+        "skip-existing": false
+      }
+    },
+    "attestations": {
+      "standard": "PEP 740",
+      "publisher": {
+        "kind": "GitHub",
+        "repository": "WSattazahn/caveat-lang",
+        "workflow": "publish-pypi.yml",
+        "environment": "pypi-publish"
+      },
+      "certificate": {
+        "buildSignerURI": "https://github.com/WSattazahn/caveat-lang/.github/workflows/publish-pypi.yml@refs/tags/v1.6.0",
+        "sourceRepositoryRef": "refs/tags/v1.6.0",
+        "sourceRepositoryDigest": "1c0106e2536506e9015eb870110e4a96367cd33f",
+        "buildTrigger": "workflow_dispatch",
+        "runInvocationURI": "https://github.com/WSattazahn/caveat-lang/actions/runs/46736396779/attempts/1"
+      }
+    },
+    "testedArtifacts": {
+      "pythonRun": "https://github.com/WSattazahn/caveat-lang/actions/runs/46732360191",
+      "runtimeRun": "https://github.com/WSattazahn/caveat-lang/actions/runs/46732360182",
+      "event": "push",
+      "branch": "main",
+      "revision": "1c0106e2536506e9015eb870110e4a96367cd33f",
+      "artifacts": {
+        "wheel-linux-x86_64": {
+          "id": 15534781646,
+          "digest": "sha256:f54ec26abce4e67795cd12f8c3dbccf8150ef50adc596596547e314647b2a960"
+        },
+        "wheel-linux-aarch64": {
+          "id": 15534871424,
+          "digest": "sha256:475cc76d32beadacc30755339748cfac26f555f214c47fc7617a729f238900ca"
+        },
+        "wheel-macOS": {
+          "id": 15535471255,
+          "digest": "sha256:d4e578029d65f25a937516a3e56bfc9f1a84d4217abc4c79692a0f0b73e637af"
+        },
+        "wheel-Windows": {
+          "id": 15534136505,
+          "digest": "sha256:5846f4c90fcfcf6f8214695a8fcdbd32a74cc3e9f7069a70f93d301d3f88c6fd"
+        },
+        "sdist": {
+          "id": 15534776462,
+          "digest": "sha256:4fdd0a1b39d2878936f567d66f7243f722b40020669576ead7a50c8db6e124c0"
+        }
+      },
+      "releaseGate": "release-gate.cav, on the pinned released kit, allowed Runtime run 46732360182 and its artifact 15534308647 (decision made under source sha256:a2c4950c6e108e0d5186a2b8b05a63722f42e936a906fde1f60d8c54fee03f2b)"
+    },
+    "audit": {
+      "tool": "cargo-audit 0.22.2",
+      "lockfile": "python/Cargo.lock",
+      "advisoryDatabase": "RustSec advisory-db 8b46c1ad6c00f8bf237b4b12a64652364eb3b2e8",
+      "result": "no advisories"
+    },
+    "jobs": {
+      "candidate": {
+        "id": 142961343918,
+        "completedAt": "2026-12-01T20:19:59Z"
+      },
+      "publish": {
+        "id": 142961707579,
+        "startedAt": "2026-12-01T20:20:59Z",
+        "completedAt": "2026-12-01T20:21:35Z"
+      },
+      "verify": {
+        "id": 142962793478,
+        "completedAt": "2026-12-01T20:22:03Z"
+      }
+    },
+    "candidateArtifact": {
+      "name": "pypi-publish-candidate",
+      "id": 15535422371,
+      "digest": "sha256:7fc56ec1b8c07d476ddc089275682b294d5a979f8f317cf24592ed44551a70d2"
+    },
+    "note": "The candidate job verified the names, metadata, contents and declared per-file capabilities (PYTHON_FILE_IMPORTS) of the five files, that PyPI did not yet have 1.6.0, the release gate and the RustSec audit, all on attempt 1. The publish job re-checked the approved bytes against the candidate's SHA256SUMS, ran the action's metadata check (all five passed), generated one PEP 740 attestation per file and uploaded between 20:21:23Z and 20:21:31Z. This is the first release published to PyPI directly from the release tag v1.6.0 alongside npm."
+  },
+  "verificationArtifact": {
+    "name": "pypi-publication-verification",
+    "id": 15534149014,
+    "run": "https://github.com/WSattazahn/caveat-lang/actions/runs/46736396779",
+    "runAttempt": 1,
+    "digest": "sha256:1c89aca2a659e901b624c204ad810e253ab0dd692d38fa929aad5e7acac994d6",
+    "file": "verification.json",
+    "fileSha256": "106ecb432dd641dd80b9a0dc3cb4cd2b1bb341655e89483fc99551f57efaf79a"
+  },
+  "checks": {
+    "approvedBytesRechecked": true,
+    "pypiListsExactlyTheApprovedFiles": true,
+    "servedBytesMatch": true,
+    "notYanked": true,
+    "attestationsNameThePublisher": true,
+    "attestationSubjectsAreTheFiles": true,
+    "freshInstall": {
+      "from": "https://pypi.org/simple",
+      "onlyBinary": true,
+      "wheel": "caveat_lang-1.6.0-cp39-abi3-manylinux_2_28_x86_64.whl",
+      "version": "1.6.0",
+      "sessionTests": 38
+    }
+  },
+  "recheck": {
+    "at": "2026-12-01T20:45:08.458Z",
+    "where": "outside CI, on a Windows x86_64 host",
+    "pypi": "verifyPublication from scripts/pypi-publish.mjs, given the verified candidate's names, sizes and SHA-256: PyPI lists exactly these five files with these sizes and digests, files.pythonhosted.org serves bytes with these digests, and each has one attestation that names the publisher and the file",
+    "certificates": "each attestation's signing certificate names the build signer, ref, revision, trigger and run in publication.attestations.certificate",
+    "freshInstall": "pip install --no-cache-dir --only-binary :all: caveat-lang==1.6.0 on CPython 3.14.0 installed caveat_lang-1.6.0-cp39-abi3-win_amd64.whl; caveat_lang.__version__ is 1.6.0; the full python/tests suite at 1c0106e2 passed, 55 tests, with CAVEAT_DIFFERENTIAL=1",
+    "sameBytesAsNpm": "test_differential.py, given the WebAssembly runtime in the published npm caveat-lang-1.6.0.tgz (SHA-256 b6aa64f81d9c3c70eb2db778999c1cd61ce9bc15267c2318c34307bf33da47b9, runtime/caveat_runtime_bg.wasm SHA-256 8c42b015a624f2f161a3684a1860498add6ae733751d45f73bc34283036edbfe), found identical traces for every scenario file in the repository and identical payload number text"
+  }
+}
