@@ -967,7 +967,7 @@ between two numeric expressions on a condition that should stay in lineage
 rather than grounds, write `lowest(A, B)`, `highest(A, B)` or
 `choose(CONDITION, YES, NO)` instead of `min`, `max` or `if`. Only the returned
 branch enters grounds (on a tie, `B`), so withdrawing a non-winning report
-leaves `rests_on_withdrawn` false downstream (1.6 draft,
+leaves `rests_on_withdrawn` false downstream (from 1.6.0,
 [Choices 0.1](../spec/caveat-choices-0.1.md)).
 
 When a decision reads another decision, `using latest(D)` carries `D`'s whole
