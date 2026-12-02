@@ -234,6 +234,79 @@ class ExplainTests(unittest.TestCase):
         self.assertEqual(with_tampered["decisions"][0]["revisions"][0]["grounds"]["departed"][0]["archive_status"],
                          "unavailable")
 
+    def test_decision_series_windows_explain_and_archive(self) -> None:
+        source = """
+claim ok;
+caveat late consequence low;
+evidence ticket from "ticket";
+evidence manager from "manager";
+evidence provider from "provider";
+readings tickets from ticket window 2;
+readings approvals from manager window 2;
+readings receipts from provider window 2;
+decisions refund window 2;
+decisions fixed limit 4;
+journal window 4;
+event step n min 1 max 100;
+on step sample tickets = n * 10 supports ok;
+on step sample approvals = n supports ok;
+on step when committed(refund) and not reopened(refund) reopen refund because latest(tickets);
+on step commit refund because enough using latest(tickets) permitted by latest(approvals) for n retaining late;
+on step sample receipts = n;
+on step resolve refund = n because latest(receipts) materialized late;
+"""
+        iface = caveat.interface(source)
+        self.assertEqual(iface["decisions"], [
+            {"name": "fixed", "limit": 4},
+            {"name": "refund", "limit": 2, "window": True},
+        ])
+
+        held_source = source.replace("journal window 4;\n", "")
+        with caveat.open(held_source) as held_session:
+            for n in (1, 2, 3):
+                held_session.dispatch("step", {"n": n})
+            held_report = caveat.explain(held_session.snapshot())
+        refund_held = next(item for item in held_report["decisions"] if item["name"] == "refund")
+        self.assertTrue(refund_held["window"])
+        self.assertEqual(refund_held["revisions"][0]["retired_at"], 3)
+        self.assertNotIn("retired_at", refund_held["revisions"][1])
+        fixed_held = next(item for item in held_report["decisions"] if item["name"] == "fixed")
+        self.assertNotIn("window", fixed_held)
+        held_text = caveat.format_explanation(held_report, "refund")
+        self.assertIn("refund: 3 held (window 2)", held_text)
+        self.assertIn("refund@1 = 10  superseded  retired at #3", held_text)
+
+        archive: List[Dict[str, Any]] = []
+        with caveat.open(source) as session:
+            for n in (1, 2, 3, 4, 5):
+                session.dispatch("step", {"n": n})
+                archive.extend(session.drain_archive())
+            snapshot = session.snapshot()
+
+        report = caveat.explain(snapshot, archive=archive)
+        row = next(item for item in report["archive"]["records"] if item["record"] == "refund@1")
+        self.assertEqual(row["status"], "complete")
+        self.assertEqual(row["entry"]["decision"]["basis"]["value"], 10)
+        text = caveat.format_explanation(report, "refund")
+        self.assertIn("archived decision = 10 (#1 step); based on tickets@1", text)
+        self.assertIn("permitted by approvals@1 for 1", text)
+        self.assertIn("outcome = 1 because receipts@1 (#1 step); materialized: late", text)
+
+        dep = caveat.dependents(snapshot, "tickets@1", archive=archive)
+        self.assertTrue(dep.get("departed"))
+        dep_row = next(item for item in dep["archive"]["records"] if item["record"] == "refund@1")
+        self.assertEqual(dep_row["status"], "complete")
+
+        tampered = copy.deepcopy(archive)
+        for item in tampered:
+            if item.get("record") == "refund@1" and item.get("kind") != "provenance":
+                item["decision"]["reason"] = "forged"
+                break
+        bad = caveat.explain(snapshot, archive=tampered)
+        bad_row = next(item for item in bad["archive"]["records"] if item["record"] == "refund@1")
+        self.assertEqual(bad_row["status"], "unavailable")
+        self.assertNotIn("entry", bad_row)
+
 
 class DependentsAndUndoTests(unittest.TestCase):
     def test_dependents_and_undo_list_on_withdrawal(self) -> None:

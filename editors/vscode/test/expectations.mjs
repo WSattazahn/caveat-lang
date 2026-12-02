@@ -141,7 +141,7 @@ export const groups = [
   },
   { name: 'clock steps', words: ['every'], probe: 'clock tick @ 1;', scope: 'keyword.other', notKeyword: ['state @ = 1;'] },
   { name: 'integer clocks', words: ['integer'], probe: 'clock tick every 16 @;', scope: 'keyword.other', notKeyword: ['state @ = 1;', 'set x = @;'] },
-  { name: 'history windows', words: ['window'], probe: 'readings r from e @ 8;', scope: 'keyword.other', notKeyword: ['state @ = 1;', 'set x = @;'] },
+  { name: 'history windows', words: ['window'], probe: ['readings r from e @ 8;', 'decisions d @ 8;'], scope: 'keyword.other', notKeyword: ['state @ = 1;', 'set x = @;', 'decisions @ limit 4;'] },
   { name: 'journal windows', words: ['journal'], probe: '@ window 8;', scope: 'keyword.other', notKeyword: ['state @ = 1;', 'set x = @;'] },
   // `work skips other routes;` (spec/caveat-routed-work-0.1.md): the four
   // words are a keyword only together, in that one statement.

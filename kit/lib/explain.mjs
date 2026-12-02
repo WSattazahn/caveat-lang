@@ -233,6 +233,7 @@ export function explain(snapshot, events = [], { archive = [], laterCaveats = fa
       // The thresholds its commit named (spec/caveat-thresholds-0.1.md).
       ...(snapshot.commitment_bases?.[id]?.thresholds ? { thresholds: snapshot.commitment_bases[id].thresholds } : {}),
       history,
+      ...retiredAt(id),
     };
   };
   // Irreversible series, what they foreclose, and which committed revision
@@ -267,10 +268,12 @@ export function explain(snapshot, events = [], { archive = [], laterCaveats = fa
       ...(by.length ? { foreclosed_by: by } : {}),
     };
   };
+  const windows = new Set(snapshot.windows ?? []);
   const seriesIds = new Set();
   const decisions = Object.entries(snapshot.decision_series ?? {}).map(([name, series]) => ({
     name,
     limit: series.limit,
+    ...(windows.has(name) ? { window: true } : {}),
     current: series.current,
     revisions: notedLineage((series.revisions ?? []).map(revision => {
       seriesIds.add(revision.id);
@@ -367,6 +370,21 @@ function formatArchive(lines, archive) {
     const entry = row.entry;
     lines.push(`  ${row.record}: retired at #${entry.retired_at}, departed at #${entry.departed_at}; supplied referenced closure complete`);
     if (entry.reading) lines.push(`    archived value ${show(entry.reading.value)} (#${entry.reading.sequence} ${entry.reading.event})`);
+    if (entry.decision) {
+      const { revision, basis, grounds, permission } = entry.decision;
+      const value = basis.value === null || basis.value === undefined ? '' : ` = ${show(basis.value)}`;
+      lines.push(`    archived decision${value} (#${revision.sequence} ${revision.event}); based on ${withCaveats(grounds)}`);
+      if (permission) {
+        const { grant, scope, caveats } = permission;
+        const checked = scope ? ` for ${show(scope.required)}` : '';
+        lines.push(`    permitted by ${grant}${checked}${caveats?.length ? ` (caveats: ${caveats.join(', ')})` : ''}`);
+      }
+      if (revision.outcome) {
+        const { value: outcomeValue, because, sequence, event, materialized } = revision.outcome;
+        const mat = materialized?.length ? `; materialized: ${list(materialized)}` : '';
+        lines.push(`    outcome = ${show(outcomeValue)} because ${list(because)} (#${sequence} ${event})${mat}`);
+      }
+    }
     if (entry.withdrawal) lines.push(`    ${withdrawnNote(entry.withdrawal)} during ${entry.withdrawal.event}`);
     if (row.dependencies.length) lines.push(`    references ${list(row.dependencies)}`);
   }
@@ -414,12 +432,13 @@ export function formatExplanation(report, title = 'the program') {
   const described = new Set();
   for (const series of report.decisions) {
     lines.push((series.kind === 'plain' ? `  ${series.name}: plain commitment`
+      : series.window ? `  ${series.name}: ${series.revisions.length} held (window ${series.limit})`
       : `  ${series.name}: ${series.revisions.length} of at most ${series.limit}`)
       + (series.irreversible ? ', irreversible' : '')
       + (series.forecloses?.length ? `, forecloses ${series.forecloses.join(', ')}` : '')
       + (series.foreclosed_by?.length ? `, foreclosed by ${series.foreclosed_by.join(', ')}` : ''));
     for (const revision of series.revisions) {
-      lines.push(`    ${revision.id} = ${show(revision.value)}  ${revision.status}`);
+      lines.push(`    ${revision.id} = ${show(revision.value)}  ${revision.status}${retiredNote(revision)}`);
       // The commit record unions the caveats its grounds carried with those the
       // author retained (spec/caveat-reactive-0.3.md). Show a caveat that a
       // grounds observation carries beside the grounds, and list under

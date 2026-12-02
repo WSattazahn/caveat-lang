@@ -232,7 +232,10 @@ fn a_window_must_be_in_range_and_a_journal_window_declared_once() {
     for bad in [
         "claim c; evidence e from \"e\"; readings r from e window 0;",
         "claim c; evidence e from \"e\"; readings r from e window 257;",
-        "decisions d window 3;",
+        "decisions d window 0;",
+        "decisions d window 257;",
+        "decisions d window 2 irreversible;",
+        "decisions journal window 2; journal window 2;",
         "journal window 0;",
         "journal window 2;\njournal window 3;",
         "claim c; evidence e from \"e\"; readings journal from e window 2; journal window 2;",

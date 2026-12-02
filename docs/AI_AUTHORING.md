@@ -84,12 +84,14 @@ save is a 34,488-byte state save, about 64 bytes more for each further event
 (measured on 1.2.0). Events a host can send without end, such as flag and
 unflag, need a cap when its store has a size limit.
 
-A decision series cannot have a window: `decisions NAME window N` is refused
-when the program loads, and series windows wait until after 1.0
-([Windows 0.1](../spec/caveat-windows-0.1.md#decision-series-not-in-rc15)).
-Every revision stays in the save with its frozen grounds, and each revision's
-lineage holds its predecessor's basis, so a program that recommits for as long
-as it runs grows its save with every recommit. Cap the series: its `limit` is
+A `decisions NAME limit N` series keeps every revision in the save with its
+frozen grounds, and each revision's lineage holds its predecessor's basis, so a
+program that recommits for as long as it runs grows its save with every
+recommit. (Through 1.6.0, decision series had no `window`; drafted for 1.7,
+`decisions NAME window N` paired with `journal window M` lets superseded
+revisions retire and depart into the host archive — see
+[Decision Series Windows 0.1](../spec/caveat-decision-windows-0.1.md).)
+When using `limit N`, cap the series: its `limit` is
 the cap, and a guard such as `when history_count(trust) < 64` keeps the commit
 from being refused as `limit/history_limit`, which would refuse everything
 else the event did. Decide what the program shows once the cap is reached.

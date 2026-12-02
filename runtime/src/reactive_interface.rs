@@ -95,6 +95,10 @@ pub struct InterfaceCue {
 pub struct InterfaceDecisions {
     pub name: String,
     pub limit: usize,
+    /// Declared with `window N` in place of `limit N`; left out otherwise. See
+    /// spec/caveat-decision-windows-0.1.md.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub window: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -197,6 +201,7 @@ impl ReactiveSession {
             .map(|(name, series)| InterfaceDecisions {
                 name: name.clone(),
                 limit: series.limit,
+                window: self.windows.contains(name),
             })
             .collect();
         let readings = self

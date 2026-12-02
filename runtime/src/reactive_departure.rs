@@ -342,6 +342,23 @@ impl ArchiveItem {
     }
 }
 
+/// A departed decision revision as it was when it left, for the host to drain.
+/// See spec/caveat-decision-windows-0.1.md.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ArchivedRevision {
+    pub revision: DecisionRevision,
+    pub basis: CommitmentBasis,
+    pub grounds: Provenance,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence_order: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permission: Option<PermissionRecord>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub retention_reasons: BTreeMap<String, String>,
+    pub reason: String,
+    pub open: bool,
+}
+
 /// A departed record as it was when it left, for the host to drain.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ArchiveEntry {
@@ -361,6 +378,8 @@ pub struct ArchiveEntry {
     pub reading: Option<ReadingOccurrence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub journal_entry: Option<JournalEntry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decision: Option<ArchivedRevision>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub withdrawal: Option<Withdrawal>,
     /// Its take-back records, in the order they were made. See
@@ -502,23 +521,22 @@ impl ReactiveSession {
         }
         // A series revision is in force while it is its series' current one;
         // a commitment outside a series is in force once made. A series read
-        // through `revision(…)` keeps every revision's grounds pinned (see
-        // spec/caveat-past-revisions-0.1.md).
-        let superseded = self
+        // through `revision(…)` keeps every live revision's grounds pinned
+        // (spec/caveat-past-revisions-0.1.md, spec/caveat-decision-windows-0.1.md).
+        let unpinned_grounds = self
             .decision_series
             .iter()
-            .filter(|(name, _)| !self.revision_series.contains(*name))
-            .map(|(_, series)| series)
-            .flat_map(|series| {
-                series
-                    .revisions
-                    .iter()
-                    .filter(move |revision| series.current.as_ref() != Some(&revision.id))
-                    .map(|revision| revision.id.as_str())
+            .flat_map(|(name, series)| {
+                let keeps_live = self.revision_series.contains(name);
+                series.revisions.iter().filter_map(move |revision| {
+                    let keep = series.current.as_ref() == Some(&revision.id)
+                        || (keeps_live && !self.is_retired(&revision.id));
+                    (!keep).then_some(revision.id.as_str())
+                })
             })
             .collect::<HashSet<_>>();
         for (commitment, grounds) in self.commitment_grounds.iter() {
-            if !superseded.contains(commitment.as_str()) {
+            if !unpinned_grounds.contains(commitment.as_str()) {
                 for name in grounds.own_evidence() {
                     pin(name, "commitment in force");
                 }
@@ -527,11 +545,17 @@ impl ReactiveSession {
         // An entry retires only under `journal window`. Without one, a
         // retired record named `journal@K` is a stream's or a renewable
         // evidence's, and the `K`th entry still pins what it cites (D059).
+        // Under a decision series window, a live journal entry also pins its
+        // revision so retired revisions wait for their journal entries to
+        // retire (spec/caveat-decision-windows-0.1.md).
         let retires = self.journal_window.is_some();
         for (index, entry) in self.journal.iter().enumerate() {
             if !(retires && self.retired.contains_key(&self.journal_name(index))) {
                 for name in entry.because.iter().chain(&entry.permitted_by) {
                     pin(name, "journal entry");
+                }
+                if self.windows.contains(&entry.decision) {
+                    pin(&entry.commitment, "journal entry");
                 }
             }
         }
@@ -559,9 +583,19 @@ impl ReactiveSession {
         for record in self.commitment_permissions.values() {
             pin(&record.grant, "permission");
         }
-        for reasons in self.retention_reasons.values() {
+        for (commitment, reasons) in self.retention_reasons.iter() {
             for evidence in reasons.values() {
                 pin(evidence, "retention reason");
+                if !self.once_evidence.is_empty() {
+                    let base = self
+                        .record_parts(evidence)
+                        .map_or(evidence.as_str(), |(base, _)| base);
+                    if self.once_evidence.contains(base)
+                        && self.occurrence(base) == evidence.as_str()
+                    {
+                        pin(commitment, "once retention reason");
+                    }
+                }
             }
         }
         for withdrawal in self.withdrawals.iter() {
@@ -628,6 +662,9 @@ impl ReactiveSession {
         for name in entry.because.iter().chain(&entry.permitted_by) {
             self.add_pin(name);
         }
+        if self.windows.contains(&entry.decision) {
+            self.add_pin(&entry.commitment);
+        }
     }
 
     #[cfg(debug_assertions)]
@@ -652,14 +689,6 @@ impl ReactiveSession {
         debug_assert!(!self.journal_entry_name(record), "{record}");
         let (history, number) = save::occurrence_parts(record)?;
         Some((history.to_string(), number as u64))
-    }
-
-    /// Whether `departable` names a place for `record`, without building it:
-    /// the collector asks this of every record and holder it looks at.
-    pub(super) fn departable_name(&self, record: &str) -> bool {
-        let departable = save::occurrence_parts(record).is_some();
-        debug_assert_eq!(departable, self.departable(record).is_some(), "{record}");
-        departable
     }
 
     /// At the end of an event: every retired record that nothing pins
@@ -687,7 +716,7 @@ impl ReactiveSession {
             let record = Arc::make_mut(&mut self.departure_candidates)
                 .pop_first()
                 .expect("not empty");
-            if !self.retired.contains_key(&record) {
+            if !self.retired.contains_key(&record) || departing.contains_key(&record) {
                 continue;
             }
             if self.journal_entry_name(&record) {
@@ -704,6 +733,30 @@ impl ReactiveSession {
                         .expect("checked above");
                     self.collector.withdrawal(&record, &reason, false);
                     self.release_pin(&reason);
+                }
+                // A departing decision revision releases its permission,
+                // retention-reason and outcome pins so retired evidence they
+                // kept alive departs in the same atomic batch
+                // (spec/caveat-decision-windows-0.1.md).
+                if let Some(series) = self.decision_series.get(&place.0) {
+                    let mut released = Vec::new();
+                    if let Some(permission) = self.commitment_permissions.get(&record) {
+                        released.push(permission.grant.clone());
+                    }
+                    if let Some(reasons) = self.retention_reasons.get(&record) {
+                        released.extend(reasons.values().cloned());
+                    }
+                    if let Ok(position) = series
+                        .revisions
+                        .binary_search_by_key(&place.1, |revision| revision.ordinal)
+                    {
+                        if let Some(outcome) = &series.revisions[position].outcome {
+                            released.extend(outcome.because.iter().cloned());
+                        }
+                    }
+                    for evidence in released {
+                        self.release_pin(&evidence);
+                    }
                 }
                 departing.insert(record, place);
             }
@@ -767,7 +820,9 @@ impl ReactiveSession {
         let basis_names = self
             .commitment_bases
             .iter()
-            .filter(|(_, basis)| names_any(&basis.provenance, &departing))
+            .filter(|(name, basis)| {
+                !departing.contains_key(*name) && names_any(&basis.provenance, &departing)
+            })
             .map(|(name, _)| name.to_owned())
             .collect::<Vec<_>>();
         for name in basis_names {
@@ -784,10 +839,13 @@ impl ReactiveSession {
         }
         if self
             .commitment_grounds
-            .values()
-            .any(|grounds| names_any(grounds, &departing))
+            .iter()
+            .any(|(name, grounds)| !departing.contains_key(name) && names_any(grounds, &departing))
         {
             for (name, grounds) in self.commitment_grounds.make_mut().iter_mut() {
+                if departing.contains_key(name) {
+                    continue;
+                }
                 compact(
                     grounds,
                     &departing,
@@ -844,11 +902,13 @@ impl ReactiveSession {
         }
         if self.decision_series.values().any(|series| {
             names_any(&series.selection_qualifications, &departing)
-                || series
-                    .revisions
-                    .iter()
-                    .filter_map(|revision| revision.outcome.as_ref())
-                    .any(|outcome| names_any(&outcome.lineage, &departing))
+                || series.revisions.iter().any(|revision| {
+                    !departing.contains_key(&revision.id)
+                        && revision
+                            .outcome
+                            .as_ref()
+                            .is_some_and(|outcome| names_any(&outcome.lineage, &departing))
+                })
         }) {
             for (name, series) in self.decision_series.make_mut().iter_mut() {
                 compact(
@@ -864,6 +924,9 @@ impl ReactiveSession {
                 // as a basis does: the outcome pins only its `because`. See
                 // spec/caveat-outcomes-0.1.md.
                 for revision in &mut series.revisions {
+                    if departing.contains_key(&revision.id) {
+                        continue;
+                    }
                     if let Some(outcome) = &mut revision.outcome {
                         compact(
                             &mut outcome.lineage,
@@ -972,6 +1035,18 @@ impl ReactiveSession {
             .keys()
             .filter_map(|record| self.symbols.get(record).map(|id| (*id, record.clone())))
             .collect::<HashMap<_, _>>();
+        let mut commitment_nodes = HashMap::<String, (String, bool)>::default();
+        for (id, record) in &ids {
+            if let Some(NodeKind::Commitment {
+                open, stop_reason, ..
+            }) = self.graph.nodes.get(id)
+            {
+                commitment_nodes.insert(
+                    record.clone(),
+                    (save::reason_name(stop_reason)?.to_string(), *open),
+                );
+            }
+        }
         let mut relations: BTreeMap<String, Vec<[String; 3]>> = BTreeMap::new();
         if !ids.is_empty() {
             self.depart_records(&ids, |edge, from, to| {
@@ -1037,6 +1112,7 @@ impl ReactiveSession {
             }
             let withdrawal = withdrawals.next_if(|withdrawal| &withdrawal.evidence == record);
             let mut reading = None;
+            let mut decision = None;
             if let Some(stream) = self.reading_streams.get(history) {
                 #[cfg(all(feature = "renewal-removal-profile", not(target_arch = "wasm32")))]
                 let mut profile = renewal_profile::Block::readings(stream.occurrences.len());
@@ -1064,6 +1140,60 @@ impl ReactiveSession {
                 profile.finish(self.reading_streams.len(), || {
                     self.reading_streams[history].occurrences.len()
                 });
+            } else if let Some(series) = self.decision_series.get(history) {
+                let index = series
+                    .revisions
+                    .binary_search_by_key(number, |revision| revision.ordinal)
+                    .ok();
+                if let Some(index) = index {
+                    let revision = self
+                        .decision_series
+                        .get_mut(history)
+                        .expect("checked above")
+                        .revisions
+                        .remove(index);
+                    let basis = self
+                        .commitment_bases
+                        .get(record)
+                        .cloned()
+                        .expect("departing revision has a basis");
+                    self.commitment_bases.remove(record);
+                    let grounds = self
+                        .commitment_grounds
+                        .make_mut()
+                        .remove(record)
+                        .expect("departing revision has grounds");
+                    let evidence_order = if self.evidence_order.contains_key(record) {
+                        Arc::make_mut(&mut self.evidence_order).remove(record)
+                    } else {
+                        None
+                    };
+                    let permission = if self.commitment_permissions.contains_key(record) {
+                        Arc::make_mut(&mut self.commitment_permissions).remove(record)
+                    } else {
+                        None
+                    };
+                    let retention_reasons = if self.retention_reasons.contains_key(record) {
+                        Arc::make_mut(&mut self.retention_reasons)
+                            .remove(record)
+                            .unwrap_or_default()
+                    } else {
+                        BTreeMap::new()
+                    };
+                    let (reason, open) = commitment_nodes
+                        .remove(record)
+                        .expect("departing revision has a commitment node");
+                    decision = Some(ArchivedRevision {
+                        revision,
+                        basis,
+                        grounds,
+                        evidence_order,
+                        permission,
+                        retention_reasons,
+                        reason,
+                        open,
+                    });
+                }
             } else if let Some(renewal) = self.renewals.get(history) {
                 #[cfg(all(feature = "renewal-removal-profile", not(target_arch = "wasm32")))]
                 let mut profile = renewal_profile::Block::renewals(renewal.occurrences.len());
@@ -1103,6 +1233,7 @@ impl ReactiveSession {
                 qualifications,
                 reading,
                 journal_entry: None,
+                decision,
                 withdrawal,
                 taken_back: taken_back.remove(record).unwrap_or_default(),
                 holders: entry_holders,
@@ -1140,6 +1271,7 @@ impl ReactiveSession {
                     qualifications: BTreeMap::new(),
                     reading: None,
                     journal_entry: Some(entry),
+                    decision: None,
                     withdrawal: None,
                     taken_back: Vec::new(),
                     holders: Vec::new(),
@@ -1379,6 +1511,13 @@ impl ReactiveSession {
                 }
                 if let Some(reading) = &mut record.reading {
                     settle_provenance(&mut reading.provenance, &mut nodes, &mut seen);
+                }
+                if let Some(decision) = &mut record.decision {
+                    settle_provenance(&mut decision.basis.provenance, &mut nodes, &mut seen);
+                    settle_provenance(&mut decision.grounds, &mut nodes, &mut seen);
+                    if let Some(outcome) = &mut decision.revision.outcome {
+                        settle_provenance(&mut outcome.lineage, &mut nodes, &mut seen);
+                    }
                 }
             }
         }

@@ -1060,11 +1060,13 @@ fn tag_offsets(source: &str, reading: Reading) -> Vec<usize> {
         if let Some(index) = tag {
             offsets.push(words[index].0);
         }
-        // `window N` takes a limit's place (spec/caveat-windows-0.1.md), at a
-        // fixed position, because a history may itself be named `window`.
-        // `journal window N` is two clause words.
+        // `window N` takes a limit's place (spec/caveat-windows-0.1.md,
+        // spec/caveat-decision-windows-0.1.md), at a fixed position, because a
+        // history may itself be named `window`. `journal window N` is two
+        // clause words.
         let window = match shape.as_slice() {
             ["readings", _, "from", _, "window", _] => &[4][..],
+            ["decisions", _, "window", _, ..] => &[2][..],
             ["renewable", _, "window", _] => &[2][..],
             ["journal", "window", _] => &[0, 1][..],
             _ => &[][..],
@@ -1078,21 +1080,26 @@ fn tag_offsets(source: &str, reading: Reading) -> Vec<usize> {
         // splits at a comma that starts a word, so `changed ,r` keeps
         // `changed` bare, naming the program's stream `changed`. Before
         // 1.1.0, `changed` was not a clause word.
-        if reading.keeps(Release::V1_1)
-            && matches!(
-                shape.as_slice(),
-                ["decisions", _, "limit", _, "reopened", "by", ..]
-            )
-        {
-            let mut trigger: Vec<(usize, &str)> = Vec::new();
-            for &(offset, word) in &words[6..] {
-                trigger.push((offset, word));
-                let last = word.ends_with(',') || word.ends_with(';');
-                if last || offset == words[words.len() - 1].0 {
-                    if matches!(trigger.len(), 2 | 4) && trigger[0].1 == "changed" {
-                        offsets.push(trigger[0].0);
+        if reading.keeps(Release::V1_1) {
+            let trigger_start = match shape.as_slice() {
+                ["decisions", _, "limit" | "window", _, "reopened", "by", ..] => Some(6),
+                ["decisions", _, "window", _, ..] => shape[4..]
+                    .windows(2)
+                    .position(|pair| pair == ["reopened", "by"])
+                    .map(|pos| pos + 6),
+                _ => None,
+            };
+            if let Some(trigger_start) = trigger_start {
+                let mut trigger: Vec<(usize, &str)> = Vec::new();
+                for &(offset, word) in &words[trigger_start..] {
+                    trigger.push((offset, word));
+                    let last = word.ends_with(',') || word.ends_with(';');
+                    if last || offset == words[words.len() - 1].0 {
+                        if matches!(trigger.len(), 2 | 4) && trigger[0].1 == "changed" {
+                            offsets.push(trigger[0].0);
+                        }
+                        trigger.clear();
                     }
-                    trigger.clear();
                 }
             }
         }

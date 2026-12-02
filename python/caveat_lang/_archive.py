@@ -29,12 +29,29 @@ _ENTRY_KEYS = frozenset({
     "qualifications",
     "reading",
     "journal_entry",
+    "decision",
     "withdrawal",
     "holders",
 })
 _HOLDER_KINDS = frozenset({"state", "commitment", "series", "stream", "scheduled", "cue", "qualification"})
-_PROVENANCE_KEYS = frozenset({"evidence", "caveats", "inherited", "departed"})
+_PROVENANCE_KEYS = frozenset({"evidence", "caveats", "inherited", "kept", "departed"})
 _JOURNAL_CHANGES = frozenset({"committed", "reopened", "held", "deferred", "released", "resolved"})
+_DECISION_KEYS = frozenset({
+    "revision",
+    "basis",
+    "grounds",
+    "evidence_order",
+    "permission",
+    "retention_reasons",
+    "reason",
+    "open",
+})
+_REVISION_KEYS = frozenset({"id", "previous", "ordinal", "sequence", "event", "outcome"})
+_BASIS_KEYS = frozenset({"value", "provenance", "thresholds"})
+_PERMISSION_KEYS = frozenset({"grant", "scope", "caveats"})
+_SCOPE_KEYS = frozenset({"granted", "required"})
+_OUTCOME_KEYS = frozenset({"value", "because", "materialized", "sequence", "event", "lineage"})
+_COMMIT_REASONS = frozenset({"enough", "budget", "deadline"})
 
 
 def _is_object(value: object) -> bool:
@@ -148,6 +165,8 @@ def archive_resolver(
     reading_streams: Dict[str, Any] = raw_streams if isinstance(raw_streams, dict) else {}
     raw_renewals = snapshot.get("renewals")
     renewals: Dict[str, Any] = raw_renewals if isinstance(raw_renewals, dict) else {}
+    raw_series = snapshot.get("decision_series")
+    decision_series: Dict[str, Any] = raw_series if isinstance(raw_series, dict) else {}
 
     def expand(root: str, history: str) -> Optional[List[JsonObject]]:
         key = history + "\0" + root
@@ -195,10 +214,12 @@ def archive_resolver(
                     break
                 stream_occ = (reading_streams.get(history) or {}).get("occurrences") or []
                 renewal_occ = (renewals.get(history) or {}).get("occurrences") or []
+                series_revs = (decision_series.get(history) or {}).get("revisions") or []
                 if (
                     record["record"] in retired_map
                     or any(isinstance(item, dict) and item.get("id") == record["record"] for item in stream_occ)
                     or record["record"] in renewal_occ
+                    or any(isinstance(item, dict) and item.get("id") == record["record"] for item in series_revs)
                 ):
                     complete = False
                     break
@@ -298,6 +319,7 @@ def archive_history(
         held.add(name)
     reading_streams = snapshot.get("reading_streams") or {}
     renewals = snapshot.get("renewals") or {}
+    decision_series = snapshot.get("decision_series") or {}
     for stream in reading_streams.values():
         for occ in stream.get("occurrences") or []:
             held.add(occ["id"])
@@ -306,7 +328,7 @@ def archive_history(
             held.add(name)
     for item in snapshot.get("commitments") or []:
         held.add(item["action"])
-    for name in (snapshot.get("decision_series") or {}).keys():
+    for name in decision_series.keys():
         held.add(name)
 
     windows: Set[str] = set(snapshot.get("windows") or [])
@@ -324,6 +346,9 @@ def archive_history(
     for history, renewal in renewals.items():
         for name in renewal.get("occurrences") or []:
             allocated(history, name)
+    for history, series in decision_series.items():
+        for rev in series.get("revisions") or []:
+            allocated(history, rev["id"])
 
     created: Dict[str, int] = {}
     revisions: Dict[str, JsonObject] = {}
@@ -336,7 +361,7 @@ def archive_history(
     for stream in reading_streams.values():
         for reading in stream.get("occurrences") or []:
             record_creation(reading.get("id"), reading.get("sequence"))
-    for decision, series in (snapshot.get("decision_series") or {}).items():
+    for decision, series in decision_series.items():
         for revision in series.get("revisions") or []:
             record_creation(revision.get("id"), revision.get("sequence"))
             revisions[revision["id"]] = {**revision, "decision": decision}
@@ -344,6 +369,12 @@ def archive_history(
         reading = entry.get("reading")
         if isinstance(reading, dict) and reading.get("id") == entry.get("record"):
             record_creation(entry["record"], reading.get("sequence"))
+        dec = entry.get("decision")
+        dec_rev = dec.get("revision") if isinstance(dec, dict) else None
+        if isinstance(dec_rev, dict) and dec_rev.get("id") == entry.get("record"):
+            record_creation(entry["record"], dec_rev.get("sequence"))
+            if entry["record"] not in revisions:
+                revisions[entry["record"]] = {**dec_rev, "decision": entry.get("history")}
 
     def is_future(name: str, sequence: object) -> bool:
         seq_int = as_pos_safe_integer(sequence)
@@ -409,6 +440,8 @@ def archive_history(
             check_names(prov.get("caveats"), sequence, _row, _entry)
             if "inherited" in prov and prov["inherited"] is not None:
                 check_names(prov["inherited"], sequence, _row, _entry)
+            if "kept" in prov and prov["kept"] is not None:
+                check_names(prov["kept"], sequence, _row, _entry)
             if "departed" in prov and prov["departed"] is not None:
                 departed = prov["departed"]
                 if not isinstance(departed, list):
@@ -445,7 +478,12 @@ def archive_history(
         )
         hist = entry.get("history")
         num_int = as_pos_safe_integer(entry.get("number"))
-        non_journal_or_named = hist != "journal" or ("journal" in reading_streams) or ("journal" in renewals)
+        non_journal_or_named = (
+            hist != "journal"
+            or ("journal" in reading_streams)
+            or ("journal" in renewals)
+            or ("journal" in decision_series)
+        )
         if (
             rec_name in conflicts
             or rec_name in held
@@ -579,6 +617,106 @@ def archive_history(
                     )
                 ):
                     row["unresolved"].add(journal["commitment"])
+
+        if "decision" in entry and entry["decision"] is not None:
+            decision = entry["decision"]
+            dec_rev = decision.get("revision") if _is_object(decision) else None
+            basis = decision.get("basis") if _is_object(decision) else None
+            expected_prev = None if num_int == 1 else (f"{hist}@{num_int - 1}" if isinstance(hist, str) and num_int is not None else None)
+            basis_val = basis.get("value") if _is_object(basis) else None
+            basis_thresholds = basis.get("thresholds") if _is_object(basis) else None
+            if (
+                not _is_object(decision)
+                or not isinstance(hist, str)
+                or hist not in decision_series
+                or not isinstance(holders, list)
+                or len(holders) > 0
+                or any(k not in _DECISION_KEYS for k in decision)
+                or not _is_object(dec_rev)
+                or any(k not in _REVISION_KEYS for k in dec_rev)
+                or dec_rev.get("id") != rec_name
+                or dec_rev.get("ordinal") != entry.get("number")
+                or dec_rev.get("previous") != expected_prev
+                or not is_pos_safe_integer(dec_rev.get("sequence"))
+                or not is_pos_safe_integer(entry.get("retired_at"))
+                or int(dec_rev["sequence"]) > int(entry["retired_at"])
+                or not isinstance(dec_rev.get("event"), str)
+                or not _is_object(basis)
+                or any(k not in _BASIS_KEYS for k in basis)
+                or (basis_val is not None and not is_finite_number(basis_val))
+                or (
+                    "thresholds" in basis
+                    and basis_thresholds is not None
+                    and (
+                        not _is_object(basis_thresholds)
+                        or any(not is_finite_number(v) for v in basis_thresholds.values())
+                    )
+                )
+                or decision.get("reason") not in _COMMIT_REASONS
+                or not isinstance(decision.get("open"), bool)
+            ):
+                row["unresolved"].add(rec_name)
+            else:
+                rev_seq = dec_rev["sequence"]
+                check_provenance(basis.get("provenance"), rev_seq)
+                check_provenance(decision.get("grounds"), rev_seq)
+                if "evidence_order" in decision and decision["evidence_order"] is not None:
+                    check_names(decision["evidence_order"], rev_seq)
+                if "permission" in decision and decision["permission"] is not None:
+                    perm = decision["permission"]
+                    scope = perm.get("scope") if _is_object(perm) else None
+                    if (
+                        not _is_object(perm)
+                        or any(k not in _PERMISSION_KEYS for k in perm)
+                        or not isinstance(perm.get("grant"), str)
+                        or (
+                            "scope" in perm
+                            and scope is not None
+                            and (
+                                not _is_object(scope)
+                                or any(k not in _SCOPE_KEYS for k in scope)
+                                or not is_finite_number(scope.get("granted"))
+                                or not is_finite_number(scope.get("required"))
+                            )
+                        )
+                        or ("caveats" in perm and perm["caveats"] is not None and not _is_strings(perm["caveats"]))
+                    ):
+                        row["unresolved"].add(rec_name)
+                    else:
+                        need(perm["grant"], rev_seq)
+                        if "caveats" in perm and perm["caveats"] is not None:
+                            check_names(perm["caveats"], rev_seq)
+                if "retention_reasons" in decision and decision["retention_reasons"] is not None:
+                    ret_reasons = decision["retention_reasons"]
+                    if not _is_object(ret_reasons):
+                        row["unresolved"].add(rec_name)
+                    else:
+                        for cav, rsn in ret_reasons.items():
+                            need(cav, rev_seq)
+                            need(rsn, rev_seq)
+                if "outcome" in dec_rev and dec_rev["outcome"] is not None:
+                    outcome = dec_rev["outcome"]
+                    if (
+                        not _is_object(outcome)
+                        or any(k not in _OUTCOME_KEYS for k in outcome)
+                        or not is_finite_number(outcome.get("value"))
+                        or not is_pos_safe_integer(outcome.get("sequence"))
+                        or int(outcome["sequence"]) < int(rev_seq)
+                        or int(outcome["sequence"]) > int(entry["retired_at"])
+                        or not isinstance(outcome.get("event"), str)
+                        or (
+                            "materialized" in outcome
+                            and outcome["materialized"] is not None
+                            and not _is_strings(outcome["materialized"])
+                        )
+                    ):
+                        row["unresolved"].add(rec_name)
+                    else:
+                        out_seq = outcome["sequence"]
+                        check_names(outcome.get("because"), out_seq)
+                        if "materialized" in outcome and outcome["materialized"] is not None:
+                            check_names(outcome["materialized"], out_seq)
+                        check_provenance(outcome.get("lineage"), out_seq)
 
     for relation in relations.values():
         for name, other in ((relation["from"], relation["to"]), (relation["to"], relation["from"])):
