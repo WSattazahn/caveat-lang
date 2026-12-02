@@ -1,0 +1,144 @@
+{
+  "schema": "caveat-scenarios/0.1",
+  "source": "refund.cav",
+  "scenarios": [
+    {
+      "id": "R01",
+      "title": "Happy path, agent boundaries, missing revision, duplicate answer and repeated approval are enforced",
+      "steps": [
+        { "send": "refund_started", "agent": "runner", "payload": { "revision": 1, "key": "k-0" }, "rejected": "No refund is waiting to be paid." },
+        { "send": "request_refund", "agent": "support", "payload": { "order": "A-1", "amount": 250 } },
+        { "send": "approve", "agent": "manager", "payload": { "order": "A-1" } },
+        { "expect": { "/bindings/refund/status": "asked" } },
+        { "send": "refund_started", "agent": "payments", "payload": { "revision": 1, "key": "k-1" }, "rejected": { "origin": "input", "code": "wrong_agent" } },
+        { "send": "refunded", "agent": "support", "payload": { "revision": 1, "receipt": "re_bad" }, "rejected": { "origin": "input", "code": "wrong_agent" } },
+        { "send": "refunded", "agent": "payments", "payload": { "revision": 2, "receipt": "re_missing" }, "rejected": { "origin": "evaluation", "code": "not_committed" } },
+        { "send": "refund_started", "agent": "runner", "payload": { "revision": 1, "key": "k-1" } },
+        { "send": "refunded", "agent": "payments", "payload": { "revision": 1, "receipt": "re_1" } },
+        { "expect": { "/bindings/refund/status": "paid or failed" } },
+        { "send": "refunded", "agent": "payments", "payload": { "revision": 1, "receipt": "re_dup" }, "rejected": { "origin": "evaluation", "code": "already_resolved" } },
+        { "send": "approve", "agent": "manager", "payload": { "order": "A-1" }, "rejected": "There is no new ticket to approve." }
+      ]
+    },
+    {
+      "id": "R02",
+      "title": "Fraud withdrawal before approval blocks approval, and flag_fraud refuses non-latest orders",
+      "steps": [
+        { "send": "request_refund", "agent": "support", "payload": { "order": "F-1", "amount": 400 } },
+        { "send": "flag_fraud", "agent": "fraud", "payload": { "order": "OTHER-9" }, "rejected": "This order is not the latest ticket." },
+        { "send": "flag_fraud", "agent": "fraud", "payload": { "order": "F-1" } },
+        { "send": "approve", "agent": "manager", "payload": { "order": "F-1" }, "rejected": "This ticket was withdrawn." },
+        { "expect": { "/bindings/refund/status": "none", "/withdrawals/0/evidence": "tickets@1" } }
+      ]
+    },
+    {
+      "id": "R03",
+      "title": "Duplicate start and starts for older or future revisions are refused",
+      "steps": [
+        { "send": "request_refund", "agent": "support", "payload": { "order": "S-1", "amount": 100 } },
+        { "send": "approve", "agent": "manager", "payload": { "order": "S-1" } },
+        { "send": "refund_started", "agent": "runner", "payload": { "revision": 1, "key": "k-s1" } },
+        { "send": "refund_started", "agent": "runner", "payload": { "revision": 1, "key": "k-s1-dup" }, "rejected": "This refund has already started." },
+        { "send": "refunded", "agent": "payments", "payload": { "revision": 1, "receipt": "re_s1" } },
+        { "send": "request_refund", "agent": "support", "payload": { "order": "S-2", "amount": 200 } },
+        { "send": "approve", "agent": "manager", "payload": { "order": "S-2" } },
+        { "send": "refund_started", "agent": "runner", "payload": { "revision": 1, "key": "k-old" }, "rejected": "This is not the current refund." },
+        { "send": "refund_started", "agent": "runner", "payload": { "revision": 3, "key": "k-future" }, "rejected": "This is not the current refund." },
+        { "send": "refund_started", "agent": "runner", "payload": { "revision": 2, "key": "k-s2" } },
+        { "send": "refunded", "agent": "payments", "payload": { "revision": 2, "receipt": "re_s2" } },
+        { "expect": { "/bindings/refund/status": "paid or failed" } }
+      ]
+    },
+    {
+      "id": "R04",
+      "title": "Fraud reopening mid-flight blocks new starts while a late receipt still lands on refund@1",
+      "steps": [
+        { "send": "request_refund", "agent": "support", "payload": { "order": "B-2", "amount": 900 } },
+        { "send": "approve", "agent": "manager", "payload": { "order": "B-2" } },
+        { "send": "refund_started", "agent": "runner", "payload": { "revision": 1, "key": "k-7" } },
+        { "checkpoint": "started" },
+        { "send": "flag_fraud", "agent": "fraud", "payload": { "order": "B-2" } },
+        { "expect": { "/bindings/refund/status": "reopened" } },
+        { "send": "refund_started", "agent": "runner", "payload": { "revision": 1, "key": "k-8" }, "rejected": "No refund is waiting to be paid." },
+        { "send": "refunded", "agent": "payments", "payload": { "revision": 1, "receipt": "re_10" } },
+        {
+          "expect": {
+            "/bindings/refund/status": "reopened",
+            "/commitment_grounds/refund@1/evidence": ["tickets@1"],
+            "/withdrawals/0": { "evidence": "tickets@1", "because": "fraud_check", "agent": "fraud" }
+          }
+        },
+        { "same_as": "started", "paths": ["/commitment_grounds/refund@1"] }
+      ]
+    },
+    {
+      "id": "R05",
+      "title": "Time-out followed by stop holds the lane for a person until a late receipt settles refund@1",
+      "steps": [
+        { "send": "request_refund", "agent": "support", "payload": { "order": "T-1", "amount": 500 } },
+        { "send": "approve", "agent": "manager", "payload": { "order": "T-1" } },
+        { "send": "refund_started", "agent": "runner", "payload": { "revision": 1, "key": "k-timeout" } },
+        { "send": "refund_stopped", "agent": "runner", "payload": { "revision": 1 } },
+        { "expect": { "/bindings/refund/status": "needs a person" } },
+        { "send": "request_refund", "agent": "support", "payload": { "order": "T-2", "amount": 600 }, "rejected": "A refund is still waiting for its answer." },
+        { "send": "refunded", "agent": "ops", "payload": { "revision": 1, "receipt": "re_late_ops" } },
+        { "expect": { "/bindings/refund/status": "paid or failed" } },
+        { "send": "refund_stopped", "agent": "runner", "payload": { "revision": 1 }, "rejected": "This refund is already answered." },
+        { "send": "request_refund", "agent": "support", "payload": { "order": "T-2", "amount": 600 } },
+        { "send": "approve", "agent": "manager", "payload": { "order": "T-2" } },
+        { "expect": { "/bindings/refund/status": "asked" } }
+      ]
+    },
+    {
+      "id": "R06",
+      "title": "Restart while a started request is no longer waiting refuses re-start and settles via stop or late receipt",
+      "steps": [
+        { "send": "request_refund", "agent": "support", "payload": { "order": "K-4", "amount": 440 } },
+        { "send": "approve", "agent": "manager", "payload": { "order": "K-4" } },
+        { "send": "refund_started", "agent": "runner", "payload": { "revision": 1, "key": "k-restart" } },
+        { "resume": true },
+        { "send": "flag_fraud", "agent": "fraud", "payload": { "order": "K-4" } },
+        { "resume": true },
+        { "send": "refund_started", "agent": "runner", "payload": { "revision": 1, "key": "k-restart-2" }, "rejected": "No refund is waiting to be paid." },
+        { "send": "refund_stopped", "agent": "runner", "payload": { "revision": 1 } },
+        { "expect": { "/bindings/refund/status": "reopened" } },
+        { "send": "refunded", "agent": "ops", "payload": { "revision": 1, "receipt": "re_reconciled" } },
+        { "send": "refunded", "agent": "ops", "payload": { "revision": 1, "receipt": "re_second" }, "rejected": { "origin": "evaluation", "code": "already_resolved" } }
+      ]
+    },
+    {
+      "id": "R07",
+      "title": "A late stop for an older reopened request does not hide the current request's needs-a-person status",
+      "steps": [
+        { "send": "request_refund", "agent": "support", "payload": { "order": "M-1", "amount": 150 } },
+        { "send": "approve", "agent": "manager", "payload": { "order": "M-1" } },
+        { "send": "refund_started", "agent": "runner", "payload": { "revision": 1, "key": "k-m1" } },
+        { "send": "flag_fraud", "agent": "fraud", "payload": { "order": "M-1" } },
+        { "send": "request_refund", "agent": "support", "payload": { "order": "M-2", "amount": 250 } },
+        { "send": "approve", "agent": "manager", "payload": { "order": "M-2" } },
+        { "send": "refund_started", "agent": "runner", "payload": { "revision": 2, "key": "k-m2" } },
+        { "send": "refund_stopped", "agent": "runner", "payload": { "revision": 2 } },
+        { "expect": { "/bindings/refund/status": "needs a person" } },
+        { "send": "refund_stopped", "agent": "runner", "payload": { "revision": 1 } },
+        { "expect": { "/bindings/refund/status": "needs a person" } }
+      ]
+    },
+    {
+      "id": "R08",
+      "title": "A newer unapproved ticket replaces pending so approving the older order is refused as not_permitted, and refund_failed records outcome 0",
+      "steps": [
+        { "send": "request_refund", "agent": "support", "payload": { "order": "P-1", "amount": 80 } },
+        { "send": "request_refund", "agent": "support", "payload": { "order": "P-2", "amount": 95 } },
+        { "send": "approve", "agent": "manager", "payload": { "order": "P-1" }, "rejected": { "origin": "policy", "code": "not_permitted" } },
+        { "send": "approve", "agent": "manager", "payload": { "order": "P-2" } },
+        { "send": "refund_started", "agent": "runner", "payload": { "revision": 1, "key": "k-p2" } },
+        { "send": "refund_failed", "agent": "payments", "payload": { "revision": 1 } },
+        { "expect": { "/bindings/refund/status": "paid or failed" } },
+        { "resume": true },
+        { "send": "request_refund", "agent": "support", "payload": { "order": "P-3", "amount": 120 } },
+        { "send": "approve", "agent": "manager", "payload": { "order": "P-3" } },
+        { "expect": { "/bindings/refund/status": "asked" } }
+      ]
+    }
+  ]
+}

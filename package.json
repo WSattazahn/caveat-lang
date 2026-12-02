@@ -33,6 +33,7 @@
     "test:agents-demo": "node kit/bin/caveat.mjs validate web/agents.cav && node kit/bin/caveat.mjs check --strict --unused --withdrawals --names web/agents.cav && node kit/bin/caveat.mjs test web/agents.scenarios.json",
     "test:agents-page": "node scripts/test-agents-page.mjs",
     "test:lean-bridge": "node kit/bin/caveat.mjs check --strict examples/lean-bridge/grounds.cav && node kit/bin/caveat.mjs test examples/lean-bridge/grounds.scenarios.json",
+    "test:task-examples": "node --test scripts/test-task-examples.mjs",
     "test:trail-rescue-page": "node scripts/test-trail-rescue-page.mjs",
     "test:kit": "npm --prefix kit test",
     "test:ledger": "node --test ledger/replay-check.test.mjs && node kit/bin/caveat.mjs check --strict ledger/project.cav && node kit/bin/caveat.mjs test ledger/project.scenarios.json && node ledger/replay-check.mjs",

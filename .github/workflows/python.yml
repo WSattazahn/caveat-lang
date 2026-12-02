@@ -16,6 +16,7 @@ on:
       - 'python/**'
       - 'runtime/**'
       - 'kit/**'
+      - 'examples/tasks/**'
       - 'tests/fixtures/runner-parity/**'
       - 'rust-toolchain.toml'
       - 'scripts/third-party-notices.mjs'
@@ -71,6 +72,7 @@ jobs:
             "$venv/bin/python" -m unittest discover -s python/tests -p 'test_explain.py' -v
             "$venv/bin/python" -m unittest discover -s python/tests -p 'test_host.py' -v
             "$venv/bin/python" -m unittest discover -s python/tests -p 'test_run.py' -v
+            "$venv/bin/python" -m unittest discover -s python/tests -p 'test_task_examples.py' -v
           done
       - uses: ./.github/actions/upload-artifact
         with:
@@ -123,6 +125,7 @@ jobs:
           "$bin/python" -m unittest discover -s python/tests -p 'test_explain.py' -v
           "$bin/python" -m unittest discover -s python/tests -p 'test_host.py' -v
           "$bin/python" -m unittest discover -s python/tests -p 'test_run.py' -v
+          "$bin/python" -m unittest discover -s python/tests -p 'test_task_examples.py' -v
       - uses: ./.github/actions/upload-artifact
         with:
           name: wheel-${{ runner.os }}
@@ -144,6 +147,7 @@ jobs:
           /tmp/test/bin/python -m unittest discover -s python/tests -p 'test_explain.py' -v
           /tmp/test/bin/python -m unittest discover -s python/tests -p 'test_host.py' -v
           /tmp/test/bin/python -m unittest discover -s python/tests -p 'test_run.py' -v
+          /tmp/test/bin/python -m unittest discover -s python/tests -p 'test_task_examples.py' -v
       - uses: ./.github/actions/upload-artifact
         with:
           name: sdist

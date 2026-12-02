@@ -1,0 +1,93 @@
+scene "An agent checks a claim against host-supplied document text as a task with no file or code tools. When the document changes, Caveat withdraws the old reading and reopens the standing approval.";
+
+claim claim_holds;
+
+evidence document from "the host-supplied document snapshot";
+evidence runner_log from "the task runner";
+evidence model_judge from "the no-tools claim judge task";
+evidence file_change from "the host's file-change notice";
+
+readings docs from document limit 16;
+readings starts from runner_log limit 16;
+readings stops from runner_log limit 16;
+readings judgments from model_judge limit 16;
+
+decisions check limit 16;
+decisions approval limit 16;
+identifiers limit 256;
+
+state started = 0;
+state stopped = 0;
+
+agent host sends request_check, document_changed;
+agent runner sends check_started, check_stopped;
+agent judge sends claim_judged;
+agent reviewer sends claim_judged;
+
+event request_check version min 1 max 1000, doc id;
+event document_changed;
+event check_started revision min 1 max 16, key id;
+event check_stopped revision min 1 max 16;
+event claim_judged revision min 1 max 16, confidence min 0 max 100;
+
+# Host reads the document outside the model and requests a check.
+on request_check when committed(check) and not reopened(check) and not resolved(check)
+    reject "A claim check is still waiting for its judgment.";
+on request_check sample docs = version noting doc;
+on request_check when committed(check) and not reopened(check)
+    reopen check because latest(docs);
+on request_check when not withdrawn(latest(docs))
+    commit check because enough using latest(docs);
+
+# Runner starts each check once while waiting, and stops if retries exhaust.
+on check_started when not committed(check) or reopened(check) or resolved(check)
+    reject "No claim check is waiting.";
+on check_started when revision != history_count(check)
+    reject "This is not the current claim check.";
+on check_started when started == revision
+    reject "This claim check has already started.";
+on check_started sample starts = revision noting key;
+on check_started set started = revision;
+on check_stopped when resolved(revision(check, revision))
+    reject "This claim check is already answered.";
+on check_stopped sample stops = revision;
+on check_stopped when revision == history_count(check)
+    set stopped = revision;
+
+# The task reports only a confidence score; the Caveat program decides approval.
+on claim_judged when confidence >= 70
+    sample judgments = confidence supports claim_holds;
+on claim_judged when confidence < 70
+    sample judgments = confidence opposes claim_holds;
+on claim_judged
+    resolve revision(check, revision) = confidence because latest(judgments);
+on claim_judged when revision == history_count(check) and not reopened(check)
+    and not withdrawn(latest(docs)) and confidence >= 70
+    and committed(approval) and not reopened(approval)
+    reopen approval because latest(judgments);
+on claim_judged when revision == history_count(check) and not reopened(check)
+    and not withdrawn(latest(docs)) and confidence >= 70
+    commit approval because enough citing latest(docs), latest(judgments);
+on claim_judged when revision == history_count(check) and not reopened(check)
+    and confidence < 70
+    and committed(approval) and not reopened(approval)
+    reopen approval because latest(judgments);
+
+# When the host sees the file change, it withdraws the prior reading and reopens dependents.
+on document_changed when not has_sample(docs)
+    reject "No document has been read yet.";
+on document_changed when withdrawn(latest(docs))
+    reject "The latest document reading was already withdrawn.";
+on document_changed reveal file_change opposes claim_holds;
+on document_changed withdraw latest(docs) because file_change;
+on document_changed when committed(check) and not reopened(check) and rests_on_withdrawn(check)
+    reopen check because file_change;
+on document_changed when committed(approval) and not reopened(approval) and rests_on_withdrawn(approval)
+    reopen approval because file_change;
+
+bind check.status = if(not committed(check), "none",
+    if(reopened(check), "reopened", if(resolved(check), "judged",
+        if(stopped == history_count(check), "needs a person", "waiting"))));
+bind approval.verdict = if(not committed(approval), "none",
+    if(reopened(approval), "reopened", "approved"));
+bind approval.last_confidence = latest(judgments) when has_sample(judgments);

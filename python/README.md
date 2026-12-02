@@ -173,7 +173,11 @@ Decision log:
 ```
 
 `--claude` has Claude judge through the `claude` command; without it, a
-keyword judge runs anywhere.
+keyword judge runs anywhere. For the 1.7 draft task-runner version where Claude
+runs as a `caveat_lang.run` task with file and code tools disabled (`--tools ""`),
+see [`examples/tasks/claim-checker/README.md`](https://github.com/WSattazahn/caveat-lang/blob/main/examples/tasks/claim-checker/README.md)
+(alongside the refund agent and selective-rerun pipeline in
+[`examples/tasks/README.md`](https://github.com/WSattazahn/caveat-lang/blob/main/examples/tasks/README.md)).
 
 ## Same bytes as the npm kit
 

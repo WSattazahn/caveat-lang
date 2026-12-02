@@ -1,0 +1,203 @@
+scene "A three-step pricing pipeline. When one upstream feed is retracted as bad, only the tasks resting on it reopen and rerun; untouched branches stay resolved.";
+
+claim prices_valid;
+claim rates_valid;
+claim report_valid;
+
+evidence prices_feed from "the upstream prices feed";
+evidence rates_feed from "the upstream FX rates feed";
+evidence runner_log from "the task runner";
+evidence price_cleaner_out from "the price cleaning task";
+evidence rate_cleaner_out from "the FX rate cleaning task";
+evidence publisher_out from "the report publishing task";
+evidence qa_audit from "the data quality audit";
+
+readings raw_prices from prices_feed window 16;
+readings raw_rates from rates_feed window 16;
+readings cleaned_prices from price_cleaner_out window 16;
+readings late_cleaned_prices from price_cleaner_out window 16;
+readings cleaned_rates from rate_cleaner_out window 16;
+readings late_cleaned_rates from rate_cleaner_out window 16;
+readings reports from publisher_out window 16;
+readings price_starts from runner_log window 16;
+readings price_stops from runner_log window 16;
+readings rate_starts from runner_log window 16;
+readings rate_stops from runner_log window 16;
+readings publish_starts from runner_log window 16;
+readings publish_stops from runner_log window 16;
+
+decisions clean_prices window 16;
+decisions clean_rates window 16;
+decisions publish_report window 16;
+journal window 64;
+identifiers limit 1024;
+
+state prices_rev = 0;
+state prices_started = 0;
+state prices_stopped = 0;
+state prices_reopened = 0;
+state rates_rev = 0;
+state rates_started = 0;
+state rates_stopped = 0;
+state rates_reopened = 0;
+state publish_rev = 0;
+state publish_started = 0;
+state publish_stopped = 0;
+
+agent feeds sends ingest_prices, ingest_rates;
+agent qa sends retract_prices, retract_rates;
+agent runner sends clean_prices_started, clean_prices_stopped,
+    clean_rates_started, clean_rates_stopped,
+    publish_started, publish_stopped;
+agent price_cleaner sends prices_cleaned;
+agent rate_cleaner sends rates_cleaned;
+agent report_publisher sends report_published;
+agent ops sends prices_cleaned, rates_cleaned, report_published;
+
+event ingest_prices batch id, raw_cents min 1 max 1000000;
+event ingest_rates batch id, raw_bps min 1 max 1000000;
+event retract_prices;
+event retract_rates;
+event clean_prices_started revision min 1 max 1000000, key id;
+event clean_prices_stopped revision min 1 max 1000000;
+event prices_cleaned revision min 1 max 1000000, normalized min 1 max 1000000, tag id;
+event clean_rates_started revision min 1 max 1000000, key id;
+event clean_rates_stopped revision min 1 max 1000000;
+event rates_cleaned revision min 1 max 1000000, normalized min 1 max 1000000, tag id;
+event publish_started revision min 1 max 1000000, key id;
+event publish_stopped revision min 1 max 1000000;
+event report_published revision min 1 max 1000000, total min 1 max 1000000000, report_id id;
+
+# Step 1A: ingest prices -> request clean_prices (never affects clean_rates).
+on ingest_prices when committed(clean_prices) and not reopened(clean_prices) and not resolved(clean_prices)
+    reject "A price cleaning request is still waiting for its answer.";
+on ingest_prices sample raw_prices = raw_cents supports prices_valid noting batch;
+on ingest_prices when committed(clean_prices) and not reopened(clean_prices)
+    reopen clean_prices because latest(raw_prices);
+on ingest_prices when not withdrawn(latest(raw_prices))
+    commit clean_prices because enough using latest(raw_prices);
+on ingest_prices set prices_rev = prices_rev + 1;
+
+on clean_prices_started when not committed(clean_prices) or reopened(clean_prices) or resolved(clean_prices)
+    reject "No price cleaning request is waiting.";
+on clean_prices_started when revision != prices_rev reject "This is not the current price cleaning request.";
+on clean_prices_started when prices_started == revision reject "This price cleaning request has already started.";
+on clean_prices_started sample price_starts = revision noting key;
+on clean_prices_started set prices_started = revision;
+on clean_prices_stopped when resolved(revision(clean_prices, revision)) reject "This price cleaning request is already answered.";
+on clean_prices_stopped sample price_stops = revision;
+on clean_prices_stopped when revision == prices_rev set prices_stopped = revision;
+
+# Record current-revision answers in cleaned_prices; keep late/superseded answers in
+# late_cleaned_prices so a delayed answer for an older batch never overwrites latest(cleaned_prices).
+on prices_cleaned when revision == prices_rev and prices_reopened != revision
+    sample cleaned_prices = normalized supports prices_valid noting tag;
+on prices_cleaned when revision == prices_rev and prices_reopened != revision
+    resolve revision(clean_prices, revision) = normalized because latest(cleaned_prices);
+on prices_cleaned when revision != prices_rev or prices_reopened == revision
+    sample late_cleaned_prices = normalized supports prices_valid noting tag;
+on prices_cleaned when revision != prices_rev or prices_reopened == revision
+    resolve revision(clean_prices, revision) = normalized because latest(late_cleaned_prices);
+on prices_cleaned when revision == prices_rev and not reopened(clean_prices)
+    and resolved(clean_rates) and not reopened(clean_rates)
+    and not withdrawn(latest(raw_prices)) and not withdrawn(latest(raw_rates))
+    and committed(publish_report) and not reopened(publish_report)
+    reopen publish_report because latest(cleaned_prices);
+on prices_cleaned when revision == prices_rev and not reopened(clean_prices)
+    and resolved(clean_rates) and not reopened(clean_rates)
+    and not withdrawn(latest(raw_prices)) and not withdrawn(latest(raw_rates))
+    commit publish_report because enough citing latest(cleaned_prices), latest(cleaned_rates), latest(raw_prices), latest(raw_rates);
+on prices_cleaned when revision == prices_rev and not reopened(clean_prices)
+    and resolved(clean_rates) and not reopened(clean_rates)
+    and not withdrawn(latest(raw_prices)) and not withdrawn(latest(raw_rates))
+    set publish_rev = publish_rev + 1;
+
+# Step 1B: ingest FX rates -> request clean_rates (never affects clean_prices).
+on ingest_rates when committed(clean_rates) and not reopened(clean_rates) and not resolved(clean_rates)
+    reject "A rate cleaning request is still waiting for its answer.";
+on ingest_rates sample raw_rates = raw_bps supports rates_valid noting batch;
+on ingest_rates when committed(clean_rates) and not reopened(clean_rates)
+    reopen clean_rates because latest(raw_rates);
+on ingest_rates when not withdrawn(latest(raw_rates))
+    commit clean_rates because enough using latest(raw_rates);
+on ingest_rates set rates_rev = rates_rev + 1;
+
+on clean_rates_started when not committed(clean_rates) or reopened(clean_rates) or resolved(clean_rates)
+    reject "No rate cleaning request is waiting.";
+on clean_rates_started when revision != rates_rev reject "This is not the current rate cleaning request.";
+on clean_rates_started when rates_started == revision reject "This rate cleaning request has already started.";
+on clean_rates_started sample rate_starts = revision noting key;
+on clean_rates_started set rates_started = revision;
+on clean_rates_stopped when resolved(revision(clean_rates, revision)) reject "This rate cleaning request is already answered.";
+on clean_rates_stopped sample rate_stops = revision;
+on clean_rates_stopped when revision == rates_rev set rates_stopped = revision;
+
+# Record current-revision answers in cleaned_rates; keep late/superseded answers in
+# late_cleaned_rates so a delayed answer for an older batch never overwrites latest(cleaned_rates).
+on rates_cleaned when revision == rates_rev and rates_reopened != revision
+    sample cleaned_rates = normalized supports rates_valid noting tag;
+on rates_cleaned when revision == rates_rev and rates_reopened != revision
+    resolve revision(clean_rates, revision) = normalized because latest(cleaned_rates);
+on rates_cleaned when revision != rates_rev or rates_reopened == revision
+    sample late_cleaned_rates = normalized supports rates_valid noting tag;
+on rates_cleaned when revision != rates_rev or rates_reopened == revision
+    resolve revision(clean_rates, revision) = normalized because latest(late_cleaned_rates);
+on rates_cleaned when revision == rates_rev and not reopened(clean_rates)
+    and resolved(clean_prices) and not reopened(clean_prices)
+    and not withdrawn(latest(raw_prices)) and not withdrawn(latest(raw_rates))
+    and committed(publish_report) and not reopened(publish_report)
+    reopen publish_report because latest(cleaned_rates);
+on rates_cleaned when revision == rates_rev and not reopened(clean_rates)
+    and resolved(clean_prices) and not reopened(clean_prices)
+    and not withdrawn(latest(raw_prices)) and not withdrawn(latest(raw_rates))
+    commit publish_report because enough citing latest(cleaned_prices), latest(cleaned_rates), latest(raw_prices), latest(raw_rates);
+on rates_cleaned when revision == rates_rev and not reopened(clean_rates)
+    and resolved(clean_prices) and not reopened(clean_prices)
+    and not withdrawn(latest(raw_prices)) and not withdrawn(latest(raw_rates))
+    set publish_rev = publish_rev + 1;
+
+# Step 2: publish_report rests on both upstream feeds and both cleaned outputs.
+on publish_started when not committed(publish_report) or reopened(publish_report) or resolved(publish_report)
+    reject "No report publication is waiting.";
+on publish_started when revision != publish_rev reject "This is not the current report publication.";
+on publish_started when publish_started == revision reject "This report publication has already started.";
+on publish_started sample publish_starts = revision noting key;
+on publish_started set publish_started = revision;
+on publish_stopped when resolved(revision(publish_report, revision)) reject "This report publication is already answered.";
+on publish_stopped sample publish_stops = revision;
+on publish_stopped when revision == publish_rev set publish_stopped = revision;
+
+on report_published sample reports = total supports report_valid noting report_id;
+on report_published resolve revision(publish_report, revision) = total because latest(reports);
+
+# QA retractions: only steps whose grounds include the retracted input reopen.
+on retract_prices when not has_sample(raw_prices) reject "No prices batch has been ingested.";
+on retract_prices when withdrawn(latest(raw_prices)) reject "The latest prices batch was already retracted.";
+on retract_prices reveal qa_audit opposes prices_valid;
+on retract_prices withdraw latest(raw_prices) because qa_audit;
+on retract_prices when committed(clean_prices) and not reopened(clean_prices) and rests_on_withdrawn(clean_prices)
+    reopen clean_prices because qa_audit;
+on retract_prices set prices_reopened = prices_rev;
+on retract_prices when committed(publish_report) and not reopened(publish_report) and rests_on_withdrawn(publish_report)
+    reopen publish_report because qa_audit;
+
+on retract_rates when not has_sample(raw_rates) reject "No rates batch has been ingested.";
+on retract_rates when withdrawn(latest(raw_rates)) reject "The latest rates batch was already retracted.";
+on retract_rates reveal qa_audit opposes rates_valid;
+on retract_rates withdraw latest(raw_rates) because qa_audit;
+on retract_rates when committed(clean_rates) and not reopened(clean_rates) and rests_on_withdrawn(clean_rates)
+    reopen clean_rates because qa_audit;
+on retract_rates set rates_reopened = rates_rev;
+on retract_rates when committed(publish_report) and not reopened(publish_report) and rests_on_withdrawn(publish_report)
+    reopen publish_report because qa_audit;
+
+bind pipeline.prices = if(not committed(clean_prices), "none",
+    if(reopened(clean_prices), "reopened", if(resolved(clean_prices), "done",
+        if(prices_stopped == prices_rev, "needs a person", "waiting"))));
+bind pipeline.rates = if(not committed(clean_rates), "none",
+    if(reopened(clean_rates), "reopened", if(resolved(clean_rates), "done",
+        if(rates_stopped == rates_rev, "needs a person", "waiting"))));
+bind pipeline.report = if(not committed(publish_report), "none",
+    if(reopened(publish_report), "reopened", if(resolved(publish_report), "done",
+        if(publish_stopped == publish_rev, "needs a person", "waiting"))));
+bind pipeline.last_total = latest(reports) when has_sample(reports);
