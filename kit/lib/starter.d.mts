@@ -81,6 +81,10 @@ export interface StarterStore {
   appendLog?(line: string): Promise<void>;
   /** Acquires the store's single-writer lock, refusing another holder. Required when `log: true`. */
   acquireLock?(): Promise<StoreUnlock>;
+  /** Reads the runner's operational state file (`runner.json`), or null if absent. Required by `openRunner`. */
+  readRunnerState?(): Promise<string | null>;
+  /** Atomically replaces the runner's operational state file (`runner.json`). Required by `openRunner`. */
+  writeRunnerState?(text: string): Promise<void>;
   close?(): Promise<void>;
 }
 

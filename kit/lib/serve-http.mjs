@@ -7,9 +7,9 @@ import http from 'node:http';
 
 export const HTTP_DEFAULT_DISABLED_OPS = Object.freeze(['restore', 'drainArchive', 'close']);
 
-export function httpListenError(port, error) {
+export function httpListenError(port, error, schema = 'caveat-serve/0.1') {
   return {
-    schema: 'caveat-serve/0.1',
+    schema,
     ready: false,
     error: { kind: 'http', message: `cannot listen on 127.0.0.1:${port}: ${error.message}` },
   };
@@ -143,7 +143,7 @@ export async function startHttpServer({
     cleanupSignals();
     const listeningClosed = startClosingListener();
     if (shouldCloseSession) {
-      try { server.close(); } catch { /* session already closed or trapped */ }
+      try { await server.close(); } catch { /* session already closed or trapped */ }
     }
     httpServer.closeIdleConnections();
     // Let responses sent with Connection: close finish flushing gracefully,
@@ -225,7 +225,7 @@ export async function startHttpServer({
           await sendJson(res, 403, disabledError);
           return;
         }
-        const { response, exit, changed } = server.handle(body.text);
+        const { response, exit, changed } = await server.handle(body.text);
         if (changed && checkpoint !== null) {
           try {
             await checkpoint();

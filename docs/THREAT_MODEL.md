@@ -19,14 +19,20 @@ release channel. The release checklist asks for that review each release.
    rewriting it ([Late Qualification 0.1](../spec/caveat-late-qualification-0.1.md),
    [decision journal](../spec/caveat-decision-journal-0.1.md)).
 2. **The host process.** Running a program, an event or a save must not
-   execute host code, touch files, start processes or reach the network.
+   execute host code, touch files, start processes or reach the network. The
+   task runner (`caveat-lang/run` and `caveat run` in the npm package, and the
+   planned `caveat_lang.run` and `python -m caveat_lang run` in the Python
+   package; 1.7 draft) is the only part of either package that invokes
+   caller-supplied task code when events arrive; every other CLI command,
+   library call, starter host, `serve` server and MCP tool runs no task code.
 3. **The integrity of what is shipped.** A user installs the bytes that CI
    tested, built from the revision the release names.
 
 Caveat does not protect the truth of the evidence it is given. It records
 what a host tells it; it does not authenticate that evidence, the sender of
-an event or the history behind a save, and it does not authorize actions
-outside itself.
+an event or the history behind a save, and the runtime never acts or
+authorizes actions outside itself. The task runner starts only the
+caller-supplied tasks it is given, for requests waiting when it starts them.
 
 ## Trust boundaries and untrusted inputs
 
@@ -37,7 +43,9 @@ outside itself.
 | Agent named on an event (from 1.4.0) | Host | The host's word, not authenticated: the runtime checks that the program lets that agent send the event and records the name, not who really sent it ([Agents 0.1](../spec/caveat-agents-0.1.md)) |
 | Saves | Whoever stored them | Untrusted data checked against the program, not authenticated |
 | Starter event log and lock file (`events.jsonl`, `store.lock`) | Whoever writes the store directory | Untrusted JSON lines verified against the checkpoint's `log_sha256` and replayed through normal event rules; never authenticated |
-| Local HTTP requests (`caveat serve --http`) | Local caller holding the ready line's bearer token | Loopback-only, token-authenticated host requests; browser and DNS-rebinding requests refused before touching the session |
+| Task code (`caveat-lang/run`, `caveat run`; 1.7 draft) | Host author (their own JavaScript module or functions) | Trusted host code invoked by the task runner alone with the process's access; never loaded or run by any other Caveat surface |
+| Runner operational state (`runner.json`; 1.7 draft) | Whoever writes the store directory | Untrusted JSON verified for schema and `source_sha256`, never read by the Caveat record; tracks try counts, `lookup` calls and refused starts/reports across restarts |
+| Local HTTP requests (`caveat serve --http`, `caveat run --http`) | Local caller holding the ready line's bearer token | Loopback-only, token-authenticated host requests; browser and DNS-rebinding requests refused before touching the session |
 | MCP requests (stdio or HTTP) | Any connected client | Untrusted JSON-RPC with size, depth and time limits |
 | npm tarball and crates | The release workflow and crates.io | Verified by hash, provenance and audit before publishing |
 | Python wheels, source distribution and crates | The PyPI publish workflow and crates.io | Verified by hash, RustSec audit and a capability scan before publishing, and uploaded with PyPI attestations |
@@ -115,7 +123,8 @@ outside itself.
 - `fileStore` (Node `lib/starter-node.mjs`) and `file_store` (Python
   `caveat_lang/_store.py`) read and write only the caller-supplied store
   directory (`checkpoint.json`, `archive.jsonl`, and with `log: true` /
-  `log=True`, `events.jsonl`, `store.lock` and `store.lock.reclaim`); Caveat
+  `log=True`, `events.jsonl`, `store.lock`, `store.lock.reclaim` and, for the
+  task runner, `runner.json`); Caveat
   program source cannot name or reach paths in the store. Both enforce a single
   writer across Node and Python processes with `store.lock`
   (`caveat-starter-lock/0.1`) paired with an ephemeral loopback TCP listener
@@ -145,6 +154,37 @@ outside itself.
 - **Token authority.** Whoever holds the bearer token is treated as the host
   and may name any `agent` on `dispatch` requests, as on standard input. Keep
   the token out of logs, command lines and untrusted processes.
+
+### The task runner (`caveat-lang/run` and `caveat run`, 1.7 draft)
+
+- **Trusted caller task code.** The task runner
+  ([Runner 0.1](../spec/caveat-runner-0.1.md)) is the only surface that runs
+  caller-supplied task code when events arrive. Tasks are the host author's own
+  code and run inside the Node process with that process's permissions; do not
+  load untrusted `--tasks` modules. (Sandboxing untrusted task code in
+  WebAssembly components is deferred to a later step.)
+- **Program-side isolation and startup checks.** Before touching the store, the
+  runner checks every task against `caveat-interface/0.1`: distinct agents,
+  exclusive runner ownership of `start`/`stop`, and `revision` bounds. A task
+  receives only a frozen request object and a request-bound `report` function
+  that refuses events outside its declared agent's `sends` list and refuses
+  payloads naming another revision without touching the session or store.
+  Application callers (`runner.send`, `caveat run` stdio and `--http`) are
+  refused as `input/wrong_agent` if they name the runner's agent or any task's
+  agent.
+- **Operational state (`runner.json`) and backup restores.** The runner keeps
+  `runner.json` (`caveat-runner-state/0.1`) beside the store's checkpoint and
+  event log to count tries, bound `lookup` to at most one call per request, and
+  remember refused starts and reports across restarts. The Caveat record never
+  reads `runner.json`, and replaying `events.jsonl` alone reproduces the full
+  decision record. Restoring a store from an older backup forgets starts
+  recorded since the backup, so those requests can start again under fresh
+  idempotency keys and repeat external work; inspect the external service for
+  work performed since the backup before restoring an older store.
+- **Local HTTP (`caveat run --http`).** Reuses `caveat serve --http`'s loopback
+  binding (`127.0.0.1`), 256-bit bearer token, `Host` and `Origin` checks, and
+  JSON body checks. `close` is disabled by default (`--allow-close`), and
+  `restore` and `drainArchive` are permanently refused over both stdio and HTTP.
 
 ### The MCP server
 

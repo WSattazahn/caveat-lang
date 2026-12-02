@@ -4,7 +4,9 @@ An agent can use Caveat through the same source, interpreter, and tests as a
 human developer. The `caveat-lang` package runs programs and checks them against
 scenario files without Rust; a repository checkout also has a native replay
 command. These tools do not authenticate evidence, inspect a model's internal
-reasoning, or authorize external actions.
+reasoning, or authorize external actions; the runtime never acts, and the task
+runner (`caveat-lang/run` and `caveat run`, 1.7 draft) starts only the
+caller-supplied tasks it is given, for requests waiting when it starts them.
 
 If a real integration exposes a missing capability, please
 [open an agent feature request](https://github.com/WSattazahn/caveat-lang/issues/new?template=agent-feature-request.md)

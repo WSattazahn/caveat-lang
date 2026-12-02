@@ -195,6 +195,10 @@ Background:
   rejected and fatal outcomes, and rejection origins and codes.
 - [Serve 0.1](../../spec/caveat-serve-0.1.md): `caveat serve`, one session
   driven by another program through JSON lines or loopback HTTP (`--http PORT`, from 1.6.0).
+- [Runner 0.1](../../spec/caveat-runner-0.1.md) (1.7 draft): `caveat-lang/run`
+  and `caveat run`, running caller-supplied tasks for waiting decision requests
+  over the log-backed starter host with retries, idempotency keys, `lookup` and
+  human handoff.
 - [Agent evidence](../examples/agent-evidence/README.md): a Python caller for
   `caveat serve` that sends evidence, withdraws it and judges each attempt by
   the current assessment.

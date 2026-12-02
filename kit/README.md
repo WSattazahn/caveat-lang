@@ -599,6 +599,12 @@ checkpoints every accepted event with the source's SHA-256 and keeps drained
 items until its store has written them. Its guide states what happens when a
 write fails and when the process restarts.
 
+The task runner (`caveat-lang/run` and `caveat run`, 1.7 draft,
+[Runner 0.1](https://github.com/WSattazahn/caveat-lang/blob/main/spec/caveat-runner-0.1.md))
+builds on the log-backed starter host to run caller-supplied tasks for waiting
+decision requests, with startup interface checks, request-bound `report`,
+idempotency keys, retries, `lookup` and `needsAttention()` handoff.
+
 ## TypeScript and bundlers
 
 Every library entry point carries its declarations (`lib/*.d.mts`), named

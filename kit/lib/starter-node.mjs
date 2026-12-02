@@ -23,6 +23,7 @@ import { StarterError } from './starter.mjs';
 const CHECKPOINT = 'checkpoint.json';
 const ARCHIVE = 'archive.jsonl';
 const EVENTS = 'events.jsonl';
+const RUNNER_STATE = 'runner.json';
 const LOCK = 'store.lock';
 const RECLAIM = 'store.lock.reclaim';
 const LOCK_SCHEMA = 'caveat-starter-lock/0.1';
@@ -256,6 +257,7 @@ export async function fileStore(directory) {
   const checkpoint = path.join(directory, CHECKPOINT);
   const archive = path.join(directory, ARCHIVE);
   const events = path.join(directory, EVENTS);
+  const runnerState = path.join(directory, RUNNER_STATE);
   await mendFile(archive);
   return {
     durable: true,
@@ -284,6 +286,15 @@ export async function fileStore(directory) {
     async appendLog(line) {
       await mendFile(events);
       await writeSynced(events, `${line}\n`, 'a');
+    },
+    async readRunnerState() {
+      return existsSync(runnerState) ? readFile(runnerState, 'utf8') : null;
+    },
+    async writeRunnerState(text) {
+      const temporary = `${runnerState}.tmp`;
+      await writeSynced(temporary, text, 'w');
+      await rename(temporary, runnerState);
+      await syncDirectory(directory);
     },
     acquireLock() {
       return acquireDirectoryLock(directory);

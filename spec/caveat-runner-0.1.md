@@ -1,0 +1,330 @@
+# CAVEAT Task Runner 0.1 — running general work beside a checked record
+
+**Status:** not part of the [compatibility commitment](../docs/COMPATIBILITY.md#what-is-not-stable); it may change in any release. Draft for 1.7: it becomes stable when a 1.x release ships it. It builds on
+[Agents 0.1](caveat-agents-0.1.md),
+[Outcomes 0.1](caveat-outcomes-0.1.md),
+[Reading Notes 0.1](caveat-reading-notes-0.1.md),
+[Interface 0.1](caveat-interface-0.1.md),
+[Serve 0.1](caveat-serve-0.1.md),
+[Decision Series Windows 0.1](caveat-decision-windows-0.1.md) and the
+integration starter ([`kit/docs/STARTER.md`](../kit/docs/STARTER.md)).
+
+A Caveat program decides; it never calls out to the network, filesystem or
+host code. The task runner is the one place general work runs beside a Caveat
+ledger: JavaScript functions through `caveat-lang/run` and `caveat run`
+(PR 9), and Python functions through `caveat_lang.run` and
+`python -m caveat_lang run` (PR 10) under [the general-layer design](../docs/design/general-layer.md).
+
+This specification settles the runner's contract — its API, the request and
+`report` objects, the runner's state file (`runner.json`), the `caveat run`
+protocol (`caveat-run/0.1`) and exit statuses — so both language bindings
+stay identical in behavior, event logs and checkpoints.
+
+## 1. The wall
+
+Every runner keeps these rules for task code that uses what it is handed:
+
+1. **Only an accepted event changes the record.** A task receives no session,
+   host, store, runtime or save. Its `report` sends only the events listed in
+   its declared agent's `sends` list (from `caveat-interface/0.1`), as that
+   agent, through the host's single queue. Events that no agent lists are not
+   sent by `report`. Any event outside the task agent's `sends` list is refused
+   before reaching the host.
+2. **A result is a claim by the task that produced it.** The runner sets
+   `payload.revision` to the request's integer revision itself and refuses
+   without sending any report whose payload names a different `revision`.
+   `runner.send`, `caveat run` stdio and `caveat run --http` refuse the
+   runner's agent and every task's agent (`input/wrong_agent`).
+3. **The program never calls out.** Loading, checking, testing, explaining,
+   replaying and restoring a program run no task. Only the runner invokes the
+   task functions the caller supplies.
+4. **Reading changes nothing.** The `view` handed to a task is deeply frozen
+   (read-only). Reading `request` or calling `request.waiting()` changes no
+   session state.
+5. **Replay never runs tasks again.** Every start, answer and stop is recorded
+   as an ordinary event in the store's event log (`events.jsonl`). Replaying
+   that log with `caveat explain` or `replayOnto` rebuilds the exact session
+   with no tasks loaded.
+6. **One standing answer per request, and no started request is dropped.** Each
+   start carries a random idempotency `key` recorded in the start event.
+   Retries reuse that exact key. When retries run out, the request reopens or
+   the program refuses a task report, the runner calls `lookup` at most once
+   (if provided) and sends the task's `stop` event if the request still has no
+   answer.
+7. **Work starts only for a waiting request, once its start is durable.** A
+   request is *waiting* while it is its series' current revision, committed,
+   not reopened and not resolved (`host.waitingRequest(series) === id`). The
+   runner calls `perform` only after the start event is durable in
+   `events.jsonl`. When the request reopens or resolves, the runner aborts the
+   running try's `signal` and starts no further tries for it.
+
+In Step 2, JavaScript and Python tasks run in the runner's process and are
+trusted caller code (see [the threat model](../docs/THREAT_MODEL.md)). Boxed
+WebAssembly tasks (Step 3) enforce the wall against untrusted task code.
+
+## 2. Startup validation
+
+`openRunner(options)` (JavaScript) and `open_runner(...)` (Python) validate
+every task against the program's `caveat-interface/0.1` before acquiring or
+writing the store:
+
+1. **Store requirements.** The store must support the event log (`readLog`,
+   `appendLog`), single-writer lock (`acquireLock`), and runner state
+   (`readRunnerState`, `writeRunnerState`). Opening holds the single-writer
+   lock until `close()` and refuses any store held by another runner or
+   log-backed starter host, any store whose checkpoint is not
+   `caveat-starter-log-checkpoint/0.1`, or any store whose log does not start
+   at sequence 1 and match the checkpoint's `log_sha256`.
+2. **Runner agent.** `options.agent` must name a declared agent in
+   `interface.agents`, and no task may use it.
+3. **Per-task checks.** For each task `{ agent, answers, start, stop, attempts, timeout, perform, lookup }`:
+   - `agent` is a declared agent in `interface.agents`, distinct from the
+     runner's agent and every other task's agent.
+   - `answers` is a declared decision series in `interface.decisions`, distinct
+     from every other task's `answers`. Let `N = series.limit` (whether
+     declared `limit N` or `window N`).
+   - `agent`'s `sends` list is non-empty, and every event in that `sends` list
+     declares a `number` parameter named `revision` with `min <= 1` and
+     `max >= N`.
+   - `start` is a declared event whose sole sender in `interface.agents` is
+     the runner's agent, unused as `start` or `stop` by any other task (and
+     distinct from `stop`), declaring exactly two parameters: `revision`
+     (`number`, `min <= 1` and `max >= N`) and `key` (`id`).
+   - `stop` is a declared event whose sole sender in `interface.agents` is the
+     runner's agent, unused as `start` or `stop` by any other task, declaring
+     exactly one parameter: `revision` (`number`, `min <= 1` and `max >= N`).
+   - `attempts` (optional, default `1`) is a positive safe integer (`>= 1`).
+   - `timeout` (optional, default `30000` ms in JS / `30` s in Python) is a
+     positive finite number.
+   - `perform` is a function; `lookup` (optional) is a function when supplied.
+
+Any validation failure throws `RunnerError('config', ...)` without modifying
+the store.
+
+## 3. Request object and `report`
+
+When invoking `perform(request, report)` or `lookup(request, report)`:
+
+### `request` (frozen / read-only)
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `id` | `string` | Revision identifier, e.g. `"refund@2"`. |
+| `series` | `string` | Decision series name, e.g. `"refund"`. |
+| `revision` | `number` | Positive integer cumulative ordinal, e.g. `2`. |
+| `key` | `string` | Idempotency key recorded in the request's `start` event. |
+| `value` | `number \| null` | The revision's frozen `commitment_bases[id].value` (or `null` when committed with `citing`). |
+| `grounds` | `readonly TaskGround[]` | Frozen list of `{ name, value, note }` for each evidence name in `commitment_grounds[id].evidence`, where `value` and `note` come from the snapshot's reading streams (`null` for non-reading evidence or unnoted readings). |
+| `signal` | `AbortSignal` | Aborts when the request reopens or resolves, when the try's `timeout` expires, or when `runner.close()` is called. |
+| `waiting` | `() => boolean` | Returns `true` iff `id` is still the current, committed, non-reopened, unresolved revision of `series` (and the runner is open). |
+| `view` | `DeepReadonly<View>` | Deeply frozen read-only `View` taken when the try began. |
+
+No property on `request` or `report` exposes the session, host, store, runtime
+or save.
+
+### `report(event, payload = {})`
+
+Bound to one try (or one `lookup` call) of one request:
+
+1. If the try has already finished, timed out, or the runner closed, returns
+   `{ handled: false, accepted: false, durable, error: { kind: 'closed', message } }`
+   without touching the host.
+2. If `event` is not in the task agent's declared `sends` list, returns
+   `{ handled: true, accepted: false, durable, rejection: { origin: 'input', code: 'unknown_event', message }, sequence }`
+   without touching the host.
+3. If `payload` is not a plain object, returns a `payload` unhandled result; if
+   `'revision' in payload && payload.revision !== request.revision`, returns
+   `{ handled: true, accepted: false, durable, rejection: { origin: 'input', code: 'payload_invalid', message }, sequence }`
+   without touching the host.
+4. Otherwise sets `revision: request.revision`, sends through the task agent's
+   scoped host handle (`{ agent: task.agent }`), retries `flush()` until
+   durable if accepted, and returns the host's `SendResult`.
+
+## 4. Execution lifecycle and restart
+
+At open and after every durable accepted event, the runner inspects the view
+and event log:
+
+1. **Durability first.** If any accepted event is not yet durable in
+   `events.jsonl`, the runner retries `host.flush()` before starting any task.
+2. **Signals.** For every running try whose request is no longer waiting, the
+   runner aborts its `signal`.
+3. **Starting a waiting request.** If a task's series has a waiting current
+   revision `id` that has neither a `start` event in `events.jsonl` nor a
+   recorded `refused_start` in `runner.json`, the runner generates a fresh
+   128-bit key (or calls `options.generateKey` when supplied) and sends
+   `task.start` as the runner's agent with `{ revision, key }`.
+   - If the program refuses the start, the runner records `refused_start` in
+     `runner.json`, never starts `id` again (including across restarts), and
+     lists `id` in `runner.needsAttention()` while it remains waiting.
+   - Once the start is accepted and durable, the runner begins tries for `id`.
+4. **Tries (`perform`).** Before each call to `perform`, the runner increments
+   `requests[id].attempts` and persists `runner.json`. It then invokes
+   `perform(request, report)` bounded by `task.timeout`.
+   - **Success:** the program accepts a report from `task`, or refuses a report
+     with `evaluation/already_resolved` (another answer landed first), or the
+     request becomes resolved. The runner closes the try's `report` and sends
+     no `stop`.
+   - **Retry:** `perform` throws, times out, or returns without an accepted
+     answer while the request is still waiting and `attempts < task.attempts`.
+     The runner closes that try's `report` and retries with the same `key`.
+   - **Refused report:** the program refuses a task report with any code other
+     than `evaluation/already_resolved`. The runner records the refused report
+     in `runner.json` and stops retrying `perform`.
+5. **Give-up (`lookup` and `stop`).** When a started request has no answer and
+   will not be tried again (tries exhausted, request reopened/superseded, or
+   report refused):
+   - If the task has a `lookup` function and `!requests[id].lookup_called`, the
+     runner sets `lookup_called = true`, persists `runner.json`, and invokes
+     `lookup(request, report)` bounded by `task.timeout`.
+   - If the request still has no answer after `lookup` (or the task has no
+     `lookup`) and no `stop` event has been recorded for `id`, the runner sends
+     `task.stop` as the runner's agent with `{ revision }`. If `task.stop` is
+     refused because an answer arrived first (`resolved`), the request ends;
+     otherwise any refusal is recorded in `runner.json` (`refused_stop`) so the
+     runner never loops sending a refused stop.
+   - Stopped, start-refused and stop-refused requests remain listed in
+     `runner.needsAttention()` until resolved (or cleared by the program).
+6. **Restart.** Reopening a store reads `events.jsonl` to recover every
+   started request's `key` and every recorded `stop`, and reads `runner.json`
+   for `attempts`, `lookup_called`, `refused_start`, `refused_stop` and
+   `refused_reports`:
+   - A started, unanswered, unstopped request that is still waiting with
+     `attempts < task.attempts`, `!lookup_called` and no refused reports
+     resumes `perform` with its recorded `key`.
+   - A started, unanswered, unstopped request that was reopened meanwhile, ran
+     out of attempts, had a refused report, or already recorded
+     `lookup_called` skips `perform` and proceeds directly to the give-up path
+     (calling `lookup` only if `!lookup_called`, then sending `stop` if still
+     unanswered).
+
+## 5. The runner's state file (`runner.json`)
+
+Persisted beside `checkpoint.json` and `events.jsonl` via atomic temp-file
+write + fsync + rename (through `store.readRunnerState` /
+`store.writeRunnerState`). The Caveat program and runtime never read this
+file; it is operational state for the runner alone.
+
+```json
+{
+  "schema": "caveat-runner-state/0.1",
+  "source_sha256": "<64-char lowercase hex>",
+  "requests": {
+    "refund@1": {
+      "attempts": 2,
+      "lookup_called": true,
+      "refused_start": null,
+      "refused_stop": null,
+      "refused_reports": [
+        {
+          "event": "refunded",
+          "payload": { "revision": 1, "receipt": "r1" },
+          "rejection": { "origin": "policy", "code": "reject", "message": "..." }
+        }
+      ]
+    }
+  }
+}
+```
+
+Optional keys (`refused_start`, `refused_stop`, `refused_reports`) may be
+omitted when empty/absent. Opening refuses a `runner.json` with a different
+`schema`, malformed JSON, or a `source_sha256` that differs from the program.
+Restoring a store from an older backup forgets starts recorded since that
+backup; a person restores one only after checking external services for work
+done since the backup.
+
+## 6. `caveat-lang/run` JavaScript API
+
+Exports of `caveat-lang/run` (`kit/lib/run.mjs`, `kit/lib/run.d.mts`):
+
+- `RUNNER_STATE_SCHEMA = 'caveat-runner-state/0.1'`
+- `RUN_SCHEMA = 'caveat-run/0.1'`
+- `RunnerError` (`kind`: `'config' | 'store' | 'source' | 'agent' | 'fatal' | 'closed' | 'unknown'`)
+- `openRunner(options): Promise<CaveatRunner>`
+- `createRunServer({ runner, program }): RunServer`
+
+`CaveatRunner` members:
+
+- `state`, `agent`, `sourceSha256`, `sequence`, `durable`
+- `send(event, payload?, options?)`: sends application events; refuses the
+  runner's agent and every task's agent with `input/wrong_agent`.
+- `view()`, `snapshot()`, `resync(clientSequence)`, `assessment(decision)`,
+  `permits(decision)`, `waitingRequest(series)`, `history(decision)`,
+  `dependents(name, options?)`, `archive()`
+- `flush()`: retries pending log/checkpoint/archive writes and resumes scheduling.
+- `needsAttention()`: returns frozen summaries of requests requiring human
+  attention (`reason`: `'stopped' | 'start_refused' | 'stop_refused'`).
+- `idle()`: resolves once all triggered starts, tries, lookups and stops have
+  settled (or the runner closes).
+- `close()`: aborts running task signals, waits for in-flight workers to
+  finish unwinding, and closes the underlying host (releasing `store.lock`).
+
+## 7. `caveat run` CLI and `caveat-run/0.1` protocol
+
+```text
+caveat-lang run [--runtime <dir>] --tasks <module> --store <dir>
+                [--agent <name>] [--http <port>] [--allow-close] <program.cav>
+```
+
+### Task module format
+
+The `--tasks` module is loaded as an ES module and must export:
+
+- `agent` (string, optional if `--agent` is passed on the CLI) and `tasks`
+  (array of `TaskDefinition`), either as named exports or as properties of the
+  `default` export.
+
+### Ready line and operations
+
+On start, `caveat run` prints one JSON ready line to stdout:
+
+```json
+{
+  "schema": "caveat-run/0.1",
+  "ready": true,
+  "program": "refund.cav",
+  "agent": "runner",
+  "tasks": [{ "agent": "payments", "answers": "refund", "start": "refund_started", "stop": "refund_stopped" }],
+  "store": { "path": "refund-store" },
+  "runtime": { ... }
+}
+```
+
+With `--http <port>`, the ready line also includes `http: { url, host, port, token, disabled }`,
+enforcing the exact same loopback security rules as `caveat serve --http`
+([Serve 0.1](caveat-serve-0.1.md#local-http)): `127.0.0.1` only, 256-bit
+constant-time bearer token, refuse any `Origin` header, refuse non-loopback
+`Host` headers, `POST /` with `application/json` UTF-8 JSON object bodies, and
+`close` disabled over HTTP unless `--allow-close` is passed.
+
+Supported JSON request operations (stdio JSON lines or HTTP `POST /`):
+
+| `op` | Fields | Behavior |
+| --- | --- | --- |
+| `dispatch` | `event`, `payload?`, `agent?`, `snapshot?`, `view?` | Calls `runner.send(...)`. Refuses runner and task agents (`input/wrong_agent`). |
+| `view` | — | Returns `{ id, ok: true, view }`. |
+| `snapshot` | — | Returns `{ id, ok: true, snapshot }`. |
+| `explain` | — | Explains the current ledger from the store's event log and archive. |
+| `dependents` | `of` | Returns `runner.dependents(of, { archive })`. |
+| `needsAttention` | — | Returns `{ id, ok: true, requests }`. |
+| `idle` | — | Waits for `runner.idle()` and returns `{ id, ok: true, sequence }`. |
+| `close` | — | Closes the runner cleanly and exits `0`. |
+
+`restore` and `drainArchive` are **permanently refused** on both stdio and
+HTTP, regardless of flags: a restore would replace the record without matching
+event-log entries (wall rule 5), and the store already retains the archive.
+
+### Exit statuses
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | Closed cleanly (via `close`, stdio EOF, or `SIGINT`/`SIGTERM`). |
+| `1` | A fatal session or store error ended the runner. |
+| `2` | Invalid arguments, program failed to load, task module failed to load or failed startup validation, store locked/corrupt/mismatched, or HTTP listener failed to bind. |
+
+## 8. Changes
+
+- 2026-12-01 (0.1, draft for 1.7): initial contract specification for PR 9
+  (`caveat-lang/run`, `caveat run`) and PR 10 (`caveat_lang.run`,
+  `python -m caveat_lang run`).

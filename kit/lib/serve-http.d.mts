@@ -1,4 +1,5 @@
-// Types for serve-http.mjs: local loopback listener for `caveat serve --http`.
+// Types for serve-http.mjs: local loopback listener for `caveat serve --http` and `caveat run --http`.
+import type { RunServer } from './run.mjs';
 import type { CaveatServer } from './serve.mjs';
 
 export declare const HTTP_DEFAULT_DISABLED_OPS: readonly ['restore', 'drainArchive', 'close'];
@@ -12,7 +13,7 @@ export interface ServeHttpInfo {
 }
 
 export interface ServeHttpOptions {
-  server: CaveatServer;
+  server: CaveatServer | RunServer;
   port: number;
   disabledOps?: Iterable<string>;
   checkpoint?: (() => Promise<void>) | null;
@@ -28,10 +29,10 @@ export interface ServeHttpHandle {
 }
 
 export interface ServeHttpListenError {
-  schema: 'caveat-serve/0.1';
+  schema: string;
   ready: false;
   error: { kind: string; message: string };
 }
 
-export declare function httpListenError(port: number, error: Error): ServeHttpListenError;
+export declare function httpListenError(port: number, error: Error, schema?: string): ServeHttpListenError;
 export declare function startHttpServer(options: ServeHttpOptions): Promise<ServeHttpHandle>;

@@ -86,6 +86,10 @@
       "types": "./lib/starter-node.d.mts",
       "default": "./lib/starter-node.mjs"
     },
+    "./run": {
+      "types": "./lib/run.d.mts",
+      "default": "./lib/run.mjs"
+    },
     "./runtime/*": "./runtime/*"
   },
   "files": [
