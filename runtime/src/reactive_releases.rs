@@ -398,7 +398,11 @@ impl ReactiveSession {
             Release::Later,
             self.has_thresholds
                 || self.routed_work
-                || self.ranges.values().any(|range| range.unset),
+                || self.ranges.values().any(|range| range.unset)
+                || self
+                    .decision_series
+                    .keys()
+                    .any(|name| self.windows.contains(name)),
         );
         for rule in self.rules.iter() {
             first = first

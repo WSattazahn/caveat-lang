@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import List
 
 import caveat_lang as caveat
+from caveat_lang._json import js_json
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent / "differential"
@@ -88,6 +89,88 @@ class DifferentialTests(unittest.TestCase):
                                           capture_output=True, check=True).stdout)
         for value, text in zip(values, texts):
             self.assertEqual(caveat.payload_text(value), text, repr(value))
+
+    def test_decision_windows_match_javascript(self) -> None:
+        source = """
+claim ok;
+caveat late consequence low;
+evidence ticket from "ticket";
+evidence manager from "manager";
+evidence provider from "provider";
+readings tickets from ticket window 2;
+readings approvals from manager window 2;
+readings receipts from provider window 2;
+decisions refund window 2;
+decisions fixed limit 4;
+journal window 4;
+event step n min 1 max 100;
+on step sample tickets = n * 10 supports ok;
+on step sample approvals = n supports ok;
+on step when committed(refund) and not reopened(refund) reopen refund because latest(tickets);
+on step commit refund because enough using latest(tickets) permitted by latest(approvals) for n retaining late;
+on step sample receipts = n;
+on step resolve refund = n because latest(receipts) materialized late;
+"""
+        held_source = source.replace("journal window 4;\n", "")
+        with caveat.open(held_source) as s:
+            for n in (1, 2, 3):
+                s.dispatch("step", {"n": n})
+            held_report = caveat.explain(s.snapshot())
+            held_text = caveat.format_explanation(held_report, "refund")
+
+        archive = []
+        with caveat.open(source) as s:
+            for n in (1, 2, 3, 4, 5):
+                s.dispatch("step", {"n": n})
+                archive.extend(s.drain_archive())
+            snap = s.snapshot()
+            dep_report = caveat.explain(snap, archive=archive)
+            dep_text = caveat.format_explanation(dep_report, "refund")
+            dependents_report = caveat.dependents(snap, "tickets@1", archive=archive)
+            dependents_text = caveat.format_dependents(dependents_report, "refund")
+        py_out = js_json(
+            {
+                "iface": caveat.interface(source),
+                "held_report": held_report,
+                "held_text": held_text,
+                "dep_report": dep_report,
+                "dep_text": dep_text,
+                "dependents_report": dependents_report,
+                "dependents_text": dependents_text,
+            }
+        )
+        js_script = """
+import { loadRuntimeFromDirectory } from './kit/lib/node.mjs';
+import { explain, formatExplanation, dependents, formatDependents } from './kit/lib/explain.mjs';
+const runtime = await loadRuntimeFromDirectory(process.argv[1]);
+const source = process.argv[2];
+const heldSource = source.replace('journal window 4;\\n', '');
+const hs = runtime.open(heldSource);
+for (const n of [1, 2, 3]) hs.dispatch('step', { n });
+const held_report = explain(hs.snapshot());
+const held_text = formatExplanation(held_report, 'refund');
+hs.close();
+const s = runtime.open(source);
+const archive = [];
+for (const n of [1, 2, 3, 4, 5]) { s.dispatch('step', { n }); archive.push(...s.drainArchive()); }
+const snap = s.snapshot();
+const dep_report = explain(snap, [], { archive });
+const dep_text = formatExplanation(dep_report, 'refund');
+const dependents_report = dependents(snap, 'tickets@1', { archive });
+const dependents_text = formatDependents(dependents_report, 'refund');
+s.close();
+process.stdout.write(JSON.stringify({
+  iface: runtime.interface(source), held_report, held_text, dep_report, dep_text, dependents_report, dependents_text,
+}));
+"""
+        js_out = subprocess.run(
+            ["node", "--input-type=module", "-e", js_script, str(RUNTIME), source],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        self.assertEqual(py_out, js_out)
 
 
 if __name__ == "__main__":

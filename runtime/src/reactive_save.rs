@@ -494,7 +494,7 @@ fn check_grounds_within_lineage(
     Ok(())
 }
 
-fn reason_name(reason: &StopReason) -> Result<&'static str, String> {
+pub(super) fn reason_name(reason: &StopReason) -> Result<&'static str, String> {
     Ok(match reason {
         StopReason::Enough => "enough",
         StopReason::BudgetExhausted => "budget",
@@ -687,6 +687,8 @@ impl Held {
                 .collect()
         } else if let Some(stream) = save.reading_streams.get(history) {
             stream.occurrences.iter().map(|o| o.id.clone()).collect()
+        } else if let Some(series) = save.decision_series.get(history) {
+            series.revisions.iter().map(|r| r.id.clone()).collect()
         } else {
             save.renewals
                 .get(history)
@@ -1438,6 +1440,11 @@ impl ReactiveSession {
                 let held = Held::of(save, &self.windows, journal, history).ok_or_else(|| {
                     format!("{what} holds departed records of {history}, which has no window")
                 })?;
+                if self.decision_series.contains_key(history) {
+                    return Err(format!(
+                        "{what} holds departed records of decision series {history}"
+                    ));
+                }
                 if marker.from < 1
                     || marker.from > marker.through
                     || !held.departed(marker.from)
@@ -1525,6 +1532,11 @@ impl ReactiveSession {
                 .occurrences
                 .iter()
                 .any(|occurrence| occurrence.id == record)
+        } else if let Some(series) = save.decision_series.get(base) {
+            series
+                .revisions
+                .iter()
+                .any(|revision| revision.id == record)
         } else if self.renewals.contains_key(base) {
             record == base
                 || save
@@ -1562,6 +1574,13 @@ impl ReactiveSession {
                     if own(occurrence.id.as_str()) {
                         held.entry(occurrence.id.as_str())
                             .or_insert((history.as_str(), occurrence.sequence));
+                    }
+                }
+            } else if let Some(series) = save.decision_series.get(history) {
+                for revision in &series.revisions {
+                    if own(revision.id.as_str()) {
+                        held.entry(revision.id.as_str())
+                            .or_insert((history.as_str(), revision.sequence));
                     }
                 }
             } else if self.renewals.contains_key(history) {
@@ -1692,6 +1711,9 @@ impl ReactiveSession {
             if let Some(stream) = save.reading_streams.get(name) {
                 let records = stream.occurrences.iter().map(|o| o.id.clone()).collect();
                 check(name, records, stream.limit)?;
+            } else if let Some(series) = save.decision_series.get(name) {
+                let records = series.revisions.iter().map(|r| r.id.clone()).collect();
+                check(name, records, series.limit)?;
             } else if let Some(renewal) = self.renewals.get(name) {
                 let records = save
                     .renewals
@@ -1881,6 +1903,22 @@ impl ReactiveSession {
                 successor = number.saturating_add(stream.limit as u64);
                 let held = &stream.occurrences;
                 let next = held.partition_point(|reading| reading.ordinal < successor);
+                around = held.get(next).map(|after| {
+                    let before = if after.ordinal == successor {
+                        after
+                    } else {
+                        &held[next.saturating_sub(1)]
+                    };
+                    (before.sequence, after.sequence)
+                });
+            } else if let Some(series) = save
+                .decision_series
+                .get(history)
+                .filter(|_| self.windows.contains(history))
+            {
+                successor = number.saturating_add(series.limit as u64);
+                let held = &series.revisions;
+                let next = held.partition_point(|revision| revision.ordinal < successor);
                 around = held.get(next).map(|after| {
                     let before = if after.ordinal == successor {
                         after
@@ -4985,15 +5023,25 @@ impl ReactiveSession {
                     if revision.sequence != entry.sequence || revision.event != entry.event {
                         return Err(fail("commitment disagrees with its revision record"));
                     }
+                    let departed_previous = |previous: &str| {
+                        partial
+                            && self
+                                .departed_record(save, previous)
+                                .is_some_and(|history| history == entry.decision)
+                    };
                     let tracked = current.get(entry.decision.as_str()).copied();
                     let follows = match (revision.previous.as_deref(), tracked) {
                         (previous, Some(_)) => previous == tracked,
-                        (Some(previous), None) => before_window(previous),
+                        (Some(previous), None) => {
+                            before_window(previous) || departed_previous(previous)
+                        }
                         (None, None) => true,
                     };
                     if !follows
                         || revision.previous.as_deref().is_some_and(|name| {
-                            !reopened.contains_key(name) && !before_window(name)
+                            !reopened.contains_key(name)
+                                && !before_window(name)
+                                && !departed_previous(name)
                         })
                     {
                         return Err(fail("revision has no preceding reopened commitment"));
@@ -5110,13 +5158,25 @@ impl ReactiveSession {
             previous = Some(entry);
         }
         for (name, series) in &save.decision_series {
+            let windowed = self.windows.contains(name);
+            let mut last_ordinal = 0u64;
             for (index, revision) in series.revisions.iter().enumerate() {
-                if revision.ordinal != index as u64 + 1
-                    || revision.id != format!("{name}@{}", index + 1)
+                let valid_order = if windowed {
+                    let expected_previous =
+                        (revision.ordinal > 1).then(|| format!("{name}@{}", revision.ordinal - 1));
+                    revision.ordinal > last_ordinal
+                        && revision.id == format!("{name}@{}", revision.ordinal)
+                        && revision.previous == expected_previous
+                } else {
+                    revision.ordinal == index as u64 + 1
+                        && revision.id == format!("{name}@{}", index + 1)
+                };
+                if !valid_order
                     || !(committed.contains(revision.id.as_str()) || before_window(&revision.id))
                 {
                     return Err(fail("revision identity/order has no matching commitment"));
                 }
+                last_ordinal = revision.ordinal;
             }
         }
         // In name order: with more than one defect, the first commitment by
@@ -5779,6 +5839,9 @@ impl ReactiveSession {
             }
             (EffectReport::Retire { history, .. }, Effect::Sample { stream, .. }) => {
                 history == stream
+            }
+            (EffectReport::Retire { history, .. }, Effect::Commit { action, .. }) => {
+                history == action
             }
             (EffectReport::Retire { history, .. }, Effect::Renew { evidence }) => {
                 history == evidence

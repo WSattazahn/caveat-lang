@@ -180,6 +180,15 @@ const WINDOWED = `claim seen; evidence glimpse from "a glimpse";
   on decide when committed(trust) reopen trust because latest(sighting);
   on decide commit trust because enough using history_count(sighting);`;
 const WINDOWED_EVENTS = [['look'], ['decide'], ['look'], ['look'], ['decide']];
+// Windowed decision series: retires and departs old revisions
+// (spec/caveat-decision-windows-0.1.md).
+const WINDOWED_DECISIONS = `claim ok; evidence e from "e"; readings r from e window 2;
+  decisions pick window 1; journal window 2;
+  event step n min 1 max 10;
+  on step sample r = n supports ok;
+  on step when committed(pick) and not reopened(pick) reopen pick because latest(r);
+  on step commit pick because enough using latest(r);`;
+const WINDOWED_DECISIONS_EVENTS = [['step', { n: 1 }], ['step', { n: 2 }], ['step', { n: 3 }]];
 // Events an agent sent, and the records that name it
 // (spec/caveat-agents-0.1.md). The third member of an event is its agent.
 const AGENTS = `claim c; evidence e from "a report"; evidence taste from "a taste"; evidence r from "a recheck";
@@ -506,7 +515,8 @@ test('a program interface has the declared shapes and kinds', () => {
     on read sample soil = celsius supports frost_risk; on read set level = celsius;
     bind gauge.value = level; bind gauge.label = "cold" when level < 0; bind gauge.low = level < 0;`;
   const interfaces = [real.interface(gauge), real.interface(thermostat), real.interface(trail), real.interface(AGENTS),
-    real.interface('state part unset min 0 max 9; event go; on go set part = 1;')];
+    real.interface('state part unset min 0 max 9; event go; on go set part = 1;'),
+    real.interface(WINDOWED_DECISIONS)];
   assertShape('ProgramInterface', interfaces, { complete: true });
   const parameters = interfaces.flatMap(found => found.events.flatMap(event => event.parameters));
   assertShape('InterfaceParameter', parameters, { complete: true });
@@ -544,6 +554,9 @@ test('explain, dependents and check reports have the declared fields', () => {
     // (spec/caveat-departure-0.1.md).
     [WINDOWED, WINDOWED_EVENTS.slice(0, 4), 'sighting'],
     [WINDOWED, WINDOWED_EVENTS, 'sighting@1'],
+    // Windowed decision series: retired-held after 2 steps, departed after 3.
+    [WINDOWED_DECISIONS, WINDOWED_DECISIONS_EVENTS.slice(0, 2), 'r'],
+    [WINDOWED_DECISIONS, WINDOWED_DECISIONS_EVENTS, 'r@1'],
     ['claim seen; evidence glimpse from "glimpse"; readings s from glimpse window 1; state held = 0; event look; on look sample s = 1 supports seen; on look when latest(s) > 0 set held = held; bind hud.held = held;',
       [['look'], ['look'], ['look']], 's@1'],
   ]) {

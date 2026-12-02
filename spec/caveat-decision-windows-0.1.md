@@ -1,6 +1,6 @@
 # CAVEAT Decision Series Windows 0.1 — letting old revisions retire and depart
 
-**Status:** not part of the [compatibility commitment](../docs/COMPATIBILITY.md#what-is-not-stable); it may change in any release. Proposed for 1.7 and not implemented: it becomes stable when a 1.x release ships it. It adds to
+**Status:** not part of the [compatibility commitment](../docs/COMPATIBILITY.md#what-is-not-stable); it may change in any release. Draft for 1.7: it becomes stable when a 1.x release ships it. It adds to
 [Windows 0.1](caveat-windows-0.1.md),
 [Lineage Compaction 0.1](caveat-lineage-compaction-0.1.md),
 [Departure 0.1](caveat-departure-0.1.md),
@@ -302,7 +302,7 @@ existing archive entries are byte for byte unchanged):
     },
     "basis": { "value": 900, "provenance": { "evidence": ["approvals@1", "tickets@1"], "caveats": [] } },
     "grounds": { "evidence": ["tickets@1"], "caveats": [] },
-    "permission": { "grant": "approvals@1", "for_value": 1 },
+    "permission": { "grant": "approvals@1", "scope": { "granted": 1, "required": 1 } },
     "reason": "enough",
     "open": true
   },
@@ -532,59 +532,34 @@ From [Caveat's invariants](../docs/CAVEAT_ESSENCE.md):
   requests** (Limit 2). Both stay out of scope unless PR 11's worked examples
   show they are needed.
 
-## 10. Implementation and verification plan
+## 10. Proofs and verification
 
-When PR 12 implements this specification:
-
-1. **Runtime (`runtime/src/`):**
-   - `reactive.rs`: parse `window N` on `Directive::Decisions` with the load
-     checks in section 1; add the series name to `session.windows`; compute
-     next ordinal from `revisions.last().map_or(1, |r| r.ordinal + 1)`; retire
-     oldest live revision in `commit` (releasing grounds pins for
-     `revision_series`); resolve `held_revision` and `outcome_read` by live
-     ordinal instead of `revisions[k - 1]`.
-   - `reactive_departure.rs` & `reactive_collector.rs`: add live-journal
-     `entry.commitment` pins and current-occurrence `once` retention pins;
-     depart unpinned retired revisions with pin cascade on `permission.grant`,
-     `retention_reasons` and `outcome.because`, removing all revision maps,
-     graph node/edges and collector owners; populate `ArchiveEntry.decision`
-     and settle its provenance markers.
-   - `reactive_save.rs`: update `Held::of`, `history_of_record_in`,
-     `restore_retired`, `decision_series` ordinal/predecessor validation, and
-     refuse decision-series departure markers.
-   - `reactive_interface.rs`: emit optional `"window": true` on
-     `InterfaceDecisions`.
-   - `link.rs`: protect `window` after `decisions NAME` in module bundles with
-     D088 historical compatibility.
-2. **Kit, Python and editor (`kit/`, `python/`, `editors/vscode/`):**
-   - Update `kit/lib/explain.mjs`, `kit/lib/archive.mjs`, `kit/lib/session.d.mts`,
-     `python/caveat_lang/_explain.py` and `python/caveat_lang/_archive.py` for
-     `window: true`, `retired_at` on revisions and archived decision revisions.
-   - Confirm `editors/vscode` highlights `window` in `decisions NAME window N`.
-3. **Verification gates:**
-   - Unit and integration tests in `runtime/tests/decision_windows.rs`: load
-     errors, retirement and monotonic numbering, `history_count`/`history_at`/
-     `fold_history`/`revision(D, K)` (retired vs. live), `resolve revision(D, K)`
-     refusal after retirement, journal pin release and departure cascade with
-     evidence and outcomes, `once` retention pin while current and release after
-     renewal, Foreclosure 0.2 and Holds 0.1 compatibility, withdrawal collection
-     after revision departure, atomic rollback on refusal after departure,
-     archive contents and `explain`/`dependents` reconstruction, and restore
-     validation rejecting forged ordinals, gaps above `oldest_live`, unpinned
-     retired revisions, decision-series markers and orphaned commitment maps.
-   - **Flat-save gate:** run a windowed-series program (such as a windowed
-     `boss-stance` and a windowed refund fixture without growing `id`s, paired
-     with `journal window`) past 100 and 300 revisions and verify live save
-     bytes stay flat apart from growing digit counts.
-   - **Randomized invariant test:** seeded random histories with save/restore
-     in place verifying exact equivalence of live-window queries, restore
-     continuation and archive completeness.
-   - **No-regression sweeps:** full `save_sweep`, `replay_save` sweep,
-     departure gate against rc.15, View 0.2 delta gate, and Python differential
-     test (`test_differential.py`) holding identical bytes for every existing
-     program.
+- `runtime/tests/decision_windows.rs` checks: load errors, `window` positional
+  non-reservation and `caveat-interface/0.1` `"window": true`; retirement and
+  monotonic numbering; `history_count`/`history_at`/`fold_history`/
+  `revision(D, K)` (live vs. retired); `resolve revision(D, K)` refusal after
+  retirement; `window 1` keeping the current revision live; journal pin release,
+  departure cascade (`permission.grant`, `retention_reasons`, `outcome.because`)
+  and `ArchiveEntry.decision` contents; `once` retention pin while current and
+  release after renewal; Foreclosure 0.2, Holds 0.1 and procedures; withdrawal
+  collection after a departing revision drops its outcome-lineage veto; atomic
+  rollback on refusal; draft 0.5 module bundle linking with shadowed names;
+  restore validation rejecting forged ordinals, gaps above `oldest_live`,
+  unpinned retired revisions and decision-series departure markers; randomized
+  save/restore invariants; and flat live save bytes across 100 and 300
+  revisions.
+- `kit/test/decision-windows.test.mjs`, `kit/test/types.test.mjs`,
+  `python/tests/test_explain.py` and `python/tests/test_differential.py` check
+  `interface`, `check` C002, `explain`, `dependents`, archive reconstruction,
+  adversarial archive mutations, TypeScript declarations and byte-for-byte
+  JavaScript/Python parity.
 
 ## Changes
 
 - 2026-12-01: drafted as the PR 12 specification ahead of PR 9 (JavaScript task
   runner) under [the general-layer design](../docs/design/general-layer.md).
+- 0.1 (draft, implemented for 1.7): implemented `decisions NAME window N` across
+  `runtime/`, `kit/` and `python/` with `runtime/tests/decision_windows.rs`,
+  `kit/test/decision-windows.test.mjs`, `python/tests/test_explain.py` and
+  `python/tests/test_differential.py`; fixed the example `permission` JSON to
+  match `PermissionRecord`'s `scope` field.

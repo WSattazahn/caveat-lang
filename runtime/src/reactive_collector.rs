@@ -607,31 +607,39 @@ impl WithdrawalCollector {
         let _ = count;
     }
 
-    /// The references of `record`'s own owner that are withdrawal reasons:
-    /// the only records its retirement or departure can leave unsupported.
-    /// Read from whichever side is smaller.
+    /// The references of `record`'s own owners (`Record` and `Graph`) that are
+    /// withdrawal reasons: the only records its retirement or departure can
+    /// leave unsupported. Read from whichever side is smaller.
     fn reason_references(&self, record: &Name) -> Vec<Name> {
-        let owner = CollectorOwner::Record(record.clone());
-        let Some(references) = self.owners.get(&owner) else {
-            return Vec::new();
-        };
-        if references.len() <= self.reasons.len() {
-            references
-                .iter()
-                .filter(|name| self.reasons.contains_key(*name))
-                .cloned()
-                .collect()
-        } else {
-            self.reasons
-                .keys()
-                .filter(|reason| {
-                    self.incoming
-                        .get(*reason)
-                        .is_some_and(|holders| holders.contains(&owner))
-                })
-                .cloned()
-                .collect()
+        let mut found = Vec::new();
+        for owner in [
+            CollectorOwner::Record(record.clone()),
+            CollectorOwner::Graph(record.clone()),
+        ] {
+            let Some(references) = self.owners.get(&owner) else {
+                continue;
+            };
+            if references.len() <= self.reasons.len() {
+                found.extend(
+                    references
+                        .iter()
+                        .filter(|name| self.reasons.contains_key(*name))
+                        .cloned(),
+                );
+            } else {
+                found.extend(
+                    self.reasons
+                        .keys()
+                        .filter(|reason| {
+                            self.incoming
+                                .get(*reason)
+                                .is_some_and(|holders| holders.contains(&owner))
+                        })
+                        .cloned(),
+                );
+            }
         }
+        found
     }
 
     fn forget(&mut self, departing: &BTreeMap<String, (String, u64)>) {
@@ -768,10 +776,10 @@ impl ReactiveSession {
                 CollectorOwner::Record(self.occurrence(evidence).into())
             }
             Effect::Examine { caveat, .. } => CollectorOwner::Record(caveat.as_str().into()),
-            // An outcome may be of any revision (spec/caveat-outcomes-0.1.md).
-            Effect::Resolve(resolution) => {
-                CollectorOwner::Series(resolution.action.as_str().into())
-            }
+            // `resolve` marks the exact revision `CollectorOwner::Record(id)`
+            // dirty itself so a departing revision releases its outcome's
+            // lineage in the same batch (spec/caveat-decision-windows-0.1.md).
+            Effect::Resolve(_) => return,
             Effect::Commit { action, .. } | Effect::Reopen { action, .. } => {
                 self.collector
                     .dirty
@@ -850,10 +858,6 @@ impl ReactiveSession {
         action: &str,
         reasons: impl ExactSizeIterator<Item = &'a str>,
     ) {
-        // ReliesOn sources and Reopens targets are commitments, which do not
-        // depart. Graph owners therefore only supply external roots; candidate
-        // dependency traversal needs Record owners alone.
-        debug_assert!(!self.is_retired(action));
         if !self.windowed() {
             return;
         }
@@ -884,16 +888,6 @@ impl ReactiveSession {
             CollectorOwner::Series(name) => {
                 if let Some(series) = self.decision_series.get(name.as_str()) {
                     include(&series.selection_qualifications);
-                    // An outcome's lineage holds what its value read, as a
-                    // basis does, so it vetoes collection (rule 4 of
-                    // spec/caveat-withdrawal-collection-0.1.md).
-                    for outcome in series
-                        .revisions
-                        .iter()
-                        .filter_map(|revision| revision.outcome.as_ref())
-                    {
-                        include(&outcome.lineage);
-                    }
                 }
             }
             CollectorOwner::Record(name) => {
@@ -924,6 +918,18 @@ impl ReactiveSession {
                             .binary_search_by_key(&(number as u64), |reading| reading.ordinal)
                         {
                             include(&stream.occurrences[index].provenance);
+                        }
+                    } else if let Some(series) = self.decision_series.get(history) {
+                        // An outcome's lineage holds what its value read, as a
+                        // basis does, so it vetoes collection while its revision
+                        // is held (rule 4 of spec/caveat-withdrawal-collection-0.1.md).
+                        if let Ok(index) = series
+                            .revisions
+                            .binary_search_by_key(&(number as u64), |revision| revision.ordinal)
+                        {
+                            if let Some(outcome) = &series.revisions[index].outcome {
+                                include(&outcome.lineage);
+                            }
                         }
                     }
                 }
@@ -1040,7 +1046,12 @@ impl ReactiveSession {
     }
 
     fn collector_eligible(&self, name: &str, ordinary: &BTreeMap<String, (String, u64)>) -> bool {
-        self.is_retired(name) && !ordinary.contains_key(name) && self.departable_name(name)
+        // Rule 1 of spec/caveat-withdrawal-collection-0.1.md: a decision
+        // revision is never added by collection.
+        self.is_retired(name)
+            && !ordinary.contains_key(name)
+            && save::occurrence_parts(name)
+                .is_some_and(|(history, _)| !self.decision_series.contains_key(history))
     }
 
     /// Whether `record` is eligible and nothing roots it directly: every pin

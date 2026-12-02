@@ -229,6 +229,18 @@ export interface ArchiveHolder {
   in: string;
 }
 
+/** A departed decision revision as it was when it left (spec/caveat-decision-windows-0.1.md). */
+export interface ArchivedRevision {
+  revision: DecisionRevision;
+  basis: CommitmentBasis;
+  grounds: Provenance;
+  evidence_order?: string[];
+  permission?: PermissionRecord;
+  retention_reasons?: Record<string, string>;
+  reason: string;
+  open: boolean;
+}
+
 /** A departed record as it was when it departed (spec/caveat-departure-0.1.md). */
 export interface ArchiveRecord {
   kind?: never;
@@ -241,6 +253,7 @@ export interface ArchiveRecord {
   qualifications?: Record<string, Provenance>;
   reading?: ReadingOccurrence;
   journal_entry?: DecisionJournalEntry;
+  decision?: ArchivedRevision;
   withdrawal?: Withdrawal;
   holders: ArchiveHolder[];
 }
@@ -439,6 +452,8 @@ export interface InterfaceCue {
 export interface InterfaceDecisions {
   name: string;
   limit: number;
+  /** True when declared `decisions NAME window N`; absent for `limit N` (spec/caveat-decision-windows-0.1.md). */
+  window?: true;
 }
 
 export interface InterfaceReadings {

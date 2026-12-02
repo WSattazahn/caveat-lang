@@ -852,6 +852,8 @@ pub enum Directive {
     Decisions {
         name: String,
         limit: usize,
+        /// `window N` in place of `limit N`: spec/caveat-decision-windows-0.1.md.
+        window: bool,
         /// `reopened by …`. See spec/caveat-reopening-triggers-0.1.md.
         triggers: Vec<ReopeningTrigger>,
         /// `irreversible`. See spec/caveat-foreclosure-0.1.md.
@@ -2795,6 +2797,10 @@ pub struct ReactiveSession {
     /// keeps its grounds pinned, not only the current one. Fixed at load. See
     /// spec/caveat-past-revisions-0.1.md.
     revision_series: Arc<BTreeSet<String>>,
+    /// Declared evidence names used in `retaining ... because once E`. A
+    /// retired revision holding the current occurrence of such evidence stays
+    /// pinned until that evidence renews (spec/caveat-decision-windows-0.1.md).
+    once_evidence: Arc<BTreeSet<String>>,
     collector: WithdrawalCollector,
     cue_definitions: Arc<BTreeMap<String, Cue>>,
     cues: Vec<Cue>,
@@ -3255,6 +3261,7 @@ impl ReactiveSession {
             withdrawal_reasons: Arc::default(),
             departure_candidates: Arc::default(),
             revision_series: Arc::default(),
+            once_evidence: Arc::default(),
             collector: WithdrawalCollector::default(),
             cue_definitions: Arc::new(BTreeMap::new()),
             cues: Vec::new(),
@@ -3322,7 +3329,12 @@ impl ReactiveSession {
                     window,
                     ..
                 } => (name, *limit, *window),
-                Directive::Decisions { name, limit, .. } => (name, *limit, false),
+                Directive::Decisions {
+                    name,
+                    limit,
+                    window,
+                    ..
+                } => (name, *limit, *window),
                 _ => continue,
             };
             if limit == 0 || limit > MAX_HISTORY_LIMIT {
@@ -3815,8 +3827,9 @@ impl ReactiveSession {
         session.reopening_triggers = Arc::new(declared_triggers);
         session.reopening_triggers_by_stream = Arc::new(triggers_by_stream);
         session.check_foreclosures()?;
-        let (binding_types, revision_series) = session.validate_rules()?;
+        let (binding_types, revision_series, once_evidence) = session.validate_rules()?;
         session.revision_series = Arc::new(revision_series);
+        session.once_evidence = Arc::new(once_evidence);
         session.check_observation_order()?;
         session.group_bindings(&binding_types);
         let mut rules_by_event = HashMap::<String, Vec<usize>>::default();
@@ -4355,9 +4368,9 @@ impl ReactiveSession {
     }
 
     /// Also returns each bound property's value type, which every one of its
-    /// declarations must share.
-    /// Also returns the decision series read through `revision(…)`.
-    fn validate_rules(&self) -> Result<(BindingTypes, BTreeSet<String>), String> {
+    /// declarations must share, the decision series read through `revision(…)`,
+    /// and the evidence names used with `retaining ... because once`.
+    fn validate_rules(&self) -> Result<(BindingTypes, BTreeSet<String>, BTreeSet<String>), String> {
         let mut commitments = self
             .symbols
             .iter()
@@ -4367,12 +4380,16 @@ impl ReactiveSession {
             })
             .collect::<HashSet<_>>();
         commitments.extend(self.decision_series.keys().cloned());
+        let mut once_evidence = BTreeSet::new();
         for effect in self.rules.iter().map(|rule| &rule.effect).chain(
             self.procedures
                 .values()
                 .flat_map(|procedure| procedure.body.iter().map(|step| &step.effect)),
         ) {
-            if let Effect::Commit { action, .. } = effect {
+            if let Effect::Commit {
+                action, reasons, ..
+            } = effect
+            {
                 if self.reading_streams.contains_key(action) {
                     return Err(format!(
                         "commitment {action} conflicts with a reading stream"
@@ -4386,6 +4403,11 @@ impl ReactiveSession {
                     ));
                 }
                 commitments.insert(action.clone());
+                for (_, evidence, _, once) in reasons {
+                    if *once {
+                        once_evidence.insert(evidence.clone());
+                    }
+                }
             }
         }
         let revision_series = std::cell::RefCell::new(BTreeSet::new());
@@ -4923,7 +4945,7 @@ impl ReactiveSession {
             .into_iter()
             .map(|((target, property), kind)| ((target.clone(), property.clone()), kind))
             .collect();
-        Ok((types, revision_series.into_inner()))
+        Ok((types, revision_series.into_inner(), once_evidence))
     }
 
     /// Show every bound property: the last matching declaration's value, its
@@ -5564,7 +5586,12 @@ impl ReactiveSession {
             ),
             Some(k) => (
                 format!("revision({name}, {k})"),
-                series.revisions.get(k - 1),
+                series
+                    .revisions
+                    .binary_search_by_key(&(k as u64), |held| held.ordinal)
+                    .ok()
+                    .map(|position| &series.revisions[position])
+                    .filter(|held| !self.is_retired(&held.id)),
             ),
         };
         let Some(revision) = revision else {
@@ -5607,6 +5634,7 @@ impl ReactiveSession {
         };
         let outcome = revision
             .and_then(|id| series.revisions.iter().find(|held| held.id == id))
+            .filter(|held| !self.is_retired(&held.id))
             .and_then(|held| held.outcome.as_ref());
         match outcome {
             Some(outcome) => Tracked::new(true, self.outcome_lineage(outcome)?),
@@ -8412,11 +8440,30 @@ impl ReactiveSession {
                     self.freeze_observation(&mut guard);
                     self.observation_qualifications.insert(name.clone(), guard);
                 }
+                let previous_occurrence = self
+                    .once_evidence
+                    .contains(evidence)
+                    .then(|| self.occurrence(evidence).to_string());
                 Arc::make_mut(&mut self.renewals)
                     .get_mut(evidence)
                     .expect("validated renewable evidence")
                     .occurrences
                     .push(Name::from(&name));
+                if let Some(previous) = previous_occurrence {
+                    let spent = self
+                        .retention_reasons
+                        .iter()
+                        .flat_map(|(commitment, reasons)| {
+                            reasons
+                                .values()
+                                .filter(|occurrence| occurrence.as_str() == previous)
+                                .map(|_| commitment.clone())
+                        })
+                        .collect::<Vec<_>>();
+                    for commitment in spent {
+                        self.release_pin(&commitment);
+                    }
+                }
                 self.effects.push(EffectReport::Renew {
                     evidence: evidence.clone(),
                     occurrence: name,
@@ -8628,7 +8675,12 @@ impl ReactiveSession {
                 let mut ordinal = None;
                 if let Some(series) = self.decision_series.get(action) {
                     self.history_room(action)?;
-                    ordinal = Some(series.revisions.len() as u64 + 1);
+                    ordinal = Some(
+                        series
+                            .revisions
+                            .last()
+                            .map_or(1, |revision| revision.ordinal + 1),
+                    );
                     if previous.is_some() {
                         let reopened = self.predicate_tracked("reopened", action)?;
                         if !reopened.value {
@@ -8744,8 +8796,9 @@ impl ReactiveSession {
                         ));
                     }
                 }
-                // A series read through `revision(…)` keeps every revision's
-                // grounds pinned. See spec/caveat-past-revisions-0.1.md.
+                // A series read through `revision(…)` keeps every live
+                // revision's grounds pinned. See spec/caveat-past-revisions-0.1.md
+                // and spec/caveat-decision-windows-0.1.md.
                 if let Some(previous) = previous
                     .as_ref()
                     .filter(|_| !self.revision_series.contains(action))
@@ -8757,6 +8810,9 @@ impl ReactiveSession {
                     for record in released {
                         self.release_pin(&record);
                     }
+                }
+                if ordinal.is_some() {
+                    self.retire_oldest(action);
                 }
                 for record in grounds.own_evidence() {
                     self.add_pin(record);
@@ -8828,9 +8884,20 @@ impl ReactiveSession {
                 }
                 if !retention.is_empty() {
                     // Pinned like a permission's grant: the record outlives
-                    // the revision's turn as current.
+                    // the revision's turn as current. A commitment spending
+                    // the current occurrence of a `once` evidence also pins
+                    // itself while that occurrence stays current
+                    // (spec/caveat-decision-windows-0.1.md).
                     for evidence in retention.values() {
                         self.add_pin(evidence);
+                        let base = self
+                            .record_parts(evidence)
+                            .map_or(evidence.as_str(), |(base, _)| base);
+                        if self.once_evidence.contains(base)
+                            && self.occurrence(base) == evidence.as_str()
+                        {
+                            self.add_pin(&name);
+                        }
                     }
                     Arc::make_mut(&mut self.retention_reasons).insert(name.clone(), retention);
                 }
@@ -9105,6 +9172,7 @@ impl ReactiveSession {
             .expect("a series")
             .revisions[position]
             .outcome = Some(outcome);
+        self.collector_dirty(|_| CollectorOwner::Record(revision.as_str().into()));
         self.retire_journal_entry();
         let mut cause_caveats = BTreeSet::new();
         for evidence in &because {
@@ -10351,11 +10419,25 @@ impl ReactiveSession {
         }
         let oldest = if let Some(stream) = self.reading_streams.get(history) {
             self.oldest_live_beyond_window(&stream.occurrences, |record| &record.id, stream.limit)
+        } else if let Some(series) = self.decision_series.get(history) {
+            self.oldest_live_beyond_window(&series.revisions, |revision| &revision.id, series.limit)
         } else {
             let renewal = &self.renewals[history];
             self.oldest_live_beyond_window(&renewal.occurrences, Name::as_str, renewal.limit)
         };
         if let Some(oldest) = oldest {
+            // A windowed series read through `revision(…)` pins only its live
+            // revisions' grounds: once retired, `revision(…)` no longer names
+            // it (spec/caveat-decision-windows-0.1.md).
+            if self.revision_series.contains(history) {
+                let released = self.commitment_grounds[&oldest]
+                    .own_evidence()
+                    .cloned()
+                    .collect::<Vec<_>>();
+                for record in released {
+                    self.release_pin(&record);
+                }
+            }
             self.retire(history, oldest);
         }
     }
@@ -10382,12 +10464,15 @@ impl ReactiveSession {
         if self.journal.len() - index < window {
             return;
         }
-        let released = self.journal[index]
+        let mut released = self.journal[index]
             .because
             .iter()
             .chain(&self.journal[index].permitted_by)
             .cloned()
             .collect::<Vec<_>>();
+        if self.windows.contains(&self.journal[index].decision) {
+            released.push(self.journal[index].commitment.clone());
+        }
         for record in released {
             self.release_pin(&record);
         }
@@ -10675,16 +10760,22 @@ impl ReactiveSession {
         Tracked::new(held, record.provenance)
     }
 
-    /// The revision of a decision series that a 1-based index names: `k` is
-    /// `SERIES@k`, the `k`th revision committed, current or past. `None` when
-    /// the index is not a whole number naming a revision made so far. See
-    /// spec/caveat-past-revisions-0.1.md.
+    /// The live revision of a decision series that a 1-based ordinal names: `k`
+    /// is `SERIES@k`, current or past, while it has not retired. `None` when
+    /// the index is not a whole number naming a live revision. See
+    /// spec/caveat-past-revisions-0.1.md and spec/caveat-decision-windows-0.1.md.
     fn held_revision(&self, series: &str, index: f64) -> Option<String> {
-        let revisions = &self.decision_series.get(series)?.revisions;
-        if index.fract() != 0.0 || index < 1.0 || index > revisions.len() as f64 {
+        if index.fract() != 0.0 || index < 1.0 || index > u64::MAX as f64 {
             return None;
         }
-        Some(revisions[index as usize - 1].id.clone())
+        let target = index as u64;
+        let revisions = &self.decision_series.get(series)?.revisions;
+        revisions
+            .binary_search_by_key(&target, |revision| revision.ordinal)
+            .ok()
+            .map(|position| &revisions[position].id)
+            .filter(|id| !self.is_retired(id))
+            .cloned()
     }
 
     /// The held occurrence of renewable evidence that a 1-based index names:
@@ -11332,162 +11423,172 @@ pub(crate) fn parse_directive_at(
     }
     Some((|| {
         match keyword {
-        "proc" => parse_procedure(line, position),
-        "define" => parse_define(line),
-        "threshold" => match words.as_slice() {
-            ["threshold", name, "=", value] => Ok(Directive::Threshold {
-                name: identifier(name)?,
-                value: Number::parse(value)
-                    .map_err(|_| "threshold expects NAME = NUMBER".to_string())?,
-            }),
-            _ => Err("threshold expects NAME = NUMBER".into()),
-        },
-        "fn" => parse_function(line),
-        "readings" => match words.as_slice() {
-            ["readings", name, "from", template, clause @ ("limit" | "window"), limit] => {
-                Ok(Directive::Readings {
+            "proc" => parse_procedure(line, position),
+            "define" => parse_define(line),
+            "threshold" => match words.as_slice() {
+                ["threshold", name, "=", value] => Ok(Directive::Threshold {
                     name: identifier(name)?,
-                    template: identifier(template)?,
-                    limit: limit
-                        .parse()
-                        .map_err(|_| format!("reading {clause} must be an unsigned integer"))?,
-                    window: *clause == "window",
-                })
-            }
-            _ => Err("readings expects NAME from EVIDENCE limit CAPACITY or window N".into()),
-        },
-        "renewable" => match words.as_slice() {
-            ["renewable", evidence, clause @ ("limit" | "window"), limit] => {
-                Ok(Directive::Renewable {
-                    evidence: identifier(evidence)?,
-                    limit: limit
-                        .parse()
-                        .map_err(|_| format!("renewable {clause} must be an unsigned integer"))?,
-                    window: *clause == "window",
-                })
-            }
-            _ => Err("renewable expects EVIDENCE limit CAPACITY or window N".into()),
-        },
-        "journal" => match words.as_slice() {
-            ["journal", "window", limit] => Ok(Directive::JournalWindow {
-                limit: limit
-                    .parse()
-                    .map_err(|_| "journal window must be an unsigned integer")?,
-            }),
-            _ => Err("journal expects window N".into()),
-        },
-        "agent" => match words.as_slice() {
-            ["agent", name] => Ok(Directive::Agent {
-                name: identifier(name)?,
-                sends: Vec::new(),
-            }),
-            ["agent", name, "sends", events @ ..] if !events.is_empty() => {
-                let mut sends = Vec::<String>::new();
-                for event in events.join(" ").split(',') {
-                    let event = match event.split_whitespace().collect::<Vec<_>>()[..] {
-                        [event] => identifier(event)?,
-                        _ => {
-                            return Err(format!(
-                                "sends takes event names separated by commas, not {}",
-                                event.trim()
-                            ))
-                        }
-                    };
-                    if sends.contains(&event) {
-                        return Err(format!("agent {name} lists event {event} twice"));
-                    }
-                    sends.push(event);
+                    value: Number::parse(value)
+                        .map_err(|_| "threshold expects NAME = NUMBER".to_string())?,
+                }),
+                _ => Err("threshold expects NAME = NUMBER".into()),
+            },
+            "fn" => parse_function(line),
+            "readings" => match words.as_slice() {
+                ["readings", name, "from", template, clause @ ("limit" | "window"), limit] => {
+                    Ok(Directive::Readings {
+                        name: identifier(name)?,
+                        template: identifier(template)?,
+                        limit: limit
+                            .parse()
+                            .map_err(|_| format!("reading {clause} must be an unsigned integer"))?,
+                        window: *clause == "window",
+                    })
                 }
-                Ok(Directive::Agent {
+                _ => Err("readings expects NAME from EVIDENCE limit CAPACITY or window N".into()),
+            },
+            "renewable" => match words.as_slice() {
+                ["renewable", evidence, clause @ ("limit" | "window"), limit] => {
+                    Ok(Directive::Renewable {
+                        evidence: identifier(evidence)?,
+                        limit: limit.parse().map_err(|_| {
+                            format!("renewable {clause} must be an unsigned integer")
+                        })?,
+                        window: *clause == "window",
+                    })
+                }
+                _ => Err("renewable expects EVIDENCE limit CAPACITY or window N".into()),
+            },
+            "journal" => match words.as_slice() {
+                ["journal", "window", limit] => Ok(Directive::JournalWindow {
+                    limit: limit
+                        .parse()
+                        .map_err(|_| "journal window must be an unsigned integer")?,
+                }),
+                _ => Err("journal expects window N".into()),
+            },
+            "agent" => match words.as_slice() {
+                ["agent", name] => Ok(Directive::Agent {
                     name: identifier(name)?,
-                    sends,
-                })
-            }
-            _ => Err("agent expects NAME [sends EVENT, …]".into()),
-        },
-        "identifiers" => match words.as_slice() {
-            ["identifiers", "limit", limit] => Ok(Directive::Identifiers {
-                limit: limit
-                    .parse()
-                    .map_err(|_| "identifiers limit must be an unsigned integer")?,
-            }),
-            _ => Err("identifiers expects limit CAPACITY".into()),
-        },
-        "decisions" => match words.as_slice() {
-            // spec/caveat-windows-0.1.md, "Decision series: not in rc.15".
-            ["decisions", _, "window", ..] => Err(
-                "a decision series has no window yet: it waits on the revision-lineage rule (spec/caveat-windows-0.1.md)".into(),
-            ),
-            ["decisions", name, "limit", limit, rest @ ..] => {
-                // spec/caveat-foreclosure-0.1.md: `irreversible [forecloses
-                // ACTION, …]` comes before any `reopened by`, and
-                // spec/caveat-foreclosure-0.2.md: so may `forecloses ACTION, …`
-                // without `irreversible`.
-                let (irreversible, strict, rest) = match rest {
-                    ["irreversible", tail @ ..] => {
-                        if limit.parse::<usize>() != Ok(1) {
-                            return Err(format!(
+                    sends: Vec::new(),
+                }),
+                ["agent", name, "sends", events @ ..] if !events.is_empty() => {
+                    let mut sends = Vec::<String>::new();
+                    for event in events.join(" ").split(',') {
+                        let event = match event.split_whitespace().collect::<Vec<_>>()[..] {
+                            [event] => identifier(event)?,
+                            _ => {
+                                return Err(format!(
+                                    "sends takes event names separated by commas, not {}",
+                                    event.trim()
+                                ))
+                            }
+                        };
+                        if sends.contains(&event) {
+                            return Err(format!("agent {name} lists event {event} twice"));
+                        }
+                        sends.push(event);
+                    }
+                    Ok(Directive::Agent {
+                        name: identifier(name)?,
+                        sends,
+                    })
+                }
+                _ => Err("agent expects NAME [sends EVENT, …]".into()),
+            },
+            "identifiers" => match words.as_slice() {
+                ["identifiers", "limit", limit] => Ok(Directive::Identifiers {
+                    limit: limit
+                        .parse()
+                        .map_err(|_| "identifiers limit must be an unsigned integer")?,
+                }),
+                _ => Err("identifiers expects limit CAPACITY".into()),
+            },
+            "decisions" => match words.as_slice() {
+                ["decisions", name, clause @ ("limit" | "window"), limit, rest @ ..] => {
+                    let window = *clause == "window";
+                    // spec/caveat-foreclosure-0.1.md: `irreversible [forecloses
+                    // ACTION, …]` comes before any `reopened by`, and
+                    // spec/caveat-foreclosure-0.2.md: so may `forecloses ACTION, …`
+                    // without `irreversible`.
+                    // spec/caveat-decision-windows-0.1.md: an irreversible series
+                    // cannot have a window.
+                    let (irreversible, strict, rest) = match rest {
+                        ["irreversible", tail @ ..] => {
+                            if window {
+                                return Err(format!(
+                                "an irreversible series cannot have a window: decisions {name} limit 1 irreversible"
+                            ));
+                            }
+                            if limit.parse::<usize>() != Ok(1) {
+                                return Err(format!(
                                 "an irreversible series holds one revision: decisions {name} limit 1 irreversible"
                             ));
+                            }
+                            // spec/caveat-strict-irreversible-0.1.md: `strict`
+                            // comes straight after `irreversible`.
+                            match tail {
+                                ["strict", tail @ ..] => (true, true, tail),
+                                _ => (true, false, tail),
+                            }
                         }
-                        // spec/caveat-strict-irreversible-0.1.md: `strict`
-                        // comes straight after `irreversible`.
-                        match tail {
-                            ["strict", tail @ ..] => (true, true, tail),
-                            _ => (true, false, tail),
-                        }
-                    }
-                    _ => (false, false, rest),
-                };
-                let (forecloses, rest) = match rest {
-                    ["forecloses", tail @ ..] => {
-                        let end = tail
-                            .windows(2)
-                            .position(|pair| pair == ["reopened", "by"])
-                            .unwrap_or(tail.len());
-                        let (actions, rest) = tail.split_at(end);
-                        if actions.is_empty() {
-                            return Err(format!(
+                        _ => (false, false, rest),
+                    };
+                    let (forecloses, rest) = match rest {
+                        ["forecloses", tail @ ..] => {
+                            let end = tail
+                                .windows(2)
+                                .position(|pair| pair == ["reopened", "by"])
+                                .unwrap_or(tail.len());
+                            let (actions, rest) = tail.split_at(end);
+                            if actions.is_empty() {
+                                return Err(format!(
                                 "decisions expects NAME limit CAPACITY [irreversible] [forecloses ACTION, …] [reopened by STREAM, …], not {}",
                                 rest.join(" ")
                             ));
-                        }
-                        let mut forecloses = Vec::<String>::new();
-                        for action in actions.join(" ").split(',') {
-                            let action = match action.split_whitespace().collect::<Vec<_>>()[..] {
-                                [action] => identifier(action)?,
-                                _ => return Err(format!(
+                            }
+                            let mut forecloses = Vec::<String>::new();
+                            for action in actions.join(" ").split(',') {
+                                let action = match action.split_whitespace().collect::<Vec<_>>()[..]
+                                {
+                                    [action] => identifier(action)?,
+                                    _ => {
+                                        return Err(format!(
                                     "forecloses takes decision names separated by commas, not {}",
                                     action.trim()
-                                )),
-                            };
-                            if action == *name {
-                                return Err(format!("{name} cannot foreclose itself"));
+                                ))
+                                    }
+                                };
+                                if action == *name {
+                                    return Err(format!("{name} cannot foreclose itself"));
+                                }
+                                if forecloses.contains(&action) {
+                                    return Err(format!("duplicate foreclosed decision {action}"));
+                                }
+                                forecloses.push(action);
                             }
-                            if forecloses.contains(&action) {
-                                return Err(format!("duplicate foreclosed decision {action}"));
-                            }
-                            forecloses.push(action);
+                            (forecloses, rest)
                         }
-                        (forecloses, rest)
-                    }
-                    _ => (Vec::new(), rest),
-                };
-                if !irreversible && rest.contains(&"strict") && !rest.starts_with(&["reopened", "by"]) {
-                    return Err(format!(
+                        _ => (Vec::new(), rest),
+                    };
+                    if !irreversible
+                        && rest.contains(&"strict")
+                        && !rest.starts_with(&["reopened", "by"])
+                    {
+                        return Err(format!(
                         "strict follows irreversible: decisions {name} limit 1 irreversible strict"
                     ));
-                }
-                if (irreversible || !forecloses.is_empty())
-                    && !rest.is_empty()
-                    && !rest.starts_with(&["reopened", "by"])
-                {
-                    return Err(format!(
+                    }
+                    if (irreversible || !forecloses.is_empty())
+                        && !rest.is_empty()
+                        && !rest.starts_with(&["reopened", "by"])
+                    {
+                        return Err(format!(
                         "decisions expects NAME limit CAPACITY [irreversible] [forecloses ACTION, …] [reopened by STREAM, …], not {}",
                         rest.join(" ")
                     ));
-                }
-                let triggers = match rest {
+                    }
+                    let triggers = match rest {
                     [] => Vec::new(),
                     ["reopened", "by", triggers @ ..] if !triggers.is_empty() => triggers
                         .join(" ")
@@ -11529,107 +11630,111 @@ pub(crate) fn parse_directive_at(
                         .collect::<Result<_, String>>()?,
                     _ => return Err("decisions expects NAME limit CAPACITY [reopened by STREAM, …]".into()),
                 };
-                Ok(Directive::Decisions {
+                    Ok(Directive::Decisions {
+                        name: identifier(name)?,
+                        limit: limit.parse().map_err(|_| {
+                            "decision limit must be an unsigned integer".to_string()
+                        })?,
+                        window,
+                        triggers,
+                        irreversible,
+                        forecloses,
+                        strict,
+                    })
+                }
+                _ => Err("decisions expects NAME limit CAPACITY [reopened by STREAM, …]".into()),
+            },
+            "bind" => parse_binding(line),
+            "cue" => parse_cue(line),
+            "control" => match words.as_slice() {
+                ["control", name, "=", event] => Ok(Directive::Control {
                     name: identifier(name)?,
-                    limit: limit
-                        .parse()
-                        .map_err(|_| "decision limit must be an unsigned integer".to_string())?,
-                    triggers,
-                    irreversible,
-                    forecloses,
-                    strict,
+                    control: Control {
+                        event: identifier(event)?,
+                        reset: false,
+                    },
+                }),
+                ["control", name, "=", event, "reset"] => Ok(Directive::Control {
+                    name: identifier(name)?,
+                    control: Control {
+                        event: identifier(event)?,
+                        reset: true,
+                    },
+                }),
+                _ => Err("control expects NAME = EVENT [reset]".into()),
+            },
+            "clock" => match words.as_slice() {
+                ["clock", event, "every", step] => Ok(Directive::Clock(Clock {
+                    event: identifier(event)?,
+                    step: Number::parse(step)?,
+                    integer: false,
+                })),
+                ["clock", event, "every", step, "integer"] => Ok(Directive::Clock(Clock {
+                    event: identifier(event)?,
+                    step: Number::parse(step)?,
+                    integer: true,
+                })),
+                _ => Err("clock expects EVENT every STEP [integer]".into()),
+            },
+            // `state NAME unset [min LOW max HIGH];`, which did not load before
+            // spec/caveat-unset-states-0.1.md. An assignment such as
+            // `state n= unset` still initializes from an ordinary name.
+            "state" if words.get(2) == Some(&"unset") && !line.contains('=') => {
+                let (min, max) = match &words[3..] {
+                    [] => (
+                        Number::parse("-1000000000000")?,
+                        Number::parse("1000000000000")?,
+                    ),
+                    ["min", min, "max", max] => bounds(min, max)?,
+                    _ => return Err(
+                        "state expects NAME = EXPRESSION or NAME unset, each [min LOW max HIGH]"
+                            .into(),
+                    ),
+                };
+                Ok(Directive::State {
+                    name: identifier(words[1])?,
+                    initial: reactive_expr::parse_unresolved("0")?,
+                    min,
+                    max,
+                    unset: true,
                 })
             }
-            _ => Err("decisions expects NAME limit CAPACITY [reopened by STREAM, …]".into()),
-        },
-        "bind" => parse_binding(line),
-        "cue" => parse_cue(line),
-        "control" => match words.as_slice() {
-            ["control", name, "=", event] => Ok(Directive::Control {
-                name: identifier(name)?,
-                control: Control {
-                    event: identifier(event)?,
-                    reset: false,
-                },
-            }),
-            ["control", name, "=", event, "reset"] => Ok(Directive::Control {
-                name: identifier(name)?,
-                control: Control {
-                    event: identifier(event)?,
-                    reset: true,
-                },
-            }),
-            _ => Err("control expects NAME = EVENT [reset]".into()),
-        },
-        "clock" => match words.as_slice() {
-            ["clock", event, "every", step] => Ok(Directive::Clock(Clock {
-                event: identifier(event)?,
-                step: Number::parse(step)?,
-                integer: false,
-            })),
-            ["clock", event, "every", step, "integer"] => Ok(Directive::Clock(Clock {
-                event: identifier(event)?,
-                step: Number::parse(step)?,
-                integer: true,
-            })),
-            _ => Err("clock expects EVENT every STEP [integer]".into()),
-        },
-        // `state NAME unset [min LOW max HIGH];`, which did not load before
-        // spec/caveat-unset-states-0.1.md. An assignment such as
-        // `state n= unset` still initializes from an ordinary name.
-        "state" if words.get(2) == Some(&"unset") && !line.contains('=') => {
-            let (min, max) = match &words[3..] {
-                [] => (
-                    Number::parse("-1000000000000")?,
-                    Number::parse("1000000000000")?,
-                ),
-                ["min", min, "max", max] => bounds(min, max)?,
-                _ => return Err("state expects NAME = EXPRESSION or NAME unset, each [min LOW max HIGH]".into()),
-            };
-            Ok(Directive::State {
-                name: identifier(words[1])?,
-                initial: reactive_expr::parse_unresolved("0")?,
-                min,
-                max,
-                unset: true,
-            })
-        }
-        "state" => {
-            let (name, initial) = line
-                .trim_start_matches("state")
-                .trim()
-                .split_once('=')
-                .ok_or("state declaration requires NAME = EXPRESSION")?;
-            let tokens = syntax_words(initial);
-            let (end, min, max) = if tokens.len() >= 5
-                && tokens[tokens.len() - 4] == "min"
-                && tokens[tokens.len() - 2] == "max"
-            {
-                let (min, max) = bounds(tokens[tokens.len() - 3], tokens[tokens.len() - 1])?;
-                (tokens.len() - 4, min, max)
-            } else {
-                (
-                    tokens.len(),
-                    Number::parse("-1000000000000")?,
-                    Number::parse("1000000000000")?,
-                )
-            };
-            Ok(Directive::State {
-                name: identifier(name.trim())?,
-                initial: reactive_expr::parse_unresolved(&tokens[..end].join(" "))?,
-                min,
-                max,
-                unset: false,
-            })
-        }
-        "event" => {
-            let name = words.get(1).ok_or("event declaration requires a name")?;
-            let rest = words[2..].join(" ");
-            let mut parameters = Vec::new();
-            if !rest.is_empty() {
-                for parameter in rest.split(',') {
-                    let tokens = parameter.split_whitespace().collect::<Vec<_>>();
-                    match tokens.as_slice() {
+            "state" => {
+                let (name, initial) = line
+                    .trim_start_matches("state")
+                    .trim()
+                    .split_once('=')
+                    .ok_or("state declaration requires NAME = EXPRESSION")?;
+                let tokens = syntax_words(initial);
+                let (end, min, max) = if tokens.len() >= 5
+                    && tokens[tokens.len() - 4] == "min"
+                    && tokens[tokens.len() - 2] == "max"
+                {
+                    let (min, max) = bounds(tokens[tokens.len() - 3], tokens[tokens.len() - 1])?;
+                    (tokens.len() - 4, min, max)
+                } else {
+                    (
+                        tokens.len(),
+                        Number::parse("-1000000000000")?,
+                        Number::parse("1000000000000")?,
+                    )
+                };
+                Ok(Directive::State {
+                    name: identifier(name.trim())?,
+                    initial: reactive_expr::parse_unresolved(&tokens[..end].join(" "))?,
+                    min,
+                    max,
+                    unset: false,
+                })
+            }
+            "event" => {
+                let name = words.get(1).ok_or("event declaration requires a name")?;
+                let rest = words[2..].join(" ");
+                let mut parameters = Vec::new();
+                if !rest.is_empty() {
+                    for parameter in rest.split(',') {
+                        let tokens = parameter.split_whitespace().collect::<Vec<_>>();
+                        match tokens.as_slice() {
                         [name, "min", min, "max", max] => {
                             let (min, max) = bounds(min, max)?;
                             parameters.push(Parameter {
@@ -11674,24 +11779,24 @@ pub(crate) fn parse_directive_at(
                             return Err("event parameter must be NAME min NUMBER max NUMBER, NAME kind KIND, NAME in NAME..., or NAME id".into())
                         }
                     }
+                    }
                 }
+                Ok(Directive::Event {
+                    name: identifier(name)?,
+                    parameters,
+                })
             }
-            Ok(Directive::Event {
-                name: identifier(name)?,
-                parameters,
-            })
+            "on" => {
+                let event = identifier(words.get(1).ok_or("on requires an event name")?)?;
+                let GuardedEffect { condition, effect } = parse_guarded_effect(&words[2..])?;
+                Ok(Directive::Rule(Rule {
+                    event,
+                    condition,
+                    effect,
+                }))
+            }
+            _ => unreachable!(),
         }
-        "on" => {
-            let event = identifier(words.get(1).ok_or("on requires an event name")?)?;
-            let GuardedEffect { condition, effect } = parse_guarded_effect(&words[2..])?;
-            Ok(Directive::Rule(Rule {
-                event,
-                condition,
-                effect,
-            }))
-        }
-        _ => unreachable!(),
-    }
     })())
 }
 

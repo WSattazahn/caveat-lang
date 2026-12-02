@@ -96,7 +96,8 @@ export function archiveResolver(snapshot, archive = []) {
           || record.departed_at > snapshot.sequence || archiveNodeId(node) !== id) { complete = false; break; }
         if (Object.hasOwn(snapshot.retired ?? {}, record.record)
           || (snapshot.reading_streams?.[history]?.occurrences ?? []).some(item => item.id === record.record)
-          || (snapshot.renewals?.[history]?.occurrences ?? []).includes(record.record)) { complete = false; break; }
+          || (snapshot.renewals?.[history]?.occurrences ?? []).includes(record.record)
+          || (snapshot.decision_series?.[history]?.revisions ?? []).some(item => item.id === record.record)) { complete = false; break; }
         found.set(record.number, record); visited.add(id);
       } else {
         if (!Array.isArray(node.parents) || node.parents.length < 2 || node.parents.some((parent, index) =>
@@ -156,6 +157,7 @@ export function archiveHistory(snapshot, archive = [], required = [], query = nu
   };
   for (const [history, stream] of Object.entries(snapshot.reading_streams ?? {})) for (const item of stream.occurrences ?? []) allocated(history, item.id);
   for (const [history, renewal] of Object.entries(snapshot.renewals ?? {})) for (const name of renewal.occurrences ?? []) allocated(history, name);
+  for (const [history, series] of Object.entries(snapshot.decision_series ?? {})) for (const item of series.revisions ?? []) allocated(history, item.id);
   // Only immutable, explicitly recorded creation times constrain references.
   // Declared evidence/renewals have no such timestamp here; equal sequences do
   // not establish order within an event, and marker departure times are later.
@@ -172,7 +174,13 @@ export function archiveHistory(snapshot, archive = [], required = [], query = nu
       revisions.set(revision.id, {...revision, decision});
     }
   }
-  for (const entry of entries.values()) if (entry.reading?.id === entry.record) creation(entry.record, entry.reading.sequence);
+  for (const entry of entries.values()) {
+    if (entry.reading?.id === entry.record) creation(entry.record, entry.reading.sequence);
+    if (entry.decision?.revision?.id === entry.record) {
+      creation(entry.record, entry.decision.revision.sequence);
+      if (!revisions.has(entry.record)) revisions.set(entry.record, {...entry.decision.revision, decision: entry.history});
+    }
+  }
   const future = (name, sequence) => integer(sequence) && created.has(name) && created.get(name) > sequence;
   const rows = new Map(), relations = new Map();
   const markerMissing = marker => 'archive_ref:' + (typeof marker?.archive_ref === 'string' ? marker.archive_ref
@@ -199,11 +207,12 @@ export function archiveHistory(snapshot, archive = [], required = [], query = nu
       for (const name of value) need(name, sequence);
     };
     const provenance = (value, sequence = entry.departed_at) => {
-      if (!object(value) || Object.keys(value).some(key => !['evidence', 'caveats', 'inherited', 'departed'].includes(key))) {
+      if (!object(value) || Object.keys(value).some(key => !['evidence', 'caveats', 'inherited', 'kept', 'departed'].includes(key))) {
         row.unresolved.add(entry.record); return;
       }
       names(value.evidence, sequence); names(value.caveats, sequence);
       if (value.inherited !== undefined) names(value.inherited, sequence);
+      if (value.kept !== undefined) names(value.kept, sequence);
       if (value.departed !== undefined) {
         if (!Array.isArray(value.departed)) { row.unresolved.add(entry.record); return; }
         for (const marker of value.departed) {
@@ -216,9 +225,9 @@ export function archiveHistory(snapshot, archive = [], required = [], query = nu
     const leaf = {operation: 'record', source_id: snapshot.source_id, history: entry.history, record: entry.record, departed_at: entry.departed_at};
     const marker = typeof entry.history === 'string' && integer(entry.number) && integer(entry.departed_at)
       ? {history: entry.history, from: entry.number, through: entry.number, read: 1, departed_at: entry.departed_at, archive_ref: archiveNodeId(leaf)} : null;
-    const allowed = ['record', 'history', 'number', 'retired_at', 'departed_at', 'relations', 'qualifications', 'reading', 'journal_entry', 'withdrawal', 'holders'];
+    const allowed = ['record', 'history', 'number', 'retired_at', 'departed_at', 'relations', 'qualifications', 'reading', 'journal_entry', 'decision', 'withdrawal', 'holders'];
     if (conflicts.has(entry.record) || held.has(entry.record) || !windows.has(entry.history)
-      || ((entry.history !== 'journal' || Object.hasOwn(snapshot.reading_streams ?? {}, 'journal') || Object.hasOwn(snapshot.renewals ?? {}, 'journal'))
+      || ((entry.history !== 'journal' || Object.hasOwn(snapshot.reading_streams ?? {}, 'journal') || Object.hasOwn(snapshot.renewals ?? {}, 'journal') || Object.hasOwn(snapshot.decision_series ?? {}, 'journal'))
         && (!newest.has(entry.history) || entry.number >= newest.get(entry.history)
         || (entry.number === 1 && Object.hasOwn(snapshot.renewals ?? {}, entry.history))))
       || Object.keys(entry).some(key => !allowed.includes(key)) || !resolve(marker)) row.unresolved.add(entry.record);
@@ -267,6 +276,62 @@ export function archiveHistory(snapshot, archive = [], required = [], query = nu
         const revision = revisions.get(journal.commitment);
         if (revision && (revision.decision !== journal.decision || (journal.change === 'committed'
           && (revision.sequence !== journal.sequence || revision.event !== journal.event)))) row.unresolved.add(journal.commitment);
+      }
+    }
+    if (entry.decision !== undefined) {
+      const decision = entry.decision;
+      const revision = decision?.revision;
+      const basis = decision?.basis;
+      const expectedPrev = entry.number === 1 ? null : `${entry.history}@${entry.number - 1}`;
+      if (!object(decision) || !Object.hasOwn(snapshot.decision_series ?? {}, entry.history)
+        || !Array.isArray(entry.holders) || entry.holders.length > 0
+        || Object.keys(decision).some(key => !['revision', 'basis', 'grounds', 'evidence_order', 'permission', 'retention_reasons', 'reason', 'open'].includes(key))
+        || !object(revision) || Object.keys(revision).some(key => !['id', 'previous', 'ordinal', 'sequence', 'event', 'outcome'].includes(key))
+        || revision.id !== entry.record || revision.ordinal !== entry.number || revision.previous !== expectedPrev
+        || !integer(revision.sequence) || revision.sequence > entry.retired_at || typeof revision.event !== 'string'
+        || !object(basis) || Object.keys(basis).some(key => !['value', 'provenance', 'thresholds'].includes(key))
+        || (basis.value !== null && !Number.isFinite(basis.value))
+        || (basis.thresholds !== undefined && (!object(basis.thresholds)
+          || Object.values(basis.thresholds).some(value => !Number.isFinite(value))))
+        || !['enough', 'budget', 'deadline'].includes(decision.reason) || typeof decision.open !== 'boolean') {
+        row.unresolved.add(entry.record);
+      } else {
+        provenance(basis.provenance, revision.sequence);
+        provenance(decision.grounds, revision.sequence);
+        if (decision.evidence_order !== undefined) names(decision.evidence_order, revision.sequence);
+        if (decision.permission !== undefined) {
+          const permission = decision.permission;
+          if (!object(permission) || Object.keys(permission).some(key => !['grant', 'scope', 'caveats'].includes(key))
+            || typeof permission.grant !== 'string'
+            || (permission.scope !== undefined && (!object(permission.scope)
+              || Object.keys(permission.scope).some(key => !['granted', 'required'].includes(key))
+              || !Number.isFinite(permission.scope.granted) || !Number.isFinite(permission.scope.required)))
+            || (permission.caveats !== undefined && !strings(permission.caveats))) {
+            row.unresolved.add(entry.record);
+          } else {
+            need(permission.grant, revision.sequence);
+            if (permission.caveats !== undefined) names(permission.caveats, revision.sequence);
+          }
+        }
+        if (decision.retention_reasons !== undefined) {
+          if (!object(decision.retention_reasons)) row.unresolved.add(entry.record);
+          else for (const [caveat, reason] of Object.entries(decision.retention_reasons)) {
+            need(caveat, revision.sequence); need(reason, revision.sequence);
+          }
+        }
+        if (revision.outcome !== undefined) {
+          const outcome = revision.outcome;
+          if (!object(outcome) || Object.keys(outcome).some(key => !['value', 'because', 'materialized', 'sequence', 'event', 'lineage'].includes(key))
+            || !Number.isFinite(outcome.value) || !integer(outcome.sequence) || outcome.sequence < revision.sequence
+            || outcome.sequence > entry.retired_at || typeof outcome.event !== 'string'
+            || (outcome.materialized !== undefined && !strings(outcome.materialized))) {
+            row.unresolved.add(entry.record);
+          } else {
+            names(outcome.because, outcome.sequence);
+            if (outcome.materialized !== undefined) names(outcome.materialized, outcome.sequence);
+            provenance(outcome.lineage, outcome.sequence);
+          }
+        }
       }
     }
   }

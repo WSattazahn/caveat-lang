@@ -402,6 +402,8 @@ def explain(
         if "thresholds" in base and base["thresholds"] is not None:
             desc["thresholds"] = base["thresholds"]
         desc["history"] = history
+        if rev_id in retired:
+            desc["retired_at"] = retired[rev_id]
         return desc
 
     irreversible: Dict[str, List[str]] = snapshot.get("irreversible") or {}
@@ -445,6 +447,7 @@ def explain(
             info["foreclosed_by"] = by_revs
         return info
 
+    windows: Set[str] = set(snapshot.get("windows") or ())
     series_ids: Set[str] = set()
     decisions: List[JsonObject] = []
     for name, series in decision_series_map.items():
@@ -452,13 +455,16 @@ def explain(
         for revision in series.get("revisions") or []:
             series_ids.add(revision["id"])
             revs.append(describe(revision["id"], series.get("current"), revision.get("outcome")))
-        decisions.append({
+        series_item: JsonObject = {
             "name": name,
             "limit": series["limit"],
-            "current": series["current"],
-            "revisions": _noted_lineage(revs, lineage_notes),
-            **foreclosure(name),
-        })
+        }
+        if name in windows:
+            series_item["window"] = True
+        series_item["current"] = series["current"]
+        series_item["revisions"] = _noted_lineage(revs, lineage_notes)
+        series_item.update(foreclosure(name))
+        decisions.append(series_item)
 
     for commitment in commitments.values():
         action = commitment["action"]
@@ -567,6 +573,32 @@ def _format_archive(lines: List[str], archive: Optional[JsonObject]) -> None:
         if entry.get("reading") is not None:
             r = entry["reading"]
             lines.append(f"    archived value {js_show(r['value'])} (#{js_show(r['sequence'])} {r['event']})")
+        if entry.get("decision") is not None:
+            d = entry["decision"]
+            rev = d["revision"]
+            basis = d["basis"]
+            grounds = d["grounds"]
+            val_part = "" if basis.get("value") is None else f" = {js_show(basis['value'])}"
+            lines.append(
+                f"    archived decision{val_part} (#{js_show(rev['sequence'])} {rev['event']}); "
+                f"based on {_with_caveats(grounds)}"
+            )
+            perm = d.get("permission")
+            if perm is not None:
+                grant = perm["grant"]
+                scope = perm.get("scope")
+                caveats = perm.get("caveats") or []
+                checked = f" for {js_show(scope['required'])}" if scope is not None else ""
+                cav_part = f" (caveats: {', '.join(caveats)})" if caveats else ""
+                lines.append(f"    permitted by {grant}{checked}{cav_part}")
+            out_rec = rev.get("outcome")
+            if out_rec is not None:
+                mat = out_rec.get("materialized") or []
+                mat_part = f"; materialized: {_list_text(mat)}" if mat else ""
+                lines.append(
+                    f"    outcome = {js_show(out_rec['value'])} because {_list_text(out_rec['because'])} "
+                    f"(#{js_show(out_rec['sequence'])} {out_rec['event']}){mat_part}"
+                )
         if entry.get("withdrawal") is not None:
             w = entry["withdrawal"]
             lines.append(f"    {_withdrawn_note(w)} during {w['event']}")
@@ -634,7 +666,11 @@ def format_explanation(report: JsonObject, title: str = "the program") -> str:
         head = (
             f"  {series['name']}: plain commitment"
             if series.get("kind") == "plain"
-            else f"  {series['name']}: {len(series['revisions'])} of at most {js_show(series['limit'])}"
+            else (
+                f"  {series['name']}: {len(series['revisions'])} held (window {js_show(series['limit'])})"
+                if series.get("window")
+                else f"  {series['name']}: {len(series['revisions'])} of at most {js_show(series['limit'])}"
+            )
         )
         if series.get("irreversible"):
             head += ", irreversible"
@@ -645,7 +681,9 @@ def format_explanation(report: JsonObject, title: str = "the program") -> str:
         lines.append(head)
 
         for revision in series["revisions"]:
-            lines.append(f"    {revision['id']} = {js_show(revision['value'])}  {revision['status']}")
+            lines.append(
+                f"    {revision['id']} = {js_show(revision['value'])}  {revision['status']}{_retired_note(revision)}"
+            )
             retained = revision["retained"] if revision.get("retained") is not None else revision["grounds"]["caveats"]
             carried = _carried_by(report, revision["grounds"]["evidence"], revision["grounds"]["caveats"])
             lines.append(f"      based on {_with_caveats({**revision['grounds'], 'caveats': carried})}")

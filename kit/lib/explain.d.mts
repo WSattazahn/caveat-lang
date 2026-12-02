@@ -93,6 +93,8 @@ export interface ExplainedSeries {
   kind?: 'plain';
   name: string;
   limit: number;
+  /** Present when the series is declared with a sliding window (spec/caveat-decision-windows-0.1.md). */
+  window?: true;
   current: string | null;
   revisions: ExplainedRevision[];
   /** Present when the series is declared irreversible (spec/caveat-foreclosure-0.1.md). */
@@ -164,6 +166,8 @@ export interface ExplainedRevision {
   /** From 1.5.0: the thresholds its commit named, with their values (spec/caveat-thresholds-0.1.md). */
   thresholds?: Record<string, number>;
   history: RevisionChange[];
+  /** The sequence at which this revision retired from its window; absent while live (spec/caveat-decision-windows-0.1.md). */
+  retired_at?: number;
 }
 
 export type GroundsObservation =

@@ -143,6 +143,9 @@ Features added alongside the profiles:
   named thresholds, `work skips other routes;`, and `state … unset` / `is_set`.
 - [Choices 0.1](../../spec/caveat-choices-0.1.md) (from 1.6.0): `choose`,
   `lowest` and `highest`, whose comparison enters lineage, not grounds.
+- [Decision Series Windows 0.1](../../spec/caveat-decision-windows-0.1.md) (1.7
+  draft): `decisions NAME window N`, letting superseded revisions retire and
+  depart into the host archive.
 - [Standard functions](../../runtime/prelude.cav): the prelude every
   program can call.
 
