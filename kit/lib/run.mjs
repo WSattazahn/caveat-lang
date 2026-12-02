@@ -39,10 +39,18 @@ function defaultGenerateKey() {
   return `rk_${hex}`;
 }
 
-function sleep(ms) {
+function sleep(ms, signal) {
+  if (signal?.aborted) return Promise.resolve();
   return new Promise(resolve => {
-    const timer = setTimeout(resolve, ms);
-    if (typeof timer.unref === 'function') timer.unref();
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
 
@@ -402,6 +410,7 @@ export async function openRunner({
 
   let closing = false;
   let closed = false;
+  const closeController = new AbortController();
   let stateQueue = Promise.resolve();
   let schedulePromise = null;
   let schedulePending = false;
@@ -464,7 +473,7 @@ export async function openRunner({
       const flushed = await host.flush();
       if (flushed.durable) return true;
       if (closing || closed || host.state !== 'open') return false;
-      await sleep(flushRetryDelay);
+      await sleep(flushRetryDelay, closeController.signal);
     }
     return !closed && host.state === 'open' && host.durable;
   }
@@ -600,13 +609,20 @@ export async function openRunner({
     const { report, close: closeReport } = makeTryReport(task, id, revision, outcomeTracker);
 
     let timer = null;
+    let onCloseAbort = null;
     const timeoutPromise = new Promise(resolve => {
       timer = setTimeout(() => {
         closeReport();
         if (!controller.signal.aborted) controller.abort(new Error(`task ${task.agent} timed out after ${task.timeout}ms`));
         resolve({ timedOut: true });
       }, task.timeout);
-      if (typeof timer.unref === 'function') timer.unref();
+      onCloseAbort = () => {
+        closeReport();
+        if (!controller.signal.aborted) controller.abort(new Error('runner closed'));
+        resolve({ closed: true });
+      };
+      if (closeController.signal.aborted) onCloseAbort();
+      else closeController.signal.addEventListener('abort', onCloseAbort, { once: true });
     });
 
     const workPromise = Promise.resolve().then(() => fn(request, report));
@@ -619,6 +635,7 @@ export async function openRunner({
       // A task that throws reports nothing; retries or lookup/stop follow.
     } finally {
       clearTimeout(timer);
+      if (onCloseAbort) closeController.signal.removeEventListener('abort', onCloseAbort);
       closeReport();
       set.delete(controller);
       if (set.size === 0) runningControllers.delete(id);
@@ -952,6 +969,7 @@ export async function openRunner({
       if (closed) return;
       closing = true;
       schedulePending = false;
+      if (!closeController.signal.aborted) closeController.abort(new Error('runner closed'));
       for (const controllers of runningControllers.values()) {
         for (const controller of controllers) {
           if (!controller.signal.aborted) controller.abort(new Error('runner closed'));

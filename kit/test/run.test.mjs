@@ -611,6 +611,7 @@ test('Wall Rule 6: retries reuse the same key, timeout closes try report, and ex
 
   const seenKeys = [];
   let lateReportResult = null;
+  const lateReportDone = deferred();
   let tryNum = 0;
 
   const runner = await openRunner({
@@ -633,6 +634,7 @@ test('Wall Rule 6: retries reuse the same key, timeout closes try report, and ex
           // Hang past timeout; verify signal aborts and report becomes closed.
           await new Promise(resolve => request.signal.addEventListener('abort', resolve, { once: true }));
           lateReportResult = await report('refunded', { receipt: 're_after_timeout' });
+          lateReportDone.resolve();
           return;
         }
         const paid = pay(request.key, request.value);
@@ -645,6 +647,7 @@ test('Wall Rule 6: retries reuse the same key, timeout closes try report, and ex
     await runner.send('request_refund', { order: 'R-1', amount: 250 }, { agent: 'support' });
     await runner.send('approve', { order: 'R-1' }, { agent: 'manager' });
     await runner.idle();
+    await lateReportDone.promise;
 
     assert.equal(tryNum, 3);
     assert.equal(seenKeys.length, 3);
