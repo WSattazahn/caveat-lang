@@ -322,10 +322,18 @@ export function expandTags(compressed) {
 // Python package"). The match is textual, so docstrings and comments count.
 export const PYTHON_IMPORTS = ['__future__', 'collections.abc', 'dataclasses', 'hashlib', 'html', 'json', 'math', 'operator', 're', 'threading', 'typing'];
 export const PYTHON_FILE_IMPORTS = {
-  // file_store persists checkpoint.json, archive.jsonl and events.jsonl in the
-  // caller's store directory, and holds the cross-process 127.0.0.1 store.lock
-  // compatible with kit/lib/starter-node.mjs.
+  // file_store persists checkpoint.json, archive.jsonl, events.jsonl and
+  // runner.json in the caller's store directory, and holds the cross-process
+  // 127.0.0.1 store.lock compatible with kit/lib/starter-node.mjs.
   'caveat_lang/_store.py': ['errno', 'os', 'pathlib', 'secrets', 'socket', 'sys'],
+  // _http.py serves `python -m caveat_lang run --http PORT` on loopback
+  // 127.0.0.1 only, with constant-time 256-bit bearer token auth.
+  'caveat_lang/_http.py': ['hmac', 'http.server', 'secrets', 'signal'],
+  // _cli.py implements `python -m caveat_lang run` and is the only module in
+  // caveat_lang permitted to load caller-supplied --tasks Python modules.
+  'caveat_lang/_cli.py': ['importlib', 'importlib.util', 'pathlib', 'signal', 'sys'],
+  // __main__.py delegates `python -m caveat_lang` to _cli.main().
+  'caveat_lang/__main__.py': ['sys'],
 };
 const allowedImport = (file, module) => module.startsWith('.') || PYTHON_IMPORTS.includes(module)
   || (PYTHON_FILE_IMPORTS[file] ?? []).includes(module)
@@ -349,7 +357,9 @@ export function scanPython(files) {
     for (const [, name] of text.matchAll(/(?<![\w.])(open|exec|eval|compile|__import__|breakpoint|input)\s*\(/g)) {
       if (!(name === 'open' && ownOpen)) failures.push(`${file} calls ${name}()`);
     }
-    for (const [name] of text.matchAll(/\b(?:__builtins__|builtins|importlib)\b/g)) failures.push(`${file} uses ${name}`);
+    const allowsImportlib = (PYTHON_FILE_IMPORTS[file] ?? []).includes('importlib');
+    const forbiddenNames = allowsImportlib ? /\b(?:__builtins__|builtins)\b/g : /\b(?:__builtins__|builtins|importlib)\b/g;
+    for (const [name] of text.matchAll(forbiddenNames)) failures.push(`${file} uses ${name}`);
   }
   return { passed: failures.length === 0, failures: [...new Set(failures)] };
 }
@@ -420,7 +430,7 @@ export async function verifyDistributions({ directory, version }) {
   }
   const file = sdistName(version);
   const archive = path.join(directory, file);
-  const entries = tar(['-tzf', archive]).split('\n').filter(Boolean);
+  const entries = tar(['-tzf', archive]).split(/\r?\n/).filter(Boolean);
   checkSdist({ file, entries, pkgInfo: tar(['-xzOf', archive, `${DISTRIBUTION}-${version}/PKG-INFO`]), version });
   const bytes = await readFile(archive);
   files.push({ file, platform: 'source', artifact: SDIST_ARTIFACT, sha256: sha256(bytes), size: bytes.length });

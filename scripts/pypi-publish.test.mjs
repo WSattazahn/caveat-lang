@@ -291,8 +291,10 @@ test('the Python files may import only the declared standard modules and call no
     const source = own.get(file);
     assert.ok(source, `${file} is declared in PYTHON_FILE_IMPORTS and must exist`);
     for (const module of modules) {
-      assert.match(source, new RegExp(`^\\s*(?:import|from)\\s+${module}\\b`, 'm'), `${file} still uses ${module}`);
-      assert.deepEqual(scanPython(new Map([['caveat_lang/_other.py', `import ${module}\n`]])).failures, [`caveat_lang/_other.py imports ${module}`]);
+      assert.match(source, new RegExp(`^\\s*(?:import|from)\\s+${module.replace(/\./g, '\\.')}\\b`, 'm'), `${file} still uses ${module}`);
+      const other = scanPython(new Map([['caveat_lang/_other.py', `import ${module}\n`]]));
+      assert.equal(other.passed, false, `caveat_lang/_other.py must not import ${module}`);
+      assert.ok(other.failures.includes(`caveat_lang/_other.py imports ${module}`), `missing import refusal for ${module}`);
     }
   }
 });

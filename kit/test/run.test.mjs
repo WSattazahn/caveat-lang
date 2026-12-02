@@ -1536,3 +1536,152 @@ test('caveat run CLI: stdio JSON lines, --http auth/security, and usage exit sta
     }
   }
 });
+
+// ------------------------------------------------------------------ Cancellation race regression (reopen/resolve during runner.json write)
+
+test('Wall Rule 7 regression: reopening or resolving while runner.json attempt write is pending never invokes perform', async t => {
+  // Case A: flag_fraud reopens refund@1 while writeRunnerState is in flight.
+  {
+    const dir = await tempDir(t);
+    const { store, plan } = failingStore(await fileStore(dir));
+    const writeStarted = deferred();
+    const allowWriteFinish = deferred();
+    plan.writeRunnerState.push(async proceed => {
+      writeStarted.resolve();
+      await allowWriteFinish.promise;
+      return proceed();
+    });
+    let performCalls = 0;
+    let lookupCalls = 0;
+    const runner = await openRunner({
+      runtime: real,
+      source: REFUND_PROGRAM,
+      store,
+      agent: 'runner',
+      tasks: [baseTask({
+        attempts: 3,
+        async perform() { performCalls += 1; },
+        async lookup() { lookupCalls += 1; },
+      })],
+    });
+    try {
+      await runner.send('request_refund', { order: 'RACE-1', amount: 120 }, { agent: 'support' });
+      await runner.send('approve', { order: 'RACE-1' }, { agent: 'manager' });
+      await writeStarted.promise;
+      // Reopen refund@1 while attempt write is pending.
+      const flagged = await runner.send('flag_fraud', { order: 'RACE-1' }, { agent: 'fraud' });
+      assert.equal(flagged.accepted, true);
+      allowWriteFinish.resolve();
+      await runner.idle();
+
+      assert.equal(performCalls, 0, 'perform must not start after request was reopened during runner.json write');
+      assert.equal(lookupCalls, 1, 'started request still proceeds to lookup once');
+      const attention = runner.needsAttention();
+      assert.equal(attention.length, 1);
+      assert.equal(attention[0].reason, 'stopped');
+      assert.equal(attention[0].waiting, false);
+    } finally {
+      await runner.close();
+    }
+  }
+
+  // Case B: ops resolves refund@1 while writeRunnerState is in flight.
+  {
+    const dir = await tempDir(t);
+    const { store, plan } = failingStore(await fileStore(dir));
+    const writeStarted = deferred();
+    const allowWriteFinish = deferred();
+    plan.writeRunnerState.push(async proceed => {
+      writeStarted.resolve();
+      await allowWriteFinish.promise;
+      return proceed();
+    });
+    let performCalls = 0;
+    let lookupCalls = 0;
+    const runner = await openRunner({
+      runtime: real,
+      source: REFUND_PROGRAM,
+      store,
+      agent: 'runner',
+      tasks: [baseTask({
+        attempts: 3,
+        async perform() { performCalls += 1; },
+        async lookup() { lookupCalls += 1; },
+      })],
+    });
+    try {
+      await runner.send('request_refund', { order: 'RACE-2', amount: 180 }, { agent: 'support' });
+      await runner.send('approve', { order: 'RACE-2' }, { agent: 'manager' });
+      await writeStarted.promise;
+      const settled = await runner.send('refunded', { revision: 1, receipt: 're_ops_race' }, { agent: 'ops' });
+      assert.equal(settled.accepted, true);
+      allowWriteFinish.resolve();
+      await runner.idle();
+
+      assert.equal(performCalls, 0, 'perform must not start after request was resolved during runner.json write');
+      assert.equal(lookupCalls, 0, 'resolved request needs no lookup');
+      assert.deepEqual(runner.needsAttention(), []);
+      assert.equal((await runner.explain()).events.some(e => e.event === 'refund_stopped'), false);
+    } finally {
+      await runner.close();
+    }
+  }
+});
+
+// ------------------------------------------------------------------ Shared cross-language parity fixture
+
+test('shared JS/Python runner parity fixture runs cleanly in JavaScript', async t => {
+  const fixturePath = fileURLToPath(new URL('../../tests/fixtures/runner-parity/refund.fixture.json', import.meta.url));
+  const fixture = JSON.parse(await readFile(fixturePath, 'utf8'));
+  for (const item of fixture.cases) {
+    const dir = await tempDir(t);
+    const source = fixture.programs[item.program];
+    const tryIndex = new Map();
+    const open = async () => openRunner({
+      runtime: real,
+      source,
+      store: await fileStore(dir),
+      agent: 'runner',
+      generateKey: ({ id }) => item.keys[id],
+      tasks: [{
+        agent: 'payments',
+        answers: 'refund',
+        start: 'refund_started',
+        stop: 'refund_stopped',
+        attempts: item.attempts,
+        timeout: 5_000,
+        async perform(request, report) {
+          const i = tryIndex.get(request.id) ?? 0;
+          tryIndex.set(request.id, i + 1);
+          const action = item.script[request.id].perform[i];
+          if (action.action === 'throw') throw new Error(action.message);
+          if (action.action === 'report') await report(action.event, action.payload);
+        },
+        async lookup(request, report) {
+          const action = item.script[request.id].lookup;
+          if (action.action === 'report') await report(action.event, action.payload);
+        },
+      }],
+    });
+    let runner = await open();
+    try {
+      for (const step of item.steps) {
+        if (step.op === 'send') {
+          const res = await runner.send(step.event, step.payload, { agent: step.agent });
+          assert.equal(res.accepted, true, `${item.id}: ${step.event} refused`);
+        } else if (step.op === 'idle') {
+          await runner.idle();
+        } else if (step.op === 'reopen') {
+          await runner.close();
+          runner = await open();
+        }
+      }
+      const eventsLog = (await readFile(path.join(dir, 'events.jsonl'), 'utf8')).trim().split('\n');
+      assert.equal(eventsLog.length, runner.sequence, `${item.id}: log length matches sequence`);
+      const explained = await runner.explain();
+      assert.equal(explained.sequence, runner.sequence, `${item.id}: explain matches sequence`);
+    } finally {
+      await runner.close();
+    }
+  }
+});

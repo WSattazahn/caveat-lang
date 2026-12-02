@@ -1,8 +1,7 @@
 """Persistence stores for the Python host, byte-compatible with kit/lib/starter-node.mjs.
 
-This is the only Python module in ``caveat_lang`` that touches the filesystem
-or opens a loopback TCP socket (127.0.0.1 only, for the cross-process
-single-writer lock when ``log=True``).
+Handles filesystem persistence for checkpoint.json, archive.jsonl, events.jsonl,
+and runner.json, plus the loopback-only (127.0.0.1) TCP lock used when log=True.
 """
 
 from __future__ import annotations
@@ -26,11 +25,22 @@ if TYPE_CHECKING:
 CHECKPOINT_FILE = "checkpoint.json"
 ARCHIVE_FILE = "archive.jsonl"
 EVENTS_FILE = "events.jsonl"
+RUNNER_STATE_FILE = "runner.json"
 LOCK_FILE = "store.lock"
 RECLAIM_FILE = "store.lock.reclaim"
 LOCK_SCHEMA = "caveat-starter-lock/0.1"
 LOCK_PREFIX = f"{LOCK_SCHEMA} "
 _NONCE_RE = re.compile(r"^[a-f0-9]{32}$")
+
+
+def random_key() -> str:
+    """Generate a fresh 128-bit random idempotency key (matching JS defaultGenerateKey)."""
+    return f"rk_{secrets.token_hex(16)}"
+
+
+def read_text_file(file_path: Union[str, os.PathLike[str]]) -> str:
+    """Read a UTF-8 text file via os.open and os.read."""
+    return _read_bytes(pathlib.Path(file_path)).decode("utf-8")
 
 
 class Store(Protocol):
@@ -55,6 +65,14 @@ class LogStore(Store, Protocol):
     def append_log(self, line: str) -> None: ...
 
     def acquire_lock(self) -> Callable[[], None]: ...
+
+
+class RunnerStore(LogStore, Protocol):
+    """Extended store contract required by ``open_runner``."""
+
+    def read_runner_state(self) -> Optional[str]: ...
+
+    def write_runner_state(self, text: str) -> None: ...
 
 
 def _store_error(message: str) -> Exception:
@@ -379,6 +397,7 @@ class MemoryStore:
         self._checkpoint: Optional[str] = None
         self._chunks: List[JsonObject] = []
         self._log: List[str] = []
+        self._runner_state: Optional[str] = None
         self._locked: bool = False
         self._lock = threading.Lock()
 
@@ -417,6 +436,12 @@ class MemoryStore:
 
         return release
 
+    def read_runner_state(self) -> Optional[str]:
+        return self._runner_state
+
+    def write_runner_state(self, text: str) -> None:
+        self._runner_state = text
+
     def close(self) -> None:
         return None
 
@@ -450,6 +475,7 @@ class FileStore:
         self._checkpoint = path / CHECKPOINT_FILE
         self._archive = path / ARCHIVE_FILE
         self._events = path / EVENTS_FILE
+        self._runner_state = path / RUNNER_STATE_FILE
         _mend_file(self._archive)
 
     def read_checkpoint(self) -> Optional[str]:
@@ -484,6 +510,15 @@ class FileStore:
 
     def acquire_lock(self) -> Callable[[], None]:
         return _acquire_directory_lock(self.directory)
+
+    def read_runner_state(self) -> Optional[str]:
+        return _read_text_if_present(self._runner_state)
+
+    def write_runner_state(self, text: str) -> None:
+        temporary = self.directory / f"{RUNNER_STATE_FILE}.tmp"
+        _write_synced(temporary, text, mode="w")
+        os.replace(temporary, self._runner_state)
+        _sync_directory(self.directory)
 
     def close(self) -> None:
         return None

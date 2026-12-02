@@ -599,7 +599,7 @@ export async function openRunner({
     return { report, close };
   }
 
-  async function invokeWithTimeout(task, id, revision, key, fn, outcomeTracker) {
+  async function invokeWithTimeout(task, id, revision, key, fn, outcomeTracker, requireWaiting = false) {
     const controller = new AbortController();
     let set = runningControllers.get(id);
     if (!set) { set = new Set(); runningControllers.set(id, set); }
@@ -625,7 +625,13 @@ export async function openRunner({
       else closeController.signal.addEventListener('abort', onCloseAbort, { once: true });
     });
 
-    const workPromise = Promise.resolve().then(() => fn(request, report));
+    const workPromise = Promise.resolve().then(() => {
+      if (requireWaiting && !isRequestWaiting(task.answers, id)) {
+        if (!controller.signal.aborted) controller.abort(new Error(`request ${id} is no longer waiting`));
+        return undefined;
+      }
+      return fn(request, report);
+    });
     // Prevent unhandled rejection if work settles after a timeout.
     workPromise.catch(() => {});
 
@@ -666,7 +672,9 @@ export async function openRunner({
         return false;
       }
       if (closing || closed || host.state !== 'open') return true;
-      await invokeWithTimeout(task, id, revision, key, task.perform, tracker);
+      if (hasAnswer()) return true;
+      if (!isRequestWaiting(task.answers, id)) break;
+      await invokeWithTimeout(task, id, revision, key, task.perform, tracker, true);
       if (hasAnswer()) return true;
       if (tracker.reportRefused) break;
     }

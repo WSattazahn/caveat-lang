@@ -62,6 +62,8 @@ __all__ = [
     "EXPLAIN_SCHEMA",
     "LOG_CHECKPOINT_SCHEMA",
     "ORIGINS",
+    "RUN_SCHEMA",
+    "RUNNER_STATE_SCHEMA",
     "UNDO_SCHEMA",
     "VIEW_FIELDS",
     "Accepted",
@@ -79,15 +81,22 @@ __all__ = [
     "PayloadError",
     "Rejected",
     "RestoreError",
+    "RunServer",
+    "Runner",
+    "RunnerError",
     "ScopedHost",
     "ScopedSession",
     "Session",
     "SessionState",
     "StarterError",
     "Store",
+    "TaskGround",
+    "TaskRequest",
+    "TaskSummary",
     "ThreadError",
     "ViewField",
     "check",
+    "create_run_server",
     "decision_history",
     "dependents",
     "explain",
@@ -99,6 +108,7 @@ __all__ = [
     "memory_store",
     "open",
     "open_host",
+    "open_runner",
     "payload_text",
     "replay_onto",
     "restore",
@@ -207,6 +217,14 @@ class ThreadError(CaveatError):
 
 class StarterError(CaveatError):
     """Host or store error from ``open_host`` (kind: store, source, closed, fatal or unknown)."""
+
+    def __init__(self, kind: str, message: str) -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+class RunnerError(CaveatError):
+    """Configuration, store, source or lifecycle error from ``open_runner``."""
 
     def __init__(self, kind: str, message: str) -> None:
         super().__init__(message)
@@ -783,3 +801,16 @@ def decision_history(view: JsonObject, decision: str) -> List[JsonObject]:
                 reopened = commitment.get("reopened")
         current["status"] = "in_force" if reopened is False else "reopened"
     return list(revisions.values())
+
+
+from .run import (  # noqa: E402
+    RUN_SCHEMA,
+    RUNNER_STATE_SCHEMA,
+    Runner,
+    RunServer,
+    TaskGround,
+    TaskRequest,
+    TaskSummary,
+    create_run_server,
+    open_runner,
+)

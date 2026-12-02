@@ -20,11 +20,11 @@ release channel. The release checklist asks for that review each release.
    [decision journal](../spec/caveat-decision-journal-0.1.md)).
 2. **The host process.** Running a program, an event or a save must not
    execute host code, touch files, start processes or reach the network. The
-   task runner (`caveat-lang/run` and `caveat run` in the npm package, and the
-   planned `caveat_lang.run` and `python -m caveat_lang run` in the Python
-   package; 1.7 draft) is the only part of either package that invokes
-   caller-supplied task code when events arrive; every other CLI command,
-   library call, starter host, `serve` server and MCP tool runs no task code.
+   task runner (`caveat-lang/run` and `caveat run` in the npm package, and
+   `caveat_lang.run` and `python -m caveat_lang run` in the Python package;
+   1.7 draft) is the only part of either package that invokes caller-supplied
+   task code when events arrive; every other CLI command, library call, starter
+   host, `serve` server and MCP tool runs no task code.
 3. **The integrity of what is shipped.** A user installs the bytes that CI
    tested, built from the revision the release names.
 
@@ -43,9 +43,9 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
 | Agent named on an event (from 1.4.0) | Host | The host's word, not authenticated: the runtime checks that the program lets that agent send the event and records the name, not who really sent it ([Agents 0.1](../spec/caveat-agents-0.1.md)) |
 | Saves | Whoever stored them | Untrusted data checked against the program, not authenticated |
 | Starter event log and lock file (`events.jsonl`, `store.lock`) | Whoever writes the store directory | Untrusted JSON lines verified against the checkpoint's `log_sha256` and replayed through normal event rules; never authenticated |
-| Task code (`caveat-lang/run`, `caveat run`; 1.7 draft) | Host author (their own JavaScript module or functions) | Trusted host code invoked by the task runner alone with the process's access; never loaded or run by any other Caveat surface |
+| Task code (`caveat-lang/run`, `caveat run`, `caveat_lang.run`, `python -m caveat_lang run`; 1.7 draft) | Host author (their own JavaScript or Python module or functions) | Trusted host code invoked by the task runner alone with the process's access; never loaded or run by any other Caveat surface |
 | Runner operational state (`runner.json`; 1.7 draft) | Whoever writes the store directory | Untrusted JSON verified for schema and `source_sha256`, never read by the Caveat record; tracks try counts, `lookup` calls and refused starts/reports across restarts |
-| Local HTTP requests (`caveat serve --http`, `caveat run --http`) | Local caller holding the ready line's bearer token | Loopback-only, token-authenticated host requests; browser and DNS-rebinding requests refused before touching the session |
+| Local HTTP requests (`caveat serve --http`, `caveat run --http`, `python -m caveat_lang run --http`) | Local caller holding the ready line's bearer token | Loopback-only, token-authenticated host requests; browser and DNS-rebinding requests refused before touching the session |
 | MCP requests (stdio or HTTP) | Any connected client | Untrusted JSON-RPC with size, depth and time limits |
 | npm tarball and crates | The release workflow and crates.io | Verified by hash, provenance and audit before publishing |
 | Python wheels, source distribution and crates | The PyPI publish workflow and crates.io | Verified by hash, RustSec audit and a capability scan before publishing, and uploaded with PyPI attestations |
@@ -155,23 +155,30 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
   and may name any `agent` on `dispatch` requests, as on standard input. Keep
   the token out of logs, command lines and untrusted processes.
 
-### The task runner (`caveat-lang/run` and `caveat run`, 1.7 draft)
+### The task runner (`caveat-lang/run`, `caveat run`, `caveat_lang.run`, `python -m caveat_lang run`; 1.7 draft)
 
 - **Trusted caller task code.** The task runner
-  ([Runner 0.1](../spec/caveat-runner-0.1.md)) is the only surface that runs
-  caller-supplied task code when events arrive. Tasks are the host author's own
-  code and run inside the Node process with that process's permissions; do not
-  load untrusted `--tasks` modules. (Sandboxing untrusted task code in
-  WebAssembly components is deferred to a later step.)
+  ([Runner 0.1](../spec/caveat-runner-0.1.md)) is the only surface in either
+  package that runs caller-supplied task code when events arrive. JavaScript
+  tasks run inside the Node process and Python tasks run natively inside the
+  Python process, each with that process's OS permissions. In Python,
+  `caveat_lang/_cli.py` is the only module permitted to dynamically import a
+  `--tasks` file or module (`importlib.util.spec_from_file_location` /
+  `importlib.import_module`), which executes that module's top-level code as
+  well as its task callbacks; treat `--tasks` strictly as trusted host code and
+  never pass untrusted files or module names. (Sandboxing untrusted task code
+  in WebAssembly components is deferred to a later step.)
 - **Program-side isolation and startup checks.** Before touching the store, the
   runner checks every task against `caveat-interface/0.1`: distinct agents,
   exclusive runner ownership of `start`/`stop`, and `revision` bounds. A task
-  receives only a frozen request object and a request-bound `report` function
-  that refuses events outside its declared agent's `sends` list and refuses
-  payloads naming another revision without touching the session or store.
-  Application callers (`runner.send`, `caveat run` stdio and `--http`) are
-  refused as `input/wrong_agent` if they name the runner's agent or any task's
-  agent.
+  receives only a frozen request object (deeply read-only `view`) and a
+  request-bound `report` function that refuses events outside its declared
+  agent's `sends` list and refuses payloads naming another revision without
+  touching the session or store. Application callers (`runner.send`, stdio and
+  `--http`) are refused as `input/wrong_agent` if they name the runner's agent
+  or any task's agent. Both runners re-check that a request is still waiting
+  after persisting the attempt count to `runner.json` and before calling
+  `perform`.
 - **Operational state (`runner.json`) and backup restores.** The runner keeps
   `runner.json` (`caveat-runner-state/0.1`) beside the store's checkpoint and
   event log to count tries, bound `lookup` to at most one call per request, and
@@ -181,9 +188,10 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
   recorded since the backup, so those requests can start again under fresh
   idempotency keys and repeat external work; inspect the external service for
   work performed since the backup before restoring an older store.
-- **Local HTTP (`caveat run --http`).** Reuses `caveat serve --http`'s loopback
-  binding (`127.0.0.1`), 256-bit bearer token, `Host` and `Origin` checks, and
-  JSON body checks. `close` is disabled by default (`--allow-close`), and
+- **Local HTTP (`caveat run --http` and `python -m caveat_lang run --http`).**
+  Both enforce loopback binding (`127.0.0.1`), 256-bit constant-time bearer
+  token authentication, `Host` and `Origin` checks, and `POST /` UTF-8 JSON
+  object body checks. `close` is disabled by default (`--allow-close`), and
   `restore` and `drainArchive` are permanently refused over both stdio and HTTP.
 
 ### The MCP server
@@ -221,8 +229,12 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
   audited with RustSec before each PyPI publication, and the Python files in
   each wheel are scanned per file for their declared capabilities (only
   `caveat_lang/_store.py` declares filesystem and loopback-only socket imports
-  for `file_store` and `store.lock`; no other Python file declares any
-  filesystem, subprocess, environment or network capability; see
+  for `file_store` and `store.lock`, `caveat_lang/_http.py` declares loopback
+  HTTP imports for `python -m caveat_lang run --http`, `caveat_lang/_cli.py`
+  declares `importlib` and CLI imports for loading `--tasks` modules, and
+  `caveat_lang/__main__.py` declares `sys`; `caveat_lang/run.py` and every
+  other Python file declare zero filesystem, subprocess, environment, dynamic
+  import or network capability; see
   [the Python package's checks](PACKAGE_SECURITY.md#the-python-package)).
   PyPI publishing uses trusted publishing from one workflow and environment,
   so no PyPI token is stored; it publishes only the wheels and source

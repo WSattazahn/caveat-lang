@@ -1,0 +1,90 @@
+{
+  "schema": "caveat-runner-parity-fixture/0.1",
+  "note": "Shared cross-language fixture holding caveat_lang.run (Python) to caveat-lang/run (JavaScript): same program, same scripted keys and task actions, same events.jsonl, runner.json, snapshot, view and explain bytes.",
+  "programs": {
+    "refund": "claim refund_due;\nevidence ticket from \"the support ticket\";\nevidence manager from \"a manager's go-ahead\";\nevidence runner_log from \"the task runner\";\nevidence provider from \"the payment provider\";\nevidence provider_error from \"the payment provider's error\";\nevidence fraud_check from \"the fraud team\";\nreadings tickets from ticket limit 16;\nreadings approvals from manager limit 16;\nreadings starts from runner_log limit 16;\nreadings stops from runner_log limit 16;\nreadings receipts from provider limit 16;\nreadings failures from provider_error limit 16;\ndecisions refund limit 16;\nidentifiers limit 256;\nstate pending = 0;\nstate asked = 0;\nstate started = 0;\nstate stopped = 0;\n\nagent support sends request_refund;\nagent manager sends approve;\nagent runner sends refund_started, refund_stopped;\nagent payments sends refunded, refund_failed;\nagent ops sends refunded, refund_failed;\nagent fraud sends flag_fraud;\n\nevent request_refund order id, amount min 0 max 10000;\nevent approve order id;\nevent refund_started revision min 1 max 16, key id;\nevent refund_stopped revision min 1 max 16;\nevent refunded revision min 1 max 16, receipt id;\nevent refund_failed revision min 1 max 16;\nevent flag_fraud order id;\n\non request_refund when committed(refund) and not reopened(refund) and not resolved(refund)\n    reject \"A refund is still waiting for its answer.\";\non request_refund sample tickets = amount supports refund_due noting order;\non request_refund set pending = order;\non request_refund set asked = 1;\non approve when asked == 0 reject \"There is no new ticket to approve.\";\non approve when withdrawn(latest(tickets)) reject \"This ticket was withdrawn.\";\non approve sample approvals = order;\non approve when committed(refund) and not reopened(refund)\n    reopen refund because latest(approvals);\non approve commit refund because enough using latest(tickets)\n    permitted by latest(approvals) for pending;\non approve set asked = 0;\n\non refund_started when not committed(refund) or reopened(refund) or resolved(refund)\n    reject \"No refund is waiting to be paid.\";\non refund_started when revision != history_count(refund) reject \"This is not the current refund.\";\non refund_started when started == revision reject \"This refund has already started.\";\non refund_started sample starts = revision noting key;\non refund_started set started = revision;\non refund_stopped when resolved(revision(refund, revision)) reject \"This refund is already answered.\";\non refund_stopped sample stops = revision;\non refund_stopped when revision == history_count(refund) set stopped = revision;\n\non refunded sample receipts = revision noting receipt;\non refunded resolve revision(refund, revision) = 1 because latest(receipts);\non refund_failed sample failures = 1;\non refund_failed resolve revision(refund, revision) = 0 because latest(failures);\n\non flag_fraud when order != pending reject \"This order is not the latest ticket.\";\non flag_fraud reveal fraud_check opposes refund_due;\non flag_fraud withdraw latest(tickets) because fraud_check;\non flag_fraud when committed(refund) and not reopened(refund) and rests_on_withdrawn(refund)\n    reopen refund because fraud_check;\n\nbind refund.status = if(not committed(refund), \"none\",\n    if(reopened(refund), \"reopened\", if(resolved(refund), \"paid or failed\",\n        if(stopped == history_count(refund), \"needs a person\", \"asked\"))));\n",
+    "strict_refund": "claim refund_due;\nevidence ticket from \"the support ticket\";\nevidence manager from \"a manager's go-ahead\";\nevidence runner_log from \"the task runner\";\nevidence provider from \"the payment provider\";\nevidence provider_error from \"the payment provider's error\";\nevidence fraud_check from \"the fraud team\";\nreadings tickets from ticket limit 16;\nreadings approvals from manager limit 16;\nreadings starts from runner_log limit 16;\nreadings stops from runner_log limit 16;\nreadings receipts from provider limit 16;\nreadings failures from provider_error limit 16;\ndecisions refund limit 16;\nidentifiers limit 256;\nstate pending = 0;\nstate asked = 0;\nstate started = 0;\nstate stopped = 0;\n\nagent support sends request_refund;\nagent manager sends approve;\nagent runner sends refund_started, refund_stopped;\nagent payments sends refunded, refund_failed;\nagent ops sends refunded, refund_failed;\nagent fraud sends flag_fraud;\n\nevent request_refund order id, amount min 0 max 10000;\nevent approve order id;\nevent refund_started revision min 1 max 16, key id;\nevent refund_stopped revision min 1 max 16;\nevent refunded revision min 1 max 16, receipt id;\nevent refund_failed revision min 1 max 16;\nevent flag_fraud order id;\n\non request_refund when committed(refund) and not reopened(refund) and not resolved(refund)\n    reject \"A refund is still waiting for its answer.\";\non request_refund sample tickets = amount supports refund_due noting order;\non request_refund set pending = order;\non request_refund set asked = 1;\non approve when asked == 0 reject \"There is no new ticket to approve.\";\non approve when withdrawn(latest(tickets)) reject \"This ticket was withdrawn.\";\non approve sample approvals = order;\non approve when committed(refund) and not reopened(refund)\n    reopen refund because latest(approvals);\non approve commit refund because enough using latest(tickets)\n    permitted by latest(approvals) for pending;\non approve set asked = 0;\n\non refund_started when not committed(refund) or reopened(refund) or resolved(refund)\n    reject \"No refund is waiting to be paid.\";\non refund_started when revision != history_count(refund) reject \"This is not the current refund.\";\non refund_started when started == revision reject \"This refund has already started.\";\non refund_started sample starts = revision noting key;\non refund_started set started = revision;\non refund_stopped when resolved(revision(refund, revision)) reject \"This refund is already answered.\";\non refund_stopped sample stops = revision;\non refund_stopped when revision == history_count(refund) set stopped = revision;\n\non refunded sample receipts = revision noting receipt;\non refunded resolve revision(refund, revision) = 1 because latest(receipts);\non refund_failed reject \"Provider failure requires manual sign-off.\";\non refund_failed sample failures = 1;\non refund_failed resolve revision(refund, revision) = 0 because latest(failures);\n\non flag_fraud when order != pending reject \"This order is not the latest ticket.\";\non flag_fraud reveal fraud_check opposes refund_due;\non flag_fraud withdraw latest(tickets) because fraud_check;\non flag_fraud when committed(refund) and not reopened(refund) and rests_on_withdrawn(refund)\n    reopen refund because fraud_check;\n\nbind refund.status = if(not committed(refund), \"none\",\n    if(reopened(refund), \"reopened\", if(resolved(refund), \"paid or failed\",\n        if(stopped == history_count(refund), \"needs a person\", \"asked\"))));\n"
+  },
+  "cases": [
+    {
+      "id": "retry_and_lookup_rescue",
+      "program": "refund",
+      "attempts": 2,
+      "keys": {
+        "refund@1": "rk_parity_0001",
+        "refund@2": "rk_parity_0002"
+      },
+      "script": {
+        "refund@1": {
+          "perform": [
+            { "action": "throw", "message": "transient error" },
+            { "action": "report", "event": "refunded", "payload": { "receipt": "re_parity_1" } }
+          ],
+          "lookup": { "action": "noop" }
+        },
+        "refund@2": {
+          "perform": [
+            { "action": "throw", "message": "lost response 1" },
+            { "action": "throw", "message": "lost response 2" }
+          ],
+          "lookup": { "action": "report", "event": "refunded", "payload": { "receipt": "re_parity_2" } }
+        }
+      },
+      "steps": [
+        { "op": "send", "event": "request_refund", "agent": "support", "payload": { "order": "ORD-1", "amount": 150 } },
+        { "op": "send", "event": "approve", "agent": "manager", "payload": { "order": "ORD-1" } },
+        { "op": "idle" },
+        { "op": "send", "event": "request_refund", "agent": "support", "payload": { "order": "ORD-2", "amount": 225 } },
+        { "op": "send", "event": "approve", "agent": "manager", "payload": { "order": "ORD-2" } },
+        { "op": "idle" }
+      ]
+    },
+    {
+      "id": "stop_and_ops_settlement",
+      "program": "refund",
+      "attempts": 2,
+      "keys": {
+        "refund@1": "rk_stop_0001"
+      },
+      "script": {
+        "refund@1": {
+          "perform": [
+            { "action": "throw", "message": "down 1" },
+            { "action": "throw", "message": "down 2" }
+          ],
+          "lookup": { "action": "noop" }
+        }
+      },
+      "steps": [
+        { "op": "send", "event": "request_refund", "agent": "support", "payload": { "order": "ORD-3", "amount": 300 } },
+        { "op": "send", "event": "approve", "agent": "manager", "payload": { "order": "ORD-3" } },
+        { "op": "idle" },
+        { "op": "send", "event": "refunded", "agent": "ops", "payload": { "revision": 1, "receipt": "re_ops_3" } },
+        { "op": "idle" }
+      ]
+    },
+    {
+      "id": "policy_refused_report_and_restart",
+      "program": "strict_refund",
+      "attempts": 3,
+      "keys": {
+        "refund@1": "rk_refused_0001"
+      },
+      "script": {
+        "refund@1": {
+          "perform": [
+            { "action": "report", "event": "refund_failed", "payload": {} }
+          ],
+          "lookup": { "action": "noop" }
+        }
+      },
+      "steps": [
+        { "op": "send", "event": "request_refund", "agent": "support", "payload": { "order": "ORD-4", "amount": 400 } },
+        { "op": "send", "event": "approve", "agent": "manager", "payload": { "order": "ORD-4" } },
+        { "op": "idle" },
+        { "op": "reopen" },
+        { "op": "idle" }
+      ]
+    }
+  ]
+}
