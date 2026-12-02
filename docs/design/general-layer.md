@@ -730,18 +730,23 @@ arrived (rule 3).
 
 ### Later: Requests, and a window for decision series
 
-Limit 5 needs an answer before the runner ships (PR 12). A window for decision
-series would let old requests depart as old readings can; today a series
-refuses one, because departure waits on a rule for revision lineage. A
-Requests profile would answer limit 5 too, and, if the examples hit limits 1,
-2 or 4, let a program hold many waiting requests at once, some of them
-irreversible, give each named arguments, name the agent that answers, accept
-answers with fields, and record a cancellation. Either way identifiers still
-never depart, so PR 12 also lets them depart, or the runner's guide says how
-many requests a ledger can answer. The acceptance scenario: two refunds asked
-before either is paid, each answered once, and a fraud flag on one cancels
-that one only. Each is new syntax, so a 1.x addition, specified before it is
-built.
+Limit 5 needs an answer before the runner ships (PR 12).
+[Decision Series Windows 0.1](../../spec/caveat-decision-windows-0.1.md) (draft,
+proposed for 1.7) specifies the first answer ahead of PR 9: `decisions NAME
+window N` lets superseded revisions retire and depart into the host archive by
+the same rule as windowed streams and journals (paired with `journal window`),
+adds optional `"window": true` on windowed series in `caveat-interface/0.1` so
+the runner checks `revision` bounds cleanly, keeps the runner API sketched above
+unchanged, and explains why identifiers stay session-scoped with an exact
+per-ledger request ceiling (~13,000–21,845 requests for the 3-identifier refund
+agent at `identifiers limit 65536`, and unbounded with flat save size for
+programs without `id` parameters). A Requests profile remains open if the Step 2
+examples (PR 11) hit limits 1, 2 or 4: it would let a program hold many waiting
+requests at once, some of them irreversible, give each named arguments, name the
+agent that answers, accept answers with fields, and record a cancellation. The
+acceptance scenario for that profile: two refunds asked before either is paid,
+each answered once, and a fraud flag on one cancels that one only. Each is new
+syntax, so a 1.x addition, specified before it is built.
 
 ## Step 3: tasks in any language, boxed in
 
