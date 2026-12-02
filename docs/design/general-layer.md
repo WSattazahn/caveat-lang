@@ -827,7 +827,12 @@ tasks: [{
 }]
 ```
 
-Step 3's design note settles four questions, from these facts:
+Step 3's design note ([`boxed-tasks.md`](boxed-tasks.md), PR 13) settles four
+questions — targeting WASI 0.2 baseline (`caveat:task@0.1.0` with
+`value: option<f64>`, `revision: u64` and `interface host`), Node `jco` +
+`Worker` and Python `wasmtime-py` + child process with Caveat's own
+deny-by-default WASI host, zero-dependency core packages with caller-supplied
+engine adapters, and the boxed-task threat model promise — from these facts:
 
 - **Which WASI release.** WASI 0.2 has been stable since January 2024. WASI
   0.3, which adds native async, shipped on 11 June 2026, is supported "in
