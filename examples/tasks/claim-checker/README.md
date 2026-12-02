@@ -46,9 +46,12 @@ with the store directly. Keeping the boundary clean here means:
 1. **The host reads files; the task only scores text.** `run_demo.py` reads
    `RELEASE_NOTES.md` and stores its contents in an in-memory map keyed by
    `doc` ID. The task looks up only `documents[doc_id]`.
-2. **Claude runs with zero tools.** `claude_no_tools_judge` passes `--tools ""`
-   and `--permission-mode dontAsk`, disabling file reads, edits, and command
-   execution.
+2. **Claude runs with zero tools and coordinated cancellation.**
+   `claude_no_tools_judge` passes `--tools ""` and `--permission-mode dontAsk`,
+   disabling file reads, edits, and command execution. It uses `subprocess.Popen`
+   coordinated with the runner's `timeout` (default 30 s) and `request.signal`
+   so a slow or reopened request terminates the child process rather than
+   letting it outlive its attempt.
 3. **Narrow typed report.** The task parses a single integer `0..100`
    (`parse_judge_score`) and sends only `claim_judged { confidence }`, stamped
    with the request's `revision` by the runner.

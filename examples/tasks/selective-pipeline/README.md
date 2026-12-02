@@ -12,7 +12,7 @@ resolved and `rate_cleaner` is never rerun when corrected prices arrive.
 | File | What it is |
 | --- | --- |
 | [`pipeline.cav`](pipeline.cav) | Windowed three-stage Caveat program (`decisions ... window 16`, `journal window 64`). |
-| [`pipeline.scenarios.json`](pipeline.scenarios.json) | Four scenarios (`P01`–`P04`) verifying selective reopening on prices retraction, symmetric selective reopening on rates retraction, late answer on a retracted branch, and agent/stopped-task guards. |
+| [`pipeline.scenarios.json`](pipeline.scenarios.json) | Five scenarios (`P01`–`P05`) verifying selective reopening on prices retraction, symmetric selective reopening on rates retraction, late answer on a retracted branch, late answer arriving after a replacement batch without poisoning a later join, and agent/stopped-task guards. |
 | [`tasks.mjs`](tasks.mjs) | Runnable JavaScript task module with all three pipeline tasks. |
 | [`tasks.py`](tasks.py) | Runnable Python task module registering all three tasks via `@runner.task`. |
 | [`run_demo.mjs`](run_demo.mjs) | Live JavaScript demo proving task call counts `{ prices: 2, rates: 1, publish: 2 }` and `dependents('raw_prices')`. |
@@ -94,3 +94,13 @@ python examples/tasks/selective-pipeline/run_demo.py
    time (`ingest_prices` refuses a new batch while `clean_prices` is waiting).
    Concurrent batches for the same stage would require either a routed `for`
    block over fixed slots or a future `Requests` profile.
+7. **Separating current-revision outputs from late answers (`late_cleaned_*` streams).**
+   Caveat allows a late answer to resolve a superseded revision (`clean_prices@1`)
+   after a replacement revision (`clean_prices@2`) has already finished, and has
+   no built-in `outcome_value(clean_prices)` or `reading_for(revision)` expression.
+   If every answer were appended to `cleaned_prices`, a delayed answer for `P-1`
+   would become `latest(cleaned_prices)` and feed stale data into a subsequent
+   `publish_report`. The program therefore splits `cleaned_prices` / `cleaned_rates`
+   (current non-reopened revisions only) from `late_cleaned_prices` /
+   `late_cleaned_rates` (superseded or reopened revisions), retaining late
+   answers in history without letting them clobber downstream joins (`P05`).

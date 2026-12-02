@@ -40,6 +40,7 @@ def _load_local_tasks() -> Any:
 
 _tasks = _load_local_tasks()
 CLAIM = _tasks.CLAIM
+DEFAULT_TIMEOUT = _tasks.DEFAULT_TIMEOUT
 JudgeFn = _tasks.JudgeFn
 claude_no_tools_judge = _tasks.claude_no_tools_judge
 keyword_judge = _tasks.keyword_judge
@@ -47,7 +48,7 @@ parse_judge_score = _tasks.parse_judge_score
 register_claim_checker_task = _tasks.register_claim_checker_task
 
 
-def run_demo(*, judge: JudgeFn = keyword_judge, quiet: bool = False) -> None:
+def run_demo(*, judge: JudgeFn = keyword_judge, timeout: float = DEFAULT_TIMEOUT, quiet: bool = False) -> None:
     def log(msg: str) -> None:
         if not quiet:
             print(msg)
@@ -71,7 +72,7 @@ def run_demo(*, judge: JudgeFn = keyword_judge, quiet: bool = False) -> None:
         documents: Dict[str, str] = {}
 
         with caveat.open_runner(source, store_dir, agent="runner") as runner:
-            register_claim_checker_task(runner, claim=CLAIM, documents=documents, judge=judge)
+            register_claim_checker_task(runner, claim=CLAIM, documents=documents, judge=judge, timeout=timeout)
             runner.start()
 
             # 1. Host reads RELEASE_NOTES.md v0.1.0 outside the model and requests check@1.
@@ -147,5 +148,11 @@ def run_demo(*, judge: JudgeFn = keyword_judge, quiet: bool = False) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Claim checker as a Caveat runner task (no file/code tools).")
     parser.add_argument("--claude", action="store_true", help='judge with Claude via `claude -p --tools ""`')
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_TIMEOUT,
+        help="attempt and subprocess timeout in seconds (default: 30)",
+    )
     args = parser.parse_args()
-    run_demo(judge=claude_no_tools_judge if args.claude else keyword_judge)
+    run_demo(judge=claude_no_tools_judge if args.claude else keyword_judge, timeout=args.timeout)

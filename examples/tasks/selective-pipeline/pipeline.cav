@@ -15,7 +15,9 @@ evidence qa_audit from "the data quality audit";
 readings raw_prices from prices_feed window 16;
 readings raw_rates from rates_feed window 16;
 readings cleaned_prices from price_cleaner_out window 16;
+readings late_cleaned_prices from price_cleaner_out window 16;
 readings cleaned_rates from rate_cleaner_out window 16;
+readings late_cleaned_rates from rate_cleaner_out window 16;
 readings reports from publisher_out window 16;
 readings price_starts from runner_log window 16;
 readings price_stops from runner_log window 16;
@@ -33,9 +35,11 @@ identifiers limit 1024;
 state prices_rev = 0;
 state prices_started = 0;
 state prices_stopped = 0;
+state prices_reopened = 0;
 state rates_rev = 0;
 state rates_started = 0;
 state rates_stopped = 0;
+state rates_reopened = 0;
 state publish_rev = 0;
 state publish_started = 0;
 state publish_stopped = 0;
@@ -84,8 +88,16 @@ on clean_prices_stopped when resolved(revision(clean_prices, revision)) reject "
 on clean_prices_stopped sample price_stops = revision;
 on clean_prices_stopped when revision == prices_rev set prices_stopped = revision;
 
-on prices_cleaned sample cleaned_prices = normalized supports prices_valid noting tag;
-on prices_cleaned resolve revision(clean_prices, revision) = normalized because latest(cleaned_prices);
+# Record current-revision answers in cleaned_prices; keep late/superseded answers in
+# late_cleaned_prices so a delayed answer for an older batch never overwrites latest(cleaned_prices).
+on prices_cleaned when revision == prices_rev and prices_reopened != revision
+    sample cleaned_prices = normalized supports prices_valid noting tag;
+on prices_cleaned when revision == prices_rev and prices_reopened != revision
+    resolve revision(clean_prices, revision) = normalized because latest(cleaned_prices);
+on prices_cleaned when revision != prices_rev or prices_reopened == revision
+    sample late_cleaned_prices = normalized supports prices_valid noting tag;
+on prices_cleaned when revision != prices_rev or prices_reopened == revision
+    resolve revision(clean_prices, revision) = normalized because latest(late_cleaned_prices);
 on prices_cleaned when revision == prices_rev and not reopened(clean_prices)
     and resolved(clean_rates) and not reopened(clean_rates)
     and not withdrawn(latest(raw_prices)) and not withdrawn(latest(raw_rates))
@@ -120,8 +132,16 @@ on clean_rates_stopped when resolved(revision(clean_rates, revision)) reject "Th
 on clean_rates_stopped sample rate_stops = revision;
 on clean_rates_stopped when revision == rates_rev set rates_stopped = revision;
 
-on rates_cleaned sample cleaned_rates = normalized supports rates_valid noting tag;
-on rates_cleaned resolve revision(clean_rates, revision) = normalized because latest(cleaned_rates);
+# Record current-revision answers in cleaned_rates; keep late/superseded answers in
+# late_cleaned_rates so a delayed answer for an older batch never overwrites latest(cleaned_rates).
+on rates_cleaned when revision == rates_rev and rates_reopened != revision
+    sample cleaned_rates = normalized supports rates_valid noting tag;
+on rates_cleaned when revision == rates_rev and rates_reopened != revision
+    resolve revision(clean_rates, revision) = normalized because latest(cleaned_rates);
+on rates_cleaned when revision != rates_rev or rates_reopened == revision
+    sample late_cleaned_rates = normalized supports rates_valid noting tag;
+on rates_cleaned when revision != rates_rev or rates_reopened == revision
+    resolve revision(clean_rates, revision) = normalized because latest(late_cleaned_rates);
 on rates_cleaned when revision == rates_rev and not reopened(clean_rates)
     and resolved(clean_prices) and not reopened(clean_prices)
     and not withdrawn(latest(raw_prices)) and not withdrawn(latest(raw_rates))
@@ -157,6 +177,7 @@ on retract_prices reveal qa_audit opposes prices_valid;
 on retract_prices withdraw latest(raw_prices) because qa_audit;
 on retract_prices when committed(clean_prices) and not reopened(clean_prices) and rests_on_withdrawn(clean_prices)
     reopen clean_prices because qa_audit;
+on retract_prices set prices_reopened = prices_rev;
 on retract_prices when committed(publish_report) and not reopened(publish_report) and rests_on_withdrawn(publish_report)
     reopen publish_report because qa_audit;
 
@@ -166,6 +187,7 @@ on retract_rates reveal qa_audit opposes rates_valid;
 on retract_rates withdraw latest(raw_rates) because qa_audit;
 on retract_rates when committed(clean_rates) and not reopened(clean_rates) and rests_on_withdrawn(clean_rates)
     reopen clean_rates because qa_audit;
+on retract_rates set rates_reopened = rates_rev;
 on retract_rates when committed(publish_report) and not reopened(publish_report) and rests_on_withdrawn(publish_report)
     reopen publish_report because qa_audit;
 

@@ -64,3 +64,10 @@ and [Decision Series Windows 0.1](../../spec/caveat-decision-windows-0.1.md#9-no
    decision windows, programs with `id` parameters (such as `order`, `key`, and
    `receipt`) remain bounded by `identifiers limit` (up to 65,536 texts / 1 MiB)
    and rotate ledgers per period or tenant for higher volume.
+7. **Late answers on superseded revisions require separate output streams.**
+   Because Caveat permits a late answer to resolve an earlier superseded
+   revision and has no `outcome_value(SERIES)` expression, Example 2 splits
+   current-revision output streams (`cleaned_prices` / `cleaned_rates`) from
+   late-answer streams (`late_cleaned_prices` / `late_cleaned_rates`) guarded
+   by plain `state` counters so delayed results stay in history without
+   poisoning `latest(cleaned_prices)` or leaking reopening provenance.

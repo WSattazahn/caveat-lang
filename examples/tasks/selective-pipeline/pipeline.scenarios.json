@@ -129,6 +129,39 @@
         { "send": "retract_prices", "agent": "qa" },
         { "send": "retract_prices", "agent": "qa", "rejected": "The latest prices batch was already retracted." }
       ]
+    },
+    {
+      "id": "P05",
+      "title": "A late answer for retracted P1 arriving after P2 finished is kept in history without poisoning latest(cleaned_prices) for a later rates join",
+      "steps": [
+        { "send": "ingest_prices", "agent": "feeds", "payload": { "batch": "P-1", "raw_cents": 100 } },
+        { "send": "clean_prices_started", "agent": "runner", "payload": { "revision": 1, "key": "k-p1" } },
+        { "send": "retract_prices", "agent": "qa" },
+        { "send": "ingest_prices", "agent": "feeds", "payload": { "batch": "P-2", "raw_cents": 120 } },
+        { "send": "clean_prices_started", "agent": "runner", "payload": { "revision": 2, "key": "k-p2" } },
+        { "send": "prices_cleaned", "agent": "price_cleaner", "payload": { "revision": 2, "normalized": 120, "tag": "P-2-clean" } },
+        { "send": "prices_cleaned", "agent": "price_cleaner", "payload": { "revision": 1, "normalized": 100, "tag": "P-1-late" } },
+        { "send": "ingest_rates", "agent": "feeds", "payload": { "batch": "R-1", "raw_bps": 110 } },
+        { "send": "clean_rates_started", "agent": "runner", "payload": { "revision": 1, "key": "k-r1" } },
+        { "send": "rates_cleaned", "agent": "rate_cleaner", "payload": { "revision": 1, "normalized": 110, "tag": "R-1-clean" } },
+        {
+          "expect": {
+            "/bindings/pipeline/prices": "done",
+            "/bindings/pipeline/rates": "done",
+            "/bindings/pipeline/report": "waiting",
+            "/commitment_grounds/publish_report@1/evidence": { "$set": ["cleaned_prices@1", "cleaned_rates@1", "raw_prices@2", "raw_rates@1"] }
+          }
+        },
+        { "send": "publish_started", "agent": "runner", "payload": { "revision": 1, "key": "k-pub1" } },
+        { "send": "report_published", "agent": "report_publisher", "payload": { "revision": 1, "total": 132, "report_id": "rep-P-2-R-1" } },
+        {
+          "expect": {
+            "/bindings/pipeline/report": "done",
+            "/bindings/pipeline/last_total": 132
+          }
+        },
+        { "send": "prices_cleaned", "agent": "price_cleaner", "payload": { "revision": 1, "normalized": 99, "tag": "P-1-dup" }, "rejected": { "origin": "evaluation", "code": "already_resolved" } }
+      ]
     }
   ]
 }

@@ -43,6 +43,9 @@ const newerThanBaseline = {
   'scripts/done-check/done.cav': /\bciting\b/,
   'scripts/release-gate/release-gate.cav': /\bin_basis\b/,
   'examples/lean-bridge/grounds.cav': /\bunqualify\b/,
+  'examples/tasks/claim-checker/claim_checker.cav': /^agent \w+ sends\b/m,
+  'examples/tasks/refund-agent/refund.cav': /^agent \w+ sends\b/m,
+  'examples/tasks/selective-pipeline/pipeline.cav': /^agent \w+ sends\b/m,
   // rc.15 treats only_if as an authored numeric function and refuses the
   // boolean argument. 1.4 began accepting this unused body through intrinsic
   // inference; its genuine 1.4.1 save has a dedicated restore regression.
