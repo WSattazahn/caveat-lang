@@ -159,8 +159,12 @@ and event log:
      lists `id` in `runner.needsAttention()` while it remains waiting.
    - Once the start is accepted and durable, the runner begins tries for `id`.
 4. **Tries (`perform`).** Before each call to `perform`, the runner increments
-   `requests[id].attempts` and persists `runner.json`. It then invokes
-   `perform(request, report)` bounded by `task.timeout`.
+   `requests[id].attempts` and persists `runner.json`. After that write
+   completes, the runner re-checks that the runner is still open, the request
+   is still unanswered, and the request is still waiting (`host.waitingRequest`
+   still equals `id`) before invoking `perform(request, report)` bounded by
+   `task.timeout` (preventing a task from starting if the request was reopened
+   or resolved while `runner.json` was being written).
    - **Success:** the program accepts a report from `task`, or refuses a report
      with `evaluation/already_resolved` (another answer landed first), or the
      request becomes resolved. The runner closes the try's `report` and sends
@@ -234,7 +238,9 @@ Restoring a store from an older backup forgets starts recorded since that
 backup; a person restores one only after checking external services for work
 done since the backup.
 
-## 6. `caveat-lang/run` JavaScript API
+## 6. Library APIs (`caveat-lang/run` and `caveat_lang.run`)
+
+### JavaScript (`caveat-lang/run`)
 
 Exports of `caveat-lang/run` (`kit/lib/run.mjs`, `kit/lib/run.d.mts`):
 
@@ -251,7 +257,7 @@ Exports of `caveat-lang/run` (`kit/lib/run.mjs`, `kit/lib/run.d.mts`):
   runner's agent and every task's agent with `input/wrong_agent`.
 - `view()`, `snapshot()`, `resync(clientSequence)`, `assessment(decision)`,
   `permits(decision)`, `waitingRequest(series)`, `history(decision)`,
-  `dependents(name, options?)`, `archive()`
+  `dependents(name, options?)`, `archive()`, `explain()`
 - `flush()`: retries pending log/checkpoint/archive writes and resumes scheduling.
 - `needsAttention()`: returns frozen summaries of requests requiring human
   attention (`reason`: `'stopped' | 'start_refused' | 'stop_refused'`).
@@ -260,20 +266,47 @@ Exports of `caveat-lang/run` (`kit/lib/run.mjs`, `kit/lib/run.d.mts`):
 - `close()`: aborts running task signals, waits for in-flight workers to
   finish unwinding, and closes the underlying host (releasing `store.lock`).
 
-## 7. `caveat run` CLI and `caveat-run/0.1` protocol
+### Python (`caveat_lang.run` and `caveat_lang.open_runner`)
+
+Exports of `caveat_lang.run` (also re-exported from `caveat_lang`):
+
+- `RUNNER_STATE_SCHEMA = "caveat-runner-state/0.1"`
+- `RUN_SCHEMA = "caveat-run/0.1"`
+- `RunnerError` (subclass of `CaveatError`, with `.kind`)
+- `TaskGround`, `TaskRequest` (`signal: threading.Event`, deeply read-only `view`), `TaskSummary`
+- `open_runner(source, store, *, agent, tasks=None, generate_key=None, module_bindings=None, flush_retry_delay=0.01) -> Runner`
+  - Pass `tasks=[...]` to validate and begin scheduling immediately, or omit
+    `tasks` to register tasks with `@runner.task(...)` and `@fn.lookup` before
+    `runner.start()`, `runner.send(...)`, or `runner.idle()`.
+  - `timeout` is specified in seconds (default `30.0`).
+- `create_run_server(runner, *, program=None, store_path=None, runtime=None) -> RunServer`
+
+`Runner` is a context manager with snake_case equivalents (`source_sha256`,
+`waiting_request`, `needs_attention`, `send`, `flush`, `view`, `snapshot`,
+`resync`, `assessment`, `permits`, `history`, `dependents`, `archive`,
+`explain`, `idle`, `start`, `close`) and produces byte-for-byte identical
+`events.jsonl`, `runner.json`, snapshots, views and explanations to the
+JavaScript runner on shared inputs.
+
+## 7. `caveat run` and `python -m caveat_lang run` CLIs (`caveat-run/0.1`)
 
 ```text
 caveat-lang run [--runtime <dir>] --tasks <module> --store <dir>
                 [--agent <name>] [--http <port>] [--allow-close] <program.cav>
+
+python -m caveat_lang run --tasks <module_or_file> --store <dir>
+                          [--agent <name>] [--http <port>] [--allow-close] <program.cav>
 ```
 
 ### Task module format
 
-The `--tasks` module is loaded as an ES module and must export:
-
-- `agent` (string, optional if `--agent` is passed on the CLI) and `tasks`
-  (array of `TaskDefinition`), either as named exports or as properties of the
-  `default` export.
+- **JavaScript (`--tasks`):** loaded as an ES module exporting `agent`
+  (optional if `--agent` is passed on the CLI) and `tasks` (array of
+  `TaskDefinition`), either as named exports or properties of `default`.
+- **Python (`--tasks`):** a `.py` file path or importable module name exporting
+  `agent` (optional if `--agent` is passed on the CLI) and either `tasks`
+  (sequence of task definition mappings) or `register(runner)` (registering
+  tasks with `@runner.task(...)`), plus optional `generate_key`.
 
 ### Ready line and operations
 
@@ -328,3 +361,8 @@ event-log entries (wall rule 5), and the store already retains the archive.
 - 2026-12-01 (0.1, draft for 1.7): initial contract specification for PR 9
   (`caveat-lang/run`, `caveat run`) and PR 10 (`caveat_lang.run`,
   `python -m caveat_lang run`).
+- 2026-12-01 (PR 10): implemented Python task runner (`caveat_lang.run`,
+  `caveat.open_runner`, `python -m caveat_lang run`), added shared JS/Python
+  byte-parity fixture (`tests/fixtures/runner-parity/refund.fixture.json`), and
+  re-checked waiting/answered state after persisting `runner.json` attempts
+  before calling `perform` in both runners.
