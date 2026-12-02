@@ -4,7 +4,7 @@ caveat-lang's decisions about caveat-lang, kept in Caveat. `project.cav` is
 the program, `events.jsonl` the record of what happened in the order it
 happened, `project.scenarios.json` the tests of what the ledger must say,
 and `replay-check.mjs` the check that the record still replays. It loads and
-passes across the published 1.x runtimes (from 1.0.0 through 1.5.0) as well as
+passes across the published 1.x runtimes (from 1.0.0 through 1.6.0) as well as
 on `main`, so every thread that has `caveat` installed can ask it.
 
 This exists because the language's claim is that a decision should carry
@@ -162,8 +162,9 @@ of the ledger is to find them on the project's own decisions.
 - **The record fills at its limits.** Each merged PR adds one `ci` run and
   one approval. `ci` holds at most 1024 runs and `approvals` at most 256
   readings, the runtime's largest limits for a renewable and a stream;
-  after #430 they hold 129 and 107. `findings` holds at most 256 too,
-  raised from 64 when D100 was the 65th finding filed. The event past a
+  after #532 they hold 227 and 209 (leaving 47 approval slots). `findings`
+  holds at most 256 too, raised from 64 when D100 was the 65th finding filed
+  (78 recorded). The event past a
   limit is refused (`limit/renewal_limit` or `limit/history_limit`), so a
   fuller record then needs a second renewable or stream.
 - **A patch from main is a `ship_minor`, and one from a release branch a
@@ -175,7 +176,10 @@ of the ledger is to find them on the project's own decisions.
   supersedes 1.5.0 in `minor_release` the same way. `release` and `ship`
   stay the 1.0.x line's, whose binding reads every version as 1.0.N. The
   series name says minor because no patch had shipped from main when it was
-  written. `minor_release` holds at most 8 releases; after 1.6.0 it holds 8 of 8.
+  written. `minor_release`, `main_tree` and `branch_tree` were raised from 8
+  to 64 after 1.6.0 filled `minor_release` at 8 of 8 (still in 1.0 syntax,
+  with total declared history capacity 632 of 1,024); after 1.6.0 they hold
+  8, 7 and 1 of 64.
 - **A 1.0 sample needs a stance.** `sample approvals = item` must say what
   claim it bears on; `approved_by_owner` exists for that alone.
 
