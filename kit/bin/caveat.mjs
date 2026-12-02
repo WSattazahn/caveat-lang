@@ -11,19 +11,22 @@
 // caveat types [--runtime <dir>] [--json | --python] [--from <module>] <program.cav>
 // caveat replay [--runtime <dir>] <program.cav> <events.jsonl>
 // caveat serve [--runtime <dir>] [--state <file>] [--http <port>] <program.cav>
+// caveat run [--runtime <dir>] --tasks <module> --store <dir> [--agent <name>] [--http <port>] [--allow-close] <program.cav>
 // caveat init [<directory>]
 import { existsSync, statSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import readline from 'node:readline';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { defaultRuntimeDirectory, loadRuntimeFromDirectory } from '../lib/node.mjs';
 import { formatFileReport, parseScenarioFile, report, runScenarioFile } from '../lib/scenarios.mjs';
 import { dependents, explain, formatDependents, formatExplanation, formatUndoList, parseEvents, undoList } from '../lib/explain.mjs';
 import { formatReview } from '../lib/review.mjs';
 import { findDecisions, formatConsulted, formatFound, formatSummary, reviewLedgers, reviewWithConsulted, summarizeLedgers } from '../lib/ledgers.mjs';
 import { createServer } from '../lib/serve.mjs';
+import { createRunServer, openRunner, RUN_SCHEMA, RunnerError } from '../lib/run.mjs';
+import { fileStore } from '../lib/starter-node.mjs';
 import { CHECK_SCHEMA, formatCheck } from '../lib/check.mjs';
 import { declarations, pythonDeclarations } from '../lib/types.mjs';
 import { doctor, formatDoctor } from '../lib/doctor.mjs';
@@ -49,6 +52,8 @@ Usage:
   caveat-lang replay [--runtime <dir>] <program.cav> <events.jsonl>
   caveat-lang serve [--runtime <dir>] [--state <file>] [--http <port>]
                     [--allow-restore] [--allow-drain-archive] [--allow-close] <program.cav>
+  caveat-lang run [--runtime <dir>] --tasks <module> --store <dir> [--agent <name>]
+                  [--http <port>] [--allow-close] <program.cav>
   caveat-lang init [<directory>]
   caveat-lang doctor [--runtime <dir>] [--json]
   caveat-lang demo agent [--runtime <dir>] [--json]
@@ -168,6 +173,16 @@ Exit status:
 written, 2 the program does not load, the state file is not a save of it, the
 HTTP listener cannot bind, or the runtime failed restoring it.
 
+run opens the program on a log-backed, single-writer store (--store) and runs
+JavaScript task functions exported by --tasks beside the ledger
+(spec/caveat-runner-0.1.md). It accepts application events over standard input
+(one JSON object per line) or loopback HTTP (--http <port>), refusing the
+runner's agent and every task's agent, and never accepting restore or
+drainArchive. Exit status:
+0 closed cleanly, 1 a fatal session or store error ended the runner, 2 invalid
+arguments, program/task module failed to load or validate, store locked or
+corrupt, or HTTP listener failed to bind.
+
 doctor checks Node, package/runtime identity, a real test session and PATH
 command ownership. It inspects other executables without running them.
   Exit status: 0 no failed check (warnings may remain), 1 a check failed.
@@ -188,11 +203,14 @@ into a directory (default: the current one). It refuses to overwrite a file.
   --state <file>   (serve) the session's save: read on start, rewritten on change
   --restore-module-bindings <scoped|legacy-hold-capture>
                    (serve) choose the interpretation of an existing --state save
-  --http <port>    (serve) answer one request per POST / on 127.0.0.1:<port>
+  --http <port>    (serve, run) answer one request per POST / on 127.0.0.1:<port>
   --allow-restore  (serve, with --http) enable the restore operation over HTTP
   --allow-drain-archive
                    (serve, with --http) enable drainArchive over HTTP
-  --allow-close    (serve, with --http) enable the close operation over HTTP
+  --allow-close    (serve, run, with --http) enable the close operation over HTTP
+  --tasks <module> (run) ES module exporting { agent, tasks } for the runner
+  --store <dir>    (run) directory for the log-backed store and runner state
+  --agent <name>   (run) override or supply the runner's declared agent name
   --json           print the machine report instead of text
   --strict         (check) exit 1 when there is a warning
   --unused         (check) also report claims, evidence, caveats and states
@@ -226,6 +244,7 @@ const COMMANDS = {
   types: [1, 1, 'name one program'],
   replay: [2, 2, 'name a program and an events file'],
   serve: [1, 1, 'name one program'],
+  run: [1, 1, 'name one program'],
   init: [0, 1, 'name at most one directory'],
   doctor: [0, 0, 'doctor takes no positional arguments'],
   mcp: [0, 0, 'mcp takes no positional arguments'],
@@ -233,13 +252,13 @@ const COMMANDS = {
 };
 
 // Which command takes each option, as parseArguments reads them.
-const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--runtime', '--withdrawals', '--later-caveats', '--lineage-notes'];
+const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--tasks', '--store', '--agent', '--runtime', '--withdrawals', '--later-caveats', '--lineage-notes'];
 function optionFor(option, command) {
   return ({
-    '--json': !['replay', 'serve', 'init', 'mcp'].includes(command),
+    '--json': !['replay', 'serve', 'run', 'init', 'mcp'].includes(command),
     '--python': command === 'types',
     '--all': command === 'review', '--summary': command === 'review', '--strict': command === 'check', '--unused': command === 'check', '--names': command === 'check', '--records': command === 'check', '--save': command === 'check',
-    '--from': command === 'types', '--state': command === 'serve', '--restore-module-bindings': command === 'serve', '--http': command === 'serve', '--allow-restore': command === 'serve', '--allow-drain-archive': command === 'serve', '--allow-close': command === 'serve', '--runtime': command !== 'init',
+    '--from': command === 'types', '--state': command === 'serve', '--restore-module-bindings': command === 'serve', '--http': command === 'serve' || command === 'run', '--allow-restore': command === 'serve', '--allow-drain-archive': command === 'serve', '--allow-close': command === 'serve' || command === 'run', '--tasks': command === 'run', '--store': command === 'run', '--agent': command === 'run', '--runtime': command !== 'init',
     '--withdrawals': command === 'check', '--later-caveats': command === 'explain', '--lineage-notes': command === 'explain',
   })[option];
 }
@@ -266,10 +285,10 @@ function parseArguments(argv) {
   if ((command === '--version' || command === '-v' || command === 'version') && rest.length === 0) return { command: 'version' };
   if (!command || command === 'help' || command === '--help' || command === '-h') return { command: 'help' };
   if (!Object.hasOwn(COMMANDS, command)) return { error: `unknown command ${command}${nearest(command, [...Object.keys(COMMANDS), 'help', 'version'])}` };
-  const options = { command, files: [], all: false, summary: false, json: false, python: false, strict: false, unused: false, names: false, records: false, withdrawals: false, laterCaveats: false, lineageNotes: false, save: null, runtime: null, from: null, state: null, restoreModuleBindings: null, http: null, httpAllow: [] };
+  const options = { command, files: [], all: false, summary: false, json: false, python: false, strict: false, unused: false, names: false, records: false, withdrawals: false, laterCaveats: false, lineageNotes: false, save: null, runtime: null, from: null, state: null, restoreModuleBindings: null, http: null, httpAllow: [], tasks: null, store: null, agent: null };
   for (let index = 0; index < rest.length; index++) {
     const argument = rest[index];
-    if (argument === '--json' && !['replay', 'serve', 'init', 'mcp'].includes(command)) options.json = true;
+    if (argument === '--json' && !['replay', 'serve', 'run', 'init', 'mcp'].includes(command)) options.json = true;
     else if (argument === '--python' && command === 'types') options.python = true;
     else if (argument === '--all' && command === 'review') options.all = true;
     else if (argument === '--summary' && command === 'review') options.summary = true;
@@ -298,7 +317,7 @@ function parseArguments(argv) {
         return { error: '--restore-module-bindings needs scoped or legacy-hold-capture' };
       }
     }
-    else if (argument === '--http' && command === 'serve') {
+    else if (argument === '--http' && (command === 'serve' || command === 'run')) {
       const raw = rest[++index];
       if (raw === undefined || !/^(?:0|[1-9]\d*)$/.test(raw) || Number(raw) > 65535) {
         return { error: '--http needs a port between 0 and 65535' };
@@ -307,7 +326,19 @@ function parseArguments(argv) {
     }
     else if (argument === '--allow-restore' && command === 'serve') options.httpAllow.push('restore');
     else if (argument === '--allow-drain-archive' && command === 'serve') options.httpAllow.push('drainArchive');
-    else if (argument === '--allow-close' && command === 'serve') options.httpAllow.push('close');
+    else if (argument === '--allow-close' && (command === 'serve' || command === 'run')) options.httpAllow.push('close');
+    else if (argument === '--tasks' && command === 'run') {
+      options.tasks = rest[++index];
+      if (!options.tasks) return { error: '--tasks needs a JavaScript module file' };
+    }
+    else if (argument === '--store' && command === 'run') {
+      options.store = rest[++index];
+      if (!options.store) return { error: '--store needs a directory' };
+    }
+    else if (argument === '--agent' && command === 'run') {
+      options.agent = rest[++index];
+      if (!options.agent) return { error: '--agent needs an agent name' };
+    }
     else if (argument === '--runtime' && command !== 'init') {
       options.runtime = rest[++index];
       if (!options.runtime) return { error: '--runtime needs a directory' };
@@ -325,6 +356,9 @@ function parseArguments(argv) {
   }
   if (options.python && options.json) return { error: '--python and --json cannot be used together' };
   if (options.python && options.from !== null) return { error: '--from is for TypeScript declarations, not --python' };
+  if (command === 'run' && (!options.tasks || !options.store)) {
+    return { error: 'run requires --tasks <module> and --store <dir>' };
+  }
   return options;
 }
 
@@ -772,6 +806,104 @@ async function serveProgram(options) {
   return status;
 }
 
+async function runProgram(options) {
+  const write = value => process.stdout.write(`${JSON.stringify(value)}\n`);
+  const failReady = (kind, message) => {
+    write({ schema: RUN_SCHEMA, ready: false, error: { kind, message } });
+    return 2;
+  };
+  const [program] = options.files;
+  let source;
+  try { source = await readFile(program, 'utf8'); } catch (error) {
+    return failReady('read', `cannot read ${program}: ${error.message}`);
+  }
+  let runtime;
+  try { runtime = await loadRuntimeFromDirectory(options.runtime ?? defaultRuntimeDirectory()); } catch (error) {
+    return failReady('runtime', `cannot load the Caveat runtime: ${error.message}`);
+  }
+  let tasksModule;
+  try {
+    tasksModule = await import(pathToFileURL(path.resolve(options.tasks)).href);
+  } catch (error) {
+    return failReady('config', `cannot load tasks module ${options.tasks}: ${error.message}`);
+  }
+  const exported = Array.isArray(tasksModule?.tasks) ? tasksModule : tasksModule?.default;
+  const agent = options.agent ?? exported?.agent;
+  const tasks = exported?.tasks;
+  if (typeof agent !== 'string' || !agent) {
+    return failReady('config', `${options.tasks} must export agent (or pass --agent <name>)`);
+  }
+  if (!Array.isArray(tasks)) {
+    return failReady('config', `${options.tasks} must export a tasks array`);
+  }
+  let store;
+  try {
+    store = await fileStore(options.store);
+  } catch (error) {
+    return failReady('store', `cannot open store ${options.store}: ${error.message}`);
+  }
+  let runner;
+  try {
+    runner = await openRunner({
+      runtime,
+      source,
+      store,
+      agent,
+      tasks,
+      ...(typeof exported?.generateKey === 'function' ? { generateKey: exported.generateKey } : {}),
+    });
+  } catch (error) {
+    const kind = error instanceof RunnerError ? error.kind : (error?.kind ?? 'load');
+    return failReady(kind, String(error?.message ?? error));
+  }
+  const server = createRunServer({
+    runner,
+    program: path.basename(program),
+    storePath: options.store,
+    runtime: runtime.identity ?? {},
+  });
+
+  if (options.http !== null) {
+    const { httpListenError, startHttpServer } = await import('../lib/serve-http.mjs');
+    const disabledOps = options.httpAllow.includes('close') ? [] : ['close'];
+    let httpServer;
+    try {
+      httpServer = await startHttpServer({ server, port: options.http, disabledOps });
+    } catch (error) {
+      await runner.close();
+      write(httpListenError(options.http, error, RUN_SCHEMA));
+      return 2;
+    }
+    write({ ...server.ready, http: httpServer.info });
+    return httpServer.wait();
+  }
+
+  write(server.ready);
+  const lines = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  let status = 0;
+  let stopped = false;
+  const onSignal = () => {
+    stopped = true;
+    lines.close();
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+  try {
+    for await (const line of lines) {
+      if (!line.trim()) continue;
+      const { response, exit } = await server.handle(line);
+      write(response);
+      if (typeof exit === 'number') { status = exit; stopped = true; break; }
+    }
+  } finally {
+    process.removeListener('SIGINT', onSignal);
+    process.removeListener('SIGTERM', onSignal);
+    await runner.close();
+    process.stdin.destroy();
+  }
+  return status;
+}
+
 const TEMPLATES = ['umbrella.cav', 'umbrella.scenarios.json', 'events.jsonl'];
 
 async function init(options) {
@@ -902,7 +1034,7 @@ async function main() {
   if (options.error) { console.error(`${options.error}\nRun caveat-lang help for every command and option.`); return 2; }
   const run = {
     test: testScenarios, explain: explainProgram, dependents: dependentsOf, review: reviewOf, find: findIn, 'undo-list': undoListOf,
-    validate: validateProgram, check: checkProgram, types: typesOf, replay: replayProgram, serve: serveProgram, init, doctor: diagnose, demo: demonstrate,
+    validate: validateProgram, check: checkProgram, types: typesOf, replay: replayProgram, serve: serveProgram, run: runProgram, init, doctor: diagnose, demo: demonstrate,
     mcp: options => serveMcp({ runtimeDirectory: options.runtime ?? defaultRuntimeDirectory() }),
   }[options.command];
   return run(options);

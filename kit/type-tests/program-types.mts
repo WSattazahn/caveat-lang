@@ -153,3 +153,42 @@ export async function host(runtime: CaveatRuntime, source: string, directory: st
   const entries: ArchiveEntry[] = await onDisk.archive();
   void entries;
 }
+
+// The task runner (1.7 draft) exports strict types too.
+import { createRunServer, openRunner, RunnerError } from '../lib/run.mjs';
+import type { AttentionRequest, CaveatRunner, TaskRequest } from '../lib/run.mjs';
+
+export async function runTasks(runtime: CaveatRuntime, source: string, directory: string): Promise<void> {
+  const runner: CaveatRunner = await openRunner({
+    runtime,
+    source,
+    store: await fileStore(directory),
+    agent: 'runner',
+    tasks: [{
+      agent: 'payments',
+      answers: 'refund',
+      start: 'refund_started',
+      stop: 'refund_stopped',
+      attempts: 3,
+      timeout: 30_000,
+      async perform(request: TaskRequest, report) {
+        const key: string = request.key;
+        const waiting: boolean = request.waiting();
+        const aborted: boolean = request.signal.aborted;
+        const reported = await report('refunded', { receipt: key });
+        void [waiting, aborted, reported];
+      },
+      async lookup(request, report) {
+        await report('refunded', { receipt: request.key });
+      },
+    }],
+  });
+  await runner.send('request_refund', { order: 'A-1', amount: 15 }, { agent: 'support' });
+  await runner.idle();
+  const attention: readonly AttentionRequest[] = runner.needsAttention();
+  const explained = await runner.explain();
+  const server = createRunServer({ runner });
+  const err = new RunnerError('config', 'bad');
+  void [attention, explained, server, err];
+  await runner.close();
+}

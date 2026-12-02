@@ -55,7 +55,7 @@ const staged = (source, text) => source.endsWith('.md') ? rewriteLinks(text, { f
 // The kit's own documents, committed in kit/.
 const KIT_DOCS = ['README.md', 'docs/README.md', 'docs/GETTING_STARTED.md', 'docs/REFERENCE.md', 'docs/WORKED_EXAMPLE.md', 'docs/NAMES.md', 'docs/AGENT_START.md', 'docs/MCP.md', 'docs/HISTORY.md', 'docs/STARTER.md', 'docs/AUTHORING_CARD.md', 'docs/GAMES.md'];
 // The library's modules, each with its TypeScript declarations.
-const LIBRARY = ['archive', 'authoring', 'authoring-worker', 'mcp', 'demo', 'doctor', 'check', 'explain', 'node', 'review', 'ledgers', 'scenarios', 'serve', 'serve-http', 'session', 'starter', 'starter-node', 'types', 'handoff', 'saves'];
+const LIBRARY = ['archive', 'authoring', 'authoring-worker', 'mcp', 'demo', 'doctor', 'check', 'explain', 'node', 'review', 'ledgers', 'run', 'scenarios', 'serve', 'serve-http', 'session', 'starter', 'starter-node', 'types', 'handoff', 'saves'];
 // The agent-evidence example, committed in kit/examples/. Nothing else, such
 // as Python's bytecode or test output, may be packed with it.
 const EXAMPLE = 'examples/agent-evidence';
@@ -377,6 +377,7 @@ import { CaveatError } from '${manifest.name}/session';
 import { parseScenarioFile } from '${manifest.name}/scenarios';
 import { dependents, explain } from '${manifest.name}/explain';
 import { createServer } from '${manifest.name}/serve';
+import { openRunner, RUN_SCHEMA } from '${manifest.name}/run';
 import { declarations, typed } from '${manifest.name}/types';
 const runtime = await loadRuntimeFromDirectory();
 const source = await readFile('thermostat_history.cav', 'utf8');
@@ -401,6 +402,8 @@ assert.deepEqual(dependents(session.snapshot(), 'temperature@2').decisions.map(i
 const server = createServer({ runtime, source });
 assert.equal(server.handle(JSON.stringify({ op: 'dispatch', event: 'read', payload: { value: 17 } })).response.outcome, 'accepted');
 server.close();
+assert.equal(RUN_SCHEMA, 'caveat-run/0.1');
+assert.equal(typeof openRunner, 'function');
 assert.match(declarations(runtime.interface(source)), /^    read: \{ value: number \};$/m);
 assert.equal(typed(session), session);
 console.log(JSON.stringify(runtime.identity));

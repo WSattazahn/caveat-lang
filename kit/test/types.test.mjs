@@ -483,13 +483,15 @@ test('the runtime contract and the options name what the library reads', async (
   }
 
   const destructured = (text, entry) => {
-    const found = new RegExp(`export (?:async )?function ${entry}\\((?:\\w+, )?\\{ ([^}]*) \\}`).exec(text);
+    const found = new RegExp(`export (?:async )?function ${entry}\\((?:\\w+,\\s*)?\\{\\s*([^}]*)\\s*\\}`).exec(text);
     assert.ok(found, `${entry} takes an options object`);
-    return sorted(found[1].split(',').map(item => item.trim().split(/\s*=/)[0]));
+    return sorted(found[1].split(',').map(item => item.trim().split(/\s*=/)[0]).filter(Boolean));
   };
   assert.deepEqual(destructured(library, 'loadRuntime'), sorted(members('LoadRuntimeOptions')));
   assert.deepEqual(destructured(await read('serve.mjs'), 'createServer'), sorted(members('ServeOptions')));
   assert.deepEqual(destructured(await read('scenarios.mjs'), 'runScenarioFile'), sorted(members('RunScenarioOptions')));
+  assert.deepEqual(destructured(await read('run.mjs'), 'openRunner'), sorted(members('OpenRunnerOptions')));
+  assert.deepEqual(destructured(await read('run.mjs'), 'createRunServer'), sorted(members('CreateRunServerOptions')));
   const node = await read('node.mjs');
   const identity = [/const identity = \{([^}]*)\}/, /Object\.assign\(identity, \{([^}]*)\}/].flatMap(pattern => named(pattern.exec(node)[1], /(\w+):/g));
   assert.deepEqual(sorted(identity), sorted(members('RuntimeIdentity')), 'the identity loadRuntimeFromDirectory gives');

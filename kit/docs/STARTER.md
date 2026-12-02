@@ -16,7 +16,11 @@ It does four things the session alone leaves to you:
   (see [History integration](HISTORY.md));
 - reads the current assessment of a decision from the current view.
 
-Taking an external action is still up to the application. The
+The starter host never acts on its own: taking an external action is up to the
+application, or to the task runner (`caveat-lang/run` and `caveat run`, 1.7
+draft, [Runner 0.1](../../spec/caveat-runner-0.1.md)), which builds on the
+log-backed starter host and starts only the caller-supplied tasks it is given,
+for requests waiting when it starts them. The
 [readiness example](../examples/readiness/README.md) runs a whole approval
 lifecycle through a starter host.
 

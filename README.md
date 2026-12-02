@@ -140,7 +140,7 @@ These are the project's principles, not license conditions: Caveat is MIT-licens
 - **Decisions remember.** A decision freezes its grounds (and separately its grant, `permitted by`, and named `threshold`s), reopens under authored rules or triggers when evidence changes or is withdrawn, and keeps an ordered `decision_journal`.
 - **Late knowledge qualifies without rewriting the past.** `qualify` and `unqualify` reach current values built on the evidence; earlier decision records keep what they knew at commit time.
 - **Refusals leave no trace.** An authored `reject`, missing permission, out-of-range input, or resource-limit refusal rolls back the entire event atomically; hosts inspect structured [dispatch outcomes](spec/caveat-dispatch-0.1.md) before acting.
-- **Complements platform governance.** Caveat records supplied evidence and authored policy; it does not sign saves, authenticate evidence, or authorize external actions ([threat model](docs/THREAT_MODEL.md), [restore trust boundary](docs/RESTORE_TRUST_BOUNDARY.md)).
+- **Complements platform governance.** Caveat records supplied evidence and authored policy; it does not sign saves, authenticate evidence, or authorize external actions ([threat model](docs/THREAT_MODEL.md), [restore trust boundary](docs/RESTORE_TRUST_BOUNDARY.md)). The runtime never acts; the task runner (`caveat-lang/run` and `caveat run`, 1.7 draft) starts only the caller-supplied tasks it is given, for requests waiting when it starts them.
 
 ## What Caveat makes part of the language
 

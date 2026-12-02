@@ -654,6 +654,7 @@ export function memoryStore() {
   let checkpoint = null;
   const chunks = [];
   const log = [];
+  let runnerState = null;
   let locked = false;
   return {
     durable: false,
@@ -663,6 +664,8 @@ export function memoryStore() {
     async appendChunks(list) { for (const chunk of list) chunks.push(structuredClone(chunk)); },
     async readLog() { return [...log]; },
     async appendLog(line) { log.push(String(line)); },
+    async readRunnerState() { return runnerState; },
+    async writeRunnerState(text) { runnerState = text; },
     async acquireLock() {
       if (locked) throw new StarterError('store', 'the store is held by another open host');
       locked = true;

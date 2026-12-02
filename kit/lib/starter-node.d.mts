@@ -7,6 +7,8 @@ export interface FileStore extends StarterStore {
   readLog(): Promise<string[]>;
   appendLog(line: string): Promise<void>;
   acquireLock(): Promise<StoreUnlock>;
+  readRunnerState(): Promise<string | null>;
+  writeRunnerState(text: string): Promise<void>;
 }
 
 /**
