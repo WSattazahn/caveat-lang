@@ -1,0 +1,82 @@
+{
+  "schema": "caveat-scenarios/0.1",
+  "source": "claim_checker.cav",
+  "scenarios": [
+    {
+      "id": "C01",
+      "title": "High confidence approves the claim; a document change withdraws docs@1, reopens approval@1 with intact grounds, and a low-confidence recheck keeps approval reopened",
+      "steps": [
+        { "send": "request_check", "agent": "host", "payload": { "version": 1, "doc": "notes-0.1.0" } },
+        { "send": "check_started", "agent": "runner", "payload": { "revision": 1, "key": "k-c1" } },
+        { "send": "claim_judged", "agent": "judge", "payload": { "revision": 1, "confidence": 90 } },
+        {
+          "expect": {
+            "/bindings/check/status": "judged",
+            "/bindings/approval/verdict": "approved",
+            "/bindings/approval/last_confidence": 90,
+            "/commitment_grounds/approval@1/evidence": { "$set": ["docs@1", "judgments@1"] }
+          }
+        },
+        { "checkpoint": "approved_v1" },
+        { "resume": true },
+        { "send": "document_changed", "agent": "host" },
+        {
+          "expect": {
+            "/bindings/approval/verdict": "reopened",
+            "/withdrawals/0": { "evidence": "docs@1", "because": "file_change", "agent": "host" }
+          }
+        },
+        {
+          "same_as": "approved_v1",
+          "paths": ["/commitment_grounds/approval@1"]
+        },
+        { "send": "request_check", "agent": "host", "payload": { "version": 2, "doc": "notes-0.1.1" } },
+        { "send": "check_started", "agent": "runner", "payload": { "revision": 2, "key": "k-c2" } },
+        { "send": "claim_judged", "agent": "judge", "payload": { "revision": 2, "confidence": 10 } },
+        {
+          "expect": {
+            "/bindings/check/status": "judged",
+            "/bindings/approval/verdict": "reopened",
+            "/bindings/approval/last_confidence": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "C02",
+      "title": "A late high-confidence answer for a check whose document already changed is recorded on check@1 without approving the claim",
+      "steps": [
+        { "send": "request_check", "agent": "host", "payload": { "version": 1, "doc": "notes-0.1.0" } },
+        { "send": "check_started", "agent": "runner", "payload": { "revision": 1, "key": "k-late" } },
+        { "send": "document_changed", "agent": "host" },
+        { "expect": { "/bindings/check/status": "reopened", "/bindings/approval/verdict": "none" } },
+        { "send": "check_started", "agent": "runner", "payload": { "revision": 1, "key": "k-late-2" }, "rejected": "No claim check is waiting." },
+        { "send": "claim_judged", "agent": "judge", "payload": { "revision": 1, "confidence": 95 } },
+        {
+          "expect": {
+            "/bindings/check/status": "reopened",
+            "/bindings/approval/verdict": "none",
+            "/bindings/approval/last_confidence": 95
+          }
+        }
+      ]
+    },
+    {
+      "id": "C03",
+      "title": "A stopped check waits for a human reviewer, refuses a new check until settled, and agent boundaries are enforced",
+      "steps": [
+        { "send": "document_changed", "agent": "host", "rejected": "No document has been read yet." },
+        { "send": "request_check", "agent": "judge", "payload": { "version": 1, "doc": "notes-0.1.0" }, "rejected": { "origin": "input", "code": "wrong_agent" } },
+        { "send": "request_check", "agent": "host", "payload": { "version": 1, "doc": "notes-0.1.0" } },
+        { "send": "claim_judged", "agent": "host", "payload": { "revision": 1, "confidence": 90 }, "rejected": { "origin": "input", "code": "wrong_agent" } },
+        { "send": "check_started", "agent": "runner", "payload": { "revision": 1, "key": "k-stop" } },
+        { "send": "check_stopped", "agent": "runner", "payload": { "revision": 1 } },
+        { "expect": { "/bindings/check/status": "needs a person" } },
+        { "send": "request_check", "agent": "host", "payload": { "version": 2, "doc": "notes-0.1.1" }, "rejected": "A claim check is still waiting for its judgment." },
+        { "send": "claim_judged", "agent": "reviewer", "payload": { "revision": 1, "confidence": 85 } },
+        { "expect": { "/bindings/check/status": "judged", "/bindings/approval/verdict": "approved" } },
+        { "send": "claim_judged", "agent": "reviewer", "payload": { "revision": 1, "confidence": 20 }, "rejected": { "origin": "evaluation", "code": "already_resolved" } }
+      ]
+    }
+  ]
+}

@@ -299,4 +299,8 @@ release record ([1.6.0](releases/v1.6.0.md)):
   testing
 - [Serve 0.1](../spec/caveat-serve-0.1.md) — stdio and local HTTP wire
   protocol
+- [Runner 0.1](../spec/caveat-runner-0.1.md) and
+  [Task runner worked examples](../examples/tasks/README.md) — 1.7 draft task
+  runner (`caveat-lang/run`, `caveat_lang.run`, `caveat run`,
+  `python -m caveat_lang run`)
 - [MCP setup and limits](../kit/docs/MCP.md) — local and hosted MCP clients

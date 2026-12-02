@@ -366,3 +366,7 @@ event-log entries (wall rule 5), and the store already retains the archive.
   byte-parity fixture (`tests/fixtures/runner-parity/refund.fixture.json`), and
   re-checked waiting/answered state after persisting `runner.json` attempts
   before calling `perform` in both runners.
+- 2026-12-02 (PR 11): added the three Step 2 worked examples
+  ([`examples/tasks/README.md`](../examples/tasks/README.md)): refund agent,
+  selective-rerun pipeline, and no-tools Claude claim checker, each with
+  scenarios, live runner demos, and documented language workarounds.

@@ -193,6 +193,8 @@ jobs:
         run: npm run test:caveatism
       - name: Lean bridge example checks clean and passes its scenarios
         run: npm run test:lean-bridge
+      - name: Task runner worked examples check clean, pass scenarios, and run
+        run: npm run test:task-examples
       - name: Try to break this page checker, its examples and mutation controls
         run: npm run test:break
       - name: Multi-agent shared-record demo program checks clean and passes its scenarios

@@ -1,0 +1,134 @@
+{
+  "schema": "caveat-scenarios/0.1",
+  "source": "pipeline.cav",
+  "scenarios": [
+    {
+      "id": "P01",
+      "title": "Retracting bad prices reopens clean_prices and publish_report while leaving clean_rates resolved; fixed prices republish without touching rates",
+      "steps": [
+        { "send": "ingest_prices", "agent": "feeds", "payload": { "batch": "P-1", "raw_cents": 100 } },
+        { "send": "clean_prices_started", "agent": "runner", "payload": { "revision": 1, "key": "k-p1" } },
+        { "send": "prices_cleaned", "agent": "price_cleaner", "payload": { "revision": 1, "normalized": 100, "tag": "P-1-clean" } },
+        { "expect": { "/bindings/pipeline/prices": "done", "/bindings/pipeline/rates": "none", "/bindings/pipeline/report": "none" } },
+        { "send": "ingest_rates", "agent": "feeds", "payload": { "batch": "R-1", "raw_bps": 200 } },
+        { "send": "clean_rates_started", "agent": "runner", "payload": { "revision": 1, "key": "k-r1" } },
+        { "send": "rates_cleaned", "agent": "rate_cleaner", "payload": { "revision": 1, "normalized": 200, "tag": "R-1-clean" } },
+        { "expect": { "/bindings/pipeline/prices": "done", "/bindings/pipeline/rates": "done", "/bindings/pipeline/report": "waiting" } },
+        { "send": "publish_started", "agent": "runner", "payload": { "revision": 1, "key": "k-pub1" } },
+        { "send": "report_published", "agent": "report_publisher", "payload": { "revision": 1, "total": 200, "report_id": "rep-P-1-R-1" } },
+        {
+          "expect": {
+            "/bindings/pipeline/report": "done",
+            "/bindings/pipeline/last_total": 200,
+            "/commitment_grounds/publish_report@1/evidence": { "$set": ["cleaned_prices@1", "cleaned_rates@1", "raw_prices@1", "raw_rates@1"] }
+          }
+        },
+        { "checkpoint": "after_first_publish" },
+        { "resume": true },
+        { "send": "retract_prices", "agent": "qa" },
+        {
+          "expect": {
+            "/bindings/pipeline/prices": "reopened",
+            "/bindings/pipeline/rates": "done",
+            "/bindings/pipeline/report": "reopened",
+            "/withdrawals/0": { "evidence": "raw_prices@1", "because": "qa_audit", "agent": "qa" }
+          }
+        },
+        {
+          "same_as": "after_first_publish",
+          "paths": [
+            "/commitment_grounds/clean_prices@1",
+            "/commitment_grounds/clean_rates@1",
+            "/commitment_grounds/publish_report@1"
+          ]
+        },
+        { "send": "ingest_prices", "agent": "feeds", "payload": { "batch": "P-2", "raw_cents": 120 } },
+        { "send": "clean_prices_started", "agent": "runner", "payload": { "revision": 2, "key": "k-p2" } },
+        { "send": "prices_cleaned", "agent": "price_cleaner", "payload": { "revision": 2, "normalized": 120, "tag": "P-2-clean" } },
+        {
+          "expect": {
+            "/bindings/pipeline/prices": "done",
+            "/bindings/pipeline/rates": "done",
+            "/bindings/pipeline/report": "waiting",
+            "/commitment_grounds/publish_report@2/evidence": { "$set": ["cleaned_prices@2", "cleaned_rates@1", "raw_prices@2", "raw_rates@1"] }
+          }
+        },
+        { "send": "publish_started", "agent": "runner", "payload": { "revision": 2, "key": "k-pub2" } },
+        { "send": "report_published", "agent": "report_publisher", "payload": { "revision": 2, "total": 240, "report_id": "rep-P-2-R-1" } },
+        { "expect": { "/bindings/pipeline/report": "done", "/bindings/pipeline/last_total": 240 } }
+      ]
+    },
+    {
+      "id": "P02",
+      "title": "Symmetrically, retracting bad rates reopens clean_rates and publish_report while leaving clean_prices untouched",
+      "steps": [
+        { "send": "ingest_prices", "agent": "feeds", "payload": { "batch": "P-1", "raw_cents": 150 } },
+        { "send": "clean_prices_started", "agent": "runner", "payload": { "revision": 1, "key": "k-p1" } },
+        { "send": "prices_cleaned", "agent": "price_cleaner", "payload": { "revision": 1, "normalized": 150, "tag": "P-1-clean" } },
+        { "send": "ingest_rates", "agent": "feeds", "payload": { "batch": "R-1", "raw_bps": 100 } },
+        { "send": "clean_rates_started", "agent": "runner", "payload": { "revision": 1, "key": "k-r1" } },
+        { "send": "rates_cleaned", "agent": "rate_cleaner", "payload": { "revision": 1, "normalized": 100, "tag": "R-1-clean" } },
+        { "send": "publish_started", "agent": "runner", "payload": { "revision": 1, "key": "k-pub1" } },
+        { "send": "report_published", "agent": "report_publisher", "payload": { "revision": 1, "total": 150, "report_id": "rep-P-1-R-1" } },
+        { "send": "retract_rates", "agent": "qa" },
+        {
+          "expect": {
+            "/bindings/pipeline/prices": "done",
+            "/bindings/pipeline/rates": "reopened",
+            "/bindings/pipeline/report": "reopened"
+          }
+        },
+        { "send": "ingest_rates", "agent": "feeds", "payload": { "batch": "R-2", "raw_bps": 110 } },
+        { "send": "clean_rates_started", "agent": "runner", "payload": { "revision": 2, "key": "k-r2" } },
+        { "send": "rates_cleaned", "agent": "rate_cleaner", "payload": { "revision": 2, "normalized": 110, "tag": "R-2-clean" } },
+        {
+          "expect": {
+            "/bindings/pipeline/prices": "done",
+            "/bindings/pipeline/rates": "done",
+            "/bindings/pipeline/report": "waiting",
+            "/commitment_grounds/publish_report@2/evidence": { "$set": ["cleaned_prices@1", "cleaned_rates@2", "raw_prices@1", "raw_rates@2"] }
+          }
+        }
+      ]
+    },
+    {
+      "id": "P03",
+      "title": "A late answer for a retracted branch resolves its old revision without triggering publish_report",
+      "steps": [
+        { "send": "ingest_rates", "agent": "feeds", "payload": { "batch": "R-1", "raw_bps": 200 } },
+        { "send": "clean_rates_started", "agent": "runner", "payload": { "revision": 1, "key": "k-r1" } },
+        { "send": "rates_cleaned", "agent": "rate_cleaner", "payload": { "revision": 1, "normalized": 200, "tag": "R-1-clean" } },
+        { "send": "ingest_prices", "agent": "feeds", "payload": { "batch": "P-1", "raw_cents": 100 } },
+        { "send": "clean_prices_started", "agent": "runner", "payload": { "revision": 1, "key": "k-p1" } },
+        { "send": "retract_prices", "agent": "qa" },
+        { "send": "prices_cleaned", "agent": "price_cleaner", "payload": { "revision": 1, "normalized": 100, "tag": "P-1-late" } },
+        {
+          "expect": {
+            "/bindings/pipeline/prices": "reopened",
+            "/bindings/pipeline/rates": "done",
+            "/bindings/pipeline/report": "none"
+          }
+        }
+      ]
+    },
+    {
+      "id": "P04",
+      "title": "Agent boundaries, stale starts, duplicate retractions, and stopped-task handoff to ops are enforced",
+      "steps": [
+        { "send": "retract_prices", "agent": "qa", "rejected": "No prices batch has been ingested." },
+        { "send": "retract_rates", "agent": "qa", "rejected": "No rates batch has been ingested." },
+        { "send": "clean_prices_started", "agent": "runner", "payload": { "revision": 1, "key": "k-0" }, "rejected": "No price cleaning request is waiting." },
+        { "send": "ingest_prices", "agent": "feeds", "payload": { "batch": "P-1", "raw_cents": 100 } },
+        { "send": "ingest_prices", "agent": "feeds", "payload": { "batch": "P-2", "raw_cents": 200 }, "rejected": "A price cleaning request is still waiting for its answer." },
+        { "send": "prices_cleaned", "agent": "rate_cleaner", "payload": { "revision": 1, "normalized": 100, "tag": "bad" }, "rejected": { "origin": "input", "code": "wrong_agent" } },
+        { "send": "clean_prices_started", "agent": "runner", "payload": { "revision": 1, "key": "k-p1" } },
+        { "send": "clean_prices_stopped", "agent": "runner", "payload": { "revision": 1 } },
+        { "expect": { "/bindings/pipeline/prices": "needs a person" } },
+        { "send": "prices_cleaned", "agent": "ops", "payload": { "revision": 1, "normalized": 100, "tag": "P-1-ops" } },
+        { "expect": { "/bindings/pipeline/prices": "done" } },
+        { "send": "retract_prices", "agent": "qa" },
+        { "send": "retract_prices", "agent": "qa", "rejected": "The latest prices batch was already retracted." }
+      ]
+    }
+  ]
+}
