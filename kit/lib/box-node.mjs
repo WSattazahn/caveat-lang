@@ -598,9 +598,12 @@ export function createJcoBox({
         transpiled = await withTimeout(
           Promise.resolve().then(() => jco.transpile(bytes, {
             name: 'task',
-            instantiation: 'async',
-            noNodejsCompat: true,
-            noTypescript: true,
+            // Synchronous instantiation takes only the worker's in-memory loader.
+            // Jco's async glue includes a dynamic filesystem-import fallback.
+            instantiation: 'sync',
+            nodejsCompat: false,
+            base64Cutoff: 0,
+            emitTypescriptDeclarations: false,
           })),
           prepareTimeout,
           `transpiling component for ${agent}`,

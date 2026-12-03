@@ -18,6 +18,8 @@ on:
       - 'kit/**'
       - 'examples/tasks/**'
       - 'tests/fixtures/runner-parity/**'
+      - 'scripts/fixtures/real-box-parity/**'
+      - 'scripts/test-real-box-parity.mjs'
       - 'rust-toolchain.toml'
       - 'scripts/third-party-notices.mjs'
       - '.github/workflows/python.yml'
@@ -187,5 +189,10 @@ jobs:
           python3 -m venv /tmp/test
           /tmp/test/bin/pip install wheelhouse/*.whl
           /tmp/test/bin/python -m unittest discover -s python/tests -v
+      - name: One compiled refund component agrees on real Jco and Wasmtime
+        run: |
+          npm install --prefix "$RUNNER_TEMP/caveat-box-engine" --ignore-scripts --no-audit --no-fund @bytecodealliance/jco@1.43.0
+          /tmp/test/bin/pip install --only-binary=:all: wasmtime==51.0.0
+          node scripts/test-real-box-parity.mjs /tmp/test/bin/python "$RUNNER_TEMP/caveat-box-engine"
       - name: The example agent runs
         run: /tmp/test/bin/python python/examples/claim_checker.py
