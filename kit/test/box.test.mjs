@@ -134,14 +134,15 @@ function buildComponentBinary({
 } = {}) {
   const parts = [0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00];
 
-  // Section 10: component imports (instance imports, tag 0x05 + typeidx 0)
+  // Section 10: component imports (instance with type index 0 by default)
   if (imports.length > 0) {
     const body = [...u32Leb(imports.length)];
     for (const imp of imports) {
       const name = typeof imp === 'string' ? imp : imp.name;
-      const descTag = typeof imp === 'string' ? 0x05 : (imp.descTag ?? 0x05);
+      const desc = typeof imp === 'string' ? [0x05, 0x00]
+        : (imp.desc ?? [imp.descTag ?? 0x05, 0x00]);
       const nameTag = name.includes(':') ? 0x01 : 0x00;
-      body.push(...encodeName(name, nameTag), descTag, ...u32Leb(0));
+      body.push(...encodeName(name, nameTag), ...desc);
     }
     parts.push(...section(10, body));
   }
@@ -286,6 +287,22 @@ test('spec/wit/caveat-task-0.1.0.wit matches the design note and declares use ho
 });
 
 // ------------------------------------------------------------------ 2. Component inspection & startup checks
+
+test('compiled task request equality is a type import, not a capability', () => {
+  const request = { name: 'request', desc: [0x03, 0x00, 0x00] };
+  const info = validateTaskComponent(buildComponentBinary({ imports: [HOST_INTERFACE, request] }));
+  assert.deepEqual(info.imports[1], { name: 'request', kind: 'type', typeBound: 'eq' });
+  for (const imports of [
+    [request], // the task interface must already be imported
+    [HOST_INTERFACE, request, request],
+    [HOST_INTERFACE, { name: 'other-record', desc: request.desc }],
+    [HOST_INTERFACE, 'request'],
+    [HOST_INTERFACE, { name: 'request', desc: [0x03, 0x01] }], // subresource
+    [HOST_INTERFACE, { name: 'request', desc: [0x01, 0x00] }], // function
+  ]) {
+    assert.throws(() => validateTaskComponent(buildComponentBinary({ imports })), /disallowed interface/);
+  }
+});
 
 test('inspectComponent and validateTaskComponent accept allowed WASI 0.2 imports and refuse disallowed or malformed binaries before touching the store', async () => {
   const valid = buildComponentBinary({

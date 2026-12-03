@@ -35,7 +35,10 @@ def main():
                 assert runner.send("approve", {"order": order}, agent="manager")["accepted"]
                 runner.idle(25)
                 assert runner.view()["bindings"]["refund"]["status"] == "paid or failed", runner.explain()
-            print(json.dumps({"view": runner.view(), "explain": runner.explain()}, ensure_ascii=True))
+            result = {"view": runner.view(), "explain": runner.explain()}
+        for filename in ("events.jsonl", "runner.json"):
+            result[filename] = (pathlib.Path(directory) / filename).read_bytes().hex()
+        print(json.dumps(result, ensure_ascii=True))
 
 
 if __name__ == "__main__":

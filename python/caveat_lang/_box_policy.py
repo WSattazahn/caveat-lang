@@ -58,6 +58,7 @@ class ComponentExtern:
 
     name: str
     kind: str
+    type_bound: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -218,7 +219,7 @@ class _BinaryReader:
                     "config",
                     f"component binary contains unsupported typebound tag 0x{bound:x}",
                 )
-            return "type"
+            return "type:eq" if bound == 0x00 else "type:subresource"
         if tag == 0x04:
             self.read_u32(limit)
             return "component"
@@ -294,7 +295,10 @@ def inspect_component(
             for _ in range(count):
                 name = reader.read_extern_name(section_end)
                 kind = reader.read_extern_desc(section_end)
-                imports.append(ComponentExtern(name=name, kind=kind))
+                if kind.startswith("type:"):
+                    imports.append(ComponentExtern(name=name, kind="type", type_bound=kind[5:]))
+                else:
+                    imports.append(ComponentExtern(name=name, kind=kind))
             if reader.offset != section_end:
                 raise RunnerError("config", "component import section has trailing bytes")
         elif section_id == 11:
@@ -334,13 +338,22 @@ def validate_task_component(
 ) -> ComponentInspection:
     """Validate that a component imports only allowed interfaces and exports perform and lookup."""
     info = inspect_component(data, max_component_bytes=max_component_bytes)
+    seen_host = False
+    seen_request_type = False
     for imp in info.imports:
-        if not is_allowed_component_import(imp.name):
+        # WIT's "use host.{request}" encodes an equality, not a capability.
+        if (seen_host and not seen_request_type and imp.name == "request"
+                and imp.kind == "type" and imp.type_bound == "eq"):
+            seen_request_type = True
+            continue
+        if imp.kind != "instance" or not is_allowed_component_import(imp.name):
             raise RunnerError(
                 "config",
                 f"component imports disallowed interface {imp.name}; "
                 f"only {HOST_INTERFACE} and standard WASI 0.2.x interfaces are allowed",
             )
+        if imp.name == HOST_INTERFACE:
+            seen_host = True
     exported_funcs = {exp.name for exp in info.exports if exp.kind == "func"}
     for required in ("perform", "lookup"):
         if required not in exported_funcs:

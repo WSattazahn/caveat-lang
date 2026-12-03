@@ -133,7 +133,7 @@ def _section(sec_id: int, payload: bytes) -> bytes:
 
 def build_component_binary(
     *,
-    imports: Tuple[str, ...] = (HOST_INTERFACE,),
+    imports: Tuple[str | Tuple[str, bytes], ...] = (HOST_INTERFACE,),
     exports: Tuple[str, ...] = ("perform", "lookup"),
     tag: str = "default",
     extra_custom_bytes: int = 0,
@@ -141,11 +141,11 @@ def build_component_binary(
     parts = bytearray(b"\x00asm\x0d\x00\x01\x00")
     if imports:
         body = bytearray(_u32_leb(len(imports)))
-        for name in imports:
+        for imp in imports:
+            name, desc = (imp, b"\x05\x00") if isinstance(imp, str) else imp
             name_tag = 0x01 if ":" in name else 0x00
             body.extend(_encode_name(name, name_tag))
-            body.append(0x05)  # instance extern desc
-            body.extend(_u32_leb(0))
+            body.extend(desc)
         parts.extend(_section(10, bytes(body)))
     if exports:
         body = bytearray(_u32_leb(len(exports)))
@@ -223,6 +223,22 @@ class TestPythonBoxedRunner(unittest.TestCase):
         self.assertEqual(match.group(1).replace("\r\n", "\n").strip(), wit_text.replace("\r\n", "\n").strip())
 
     # ------------------------------------------------------------------ 2. Inspection & startup checks
+
+    def test_compiled_request_type_is_not_a_capability(self) -> None:
+        request = ("request", b"\x03\x00\x00")
+        info = caveat.validate_task_component(build_component_binary(imports=(HOST_INTERFACE, request)))
+        self.assertEqual((info.imports[1].name, info.imports[1].kind, info.imports[1].type_bound),
+                         ("request", "type", "eq"))
+        for imports in (
+            (request,),
+            (HOST_INTERFACE, request, request),
+            (HOST_INTERFACE, ("other-record", request[1])),
+            (HOST_INTERFACE, "request"),
+            (HOST_INTERFACE, ("request", b"\x03\x01")),  # subresource
+            (HOST_INTERFACE, ("request", b"\x01\x00")),  # function
+        ):
+            with self.subTest(imports=imports), self.assertRaisesRegex(caveat.RunnerError, "disallowed interface"):
+                caveat.validate_task_component(build_component_binary(imports=imports))
 
     def test_component_inspection_and_startup_validation(self) -> None:
         valid = build_component_binary(
