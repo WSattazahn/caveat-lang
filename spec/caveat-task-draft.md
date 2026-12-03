@@ -1,5 +1,7 @@
 # Caveat Task draft 0.0 (not a compatibility promise)
 
+**Status:** not part of the [compatibility commitment](../docs/COMPATIBILITY.md#what-is-not-stable); experimental and not shipped.
+
 A task file has the three headers below, then exactly one `perform` and
 one `lookup` block in that order. The only ability declaration is
 `abilities none;` (no network, files, clock or randomness). The checker
