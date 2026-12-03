@@ -25,6 +25,7 @@ export interface InspectComponentOptions {
 export interface ComponentExtern {
   readonly name: string;
   readonly kind: string;
+  readonly typeBound?: 'eq' | 'subresource';
 }
 
 export interface ComponentInspection {

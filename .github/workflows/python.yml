@@ -194,5 +194,27 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/caveat-box-engine" --ignore-scripts --no-audit --no-fund @bytecodealliance/jco@1.43.0
           /tmp/test/bin/pip install --only-binary=:all: wasmtime==51.0.0
           node scripts/test-real-box-parity.mjs /tmp/test/bin/python "$RUNNER_TEMP/caveat-box-engine"
+      - name: Build independent Rust and C refund guests
+        run: |
+          tools="$RUNNER_TEMP/caveat-guest-tools"
+          mkdir -p "$tools"
+          fetch_tool() {
+            local url="$1" digest="$2" archive="$tools/${1##*/}"
+            .github/ci/retry-download.sh curl --fail --silent --show-error --location "$url" -o "$archive"
+            echo "$digest  $archive" | sha256sum -c -
+            tar -xzf "$archive" -C "$tools"
+            rm -- "$archive"
+          }
+          fetch_tool https://github.com/bytecodealliance/wit-bindgen/releases/download/v0.64.0/wit-bindgen-0.64.0-x86_64-linux.tar.gz ae58fb92f6ceecff1d602105f18ef6e7c4f2f9f4e27125467057e8b9fe6c22d4
+          fetch_tool https://github.com/bytecodealliance/wasm-tools/releases/download/v1.264.0/wasm-tools-1.264.0-x86_64-linux.tar.gz cd8f0476b2cf39b5ea938b1617cfd26b288323049ba623db111b49da718fd4a1
+          fetch_tool https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4
+          node scripts/build-refund-guests.mjs "$RUNNER_TEMP/refund-guests" \
+            "$tools/wit-bindgen-0.64.0-x86_64-linux/wit-bindgen" \
+            "$tools/wasm-tools-1.264.0-x86_64-linux/wasm-tools" \
+            "$tools/wasi-sdk-34.0-x86_64-linux/bin/clang"
+      - name: Rust and C refund guests agree on Jco and Wasmtime
+        run: |
+          node scripts/test-real-box-parity.mjs /tmp/test/bin/python "$RUNNER_TEMP/caveat-box-engine" \
+            "$RUNNER_TEMP/refund-guests/refund-rust.wasm" "$RUNNER_TEMP/refund-guests/refund-c.wasm"
       - name: The example agent runs
         run: /tmp/test/bin/python python/examples/claim_checker.py

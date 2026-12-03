@@ -148,7 +148,7 @@ class BinaryReader {
       else if (bound !== 0x01) {
         throw new RunnerError('config', `component binary contains unsupported typebound tag 0x${bound.toString(16)}`);
       }
-      return 'type';
+      return bound === 0x00 ? 'type:eq' : 'type:subresource';
     }
     if (tag === 0x04) {
       this.readU32(limit);
@@ -235,7 +235,9 @@ export function inspectComponent(input, { maxComponentBytes = DEFAULT_MAX_COMPON
       for (let i = 0; i < count; i++) {
         const name = reader.readExternName(sectionEnd);
         const kind = reader.readExternDesc(sectionEnd);
-        imports.push(Object.freeze({ name, kind }));
+        imports.push(Object.freeze(kind.startsWith('type:')
+          ? { name, kind: 'type', typeBound: kind.slice(5) }
+          : { name, kind }));
       }
       if (reader.offset !== sectionEnd) {
         throw new RunnerError('config', 'component import section has trailing bytes');
@@ -278,19 +280,29 @@ export function isAllowedComponentImport(name) {
 }
 
 /**
- * Validates that a WebAssembly Component binary imports only
- * `caveat:task/host@0.1.0` and allowed WASI 0.2.x interfaces, and exports both
+ * Validates the task host and allowed WASI interface imports, allows the
+ * request type equality declared by the task world, and requires both
  * `perform` and `lookup` functions.
  */
 export function validateTaskComponent(bytes, options = {}) {
   const info = inspectComponent(bytes, options);
+  let seenHost = false;
+  let seenRequestType = false;
   for (const imp of info.imports) {
-    if (!isAllowedComponentImport(imp.name)) {
+    // WIT's "use host.{request}" is encoded as a type equality, not a
+    // runtime capability. Never admit a resource, value or callable by this name.
+    if (seenHost && !seenRequestType && imp.name === 'request'
+        && imp.kind === 'type' && imp.typeBound === 'eq') {
+      seenRequestType = true;
+      continue;
+    }
+    if (imp.kind !== 'instance' || !isAllowedComponentImport(imp.name)) {
       throw new RunnerError(
         'config',
         `component imports disallowed interface ${imp.name}; only ${HOST_INTERFACE} and standard WASI 0.2.x interfaces are allowed`,
       );
     }
+    if (imp.name === HOST_INTERFACE) seenHost = true;
   }
   const exportedFuncs = new Set(info.exports.filter(exp => exp.kind === 'func').map(exp => exp.name));
   for (const required of ['perform', 'lookup']) {

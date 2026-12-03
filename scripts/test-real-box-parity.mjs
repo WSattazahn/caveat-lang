@@ -1,4 +1,4 @@
-// Run one compiled fixture through the real Jco and Wasmtime boxes.
+// Run the WAT baseline or compare independent Rust and C components on both real boxes.
 // Optional engines belong to the test environment, not the published packages.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -13,8 +13,9 @@ import { loadRuntimeFromDirectory } from '../kit/lib/node.mjs';
 import { openRunner } from '../kit/lib/run.mjs';
 import { fileStore } from '../kit/lib/starter-node.mjs';
 
-const [python, jcoRoot] = process.argv.slice(2);
-assert(python && jcoRoot, 'usage: node scripts/test-real-box-parity.mjs <python> <jco-install-directory>');
+const [python, jcoRoot, ...guests] = process.argv.slice(2);
+assert(python && jcoRoot && [0, 2].includes(guests.length),
+  'usage: node scripts/test-real-box-parity.mjs <python> <jco-install-directory> [<rust.wasm> <c.wasm>]');
 const jcoRequire = createRequire(join(resolve(jcoRoot), 'package.json'));
 const jco = await import(pathToFileURL(jcoRequire.resolve('@bytecodealliance/jco')).href);
 const fixtures = fileURLToPath(new URL('./fixtures/real-box-parity/', import.meta.url));
@@ -29,16 +30,14 @@ const runPython = (...args) => {
   return run.stdout;
 };
 
-const dir = await mkdtemp(join(tmpdir(), 'caveat-real-box-parity-'));
-try {
-  const component = join(dir, 'receipt.wasm');
-  runPython('compile', join(fixtures, 'receipt.wat'), component);
+async function testGuest(dir, component, label, expectedReceipts) {
+  const storeDirectory = join(dir, label);
   const digest = () => readFile(component).then(bytes => createHash('sha256').update(bytes).digest('hex'));
   const sha256 = await digest();
   const runner = await openRunner({
     runtime: await loadRuntimeFromDirectory(process.env.CAVEAT_TEST_RUNTIME),
     source: await readFile(source, 'utf8'),
-    store: await fileStore(join(dir, 'node-store')),
+    store: await fileStore(storeDirectory),
     agent: 'runner', generateKey: request => 'real-' + request.id,
     box: createJcoBox({ jco }),
     tasks: [{
@@ -58,9 +57,12 @@ try {
   } finally {
     await runner.close();
   }
+  for (const filename of ['events.jsonl', 'runner.json']) {
+    result[filename] = (await readFile(join(storeDirectory, filename))).toString('hex');
+  }
   const pythonResult = JSON.parse(runPython('run', source, component));
   assert.equal(await digest(), sha256, 'both engines must read an unchanged component');
-  assert.deepEqual(pythonResult, result);
+  assert.deepEqual(pythonResult, result, label + ': real engines must agree on records and explanations');
   const [first, second] = result.explain.decisions.find(series => series.name === 'refund').revisions;
   assert.equal(first.value, 500);
   assert.equal(first.status, 'superseded');
@@ -71,9 +73,26 @@ try {
   assert.equal(second.outcome.value, 1);
   assert.deepEqual(
     result.explain.events.filter(event => event.event === 'refunded').map(event => event.payload),
-    [1, 2].map(revision => ({ revision, receipt: 'real-engine-fixture' })),
+    expectedReceipts.map((receipt, index) => ({ revision: index + 1, receipt })),
   );
-  console.log('Jco and Wasmtime: identical refund views and explanations after correction; component SHA-256 ' + sha256);
+  console.log(label + ': Jco and Wasmtime agree; component SHA-256 ' + sha256);
+  return { result, sha256 };
+}
+
+const dir = await mkdtemp(join(tmpdir(), 'caveat-real-box-parity-'));
+try {
+  if (guests.length === 0) {
+    const component = join(dir, 'receipt.wasm');
+    runPython('compile', join(fixtures, 'receipt.wat'), component);
+    await testGuest(dir, component, 'WAT', ['real-engine-fixture', 'real-engine-fixture']);
+  } else {
+    const receipts = ['synthetic-500', 'synthetic-450'];
+    const rust = await testGuest(dir, resolve(guests[0]), 'Rust', receipts);
+    const c = await testGuest(dir, resolve(guests[1]), 'C', receipts);
+    assert.notEqual(rust.sha256, c.sha256, 'the two languages must supply different component bytes');
+    assert.deepEqual(rust.result, c.result, 'all four runs must agree');
+    console.log('Rust and C × Jco and Wasmtime: 4/4 agree on events.jsonl, runner.json, view and explain.');
+  }
 } finally {
   await rm(dir, { recursive: true, force: true });
 }
