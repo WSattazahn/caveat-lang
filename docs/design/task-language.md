@@ -25,3 +25,14 @@ of recorded task inputs are future work, distinct from the ledger replay
 exercised here. The refund comparison is not evidence that the language is
 better for authoring; seeded mistakes and typed Python/TypeScript comparisons
 in Step 4 still have to be measured.
+
+## Second experiment: changed document
+
+The existing claim checker expects a number, not an ID. A bounded conditional
+and load-time checks for both numeric outcomes were enough to reuse the same
+interpreter. The experiment uses predetermined scores for two fixture document
+versions; it does not read documents or replace the existing offline or model
+judge. An unknown version stops for human review instead of inventing a score.
+The comparison covers identical records, reopening after withdrawal and the original
+decision's frozen grounds. A real document-judging task will need an explicit
+input boundary reviewed separately.

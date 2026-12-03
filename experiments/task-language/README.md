@@ -25,3 +25,18 @@ node scripts/test-real-box-parity.mjs /path/to/python /path/to/jco-install /tmp/
 
 The test checks matching refund records, including the original $500 decision
 and the corrected $450 decision. Nothing is sent to a payment provider.
+
+## Claim-checker experiment
+
+A second task uses the existing claim-checking ledger. It supplies fixture
+scores without calling a model or reading text in the box. The test compares
+both real engines and the existing offline Python checker on document withdrawal,
+the lower score on recheck, and the stop for an unknown document version.
+Event bytes, views and explanations agree in all three runs. The boxed
+runner state also matches across engines; the offline reference does not
+record a lookup attempt because it has no lookup function.
+
+```sh
+node experiments/task-language/task.mjs build experiments/task-language/claim_checker.cavtask examples/tasks/claim-checker/claim_checker.cav /tmp/claim-task-demo wasm-tools
+node experiments/task-language/test-claim-parity.mjs /path/to/python /path/to/jco-install /tmp/claim-task-demo/task.wasm
+```

@@ -1,7 +1,8 @@
 // Draft checker. No release CLI or public package export.
 const IDENT = '[A-Za-z_][A-Za-z0-9_]*';
-const REPORT = new RegExp('^report (' + IDENT + ') \\{ (' + IDENT
-  + '): "([A-Za-z0-9_-]{1,48})"( \\+ text\\(request\\.value\\))? \\};$');
+const REPORT = new RegExp('^report (' + IDENT + ') \\{ (' + IDENT + '): (.+) \\};$');
+const ID = /^"([A-Za-z0-9_-]{1,48})"( \+ text\(request\.value\))?$/;
+const IF_NUMBER = /^if\(request\.value == (\d{1,5}), (\d{1,5}), (\d{1,5})\)$/;
 
 export function checkTask(source, programName, program) {
   if (Buffer.byteLength(source, 'utf8') > 8192) throw new Error('task exceeds 8192 UTF-8 bytes');
@@ -26,7 +27,7 @@ export function checkTask(source, programName, program) {
   function block(name) {
     expect(name + ' {');
     const ops = [];
-    let waiting = false, whole = false, ended = false;
+    let waiting = false, whole, ended = false;
     for (;;) {
       const row = next();
       if (row.text === '}') break;
@@ -41,7 +42,8 @@ export function checkTask(source, programName, program) {
         const lo = Number(range[1]), hi = Number(range[2]);
         if (lo > hi || hi > 10000) reject(row, 'invalid whole-number range');
         ops.push(['whole', lo, hi]);
-        whole = true;
+        whole = whole ? [Math.max(whole[0], lo), Math.min(whole[1], hi)] : [lo, hi];
+        if (whole[0] > whole[1]) reject(row, "whole-number guards cannot both pass");
         continue;
       }
       const fail = /^fail "([ -!#-\[\]-~]{1,100})";$/.exec(row.text);
@@ -49,17 +51,33 @@ export function checkTask(source, programName, program) {
       const report = REPORT.exec(row.text);
       if (!report) reject(row, 'unknown statement');
       if (!waiting) reject(row, 'report must follow a waiting check');
-      const [, event, field, prefix, computed] = report;
+      const [, event, field, expression] = report;
       if (!sends.includes(event)) reject(row, agent + ' cannot report ' + event);
       const parameters = program.events.find(item => item.name === event)?.parameters;
       const revision = parameters?.find(item => item.name === 'revision');
       const payload = parameters?.filter(item => item.name !== 'revision');
-      if (revision?.type !== 'number' || payload?.length !== 1 ||
-          payload[0].name !== field || payload[0].type !== 'id') {
+      if (revision?.type !== 'number' || payload?.length !== 1 || payload[0].name !== field) {
         reject(row, 'report fields do not match the Caveat program');
       }
-      if (computed && !whole) reject(row, 'request.value must have a whole-number guard first');
-      ops.push([computed ? 'receipt-number' : 'receipt-literal', event, field, prefix]);
+      const id = ID.exec(expression);
+      const choice = IF_NUMBER.exec(expression);
+      if (id && payload[0].type === 'id') {
+        if (id[2] && !whole) reject(row, 'request.value must have a whole-number guard first');
+        ops.push([id[2] ? 'receipt-number' : 'receipt-literal', event, field, id[1]]);
+      } else if (choice && payload[0].type === 'number') {
+        if (!whole) reject(row, 'request.value must have a whole-number guard first');
+        const [pivot, yes, no] = choice.slice(1).map(Number);
+        if (pivot < whole[0] || pivot > whole[1] || whole[0] === whole[1]) {
+          reject(row, 'both if branches must be reachable within the input bounds');
+        }
+        const { min, max } = payload[0];
+        if (![yes, no].every(value => value >= min && value <= max)) {
+          reject(row, 'if result is outside the declared event field bounds');
+        }
+        ops.push(['number-if', event, field, pivot, yes, no]);
+      } else {
+        reject(row, 'report fields or value types do not match the Caveat program');
+      }
       ended = true;
     }
     if (!ended) reject(rows[cursor - 1], 'expected a terminal report or fail');

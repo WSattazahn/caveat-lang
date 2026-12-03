@@ -40,21 +40,37 @@ fn run(body: &str, req: Request) -> Result<(), String> {
                 checked_waiting = true;
             }
             Some("fail") => return Err(parts.next().unwrap_or("task failed").into()),
-            Some(kind @ ("receipt-number" | "receipt-literal")) => {
+            Some(kind @ ("receipt-number" | "receipt-literal" | "number-if")) => {
                 if !checked_waiting {
                     return Err("missing waiting check".into());
                 }
                 let event = parts.next().ok_or("missing event")?;
                 let field = parts.next().ok_or("missing field")?;
-                let prefix = parts.next().ok_or("missing identifier")?;
+                let operand = parts.next().ok_or("missing operand")?;
                 // Source checker permits only plain ASCII identifiers and prefixes.
-                let payload = if kind == "receipt-number" {
-                    format!(
-                        r#"{{"{field}":"{prefix}{}"}}"#,
+                let payload = match kind {
+                    "receipt-number" => format!(
+                        r#"{{"{field}":"{operand}{}"}}"#,
                         number.ok_or("missing whole-number guard")?
-                    )
-                } else {
-                    format!(r#"{{"{field}":"{prefix}"}}"#)
+                    ),
+                    "receipt-literal" => format!(r#"{{"{field}":"{operand}"}}"#),
+                    _ => {
+                        let case: u32 = operand.parse().map_err(|_| "invalid if input")?;
+                        let yes: u32 = parts
+                            .next()
+                            .and_then(|s| s.parse().ok())
+                            .ok_or("invalid if result")?;
+                        let no: u32 = parts
+                            .next()
+                            .and_then(|s| s.parse().ok())
+                            .ok_or("invalid else result")?;
+                        let score = if number.ok_or("missing whole-number guard")? == case {
+                            yes
+                        } else {
+                            no
+                        };
+                        format!(r#"{{"{field}":{score}}}"#)
+                    }
                 };
                 return match report(event, &payload) {
                     Reply::Accepted => Ok(()),

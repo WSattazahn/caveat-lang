@@ -34,7 +34,12 @@ finite whole number in the inclusive range. Bounds are decimal integers
 between 0 and 10000. Missing value, an invalid number, a no-longer-waiting
 request, and a refused report return an error. `text(request.value)` writes
 the guarded whole number in base ten, without leading zeroes. In this draft,
-a report writes one ID field as a constant or as a prefix plus that number.
+a report writes one field other than the runner-owned revision. For an ID
+field, use a literal or a prefix plus the guarded number. For a number field,
+use `if(request.value == MATCH, YES, NO)` with nonnegative decimal integers
+of at most five digits. The comparison must follow a whole-number guard,
+both branches must be reachable, and both return values must fit the
+program's declared field bounds. A task cannot read document text.
 The checker rejects any missing or extra field, wrong type, unknown event,
 or event that the declared agent cannot send. The runner supplies the
 required numeric `revision`; the task cannot assign it. On report
