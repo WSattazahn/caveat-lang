@@ -1,0 +1,42 @@
+"""Run the same synthetic refund component under the actual Wasmtime host."""
+import json
+import pathlib
+import sys
+import tempfile
+
+import caveat_lang as caveat
+import wasmtime
+
+
+def main():
+    mode, source, target = sys.argv[1:]
+    if mode == "compile":
+        wat = pathlib.Path(source).read_text(encoding="utf-8")
+        pathlib.Path(target).write_bytes(wasmtime.wat2wasm(wat))
+        return
+    if mode != "run":
+        raise ValueError(f"unknown test mode: {mode}")
+
+    with tempfile.TemporaryDirectory(prefix="caveat-real-engine-py-") as directory:
+        with caveat.open_runner(
+            pathlib.Path(source).read_text(encoding="utf-8"),
+            directory,
+            agent="runner",
+            generate_key=lambda request: "real-" + request["id"],
+            box=caveat.create_wasmtime_box(wasmtime),
+            tasks=[{
+                "agent": "payments", "answers": "refund", "start": "refund_started",
+                "stop": "refund_stopped", "attempts": 1, "timeout": 15000,
+                "component": target, "grant": {},
+            }],
+        ) as runner:
+            for order, amount in [("T-1", 500), ("T-1-corrected", 450)]:
+                assert runner.send("request_refund", {"order": order, "amount": amount}, agent="support")["accepted"]
+                assert runner.send("approve", {"order": order}, agent="manager")["accepted"]
+                runner.idle(25)
+                assert runner.view()["bindings"]["refund"]["status"] == "paid or failed", runner.explain()
+            print(json.dumps({"view": runner.view(), "explain": runner.explain()}, ensure_ascii=True))
+
+
+if __name__ == "__main__":
+    main()

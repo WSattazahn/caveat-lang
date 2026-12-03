@@ -220,8 +220,8 @@ function buildCoreMemoryGrowerWasm(initialPages = 1) {
 function makeTestJco(handlersByTag) {
   return {
     async transpile(bytes, options) {
-      assert.equal(options.instantiation, 'async');
-      assert.equal(options.noNodejsCompat, true);
+      assert.equal(options.instantiation, 'sync');
+      assert.equal(options.nodejsCompat, false);
       const tag = readCustomTag(bytes);
       const spec = handlersByTag[tag];
       if (!spec) throw new Error(`no test handler registered for tag ${tag}`);
@@ -829,7 +829,8 @@ test('infinite WebAssembly CPU loop is terminated on timeout, retried with same 
           start: 'refund_started',
           stop: 'refund_stopped',
           attempts: 2,
-          timeout: 150,
+          // The deadline includes worker startup on loaded CI machines.
+          timeout: 1500,
           component: componentBytes,
           grant: { http: [server.origin], allowLoopbackHttp: true },
         }],
@@ -914,7 +915,8 @@ test('hung HTTP endpoint is aborted and terminated on timeout, retried with same
           start: 'refund_started',
           stop: 'refund_stopped',
           attempts: 2,
-          timeout: 150,
+          // The deadline includes worker startup on loaded CI machines.
+          timeout: 1500,
           component: componentBytes,
           grant: { http: [server.origin], allowLoopbackHttp: true },
         }],

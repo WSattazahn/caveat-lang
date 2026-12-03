@@ -643,12 +643,63 @@ class _ChildHostBridge:
         return self._rpc("fs_unlink", {"dir_index": dir_index, "rel_path": rel_path})
 
 
-def _link_wasmtime_host(linker: Any, bridge: _ChildHostBridge) -> None:
+def _link_wasmtime_host(linker: Any, bridge: _ChildHostBridge, record_cls: Any = None) -> None:
     """Bind ``caveat:task/host@0.1.0`` onto a ``wasmtime.component.Linker``."""
+
+    def _report(_store: Any, event: str, payload_json: str) -> Any:
+        reply = bridge.report(event, payload_json)
+        if record_cls is None:
+            return reply
+        # In wasmtime.component, `variant reply { accepted, refused(refusal) }`
+        # is untagged: `None` lowers to `accepted` and a `Record` lowers to `refused(refusal)`.
+        if reply.get("tag") == "accepted":
+            return None
+        val = reply.get("val") if isinstance(reply.get("val"), Mapping) else {}
+        ref = record_cls()
+        ref.origin = str(val.get("origin", "input"))
+        ref.code = str(val.get("code", "payload_invalid"))
+        ref.message = str(val.get("message", "refused"))
+        return ref
+
     with linker.root() as root:
         with root.add_instance(HOST_INTERFACE) as host_inst:
             host_inst.add_func("waiting", lambda _store: bridge.waiting())
-            host_inst.add_func("report", lambda _store, event, payload_json: bridge.report(event, payload_json))
+            host_inst.add_func("report", _report)
+
+
+def _build_wasmtime_request(request: Mapping[str, Any], record_cls: Any) -> Any:
+    raw_val = request.get("value")
+    f64_val = float(raw_val) if raw_val is not None else None
+    grounds_raw = request.get("grounds") or ()
+    if record_cls is None:
+        return {
+            "id": request["id"],
+            "revision": int(request["revision"]),
+            "key": request["key"],
+            "value": f64_val,
+            "grounds": [
+                {
+                    "name": g["name"],
+                    "value": float(g["value"]) if g.get("value") is not None else None,
+                    "note": g.get("note"),
+                }
+                for g in grounds_raw
+            ],
+        }
+    grounds = []
+    for g in grounds_raw:
+        gr = record_cls()
+        gr.name = str(g["name"])
+        gr.value = float(g["value"]) if g.get("value") is not None else None
+        gr.note = str(g["note"]) if g.get("note") is not None else None
+        grounds.append(gr)
+    rec = record_cls()
+    rec.id = str(request["id"])
+    rec.revision = int(request["revision"])
+    rec.key = str(request["key"])
+    rec.value = f64_val
+    rec.grounds = grounds
+    return rec
 
 
 def _run_wasmtime_in_child(
@@ -690,8 +741,9 @@ def _run_wasmtime_in_child(
         store.set_wasi(wasi)
 
     comp_ns = engine_mod.component
+    record_cls = getattr(comp_ns, "Record", None)
     linker = comp_ns.Linker(engine)
-    _link_wasmtime_host(linker, bridge)
+    _link_wasmtime_host(linker, bridge, record_cls=record_cls)
     component = comp_ns.Component(engine, component_bytes)
 
     stop_ticker = threading.Event()
@@ -710,19 +762,27 @@ def _run_wasmtime_in_child(
         fn = instance.get_func(store, mode)
         if fn is None:
             raise RuntimeError(f"component does not export {mode}")
-        wit_req = {
-            "id": request["id"],
-            "revision": int(request["revision"]),
-            "key": request["key"],
-            "value": request["value"],
-            "grounds": [
-                {"name": g["name"], "value": g["value"], "note": g["note"]}
-                for g in request.get("grounds") or ()
-            ],
-        }
-        fn(store, wit_req)
+        wit_req = _build_wasmtime_request(request, record_cls)
+        outcome = fn(store, wit_req)
+        if hasattr(fn, "post_return"):
+            fn.post_return(store)
+        if isinstance(outcome, str):
+            raise RuntimeError(outcome)
     finally:
         stop_ticker.set()
+        if hasattr(store, "close"):
+            try:
+                store.close()
+            except BaseException:  # noqa: BLE001
+                pass
+
+
+def _import_engine_module(name: str) -> Any:
+    module = importlib.import_module(name)
+    if name == "wasmtime":
+        # Wasmtime does not expose its component API until this submodule loads.
+        importlib.import_module("wasmtime.component")
+    return module
 
 
 def _child_main() -> int:
@@ -739,7 +799,7 @@ def _child_main() -> int:
         for entry in extra_paths:
             if isinstance(entry, str) and entry and entry not in sys.path:
                 sys.path.insert(0, entry)
-        engine_mod = importlib.import_module(engine_module_name)
+        engine_mod = _import_engine_module(engine_module_name)
         component_bytes = base64.b64decode(start["component_b64"])
         mode = str(start["mode"])
         request = dict(start["request"])
@@ -779,6 +839,11 @@ def _clean_child_env(extra_pythonpath: Sequence[str] = ()) -> Dict[str, str]:
     }
     if sys.platform == "win32":
         system_root = os.environ.get("SYSTEMROOT")
+        # Wasmtime uses platform.machine() to select its native Windows DLL.
+        # Only copy known architecture labels, not the surrounding environment.
+        architecture = os.environ.get("PROCESSOR_ARCHITECTURE", "").upper()
+        if architecture in {"AMD64", "ARM64"}:
+            env["PROCESSOR_ARCHITECTURE"] = architecture
         if system_root:
             env["SYSTEMROOT"] = system_root
     return env
@@ -1346,6 +1411,11 @@ def _validate_engine_module(wasmtime_module: Any) -> Tuple[str, Tuple[str, ...]]
             "config",
             "create_wasmtime_box requires a caller-supplied wasmtime module (pip install wasmtime)",
         )
+    if getattr(wasmtime_module, "__name__", None) == "wasmtime" and not hasattr(wasmtime_module, "component"):
+        try:
+            _import_engine_module("wasmtime")
+        except ImportError:
+            pass  # The engine capability check below provides the configuration error.
     has_adapter = callable(getattr(wasmtime_module, "run_component", None))
     comp_ns = getattr(wasmtime_module, "component", None)
     has_wasmtime = (
@@ -1414,7 +1484,7 @@ def create_wasmtime_box(
 def load_default_wasmtime_box() -> _WasmtimeBox:
     """Import ``wasmtime`` on demand for CLI boxed tasks, or fail with ``RunnerError('config', ...)``."""
     try:
-        mod = importlib.import_module("wasmtime")
+        mod = _import_engine_module("wasmtime")
     except ImportError:
         raise RunnerError(
             "config",

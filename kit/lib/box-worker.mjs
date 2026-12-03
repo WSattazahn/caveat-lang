@@ -853,7 +853,7 @@ async function runWorker(data) {
 
     const coreMap = new Map(Object.entries(coreModules));
     let totalInitialPages = 0;
-    const getCoreModule = async relPath => {
+    const getCoreModule = relPath => {
       let bytes = coreMap.get(relPath);
       if (!bytes) {
         const clean = String(relPath).replace(/^\.\//, '');
@@ -870,8 +870,8 @@ async function runWorker(data) {
     };
 
     const seenMemories = new Set();
-    const instantiateCore = async (coreModule, coreImports) => {
-      const instance = await WebAssembly.instantiate(coreModule, coreImports);
+    const instantiateCore = (coreModule, coreImports) => {
+      const instance = new WebAssembly.Instance(coreModule, coreImports);
       for (const value of Object.values(instance.exports)) {
         if (value instanceof WebAssembly.Memory) seenMemories.add(value);
       }
