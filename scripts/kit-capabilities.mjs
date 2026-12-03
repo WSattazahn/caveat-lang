@@ -23,6 +23,7 @@ export const DECLARED_CAPABILITIES = {
     'examples/handoff/host.mjs',
     'examples/intel-betrayal/host.mjs',
     'examples/readiness/run.mjs',
+    'lib/box-node.mjs',
     'lib/demo.mjs',
     'lib/doctor.mjs',
     'lib/mcp.mjs',
@@ -45,6 +46,7 @@ export const DECLARED_CAPABILITIES = {
   // the .wasm when given a URL, as in a browser. The kit's Node entry points
   // pass the bytes instead.
   network: [
+    'lib/box-node.mjs',
     'lib/serve-http.mjs',
     'lib/starter-node.mjs',
     'runtime/caveat_runtime.js',

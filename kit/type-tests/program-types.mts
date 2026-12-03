@@ -154,9 +154,11 @@ export async function host(runtime: CaveatRuntime, source: string, directory: st
   void entries;
 }
 
-// The task runner (1.7 draft) exports strict types too.
+// The task runner (1.7 draft) and capability-boxed WebAssembly runner export strict types too.
 import { createRunServer, openRunner, RunnerError } from '../lib/run.mjs';
 import type { AttentionRequest, CaveatRunner, TaskRequest } from '../lib/run.mjs';
+import { createJcoBox, validateTaskComponent } from '../lib/box-node.mjs';
+import type { JcoModule, TaskBox } from '../lib/box-node.mjs';
 
 export async function runTasks(runtime: CaveatRuntime, source: string, directory: string): Promise<void> {
   const runner: CaveatRunner = await openRunner({
@@ -190,5 +192,43 @@ export async function runTasks(runtime: CaveatRuntime, source: string, directory
   const server = createRunServer({ runner });
   const err = new RunnerError('config', 'bad');
   void [attention, explained, server, err];
+  await runner.close();
+}
+
+export async function runBoxedTasks(
+  runtime: CaveatRuntime,
+  source: string,
+  directory: string,
+  jco: JcoModule,
+  wasmBytes: Uint8Array,
+): Promise<void> {
+  const inspection = validateTaskComponent(wasmBytes);
+  const box: TaskBox = createJcoBox({ jco, maxComponentBytes: 1024 * 1024 });
+  const runner: CaveatRunner = await openRunner({
+    runtime,
+    source,
+    store: await fileStore(directory),
+    agent: 'runner',
+    box,
+    protectedPaths: { program: 'refund.cav' },
+    tasks: [{
+      agent: 'payments',
+      answers: 'refund',
+      start: 'refund_started',
+      stop: 'refund_stopped',
+      attempts: 2,
+      timeout: 5_000,
+      component: wasmBytes,
+      grant: {
+        http: ['https://api.payments.example'],
+        dirs: [{ path: '/tmp/data', guest: '/data', mode: 'ro' }],
+        clock: false,
+        random: false,
+        memoryMb: 64,
+        maxHttpBytes: 1024 * 1024,
+      },
+    }],
+  });
+  void inspection;
   await runner.close();
 }

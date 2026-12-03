@@ -1,0 +1,48 @@
+package caveat:task@0.1.0;
+
+interface host {
+  record ground {
+    name: string,
+    value: option<f64>,
+    note: option<string>,
+  }
+
+  record request {
+    id: string,
+    revision: u64,
+    key: string,
+    value: option<f64>,
+    grounds: list<ground>,
+  }
+
+  record refusal {
+    origin: string,
+    code: string,
+    message: string,
+  }
+
+  variant reply {
+    accepted,
+    refused(refusal),
+  }
+
+  // True while this request is still committed, not reopened and not resolved.
+  waiting: func() -> bool;
+
+  // Send one declared event for this task's agent, stamped with req.revision.
+  // payload-json must be a UTF-8 JSON object (without a conflicting revision).
+  report: func(event: string, payload-json: string) -> reply;
+}
+
+world task {
+  import host;
+  use host.{request};
+
+  // Called once per try while the request is waiting.
+  export perform: func(req: request) -> result<_, string>;
+
+  // Called at most once when tries are exhausted or the request stopped waiting
+  // after starting. Tasks with nothing to look up return err("no lookup") or
+  // ok(_) without calling report; the runner then sends its stop event.
+  export lookup: func(req: request) -> result<_, string>;
+}

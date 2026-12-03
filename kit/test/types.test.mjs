@@ -273,7 +273,7 @@ test('every entry point names its declarations, which declare exactly its export
 // entry points, so the public-entry-point loop above does not cover their
 // declarations.
 test('the private CLI modules declare exactly their runtime exports', async () => {
-  for (const name of ['ledgers', 'serve-http']) {
+  for (const name of ['box', 'box-worker', 'ledgers', 'serve-http']) {
     const exported = await import(`../lib/${name}.mjs`);
     assert.deepEqual(sorted([...declarations[name].values]), sorted(Object.keys(exported)), name);
   }

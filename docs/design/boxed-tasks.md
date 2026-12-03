@@ -204,13 +204,32 @@ with these exact guarantees and explicit non-guarantees:
    `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10`)
    blocked by default even if an allowed hostname resolves to one.
 5. **Bounded execution and failure containment.** Every try runs off the
-   runner's thread with a hard memory ceiling, bounded HTTP/report payload
-   sizes, and forced termination (`worker.terminate()` / child process kill) on
-   `timeout` or `close()`. A guest trap, infinite loop, hung HTTP call or OOM
-   ends only that try and never stalls concurrent `runner.send(...)` calls or
-   corrupts the store.
+   runner's thread with a linear-memory ceiling (`grant.memoryMb`, clamped on
+   core WebAssembly memory limits before compilation), startup component and
+   transpile caps (`maxComponentBytes`, `prepareTimeout`), bounded HTTP/report
+   payload sizes and handle counts, and forced termination (`worker.terminate()`
+   / child process kill) on `timeout` or `close()`. A guest trap, infinite loop
+   or hung HTTP call ends only that try and never stalls concurrent
+   `runner.send(...)` calls or corrupts the store. **Process-level OOM scope:**
+   in Node, `Worker` `resourceLimits` bound V8's managed JS heap and do not
+   cover external/native allocations or prevent the host OS process from
+   aborting under global memory exhaustion; operators needing OS-level total
+   memory isolation run the Node runner inside a memory-capped OS process or
+   container, or use the Python child-process box (PR 15) with OS resource
+   limits.
 
 **Explicit limits (what the box does NOT promise):**
+
+- **Total host-process memory isolation in a Node `Worker`.** Node's `Worker`
+  shares the host process's OS address space; while Caveat clamps core Wasm
+  linear memory (`grant.memoryMb`), caps component/transpile/HTTP/report
+  buffers and sets `Worker` `resourceLimits`, an external allocation spike or
+  global host memory exhaustion can still abort the Node process.
+- **Compile-time denial of service on arbitrary adversarial binaries.**
+  `maxComponentBytes` and `prepareTimeout` bound startup loading and
+  transpilation, but engine-level compilation complexity remains subject to the
+  underlying engine (`jco` / V8 / `Wasmtime`, whose security policy explicitly
+  excludes compile-time DoS).
 
 - **External code running from a granted write folder.** The runner cannot see
   every external build tool or script on the machine; granting write access to
@@ -233,8 +252,10 @@ with these exact guarantees and explicit non-guarantees:
 
 ## Settled WIT world: `caveat:task@0.1.0`
 
-Building Step 2's three worked examples (`examples/tasks/README.md`) surfaced
-two refinements over the initial sketch (`docs/design/general-layer.md: L796-811`):
+The canonical WIT source lives in [`spec/wit/caveat-task-0.1.0.wit`](../../spec/wit/caveat-task-0.1.0.wit)
+(tested against this block by `kit/test/box.test.mjs`). Building Step 2's three
+worked examples (`examples/tasks/README.md`) surfaced two refinements over the
+initial sketch (`docs/design/general-layer.md: L796-811`):
 
 1. **`value: option<f64>` instead of `f64`:** Decisions committed with
    `citing ...` (such as `publish_report` in `examples/tasks/selective-pipeline/pipeline.cav`)
@@ -289,6 +310,7 @@ interface host {
 
 world task {
   import host;
+  use host.{request};
 
   // Called once per try while the request is waiting.
   export perform: func(req: request) -> result<_, string>;
