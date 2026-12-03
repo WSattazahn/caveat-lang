@@ -16,6 +16,15 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Literal, Optional, Set, Tuple, Union
 
 from . import RunnerError
+from ._box import create_wasmtime_box
+from ._box_policy import (
+    COMPONENT_WORLD,
+    HOST_INTERFACE,
+    inspect_component,
+    is_allowed_component_import,
+    is_blocked_ip,
+    validate_task_component,
+)
 from ._explain import explain as compute_explain
 from ._host import Host, ScopedHost, open_host, source_digest
 from ._json import format_payload
@@ -135,8 +144,12 @@ class _ValidatedTask:
     stop: str
     attempts: int
     timeout: float
-    perform: TaskFn
+    kind: Literal["host", "component"]
+    perform: Optional[TaskFn]
     lookup: Optional[TaskFn]
+    component: Any
+    grant: Optional[Mapping[str, Any]]
+    prepared: Any
     sends: Tuple[str, ...]
     allowed_events: frozenset[str]
 
@@ -288,8 +301,11 @@ class _InterfaceIndex:
         stop: Any,
         attempts: Any = _DEFAULT_ATTEMPTS,
         timeout: Any = _DEFAULT_TIMEOUT_S,
-        perform: Any,
+        perform: Any = None,
         lookup: Any = None,
+        component: Any = None,
+        grant: Any = None,
+        has_box: bool = False,
         label: str = "task",
     ) -> _ValidatedTask:
         if not isinstance(agent, str) or not agent:
@@ -300,10 +316,34 @@ class _InterfaceIndex:
             raise RunnerError("config", f"{label}.start must be a non-empty string")
         if not isinstance(stop, str) or not stop:
             raise RunnerError("config", f"{label}.stop must be a non-empty string")
-        if not callable(perform):
-            raise RunnerError("config", f"{label}.perform must be callable")
-        if lookup is not None and not callable(lookup):
-            raise RunnerError("config", f"{label}.lookup must be callable")
+
+        has_perform = perform is not None
+        has_component = component is not None
+        if has_perform and has_component:
+            raise RunnerError("config", f"{label} cannot specify both perform and component")
+        if not has_perform and not has_component:
+            raise RunnerError("config", f"{label} must specify either a callable perform or a component")
+        if has_perform:
+            if not callable(perform):
+                raise RunnerError("config", f"{label}.perform must be callable")
+            if lookup is not None and not callable(lookup):
+                raise RunnerError("config", f"{label}.lookup must be callable")
+            if grant is not None:
+                raise RunnerError("config", f"{label}.grant is only allowed on component tasks")
+        else:
+            if not isinstance(component, (str, bytes, bytearray, memoryview)) and not hasattr(component, "__fspath__"):
+                raise RunnerError("config", f"{label}.component must be a .wasm path or bytes")
+            if lookup is not None:
+                raise RunnerError(
+                    "config",
+                    f"{label}.lookup cannot be supplied on a component task; the component exports lookup itself",
+                )
+            if not has_box:
+                raise RunnerError(
+                    "config",
+                    f"{label} uses a component and requires the box option (from create_wasmtime_box)",
+                )
+
         if not _is_int(attempts) or attempts < 1:
             raise RunnerError("config", f"{label}.attempts must be a positive integer")
         if not _is_finite_positive_number(timeout):
@@ -382,8 +422,12 @@ class _InterfaceIndex:
             stop=stop,
             attempts=int(attempts),
             timeout=float(timeout),
-            perform=perform,
-            lookup=lookup,
+            kind="component" if has_component else "host",
+            perform=perform if has_perform else None,
+            lookup=lookup if has_perform else None,
+            component=component if has_component else None,
+            grant=grant if has_component else None,
+            prepared=None,
             sends=tuple(sends_list),
             allowed_events=frozenset(sends_list),
         )
@@ -510,6 +554,8 @@ class Runner:
         module_bindings: Optional[Literal["scoped", "legacy-hold-capture"]],
         flush_retry_delay: float,
         autostart: bool,
+        box: Any = None,
+        protected_paths: Optional[Dict[str, Any]] = None,
     ) -> None:
         self._source = source
         self._store = store
@@ -518,6 +564,8 @@ class Runner:
         self._iface_index = iface_index
         self._generate_key = generate_key
         self._flush_retry_delay = flush_retry_delay
+        self._box = box
+        self._protected_paths: Dict[str, Any] = dict(protected_paths or {})
 
         self._tasks: List[_ValidatedTask] = list(initial_tasks)
         self._task_by_series: Dict[str, _ValidatedTask] = {}
@@ -679,6 +727,61 @@ class Runner:
             return TaskHandle(self, validated, fn)
 
         return decorator
+
+    def component_task(
+        self,
+        *,
+        agent: str,
+        answers: str,
+        start: str,
+        stop: str,
+        component: Any,
+        grant: Optional[Mapping[str, Any]] = None,
+        attempts: int = _DEFAULT_ATTEMPTS,
+        timeout: float = _DEFAULT_TIMEOUT_S,
+    ) -> None:
+        """Register a Step 3 capability-boxed WebAssembly Component task on an unstarted runner."""
+        with self._cond:
+            if self._closed or self._closing:
+                raise RunnerError("closed", "the runner is closed")
+            if self._started:
+                raise RunnerError("config", "cannot register a task after the runner has started")
+            validated = self._iface_index.validate_task(
+                agent=agent,
+                answers=answers,
+                start=start,
+                stop=stop,
+                attempts=attempts,
+                timeout=timeout,
+                component=component,
+                grant=grant,
+                has_box=self._box is not None,
+                label=f"component_task({agent})",
+            )
+            merged_protected = dict(self._protected_paths)
+            comp_paths = list(merged_protected.get("components") or ())
+            if isinstance(component, str) or hasattr(component, "__fspath__"):
+                comp_paths.append(component)
+            merged_protected["components"] = comp_paths
+            try:
+                prepared = self._box.prepare_task(
+                    agent=validated.agent,
+                    answers=validated.answers,
+                    component=validated.component,
+                    grant=validated.grant,
+                    protected_paths=merged_protected,
+                )
+            except BaseException:
+                # Roll back interface reservations if component preparation failed.
+                self._iface_index.used_task_agents.discard(validated.agent)
+                self._iface_index.used_series.discard(validated.answers)
+                self._iface_index.used_runner_events.discard(validated.start)
+                self._iface_index.used_runner_events.discard(validated.stop)
+                raise
+            validated.prepared = prepared
+            self._protected_paths["components"] = comp_paths
+            self._tasks.append(validated)
+            self._index_task(validated)
 
     def _attach_lookup(self, task: _ValidatedTask, fn: TaskFn) -> None:
         if not callable(fn):
@@ -914,7 +1017,7 @@ class Runner:
         req_id: str,
         revision: int,
         key: str,
-        fn: TaskFn,
+        fn_or_mode: Any,
         tracker: Dict[str, bool],
         *,
         require_waiting: bool = False,
@@ -927,7 +1030,6 @@ class Runner:
             if require_waiting and not self._is_request_waiting(task.answers, req_id):
                 signal.set()
                 return
-            request = self._build_task_request(task, req_id, revision, key, signal)
             report, close_report = self._make_try_report(task, req_id, revision, tracker)
             with self._cond:
                 self._open_report_closers.add(close_report)
@@ -938,15 +1040,47 @@ class Runner:
                     return
                 done = threading.Event()
 
-                def run_try() -> None:
-                    try:
-                        fn(request, report)
-                    except BaseException:  # noqa: BLE001
-                        # A task that raises reports nothing; retries or lookup/stop follow.
-                        pass
-                    finally:
-                        close_report()
-                        done.set()
+                if task.kind == "component":
+                    snapshot = self._actor.call(lambda host: host.snapshot())
+                    value = ((snapshot.get("commitment_bases") or {}).get(req_id) or {}).get("value")
+                    grounds = _build_request_grounds(snapshot, req_id)
+                    box_request: JsonObject = {
+                        "id": req_id,
+                        "revision": revision,
+                        "key": key,
+                        "value": value,
+                        "grounds": [{"name": g.name, "value": g.value, "note": g.note} for g in grounds],
+                    }
+                    hooks: JsonObject = {
+                        "signal": signal,
+                        "waiting": lambda: self._is_request_waiting(task.answers, req_id),
+                        "report": report,
+                        "timeout": task.timeout,
+                    }
+
+                    def run_try() -> None:
+                        try:
+                            if fn_or_mode == "lookup":
+                                task.prepared.run_lookup(box_request, hooks)
+                            else:
+                                task.prepared.run_perform(box_request, hooks)
+                        except BaseException:  # noqa: BLE001
+                            pass
+                        finally:
+                            close_report()
+                            done.set()
+                else:
+                    request = self._build_task_request(task, req_id, revision, key, signal)
+
+                    def run_try() -> None:
+                        try:
+                            fn_or_mode(request, report)
+                        except BaseException:  # noqa: BLE001
+                            # A task that raises reports nothing; retries or lookup/stop follow.
+                            pass
+                        finally:
+                            close_report()
+                            done.set()
 
                 try_thread = threading.Thread(
                     target=run_try, name=f"caveat-task-{task.agent}-{revision}", daemon=True
@@ -975,6 +1109,8 @@ class Runner:
                     watcher.start()
                     done.wait()
                     stop_timer.set()
+                if task.kind == "component" and try_thread.is_alive():
+                    try_thread.join(timeout=2.0)
             finally:
                 close_report()
                 with self._cond:
@@ -1032,7 +1168,9 @@ class Runner:
                 return True
             if not self._is_request_waiting(task.answers, req_id):
                 break
-            self._invoke_with_timeout(task, req_id, revision, key, task.perform, tracker, require_waiting=True)
+            self._invoke_with_timeout(
+                task, req_id, revision, key, "perform" if task.kind == "component" else task.perform, tracker, require_waiting=True
+            )
             if has_answer():
                 return True
             if tracker["report_refused"]:
@@ -1045,7 +1183,8 @@ class Runner:
 
         # 2. Give-up path: lookup (at most once) then stop.
         before_lookup = (self._runner_state.get("requests") or {}).get(req_id)
-        if task.lookup is not None and not (before_lookup is not None and before_lookup.get("lookup_called")):
+        has_lookup = True if task.kind == "component" else (task.lookup is not None)
+        if has_lookup and not (before_lookup is not None and before_lookup.get("lookup_called")):
             try:
                 def mark_lookup(draft: JsonObject) -> None:
                     item = _ensure_entry(draft, req_id)
@@ -1060,7 +1199,9 @@ class Runner:
                 return True
             if has_answer():
                 return True
-            self._invoke_with_timeout(task, req_id, revision, key, task.lookup, tracker)
+            self._invoke_with_timeout(
+                task, req_id, revision, key, "lookup" if task.kind == "component" else task.lookup, tracker
+            )
             if has_answer():
                 return True
 
@@ -1484,6 +1625,12 @@ class Runner:
         with self._state_write_lock:
             pass
         self._closed = True
+        for task in self._tasks:
+            if task.prepared is not None and callable(getattr(task.prepared, "dispose", None)):
+                try:
+                    task.prepared.dispose()
+                except BaseException:  # noqa: BLE001
+                    pass
         self._actor.stop()
 
 
@@ -1496,11 +1643,13 @@ def open_runner(
     generate_key: Optional[KeyGenerator] = None,
     module_bindings: Optional[Literal["scoped", "legacy-hold-capture"]] = None,
     flush_retry_delay: float = _DEFAULT_FLUSH_RETRY_S,
+    box: Any = None,
+    protected_paths: Optional[Mapping[str, Any]] = None,
 ) -> Runner:
     """Open a Caveat task runner on ``store`` with the event log and single-writer lock.
 
     Pass ``tasks=[...]`` to validate and begin scheduling immediately, or omit
-    ``tasks`` to register handlers via ``@runner.task(...)`` and ``@fn.lookup``.
+    ``tasks`` to register handlers via ``@runner.task(...)`` / ``runner.component_task(...)``.
     """
     from . import interface
 
@@ -1517,6 +1666,10 @@ def open_runner(
         or flush_retry_delay < 0
     ):
         raise TypeError("flush_retry_delay must be a non-negative finite number")
+    if box is not None and not callable(getattr(box, "prepare_task", None)):
+        raise RunnerError("config", "box must be a TaskBox created by create_wasmtime_box")
+    if protected_paths is not None and not isinstance(protected_paths, Mapping):
+        raise RunnerError("config", "protected_paths must be a mapping")
 
     resolved = resolve_store(store)
     required_methods = ("read_log", "append_log", "acquire_lock", "read_runner_state", "write_runner_state")
@@ -1546,21 +1699,72 @@ def open_runner(
                     timeout=raw.get("timeout", _DEFAULT_TIMEOUT_S),
                     perform=raw.get("perform"),
                     lookup=raw.get("lookup"),
+                    component=raw.get("component"),
+                    grant=raw.get("grant"),
+                    has_box=box is not None,
                     label=f"tasks[{index}]",
                 )
             )
 
-    return Runner(
-        source=source,
-        store=resolved,
-        agent=agent,
-        iface_index=iface_index,
-        initial_tasks=validated,
-        generate_key=_default_generate_key if generate_key is None else generate_key,
-        module_bindings=module_bindings,
-        flush_retry_delay=float(flush_retry_delay),
-        autostart=tasks is not None,
-    )
+    # Prepare and validate every boxed WebAssembly component and grant BEFORE
+    # opening, locking or writing the store.
+    store_dir = getattr(resolved, "directory", None)
+    all_component_paths: List[Any] = [
+        t.component
+        for t in validated
+        if t.kind == "component" and (isinstance(t.component, str) or hasattr(t.component, "__fspath__"))
+    ]
+    merged_protected: Dict[str, Any] = {
+        "store": str(store_dir) if store_dir is not None else ((protected_paths or {}).get("store")),
+        "program": (protected_paths or {}).get("program"),
+        "tasks": (protected_paths or {}).get("tasks"),
+        "components": all_component_paths + list((protected_paths or {}).get("components") or ()),
+        "extra": list((protected_paths or {}).get("extra") or ()),
+    }
+
+    prepared_list: List[Any] = []
+
+    def _dispose_prepared() -> None:
+        for item in prepared_list:
+            if callable(getattr(item, "dispose", None)):
+                try:
+                    item.dispose()
+                except BaseException:  # noqa: BLE001
+                    pass
+
+    try:
+        for task in validated:
+            if task.kind == "component":
+                prepared = box.prepare_task(
+                    agent=task.agent,
+                    answers=task.answers,
+                    component=task.component,
+                    grant=task.grant,
+                    protected_paths=merged_protected,
+                )
+                task.prepared = prepared
+                prepared_list.append(prepared)
+    except BaseException:
+        _dispose_prepared()
+        raise
+
+    try:
+        return Runner(
+            source=source,
+            store=resolved,
+            agent=agent,
+            iface_index=iface_index,
+            initial_tasks=validated,
+            generate_key=_default_generate_key if generate_key is None else generate_key,
+            module_bindings=module_bindings,
+            flush_retry_delay=float(flush_retry_delay),
+            autostart=tasks is not None,
+            box=box,
+            protected_paths=merged_protected,
+        )
+    except BaseException:
+        _dispose_prepared()
+        raise
 
 
 # ------------------------------------------------------------------ line protocol for `python -m caveat_lang run`

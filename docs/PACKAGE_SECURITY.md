@@ -104,13 +104,14 @@ about to upload, before it asks for the owner's approval
   revision, with the same pinned auditor, freshly fetched official database
   and policy as the npm gate: every vulnerability and every unresolved
   informational warning blocks, and there is no ignore list.
-- **Declared capabilities.** Apart from the four files listed in
+- **Declared capabilities.** Apart from the five files listed in
   `PYTHON_FILE_IMPORTS` (`scripts/pypi-publish.mjs`), the Python files in each
-  wheel — including `caveat_lang/run.py` — declare no filesystem, subprocess,
-  environment, dynamic-import or network capability: they may import only
-  `__future__`, `collections.abc`, `dataclasses`, `hashlib`, `html`, `json`,
-  `math`, `operator`, `re`, `threading` and `typing`, the package's own modules
-  and the package itself. Per-file capabilities are strictly scoped:
+  wheel — including `caveat_lang/run.py` and `caveat_lang/_box_policy.py` —
+  declare no filesystem, subprocess, environment, dynamic-import or network
+  capability: they may import only `__future__`, `collections.abc`,
+  `dataclasses`, `hashlib`, `html`, `json`, `math`, `operator`, `re`,
+  `threading` and `typing`, the package's own modules and the package itself.
+  Per-file capabilities are strictly scoped:
   - `caveat_lang/_store.py`: `errno`, `os`, `pathlib`, `secrets`, `socket` and
     `sys` so `file_store`, `open_host` and `open_runner` can read and write the
     caller's store directory (`checkpoint.json`, `archive.jsonl`,
@@ -123,11 +124,18 @@ about to upload, before it asks for the owner's approval
   - `caveat_lang/_cli.py`: `importlib`, `importlib.util`, `pathlib`, `signal`
     and `sys` for `python -m caveat_lang run` (the sole Python module permitted
     to load caller-supplied `--tasks` modules).
+  - `caveat_lang/_box.py`: `base64`, `errno`, `http.client`, `importlib`, `os`,
+    `pathlib`, `secrets`, `socket`, `ssl`, `subprocess`, `sys`, `time` and
+    `urllib.parse` for Step 3 capability-boxed WebAssembly tasks
+    (`create_wasmtime_box`, isolated child process `python -m caveat_lang._box`,
+    `realpath` protected-path and confined-directory checks, DNS-pinned
+    allowlisted HTTP/HTTPS, and on-demand loading of the caller-installed
+    `wasmtime` engine).
   - `caveat_lang/__main__.py`: `sys` to invoke `_cli.main()`.
   No file may call `open` other than the package's own (`def open`), or `exec`,
   `eval`, `compile`, `__import__`, `breakpoint` or `input`, or touch
-  `subprocess` or environment lookups. As in the npm scan the match is textual,
-  so docstrings and comments count. A file that needs more changes
+  `subprocess` outside `caveat_lang/_box.py`. As in the npm scan the match is
+  textual, so docstrings and comments count. A file that needs more changes
   `PYTHON_IMPORTS` or `PYTHON_FILE_IMPORTS` in `scripts/pypi-publish.mjs` and
   this section in the same change.
 - **Contents.** Each wheel holds only the `caveat_lang` package and its

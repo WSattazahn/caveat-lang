@@ -332,6 +332,25 @@ export const PYTHON_FILE_IMPORTS = {
   // _cli.py implements `python -m caveat_lang run` and is the only module in
   // caveat_lang permitted to load caller-supplied --tasks Python modules.
   'caveat_lang/_cli.py': ['importlib', 'importlib.util', 'pathlib', 'signal', 'sys'],
+  // _box.py implements Step 3 capability-boxed WebAssembly tasks in an
+  // isolated child process (python -m caveat_lang._box) with parent-enforced
+  // realpath directory confinement, allowlisted outbound HTTP/HTTPS and
+  // on-demand loading of the caller-installed wasmtime engine.
+  'caveat_lang/_box.py': [
+    'base64',
+    'errno',
+    'http.client',
+    'importlib',
+    'os',
+    'pathlib',
+    'secrets',
+    'socket',
+    'ssl',
+    'subprocess',
+    'sys',
+    'time',
+    'urllib.parse',
+  ],
   // __main__.py delegates `python -m caveat_lang` to _cli.main().
   'caveat_lang/__main__.py': ['sys'],
 };

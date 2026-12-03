@@ -293,12 +293,23 @@ Exports of `caveat_lang.run` (also re-exported from `caveat_lang`):
 
 - `RUNNER_STATE_SCHEMA = "caveat-runner-state/0.1"`
 - `RUN_SCHEMA = "caveat-run/0.1"`
+- `COMPONENT_WORLD = "caveat:task@0.1.0"`, `HOST_INTERFACE = "caveat:task/host@0.1.0"`
 - `RunnerError` (subclass of `CaveatError`, with `.kind`)
 - `TaskGround`, `TaskRequest` (`signal: threading.Event`, deeply read-only `view`), `TaskSummary`
-- `open_runner(source, store, *, agent, tasks=None, generate_key=None, module_bindings=None, flush_retry_delay=0.01) -> Runner`
-  - Pass `tasks=[...]` to validate and begin scheduling immediately, or omit
-    `tasks` to register tasks with `@runner.task(...)` and `@fn.lookup` before
-    `runner.start()`, `runner.send(...)`, or `runner.idle()`.
+- `inspect_component(data, *, max_component_bytes=...)`, `is_allowed_component_import(name)`,
+  `validate_task_component(data, *, max_component_bytes=...)`, `is_blocked_ip(ip)`
+- `create_wasmtime_box(wasmtime_module, *, max_component_bytes=..., max_report_bytes=..., prepare_timeout=..., lookup_fn=...)`:
+  wraps a caller-supplied `wasmtime` module (`caveat-lang` remains strictly
+  zero-dependency) and executes each boxed try inside a fresh spawned child
+  process (`python -m caveat_lang._box`) with `epoch_interruption`,
+  `Store.set_limits`, parent-enforced HTTP allowlists and confined directories,
+  and forced `terminate()`/`kill()` on timeout, cancellation or `close()`.
+- `open_runner(source, store, *, agent, tasks=None, generate_key=None, module_bindings=None, flush_retry_delay=0.01, box=None, protected_paths=None) -> Runner`
+  - Pass `tasks=[...]` to validate and begin scheduling immediately (supporting
+    Step 2 `perform`/`lookup` callables and Step 3 `component`/`grant` tasks),
+    or omit `tasks` to register tasks with `@runner.task(...)` / `@fn.lookup` or
+    `runner.component_task(...)` before `runner.start()`, `runner.send(...)`, or
+    `runner.idle()`.
   - `timeout` is specified in seconds (default `30.0`).
 - `create_run_server(runner, *, program=None, store_path=None, runtime=None) -> RunServer`
 
@@ -320,8 +331,13 @@ caveat-lang run [--runtime <dir>] [--tasks <module>]
                 [--allow-loopback-http <agent>]...
                 --store <dir> [--agent <name>] [--http <port>] [--allow-close] <program.cav>
 
-python -m caveat_lang run --tasks <module_or_file> --store <dir>
-                          [--agent <name>] [--http <port>] [--allow-close] <program.cav>
+python -m caveat_lang run [--tasks <module_or_file>]
+                          [--component <agent>:<answers>:<start>:<stop>=<file.wasm>]...
+                          [--grant-http <agent>=<origin>]...
+                          [--grant-dir <agent>=<ro|rw>:<host_dir>:<guest_dir>]...
+                          [--grant-clock <agent>]... [--grant-random <agent>]...
+                          [--allow-loopback-http <agent>]...
+                          --store <dir> [--agent <name>] [--http <port>] [--allow-close] <program.cav>
 ```
 
 ### Task module format
@@ -407,3 +423,9 @@ event-log entries (wall rule 5), and the store already retains the archive.
   WebAssembly runner (`caveat-lang/box`, `kit/lib/box.mjs`,
   `kit/lib/box-node.mjs`, `kit/lib/box-worker.mjs`), `openRunner({ box, protectedPaths })`
   component tasks, and `caveat run --component` / `--grant-*` CLI flags.
+- 2026-12-02 (PR 15): implemented the Python capability-boxed WebAssembly runner
+  (`caveat_lang._box_policy`, `caveat_lang._box`, `create_wasmtime_box`,
+  isolated child process `python -m caveat_lang._box`, `open_runner(..., box=...)`,
+  `runner.component_task(...)`, and `python -m caveat_lang run --component` /
+  `--grant-*` flags) and proved byte-for-byte parity with Node's boxed runner on
+  `tests/fixtures/runner-parity/refund.fixture.json`.
