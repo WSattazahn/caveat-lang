@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { checkedComponent } from './checked-task.mjs';
+import { checkedComponent, readUtf8 } from './checked-task.mjs';
 import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -46,7 +46,7 @@ try {
   const store = join(dir, 'store');
   await writeFile(scenario, JSON.stringify(steps), 'utf8');
   const runtime = await loadRuntimeFromDirectory(process.env.CAVEAT_TEST_RUNTIME);
-  const sourceText = await readFile(source, 'utf8');
+  const sourceText = await readUtf8(source);
   const guest = await checkedComponent(component, sourceText, 'judge');
   for (const {text} of JSON.parse(fixture.toString('utf8'))) {
     assert(!guest.includes(Buffer.from(text)), 'document text must not be in Wasm');

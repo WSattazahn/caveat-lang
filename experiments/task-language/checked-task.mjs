@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const digest = /^[a-f0-9]{64}$/;
@@ -16,8 +16,18 @@ export function verifyTaskBinding(record, source, agent, component) {
   if (record.componentSha256 !== sha(component)) throw new Error('checked task component mismatch');
 }
 
+// Preserve valid UTF-8 bytes exactly, including CRLF and any leading BOM.
+export async function readUtf8(path) {
+  const bytes = await readFile(path);
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new Error('Invalid UTF-8 in ' + basename(path));
+  }
+}
+
 export async function checkedComponent(path, source, agent) {
-  const binding = JSON.parse(await readFile(join(dirname(path), 'task-binding.json'), 'utf8'));
+  const binding = JSON.parse(await readUtf8(join(dirname(path), 'task-binding.json')));
   const bytes = await readFile(path);
   verifyTaskBinding(binding, source, agent, bytes);
   return bytes; // The engine receives these same bytes, not a path to reopen.

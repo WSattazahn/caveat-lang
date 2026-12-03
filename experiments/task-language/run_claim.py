@@ -6,14 +6,14 @@ import sys
 import tempfile
 
 import caveat_lang as caveat
-from checked_task import checked_component
+from checked_task import checked_component, read_utf8
 
 
 def main():
     mode, source, scenario, component = sys.argv[1:]
     program = pathlib.Path(source)
     steps = json.loads(pathlib.Path(scenario).read_text(encoding="utf-8"))
-    source_text = program.read_bytes().decode('utf-8')
+    source_text = read_utf8(program)
     options = {}
     if mode == "boxed":
         import wasmtime

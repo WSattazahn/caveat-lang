@@ -1,7 +1,7 @@
 // Run the WAT baseline or compare independent Rust and C components on both real boxes.
 // Optional engines belong to the test environment, not the published packages.
 import assert from 'node:assert/strict';
-import { checkedComponent } from '../experiments/task-language/checked-task.mjs';
+import { checkedComponent, readUtf8 } from '../experiments/task-language/checked-task.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -35,7 +35,7 @@ async function testGuest(dir, component, label, expectedReceipts) {
   const storeDirectory = join(dir, label);
   const digest = () => readFile(component).then(bytes => createHash('sha256').update(bytes).digest('hex'));
   const sha256 = await digest();
-  const sourceText = await readFile(source, 'utf8');
+  const sourceText = label === 'Task-language' ? await readUtf8(source) : await readFile(source, 'utf8');
   const guest = label === 'Task-language' ? await checkedComponent(component, sourceText, 'payments') : component;
   const runner = await openRunner({
     runtime: await loadRuntimeFromDirectory(process.env.CAVEAT_TEST_RUNTIME),

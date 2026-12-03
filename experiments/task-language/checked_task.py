@@ -19,9 +19,18 @@ def verify_task_binding(record, source, agent, component):
         raise ValueError("checked task component mismatch")
 
 
+def read_utf8(path):
+    file = Path(path)
+    data = file.read_bytes()
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError(f"Invalid UTF-8 in {file.name}") from None
+
+
 def checked_component(path, source, agent):
     file = Path(path)
-    record = json.loads(file.with_name("task-binding.json").read_text(encoding="utf-8"))
+    record = json.loads(read_utf8(file.with_name("task-binding.json")))
     component = file.read_bytes()
     verify_task_binding(record, source, agent, component)
     return component

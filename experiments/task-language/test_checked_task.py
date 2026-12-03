@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from checked_task import checked_component, verify_task_binding
+from checked_task import checked_component, read_utf8, verify_task_binding
 
 
 class BindingTests(unittest.TestCase):
@@ -31,6 +31,16 @@ class BindingTests(unittest.TestCase):
             file.write_bytes(self.component)
             with self.assertRaises(FileNotFoundError):
                 checked_component(file, self.source, "judge")
+
+    def test_utf8_errors_name_the_file_and_preserve_good_bytes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "refund.cav"
+            original = "# café\r\n".encode("utf-8")
+            file.write_bytes(original)
+            self.assertEqual(read_utf8(file).encode("utf-8"), original)
+            file.write_bytes(original + b"# \xe9\n")
+            with self.assertRaisesRegex(ValueError, r"^Invalid UTF-8 in refund\.cav$"):
+                read_utf8(file)
 
 
 if __name__ == "__main__":

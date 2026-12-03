@@ -131,3 +131,40 @@ test('the snapshot adapter abstains on withdrawn or quoted claims and excludes t
   assert.equal(snapshotRequest(registry, 2, doc).classification, 0);
   assert(!JSON.stringify(registry).includes(text));
 });
+
+test('check and build reject malformed UTF-8 in either input with a filename', async t => {
+  const { spawnSync } = await import('node:child_process');
+  const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const { tmpdir } = await import('node:os');
+  const { readUtf8 } = await import('./checked-task.mjs');
+  const directory = await mkdtemp(join(tmpdir(), 'caveat-task-encoding-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const taskFile = join(directory, 'refund.cavtask');
+  const programFile = join(directory, 'refund.cav');
+  const argv = fileURLToPath(new URL('./task.mjs', import.meta.url));
+  const broken = Buffer.from([10, 35, 32, 0xe9, 10]);
+  const rawProgram = Buffer.from(program + '\r\n# café\r\n');
+  await writeFile(programFile, rawProgram);
+  await writeFile(taskFile, task);
+  assert.deepEqual(Buffer.from(await readUtf8(programFile)), rawProgram);
+  const good = spawnSync(process.execPath, [argv, 'check', taskFile, programFile], { encoding: 'utf8' });
+  assert.equal(good.status, 0, good.stderr);
+  assert.equal(JSON.parse(good.stdout).programSha256, hash(rawProgram));
+  for (const [file, valid, label] of [
+    [taskFile, Buffer.from(task), 'refund.cavtask'],
+    [programFile, rawProgram, 'refund.cav'],
+  ]) {
+    await writeFile(file, Buffer.concat([valid, broken]));
+    for (const mode of ['check', 'build']) {
+      // A bad source must stop before resolving or calling a toolchain.
+      const tail = mode === 'build' ? [join(directory, 'output'), 'unused-wasm-tools'] : [];
+      const run = spawnSync(process.execPath, [argv, mode, taskFile, programFile, ...tail], { encoding: 'utf8' });
+      assert.equal(run.status, 1);
+      assert.equal(run.stdout, '');
+      assert.equal(run.stderr.trim(), 'Invalid UTF-8 in ' + label);
+    }
+    await writeFile(file, valid);
+  }
+});

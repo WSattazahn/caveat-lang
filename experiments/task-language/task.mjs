@@ -5,6 +5,7 @@ import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadRuntimeFromDirectory } from '../../kit/lib/node.mjs';
+import { readUtf8 } from './checked-task.mjs';
 import { checkTask, encodeTask } from './check.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
@@ -15,8 +16,8 @@ async function main() {
     ((mode === 'check' && !output) || (mode === 'build' && output && wasmTools)),
   'usage: node experiments/task-language/task.mjs check TASK.cavtask PROGRAM.cav\n'
   + '       node experiments/task-language/task.mjs build TASK.cavtask PROGRAM.cav OUT_DIR WASM_TOOLS [CARGO_TARGET_DIR]');
-  const taskSource = await readFile(taskFile, 'utf8');
-  const source = await readFile(programFile, 'utf8');
+  const taskSource = await readUtf8(taskFile);
+  const source = await readUtf8(programFile);
   const runtime = await loadRuntimeFromDirectory(process.env.CAVEAT_TEST_RUNTIME);
   const task = checkTask(taskSource, basename(programFile), runtime.interface(source));
   const report = {

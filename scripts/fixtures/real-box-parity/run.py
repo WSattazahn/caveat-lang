@@ -17,11 +17,13 @@ def main():
     if mode not in ("run", "checked-run"):
         raise ValueError(f"unknown test mode: {mode}")
 
-    program = pathlib.Path(source).read_bytes().decode("utf-8")
     if mode == "checked-run":
         sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "experiments" / "task-language"))
-        from checked_task import checked_component
+        from checked_task import checked_component, read_utf8
+        program = read_utf8(source)
         target = checked_component(target, program, "payments")
+    else:
+        program = pathlib.Path(source).read_bytes().decode("utf-8")
 
     with tempfile.TemporaryDirectory(prefix="caveat-real-engine-py-") as directory:
         with caveat.open_runner(

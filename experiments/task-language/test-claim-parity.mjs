@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { checkedComponent } from './checked-task.mjs';
+import { checkedComponent, readUtf8 } from './checked-task.mjs';
 import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -34,7 +34,7 @@ function pythonRun(mode) {
 const directory = await mkdtemp(join(tmpdir(), 'caveat-claim-parity-'));
 try {
   const bytes = await readFile(component);
-  const sourceText = await readFile(source, 'utf8');
+  const sourceText = await readUtf8(source);
   const guest = await checkedComponent(component, sourceText, 'judge');
   const runner = await openRunner({
     runtime: await loadRuntimeFromDirectory(process.env.CAVEAT_TEST_RUNTIME),
