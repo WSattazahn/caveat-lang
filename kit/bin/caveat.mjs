@@ -11,7 +11,7 @@
 // caveat types [--runtime <dir>] [--json | --python] [--from <module>] <program.cav>
 // caveat replay [--runtime <dir>] <program.cav> <events.jsonl>
 // caveat serve [--runtime <dir>] [--state <file>] [--http <port>] <program.cav>
-// caveat run [--runtime <dir>] --tasks <module> --store <dir> [--agent <name>] [--http <port>] [--allow-close] <program.cav>
+// caveat run [--runtime <dir>] [--tasks <module>] [--component <agent>:<answers>:<start>:<stop>=<file.wasm>]... --store <dir> [--agent <name>] [--http <port>] [--allow-close] <program.cav>
 // caveat init [<directory>]
 import { existsSync, statSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -52,8 +52,13 @@ Usage:
   caveat-lang replay [--runtime <dir>] <program.cav> <events.jsonl>
   caveat-lang serve [--runtime <dir>] [--state <file>] [--http <port>]
                     [--allow-restore] [--allow-drain-archive] [--allow-close] <program.cav>
-  caveat-lang run [--runtime <dir>] --tasks <module> --store <dir> [--agent <name>]
-                  [--http <port>] [--allow-close] <program.cav>
+  caveat-lang run [--runtime <dir>] [--tasks <module>]
+                  [--component <agent>:<answers>:<start>:<stop>=<file.wasm>]...
+                  [--grant-http <agent>=<origin>]...
+                  [--grant-dir <agent>=<ro|rw>:<host_dir>:<guest_dir>]...
+                  [--grant-clock <agent>]... [--grant-random <agent>]...
+                  [--allow-loopback-http <agent>]...
+                  --store <dir> [--agent <name>] [--http <port>] [--allow-close] <program.cav>
   caveat-lang init [<directory>]
   caveat-lang doctor [--runtime <dir>] [--json]
   caveat-lang demo agent [--runtime <dir>] [--json]
@@ -209,6 +214,18 @@ into a directory (default: the current one). It refuses to overwrite a file.
                    (serve, with --http) enable drainArchive over HTTP
   --allow-close    (serve, run, with --http) enable the close operation over HTTP
   --tasks <module> (run) ES module exporting { agent, tasks } for the runner
+  --component <agent>:<answers>:<start>:<stop>=<file.wasm>
+                   (run, repeatable) add a boxed WebAssembly Component task
+  --grant-http <agent>=<origin>
+                   (run, repeatable) allow a boxed component to reach an origin
+  --grant-dir <agent>=<ro|rw>:<host_dir>:<guest_dir>
+                   (run, repeatable) mount a confined directory for a boxed component
+  --grant-clock <agent>
+                   (run, repeatable) grant wall and monotonic clocks to a boxed component
+  --grant-random <agent>
+                   (run, repeatable) grant wasi:random to a boxed component
+  --allow-loopback-http <agent>
+                   (run, repeatable) allow explicit 127.0.0.1 / [::1] plain HTTP origins for a boxed component
   --store <dir>    (run) directory for the log-backed store and runner state
   --agent <name>   (run) override or supply the runner's declared agent name
   --json           print the machine report instead of text
@@ -252,13 +269,13 @@ const COMMANDS = {
 };
 
 // Which command takes each option, as parseArguments reads them.
-const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--tasks', '--store', '--agent', '--runtime', '--withdrawals', '--later-caveats', '--lineage-notes'];
+const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--tasks', '--component', '--grant-http', '--grant-dir', '--grant-clock', '--grant-random', '--allow-loopback-http', '--store', '--agent', '--runtime', '--withdrawals', '--later-caveats', '--lineage-notes'];
 function optionFor(option, command) {
   return ({
     '--json': !['replay', 'serve', 'run', 'init', 'mcp'].includes(command),
     '--python': command === 'types',
     '--all': command === 'review', '--summary': command === 'review', '--strict': command === 'check', '--unused': command === 'check', '--names': command === 'check', '--records': command === 'check', '--save': command === 'check',
-    '--from': command === 'types', '--state': command === 'serve', '--restore-module-bindings': command === 'serve', '--http': command === 'serve' || command === 'run', '--allow-restore': command === 'serve', '--allow-drain-archive': command === 'serve', '--allow-close': command === 'serve' || command === 'run', '--tasks': command === 'run', '--store': command === 'run', '--agent': command === 'run', '--runtime': command !== 'init',
+    '--from': command === 'types', '--state': command === 'serve', '--restore-module-bindings': command === 'serve', '--http': command === 'serve' || command === 'run', '--allow-restore': command === 'serve', '--allow-drain-archive': command === 'serve', '--allow-close': command === 'serve' || command === 'run', '--tasks': command === 'run', '--component': command === 'run', '--grant-http': command === 'run', '--grant-dir': command === 'run', '--grant-clock': command === 'run', '--grant-random': command === 'run', '--allow-loopback-http': command === 'run', '--store': command === 'run', '--agent': command === 'run', '--runtime': command !== 'init',
     '--withdrawals': command === 'check', '--later-caveats': command === 'explain', '--lineage-notes': command === 'explain',
   })[option];
 }
@@ -285,7 +302,7 @@ function parseArguments(argv) {
   if ((command === '--version' || command === '-v' || command === 'version') && rest.length === 0) return { command: 'version' };
   if (!command || command === 'help' || command === '--help' || command === '-h') return { command: 'help' };
   if (!Object.hasOwn(COMMANDS, command)) return { error: `unknown command ${command}${nearest(command, [...Object.keys(COMMANDS), 'help', 'version'])}` };
-  const options = { command, files: [], all: false, summary: false, json: false, python: false, strict: false, unused: false, names: false, records: false, withdrawals: false, laterCaveats: false, lineageNotes: false, save: null, runtime: null, from: null, state: null, restoreModuleBindings: null, http: null, httpAllow: [], tasks: null, store: null, agent: null };
+  const options = { command, files: [], all: false, summary: false, json: false, python: false, strict: false, unused: false, names: false, records: false, withdrawals: false, laterCaveats: false, lineageNotes: false, save: null, runtime: null, from: null, state: null, restoreModuleBindings: null, http: null, httpAllow: [], tasks: null, components: [], grantHttp: [], grantDirs: [], grantClock: [], grantRandom: [], allowLoopbackHttp: [], store: null, agent: null };
   for (let index = 0; index < rest.length; index++) {
     const argument = rest[index];
     if (argument === '--json' && !['replay', 'serve', 'run', 'init', 'mcp'].includes(command)) options.json = true;
@@ -331,6 +348,36 @@ function parseArguments(argv) {
       options.tasks = rest[++index];
       if (!options.tasks) return { error: '--tasks needs a JavaScript module file' };
     }
+    else if (argument === '--component' && command === 'run') {
+      const value = rest[++index];
+      if (!value) return { error: '--component needs <agent>:<answers>:<start>:<stop>=<file.wasm>' };
+      options.components.push(value);
+    }
+    else if (argument === '--grant-http' && command === 'run') {
+      const value = rest[++index];
+      if (!value) return { error: '--grant-http needs <agent>=<origin>' };
+      options.grantHttp.push(value);
+    }
+    else if (argument === '--grant-dir' && command === 'run') {
+      const value = rest[++index];
+      if (!value) return { error: '--grant-dir needs <agent>=<ro|rw>:<host_dir>:<guest_dir>' };
+      options.grantDirs.push(value);
+    }
+    else if (argument === '--grant-clock' && command === 'run') {
+      const value = rest[++index];
+      if (!value) return { error: '--grant-clock needs an agent name' };
+      options.grantClock.push(value);
+    }
+    else if (argument === '--grant-random' && command === 'run') {
+      const value = rest[++index];
+      if (!value) return { error: '--grant-random needs an agent name' };
+      options.grantRandom.push(value);
+    }
+    else if (argument === '--allow-loopback-http' && command === 'run') {
+      const value = rest[++index];
+      if (!value) return { error: '--allow-loopback-http needs an agent name' };
+      options.allowLoopbackHttp.push(value);
+    }
     else if (argument === '--store' && command === 'run') {
       options.store = rest[++index];
       if (!options.store) return { error: '--store needs a directory' };
@@ -356,8 +403,8 @@ function parseArguments(argv) {
   }
   if (options.python && options.json) return { error: '--python and --json cannot be used together' };
   if (options.python && options.from !== null) return { error: '--from is for TypeScript declarations, not --python' };
-  if (command === 'run' && (!options.tasks || !options.store)) {
-    return { error: 'run requires --tasks <module> and --store <dir>' };
+  if (command === 'run' && ((!options.tasks && options.components.length === 0) || !options.store)) {
+    return { error: 'run requires --store <dir> and either --tasks <module> or --component <agent>:<answers>:<start>:<stop>=<file.wasm>' };
   }
   return options;
 }
@@ -806,6 +853,77 @@ async function serveProgram(options) {
   return status;
 }
 
+function parseCliComponentTasks(options) {
+  const byAgent = new Map();
+  const list = [];
+  for (const raw of options.components) {
+    const eq = raw.indexOf('=');
+    if (eq <= 0 || eq === raw.length - 1) {
+      throw new RunnerError('config', `--component ${raw} must have the form <agent>:<answers>:<start>:<stop>=<file.wasm>`);
+    }
+    const left = raw.slice(0, eq).split(':');
+    const file = raw.slice(eq + 1);
+    if (left.length !== 4 || left.some(part => !part)) {
+      throw new RunnerError('config', `--component ${raw} must name agent:answers:start:stop before =`);
+    }
+    const [agent, answers, start, stop] = left;
+    if (byAgent.has(agent)) {
+      throw new RunnerError('config', `--component specifies agent ${agent} more than once`);
+    }
+    const entry = { agent, answers, start, stop, component: file, grant: {} };
+    byAgent.set(agent, entry);
+    list.push(entry);
+  }
+
+  const grantTarget = (flag, agentName) => {
+    const target = byAgent.get(agentName);
+    if (!target) {
+      throw new RunnerError('config', `${flag} names agent ${agentName}, which has no --component flag`);
+    }
+    return target.grant;
+  };
+
+  for (const raw of options.grantHttp) {
+    const eq = raw.indexOf('=');
+    if (eq <= 0 || eq === raw.length - 1) {
+      throw new RunnerError('config', `--grant-http ${raw} must have the form <agent>=<origin>`);
+    }
+    const grant = grantTarget('--grant-http', raw.slice(0, eq));
+    grant.http ??= [];
+    grant.http.push(raw.slice(eq + 1));
+  }
+  for (const raw of options.grantDirs) {
+    const eq = raw.indexOf('=');
+    if (eq <= 0 || eq === raw.length - 1) {
+      throw new RunnerError('config', `--grant-dir ${raw} must have the form <agent>=<ro|rw>:<host_dir>:<guest_dir>`);
+    }
+    const grant = grantTarget('--grant-dir', raw.slice(0, eq));
+    const rest = raw.slice(eq + 1);
+    const modeMatch = /^(ro|rw):(.+)$/.exec(rest);
+    if (!modeMatch) {
+      throw new RunnerError('config', `--grant-dir ${raw} must start with ro: or rw: after =`);
+    }
+    const mode = modeMatch[1];
+    const pathPair = modeMatch[2];
+    const lastColon = pathPair.lastIndexOf(':');
+    if (lastColon <= 0 || lastColon === pathPair.length - 1) {
+      throw new RunnerError('config', `--grant-dir ${raw} must separate <host_dir>:<guest_dir> with a colon`);
+    }
+    grant.dirs ??= [];
+    grant.dirs.push({ path: pathPair.slice(0, lastColon), guest: pathPair.slice(lastColon + 1), mode });
+  }
+  for (const agentName of options.grantClock) {
+    grantTarget('--grant-clock', agentName).clock = true;
+  }
+  for (const agentName of options.grantRandom) {
+    grantTarget('--grant-random', agentName).random = true;
+  }
+  for (const agentName of options.allowLoopbackHttp) {
+    grantTarget('--allow-loopback-http', agentName).allowLoopbackHttp = true;
+  }
+  return list;
+}
+
 async function runProgram(options) {
   const write = value => process.stdout.write(`${JSON.stringify(value)}\n`);
   const failReady = (kind, message) => {
@@ -821,21 +939,50 @@ async function runProgram(options) {
   try { runtime = await loadRuntimeFromDirectory(options.runtime ?? defaultRuntimeDirectory()); } catch (error) {
     return failReady('runtime', `cannot load the Caveat runtime: ${error.message}`);
   }
-  let tasksModule;
-  try {
-    tasksModule = await import(pathToFileURL(path.resolve(options.tasks)).href);
-  } catch (error) {
-    return failReady('config', `cannot load tasks module ${options.tasks}: ${error.message}`);
+  let exported = null;
+  let tasks = [];
+  if (options.tasks) {
+    let tasksModule;
+    try {
+      tasksModule = await import(pathToFileURL(path.resolve(options.tasks)).href);
+    } catch (error) {
+      return failReady('config', `cannot load tasks module ${options.tasks}: ${error.message}`);
+    }
+    exported = Array.isArray(tasksModule?.tasks) ? tasksModule : tasksModule?.default;
+    if (!Array.isArray(exported?.tasks)) {
+      return failReady('config', `${options.tasks} must export a tasks array`);
+    }
+    tasks = [...exported.tasks];
   }
-  const exported = Array.isArray(tasksModule?.tasks) ? tasksModule : tasksModule?.default;
+  if (options.components.length > 0 || options.grantHttp.length > 0 || options.grantDirs.length > 0
+    || options.grantClock.length > 0 || options.grantRandom.length > 0 || options.allowLoopbackHttp.length > 0) {
+    try {
+      tasks = [...tasks, ...parseCliComponentTasks(options)];
+    } catch (error) {
+      return failReady(error instanceof RunnerError ? error.kind : 'config', String(error?.message ?? error));
+    }
+  }
   const agent = options.agent ?? exported?.agent;
-  const tasks = exported?.tasks;
   if (typeof agent !== 'string' || !agent) {
-    return failReady('config', `${options.tasks} must export agent (or pass --agent <name>)`);
+    return failReady('config', 'pass --agent <name> (or export agent from --tasks)');
   }
-  if (!Array.isArray(tasks)) {
-    return failReady('config', `${options.tasks} must export a tasks array`);
+
+  let box = exported?.box;
+  const hasBoxedTasks = tasks.some(task => task && typeof task === 'object' && task.component !== undefined);
+  if (hasBoxedTasks && !box) {
+    let jco;
+    try {
+      jco = await import('@bytecodealliance/jco');
+    } catch {
+      return failReady(
+        'config',
+        'boxed WebAssembly component tasks require @bytecodealliance/jco; install it in your project (npm install @bytecodealliance/jco)',
+      );
+    }
+    const { createJcoBox } = await import('../lib/box-node.mjs');
+    box = createJcoBox({ jco });
   }
+
   let store;
   try {
     store = await fileStore(options.store);
@@ -850,6 +997,11 @@ async function runProgram(options) {
       store,
       agent,
       tasks,
+      ...(box !== undefined ? { box } : {}),
+      protectedPaths: {
+        program: path.resolve(program),
+        ...(options.tasks ? { tasks: path.resolve(options.tasks) } : {}),
+      },
       ...(typeof exported?.generateKey === 'function' ? { generateKey: exported.generateKey } : {}),
     });
   } catch (error) {

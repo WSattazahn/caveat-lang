@@ -164,7 +164,7 @@ function validateRevisionParam(eventInfo, series, role) {
   }
 }
 
-function validateTasksAgainstInterface(iface, runnerAgent, rawTasks) {
+function validateTasksAgainstInterface(iface, runnerAgent, rawTasks, { hasBox = false } = {}) {
   if (typeof runnerAgent !== 'string' || !runnerAgent) {
     throw new RunnerError('config', 'runner agent must be a non-empty string');
   }
@@ -196,15 +196,51 @@ function validateTasksAgainstInterface(iface, runnerAgent, rawTasks) {
   for (let index = 0; index < rawTasks.length; index++) {
     const task = rawTasks[index];
     if (!isObject(task)) throw new RunnerError('config', `tasks[${index}] must be an object`);
-    const { agent, answers, start, stop, attempts = DEFAULT_ATTEMPTS, timeout = DEFAULT_TIMEOUT_MS, perform, lookup } = task;
+    const {
+      agent,
+      answers,
+      start,
+      stop,
+      attempts = DEFAULT_ATTEMPTS,
+      timeout = DEFAULT_TIMEOUT_MS,
+      perform,
+      lookup,
+      component,
+      grant,
+    } = task;
     if (typeof agent !== 'string' || !agent) throw new RunnerError('config', `tasks[${index}].agent must be a non-empty string`);
     if (typeof answers !== 'string' || !answers) throw new RunnerError('config', `tasks[${index}].answers must be a non-empty string`);
     if (typeof start !== 'string' || !start) throw new RunnerError('config', `tasks[${index}].start must be a non-empty string`);
     if (typeof stop !== 'string' || !stop) throw new RunnerError('config', `tasks[${index}].stop must be a non-empty string`);
-    if (typeof perform !== 'function') throw new RunnerError('config', `tasks[${index}].perform must be a function`);
-    if (lookup !== undefined && typeof lookup !== 'function') {
-      throw new RunnerError('config', `tasks[${index}].lookup must be a function`);
+
+    const hasPerform = perform !== undefined;
+    const hasComponent = component !== undefined;
+    if (hasPerform && hasComponent) {
+      throw new RunnerError('config', `tasks[${index}] cannot specify both perform and component`);
     }
+    if (!hasPerform && !hasComponent) {
+      throw new RunnerError('config', `tasks[${index}] must specify either perform or component`);
+    }
+    if (hasPerform) {
+      if (typeof perform !== 'function') throw new RunnerError('config', `tasks[${index}].perform must be a function`);
+      if (lookup !== undefined && typeof lookup !== 'function') {
+        throw new RunnerError('config', `tasks[${index}].lookup must be a function`);
+      }
+      if (grant !== undefined) {
+        throw new RunnerError('config', `tasks[${index}].grant is only allowed on component tasks`);
+      }
+    } else {
+      if (typeof component !== 'string' && !(component instanceof Uint8Array) && !(component instanceof ArrayBuffer)) {
+        throw new RunnerError('config', `tasks[${index}].component must be a .wasm path or Uint8Array`);
+      }
+      if (lookup !== undefined) {
+        throw new RunnerError('config', `tasks[${index}].lookup cannot be supplied on a component task; the component exports lookup itself`);
+      }
+      if (!hasBox) {
+        throw new RunnerError('config', `tasks[${index}] uses a component and requires the box option (from caveat-lang/box)`);
+      }
+    }
+
     if (!Number.isSafeInteger(attempts) || attempts < 1) {
       throw new RunnerError('config', `tasks[${index}].attempts must be a positive integer`);
     }
@@ -288,8 +324,12 @@ function validateTasksAgainstInterface(iface, runnerAgent, rawTasks) {
       stop,
       attempts,
       timeout,
-      perform,
-      lookup: lookup ?? null,
+      kind: hasComponent ? 'component' : 'host',
+      perform: hasPerform ? perform : null,
+      lookup: hasPerform ? (lookup ?? null) : null,
+      component: hasComponent ? component : null,
+      grant: hasComponent ? grant : undefined,
+      prepared: null,
       sends: Object.freeze([...agentDecl.sends]),
       allowedEvents: new Set(agentDecl.sends),
     });
@@ -339,6 +379,8 @@ export async function openRunner({
   generateKey = defaultGenerateKey,
   moduleBindings = undefined,
   flushRetryDelay = DEFAULT_FLUSH_RETRY_MS,
+  box = undefined,
+  protectedPaths = undefined,
 } = {}) {
   if (!runtime || typeof runtime.open !== 'function' || typeof runtime.interface !== 'function') {
     throw new TypeError('runtime must be a loaded Caveat runtime');
@@ -347,6 +389,12 @@ export async function openRunner({
   if (typeof generateKey !== 'function') throw new TypeError('generateKey must be a function');
   if (typeof flushRetryDelay !== 'number' || !Number.isFinite(flushRetryDelay) || flushRetryDelay < 0) {
     throw new TypeError('flushRetryDelay must be a non-negative finite number');
+  }
+  if (box !== undefined && (!isObject(box) || typeof box.prepareTask !== 'function')) {
+    throw new RunnerError('config', 'box must be a TaskBox created by caveat-lang/box');
+  }
+  if (protectedPaths !== undefined && !isObject(protectedPaths)) {
+    throw new RunnerError('config', 'protectedPaths must be an object');
   }
   if (typeof store.readLog !== 'function' || typeof store.appendLog !== 'function'
     || typeof store.acquireLock !== 'function' || typeof store.readRunnerState !== 'function'
@@ -359,16 +407,54 @@ export async function openRunner({
 
   const digest = sourceDigest(source);
   const iface = runtime.interface(source);
-  const validatedTasks = validateTasksAgainstInterface(iface, agent, tasks);
+  const validatedTasks = validateTasksAgainstInterface(iface, agent, tasks, { hasBox: box !== undefined });
   const taskBySeries = new Map(validatedTasks.map(task => [task.answers, task]));
   const taskByStart = new Map(validatedTasks.map(task => [task.start, task]));
   const taskByStop = new Map(validatedTasks.map(task => [task.stop, task]));
   const taskAgents = new Set(validatedTasks.map(task => task.agent));
 
+  // Prepare and validate every boxed WebAssembly component and grant BEFORE
+  // opening, locking or writing the store.
+  const preparedTasks = [];
+  const disposePrepared = async () => {
+    for (const prepared of preparedTasks) {
+      try { await prepared.dispose?.(); } catch { /* ignore */ }
+    }
+  };
+  const allComponentPaths = validatedTasks
+    .filter(task => task.kind === 'component' && typeof task.component === 'string')
+    .map(task => task.component);
+  const mergedProtectedPaths = {
+    store: typeof store.directory === 'string' ? store.directory : (protectedPaths?.store ?? null),
+    program: protectedPaths?.program ?? null,
+    tasks: protectedPaths?.tasks ?? null,
+    components: [...allComponentPaths, ...(protectedPaths?.components ?? [])],
+    extra: protectedPaths?.extra ?? [],
+  };
+  try {
+    for (const task of validatedTasks) {
+      if (task.kind === 'component') {
+        const prepared = await box.prepareTask({
+          agent: task.agent,
+          answers: task.answers,
+          component: task.component,
+          grant: task.grant,
+          protectedPaths: mergedProtectedPaths,
+        });
+        task.prepared = prepared;
+        preparedTasks.push(prepared);
+      }
+    }
+  } catch (error) {
+    await disposePrepared();
+    throw error;
+  }
+
   let host;
   try {
     host = await openHost({ runtime, source, store, log: true, moduleBindings });
   } catch (error) {
+    await disposePrepared();
     throw wrapStarterError(error);
   }
 
@@ -400,6 +486,7 @@ export async function openRunner({
     }
   } catch (error) {
     await host.close();
+    await disposePrepared();
     throw wrapStarterError(error);
   }
 
@@ -599,13 +686,12 @@ export async function openRunner({
     return { report, close };
   }
 
-  async function invokeWithTimeout(task, id, revision, key, fn, outcomeTracker, requireWaiting = false) {
+  async function invokeWithTimeout(task, id, revision, key, fnOrMode, outcomeTracker, requireWaiting = false) {
     const controller = new AbortController();
     let set = runningControllers.get(id);
     if (!set) { set = new Set(); runningControllers.set(id, set); }
     set.add(controller);
 
-    const request = buildTaskRequest(task, id, revision, key, controller.signal);
     const { report, close: closeReport } = makeTryReport(task, id, revision, outcomeTracker);
 
     let timer = null;
@@ -630,13 +716,37 @@ export async function openRunner({
         if (!controller.signal.aborted) controller.abort(new Error(`request ${id} is no longer waiting`));
         return undefined;
       }
-      return fn(request, report);
+      if (task.kind === 'component') {
+        const snapshot = host.snapshot();
+        const boxRequest = Object.freeze({
+          id,
+          revision,
+          key,
+          value: snapshot.commitment_bases?.[id]?.value ?? null,
+          grounds: buildRequestGrounds(snapshot, id),
+        });
+        const hooks = {
+          signal: controller.signal,
+          waiting: () => isRequestWaiting(task.answers, id),
+          report,
+        };
+        return fnOrMode === 'lookup'
+          ? task.prepared.runLookup(boxRequest, hooks)
+          : task.prepared.runPerform(boxRequest, hooks);
+      }
+      const request = buildTaskRequest(task, id, revision, key, controller.signal);
+      return fnOrMode(request, report);
     });
     // Prevent unhandled rejection if work settles after a timeout.
     workPromise.catch(() => {});
 
     try {
-      await Promise.race([workPromise, timeoutPromise]);
+      const winner = await Promise.race([workPromise, timeoutPromise]);
+      // For boxed tasks, wait briefly for worker.terminate() cleanup after an
+      // abort so no worker outlives its try or runner.close().
+      if (task.kind === 'component' && (winner?.timedOut || winner?.closed)) {
+        await Promise.race([workPromise.catch(() => {}), sleep(2000)]);
+      }
     } catch {
       // A task that throws reports nothing; retries or lookup/stop follow.
     } finally {
@@ -674,7 +784,7 @@ export async function openRunner({
       if (closing || closed || host.state !== 'open') return true;
       if (hasAnswer()) return true;
       if (!isRequestWaiting(task.answers, id)) break;
-      await invokeWithTimeout(task, id, revision, key, task.perform, tracker, true);
+      await invokeWithTimeout(task, id, revision, key, task.kind === 'component' ? 'perform' : task.perform, tracker, true);
       if (hasAnswer()) return true;
       if (tracker.reportRefused) break;
     }
@@ -684,7 +794,8 @@ export async function openRunner({
 
     // 2. Give-up path: lookup (at most once) then stop.
     const beforeLookup = runnerState.requests[id];
-    if (task.lookup && !beforeLookup?.lookup_called) {
+    const hasLookup = task.kind === 'component' ? true : Boolean(task.lookup);
+    if (hasLookup && !beforeLookup?.lookup_called) {
       try {
         await mutateRunnerState(draft => {
           const item = ensureEntry(draft, id);
@@ -696,7 +807,7 @@ export async function openRunner({
       }
       if (closing || closed || host.state !== 'open') return true;
       if (hasAnswer()) return true;
-      await invokeWithTimeout(task, id, revision, key, task.lookup, tracker);
+      await invokeWithTimeout(task, id, revision, key, task.kind === 'component' ? 'lookup' : task.lookup, tracker);
       if (hasAnswer()) return true;
     }
 
@@ -993,6 +1104,7 @@ export async function openRunner({
         await stateQueue;
       } catch { /* ignore */ }
       closed = true;
+      await disposePrepared();
       await host.close();
     },
   };

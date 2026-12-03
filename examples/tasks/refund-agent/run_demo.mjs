@@ -59,8 +59,10 @@ export async function runDemo({ quiet = false } = {}) {
         attempts: 1,
         timeout: 40,
         async perform(request, report) {
-          // Wait past the 40ms timeout, then attempt a late report on the closed try handle.
-          await new Promise((resolve) => setTimeout(resolve, 90));
+          // Wait until the 40ms timeout aborts the try, then attempt a late report on the closed try handle.
+          if (!request.signal.aborted) {
+            await new Promise((resolve) => request.signal.addEventListener('abort', resolve, { once: true }));
+          }
           staleReportResult = await report('refunded', { receipt: 're_stale_try' });
           try1Finished();
         },

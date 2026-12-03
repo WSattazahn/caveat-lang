@@ -1,0 +1,1355 @@
+// Step 3 JavaScript capability-boxed WebAssembly task runner tests
+// (caveat-lang/box, docs/design/boxed-tasks.md, spec/wit/caveat-task-0.1.0.wit).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { real, repo } from './helpers.mjs';
+import {
+  COMPONENT_WORLD,
+  HOST_INTERFACE,
+  createJcoBox,
+  executeGrantedHttp,
+  inspectComponent,
+  isAllowedComponentImport,
+  isBlockedIp,
+  isLoopbackIp,
+  normalizeGrant,
+  normalizeHttpOrigin,
+  validateProtectedDirs,
+  validateTaskComponent,
+} from '../lib/box-node.mjs';
+import { openRunner, RunnerError } from '../lib/run.mjs';
+import { fileStore } from '../lib/starter-node.mjs';
+
+const cli = fileURLToPath(new URL('../bin/caveat.mjs', import.meta.url));
+const kitDir = fileURLToPath(new URL('..', import.meta.url));
+const boxNodeHref = new URL('../lib/box-node.mjs', import.meta.url).href;
+
+const REFUND_PROGRAM = `
+claim refund_due;
+evidence ticket from "the support ticket";
+evidence manager from "a manager's go-ahead";
+evidence runner_log from "the task runner";
+evidence provider from "the payment provider";
+evidence provider_error from "the payment provider's error";
+evidence ping_note from "concurrent app ping";
+readings tickets from ticket limit 16;
+readings approvals from manager limit 16;
+readings starts from runner_log limit 16;
+readings stops from runner_log limit 16;
+readings receipts from provider limit 16;
+readings failures from provider_error limit 16;
+decisions refund limit 16;
+identifiers limit 256;
+state pending = 0;
+state asked = 0;
+state started = 0;
+state stopped = 0;
+state pings = 0;
+
+agent support sends request_refund, ping;
+agent manager sends approve;
+agent runner sends refund_started, refund_stopped;
+agent payments sends refunded, refund_failed;
+
+event request_refund order id, amount min 0 max 10000;
+event approve order id;
+event ping;
+event refund_started revision min 1 max 16, key id;
+event refund_stopped revision min 1 max 16;
+event refunded revision min 1 max 16, receipt id;
+event refund_failed revision min 1 max 16;
+
+on ping set pings = pings + 1;
+on request_refund when committed(refund) and not reopened(refund) and not resolved(refund)
+    reject "A refund is still waiting for its answer.";
+on request_refund sample tickets = amount supports refund_due noting order;
+on request_refund set pending = order;
+on request_refund set asked = 1;
+on approve when asked == 0 reject "There is no new ticket to approve.";
+on approve sample approvals = order;
+on approve commit refund because enough using latest(tickets)
+    permitted by latest(approvals) for pending;
+on approve set asked = 0;
+
+on refund_started when not committed(refund) or reopened(refund) or resolved(refund)
+    reject "No refund is waiting to be paid.";
+on refund_started when revision != history_count(refund) reject "This is not the current refund.";
+on refund_started when started == revision reject "This refund has already started.";
+on refund_started sample starts = revision noting key;
+on refund_started set started = revision;
+on refund_stopped when resolved(revision(refund, revision)) reject "This refund is already answered.";
+on refund_stopped sample stops = revision;
+on refund_stopped when revision == history_count(refund) set stopped = revision;
+
+on refunded sample receipts = revision noting receipt;
+on refunded resolve revision(refund, revision) = 1 because latest(receipts);
+on refund_failed sample failures = 1;
+on refund_failed resolve revision(refund, revision) = 0 because latest(failures);
+
+bind refund.status = if(not committed(refund), "none",
+    if(reopened(refund), "reopened", if(resolved(refund), "paid or failed",
+        if(stopped == history_count(refund), "needs a person", "asked"))));
+bind refund.pings = pings;
+`;
+
+// ------------------------------------------------------------------ Component Model & Core Wasm binary builders
+
+function u32Leb(n) {
+  const out = [];
+  let v = n >>> 0;
+  do {
+    let b = v & 0x7f;
+    v >>>= 7;
+    if (v !== 0) b |= 0x80;
+    out.push(b);
+  } while (v !== 0);
+  return out;
+}
+
+function encodeName(str, tag = 0x00) {
+  const utf8 = Buffer.from(str, 'utf8');
+  return [tag, ...u32Leb(utf8.length), ...utf8];
+}
+
+function section(id, payload) {
+  return [id, ...u32Leb(payload.length), ...payload];
+}
+
+/**
+ * Builds a valid WebAssembly Component Model binary (version 0x0d, layer 0x01)
+ * with exact section 10 (imports) and section 11 (exports), plus an optional
+ * custom section carrying a test tag so mock jco.transpile can dispatch per component.
+ */
+function buildComponentBinary({
+  imports = [HOST_INTERFACE],
+  exports = ['perform', 'lookup'],
+  tag = 'default',
+  extraCustomBytes = 0,
+} = {}) {
+  const parts = [0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00];
+
+  // Section 10: component imports (instance imports, tag 0x05 + typeidx 0)
+  if (imports.length > 0) {
+    const body = [...u32Leb(imports.length)];
+    for (const imp of imports) {
+      const name = typeof imp === 'string' ? imp : imp.name;
+      const descTag = typeof imp === 'string' ? 0x05 : (imp.descTag ?? 0x05);
+      const nameTag = name.includes(':') ? 0x01 : 0x00;
+      body.push(...encodeName(name, nameTag), descTag, ...u32Leb(0));
+    }
+    parts.push(...section(10, body));
+  }
+
+  // Section 11: component exports (func exports, sort 0x01, idx, no desc 0x00)
+  if (exports.length > 0) {
+    const body = [...u32Leb(exports.length)];
+    exports.forEach((exp, idx) => {
+      const name = typeof exp === 'string' ? exp : exp.name;
+      const sort = typeof exp === 'string' ? 0x01 : (exp.sort ?? 0x01);
+      body.push(...encodeName(name, 0x00), sort, ...u32Leb(idx), 0x00);
+    });
+    parts.push(...section(11, body));
+  }
+
+  // Section 0: custom section identifying the test behavior for the test jco adapter
+  const customName = Buffer.from('caveat-test-tag', 'utf8');
+  const tagBytes = Buffer.from(tag, 'utf8');
+  const pad = extraCustomBytes > 0 ? new Array(extraCustomBytes).fill(0) : [];
+  parts.push(...section(0, [...u32Leb(customName.length), ...customName, ...tagBytes, ...pad]));
+  return new Uint8Array(parts);
+}
+
+function readCustomTag(bytes) {
+  const marker = Buffer.from('caveat-test-tag', 'utf8');
+  const buf = Buffer.from(bytes);
+  const idx = buf.indexOf(marker);
+  if (idx < 0) return 'default';
+  return buf.subarray(idx + marker.length).toString('utf8').replace(/\0+$/, '');
+}
+
+// Real Core WebAssembly module: (module (func (export "spin") (loop (br 0))))
+// Executes a genuine infinite WebAssembly CPU loop inside V8.
+const CORE_WASM_INFINITE_LOOP = new Uint8Array([
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  // Type section: () -> ()
+  0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+  // Function section: func 0 has type 0
+  0x03, 0x02, 0x01, 0x00,
+  // Export section: export "spin" func 0
+  0x07, 0x08, 0x01, 0x04, 0x73, 0x70, 0x69, 0x6e, 0x00, 0x00,
+  // Code section: loop (blocktype empty 0x40), br 0, end, end
+  0x0a, 0x09, 0x01, 0x07, 0x00, 0x03, 0x40, 0x0c, 0x00, 0x0b, 0x0b,
+]);
+
+// Real Core WebAssembly module with UNBOUNDED memory (flags 0x00, initial 1 page)
+// and exported grow(delta: i32) -> i32 executing `memory.grow`:
+//   (module
+//     (memory (export "mem") 1)
+//     (func (export "grow") (param i32) (result i32)
+//       (memory.grow (local.get 0))))
+function buildCoreMemoryGrowerWasm(initialPages = 1) {
+  const memPayload = [0x01, 0x00, ...u32Leb(initialPages)]; // 1 memory, unbounded (0x00)
+  return new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    // Type section: (i32) -> (i32)
+    0x01, 0x06, 0x01, 0x60, 0x01, 0x7f, 0x01, 0x7f,
+    // Function section: func 0 type 0
+    0x03, 0x02, 0x01, 0x00,
+    // Memory section (id 5): initialPages, NO maximum (0x00)
+    ...section(5, memPayload),
+    // Export section: "mem" (mem 0), "grow" (func 0)
+    0x07, 0x0e, 0x02,
+    0x03, 0x6d, 0x65, 0x6d, 0x02, 0x00,
+    0x04, 0x67, 0x72, 0x6f, 0x77, 0x00, 0x00,
+    // Code section: local.get 0 (0x20 0x00), memory.grow 0 (0x40 0x00), end (0x0b)
+    0x0a, 0x08, 0x01, 0x06, 0x00, 0x20, 0x00, 0x40, 0x00, 0x0b,
+  ]);
+}
+
+/**
+ * Lightweight zero-dependency jco-compatible test transpiler. Produces real
+ * `--instantiation async --no-nodejs-compat` JS glue + real core `.wasm`
+ * modules executed inside box-worker.mjs against Caveat's real WASI 0.2 host.
+ */
+function makeTestJco(handlersByTag) {
+  return {
+    async transpile(bytes, options) {
+      assert.equal(options.instantiation, 'async');
+      assert.equal(options.noNodejsCompat, true);
+      const tag = readCustomTag(bytes);
+      const spec = handlersByTag[tag];
+      if (!spec) throw new Error(`no test handler registered for tag ${tag}`);
+      const files = new Map();
+      files.set('task.js', spec.glue);
+      for (const [name, wasmBytes] of Object.entries(spec.coreModules ?? {})) {
+        files.set(name, wasmBytes);
+      }
+      return {
+        files,
+        imports: spec.imports ?? [HOST_INTERFACE],
+        exports: [['perform', 'function'], ['lookup', 'function']],
+      };
+    },
+  };
+}
+
+async function withTempDir(fn) {
+  const dir = await mkdtemp(path.join(tmpdir(), 'caveat-box-test-'));
+  try {
+    return await fn(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function startHttpServer(handler) {
+  const server = http.createServer(handler);
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const addr = server.address();
+  return {
+    server,
+    port: addr.port,
+    origin: `http://127.0.0.1:${addr.port}`,
+    close: () => new Promise(resolve => {
+      server.closeAllConnections?.();
+      server.close(() => resolve());
+    }),
+  };
+}
+
+// ------------------------------------------------------------------ 1. WIT contract consistency
+
+test('spec/wit/caveat-task-0.1.0.wit matches the design note and declares use host.{request}', async () => {
+  const witPath = path.join(repo, 'spec', 'wit', 'caveat-task-0.1.0.wit');
+  const wit = await readFile(witPath, 'utf8');
+  assert.match(wit, /^package caveat:task@0\.1\.0;/m);
+  assert.match(wit, /\binterface host \{/);
+  assert.match(wit, /\bworld task \{/);
+  assert.match(wit, /\bimport host;/);
+  assert.match(wit, /\buse host\.\{request\};/);
+  assert.match(wit, /\bexport perform: func\(req: request\) -> result<_, string>;/);
+  assert.match(wit, /\bexport lookup: func\(req: request\) -> result<_, string>;/);
+
+  const design = await readFile(path.join(repo, 'docs', 'design', 'boxed-tasks.md'), 'utf8');
+  const match = /```wit\r?\n([\s\S]*?)```/.exec(design);
+  assert.ok(match, 'boxed-tasks.md must include a ```wit block');
+  assert.equal(match[1].replaceAll('\r\n', '\n').trim(), wit.replaceAll('\r\n', '\n').trim());
+});
+
+// ------------------------------------------------------------------ 2. Component inspection & startup checks
+
+test('inspectComponent and validateTaskComponent accept allowed WASI 0.2 imports and refuse disallowed or malformed binaries before touching the store', async () => {
+  const valid = buildComponentBinary({
+    imports: [
+      HOST_INTERFACE,
+      'wasi:cli/environment@0.2.2',
+      'wasi:http/outgoing-handler@0.2.2',
+      'wasi:filesystem/preopens@0.2.2',
+      'wasi:sockets/tcp@0.2.2',
+    ],
+    exports: ['perform', 'lookup'],
+  });
+  const info = validateTaskComponent(valid);
+  assert.equal(info.world, COMPONENT_WORLD);
+  assert.equal(info.imports.length, 5);
+  assert.deepEqual(info.exports.map(e => e.name), ['perform', 'lookup']);
+
+  assert.equal(isAllowedComponentImport(HOST_INTERFACE), true);
+  assert.equal(isAllowedComponentImport('wasi:http/outgoing-handler@0.2.6'), true);
+  assert.equal(isAllowedComponentImport('wasi:http/outgoing-handler@0.3.0'), false);
+  assert.equal(isAllowedComponentImport('wasi:nn/graph@0.2.0'), false);
+  assert.equal(isAllowedComponentImport('custom:shell/exec@0.1.0'), false);
+  assert.equal(isAllowedComponentImport('wasi:cli/environment'), false);
+
+  // Core Wasm module is refused with a clear message.
+  assert.throws(
+    () => inspectComponent(CORE_WASM_INFINITE_LOOP),
+    err => err instanceof RunnerError && err.kind === 'config' && /core WebAssembly module/.test(err.message),
+  );
+  // Truncated binary is refused.
+  assert.throws(
+    () => inspectComponent(new Uint8Array([0x00, 0x61, 0x73, 0x6d])),
+    err => err instanceof RunnerError && err.kind === 'config',
+  );
+  // Missing lookup export is refused.
+  const noLookup = buildComponentBinary({ imports: [HOST_INTERFACE], exports: ['perform'] });
+  assert.throws(
+    () => validateTaskComponent(noLookup),
+    err => err instanceof RunnerError && err.kind === 'config' && /lookup/.test(err.message),
+  );
+
+  // Disallowed import fails openRunner BEFORE recording any start or writing store files.
+  const evilImport = buildComponentBinary({
+    imports: [HOST_INTERFACE, 'evil:host/shell@0.1.0'],
+    exports: ['perform', 'lookup'],
+  });
+  let transpileCalled = false;
+  const spyJco = {
+    transpile() {
+      transpileCalled = true;
+      return { files: new Map() };
+    },
+  };
+  await withTempDir(async dir => {
+    const storeDir = path.join(dir, 'store');
+    const store = await fileStore(storeDir);
+    await assert.rejects(
+      () => openRunner({
+        runtime: real,
+        source: REFUND_PROGRAM,
+        store,
+        agent: 'runner',
+        box: createJcoBox({ jco: spyJco }),
+        tasks: [{
+          agent: 'payments',
+          answers: 'refund',
+          start: 'refund_started',
+          stop: 'refund_stopped',
+          component: evilImport,
+        }],
+      }),
+      err => err instanceof RunnerError && err.kind === 'config' && /evil:host\/shell@0\.1\.0/.test(err.message),
+    );
+    assert.equal(transpileCalled, false, 'jco.transpile must never run on a component with disallowed imports');
+    await assert.rejects(() => readFile(path.join(storeDir, 'events.jsonl')));
+    await assert.rejects(() => readFile(path.join(storeDir, 'checkpoint.json')));
+    await assert.rejects(() => readFile(path.join(storeDir, 'runner.json')));
+  });
+
+  // Oversized component binary and slow transpile are refused before touching the store.
+  const big = buildComponentBinary({ extraCustomBytes: 2048 });
+  assert.throws(
+    () => validateTaskComponent(big, { maxComponentBytes: 512 }),
+    err => err instanceof RunnerError && err.kind === 'config' && /maxComponentBytes/.test(err.message),
+  );
+
+  await withTempDir(async dir => {
+    const storeDir = path.join(dir, 'store');
+    const store = await fileStore(storeDir);
+    const slowJco = { transpile: () => new Promise(resolve => setTimeout(() => resolve({ files: new Map() }), 5000)) };
+    await assert.rejects(
+      () => openRunner({
+        runtime: real,
+        source: REFUND_PROGRAM,
+        store,
+        agent: 'runner',
+        box: createJcoBox({ jco: slowJco, prepareTimeout: 40 }),
+        tasks: [{
+          agent: 'payments',
+          answers: 'refund',
+          start: 'refund_started',
+          stop: 'refund_stopped',
+          component: valid,
+        }],
+      }),
+      err => err instanceof RunnerError && err.kind === 'config' && /timed out/.test(err.message),
+    );
+  });
+
+  // Mutual exclusivity of perform vs component and requirement for box option.
+  await withTempDir(async dir => {
+    const storeDir = path.join(dir, 'store');
+    const store = await fileStore(storeDir);
+    await assert.rejects(
+      () => openRunner({
+        runtime: real,
+        source: REFUND_PROGRAM,
+        store,
+        agent: 'runner',
+        tasks: [{
+          agent: 'payments',
+          answers: 'refund',
+          start: 'refund_started',
+          stop: 'refund_stopped',
+          component: valid,
+        }],
+      }),
+      err => err instanceof RunnerError && err.kind === 'config' && /box/.test(err.message),
+    );
+    await assert.rejects(
+      () => openRunner({
+        runtime: real,
+        source: REFUND_PROGRAM,
+        store,
+        agent: 'runner',
+        tasks: [{
+          agent: 'payments',
+          answers: 'refund',
+          start: 'refund_started',
+          stop: 'refund_stopped',
+          perform: () => {},
+          grant: { clock: true },
+        }],
+      }),
+      err => err instanceof RunnerError && err.kind === 'config' && /grant/.test(err.message),
+    );
+    await assert.rejects(
+      () => openRunner({
+        runtime: real,
+        source: REFUND_PROGRAM,
+        store,
+        agent: 'runner',
+        box: createJcoBox({ jco: spyJco }),
+        tasks: [{
+          agent: 'payments',
+          answers: 'refund',
+          start: 'refund_started',
+          stop: 'refund_stopped',
+          perform: () => {},
+          component: valid,
+        }],
+      }),
+      err => err instanceof RunnerError && err.kind === 'config' && /both perform and component/.test(err.message),
+    );
+  });
+});
+
+// ------------------------------------------------------------------ 3. Protected-path exclusions on grant.dirs
+
+test('grants reaching the store (direct, parent, child or symlink), component, tasks module, program or Caveat package fail openRunner', async () => {
+  await withTempDir(async dir => {
+    const storeDir = path.join(dir, 'store');
+    const storeSub = path.join(storeDir, 'nested');
+    const compDir = path.join(dir, 'comp');
+    const progDir = path.join(dir, 'prog');
+    const tasksDir = path.join(dir, 'tasks');
+    const okDataDir = path.join(dir, 'data');
+    const linkToStore = path.join(dir, 'link-to-store');
+
+    await mkdir(storeSub, { recursive: true });
+    await mkdir(compDir, { recursive: true });
+    await mkdir(progDir, { recursive: true });
+    await mkdir(tasksDir, { recursive: true });
+    await mkdir(okDataDir, { recursive: true });
+
+    const compPath = path.join(compDir, 'pay.wasm');
+    const progPath = path.join(progDir, 'refund.cav');
+    const tasksPath = path.join(tasksDir, 'tasks.mjs');
+    await writeFile(compPath, buildComponentBinary({ tag: 'noop' }));
+    await writeFile(progPath, REFUND_PROGRAM);
+    await writeFile(tasksPath, 'export const tasks = [];\n');
+
+    let symlinkCreated = false;
+    try {
+      await symlink(storeDir, linkToStore, process.platform === 'win32' ? 'junction' : 'dir');
+      symlinkCreated = true;
+    } catch {
+      symlinkCreated = false;
+    }
+
+    const noopJco = makeTestJco({
+      noop: { glue: 'export async function instantiate() { return { perform() {}, lookup() {} }; }' },
+    });
+    const box = createJcoBox({ jco: noopJco });
+    const protectedPaths = { program: progPath, tasks: tasksPath };
+
+    const forbidden = [
+      ['store direct', storeDir],
+      ['store parent', dir],
+      ['store child', storeSub],
+      ...(symlinkCreated ? [['store symlink', linkToStore]] : []),
+      ['component directory', compDir],
+      ['program directory', progDir],
+      ['tasks module directory', tasksDir],
+      ['Caveat package root', kitDir],
+      ['Caveat package subdir', path.join(kitDir, 'lib')],
+    ];
+
+    const resolvedStore = await fileStore(storeDir);
+    for (const [label, targetPath] of forbidden) {
+      await assert.rejects(
+        () => openRunner({
+          runtime: real,
+          source: REFUND_PROGRAM,
+          store: resolvedStore,
+          agent: 'runner',
+          box,
+          protectedPaths,
+          tasks: [{
+            agent: 'payments',
+            answers: 'refund',
+            start: 'refund_started',
+            stop: 'refund_stopped',
+            component: compPath,
+            grant: { dirs: [{ path: targetPath, guest: '/mnt', mode: 'ro' }] },
+          }],
+        }),
+        err => err instanceof RunnerError && err.kind === 'config' && /overlaps/.test(err.message),
+        `granting ${label} (${targetPath}) must be refused as overlapping a protected path`,
+      );
+    }
+
+    // An unrelated sibling directory is accepted cleanly.
+    const allowed = await validateProtectedDirs(
+      [{ path: okDataDir, guest: '/data', mode: 'ro' }],
+      { store: storeDir, program: progPath, tasks: tasksPath, components: [compPath] },
+    );
+    assert.equal(allowed.length, 1);
+    assert.equal(allowed[0].guest, '/data');
+  });
+});
+
+// ------------------------------------------------------------------ 4. HTTP origin allowlist, redirect denial, SSRF IP blocking & zero env
+
+test('HTTP origin normalization, SSRF IP blocking, and DNS pinning enforce strict policy', async () => {
+  assert.equal(isBlockedIp('127.0.0.1'), true);
+  assert.equal(isBlockedIp('10.0.0.1'), true);
+  assert.equal(isBlockedIp('172.16.5.1'), true);
+  assert.equal(isBlockedIp('192.168.1.5'), true);
+  assert.equal(isBlockedIp('169.254.169.254'), true);
+  assert.equal(isBlockedIp('0.0.0.0'), true);
+  assert.equal(isBlockedIp('224.0.0.1'), true);
+  assert.equal(isBlockedIp('::'), true);
+  assert.equal(isBlockedIp('::1'), true);
+  assert.equal(isBlockedIp('fc00::1'), true);
+  assert.equal(isBlockedIp('fe80::1'), true);
+  assert.equal(isBlockedIp('::ffff:127.0.0.1'), true);
+  assert.equal(isBlockedIp('::ffff:169.254.169.254'), true);
+  assert.equal(isBlockedIp('64:ff9b::169.254.169.254'), true);
+  assert.equal(isBlockedIp('2002:7f00:1::'), true);
+  assert.equal(isBlockedIp('not-an-ip'), true);
+  assert.equal(isBlockedIp('93.184.216.34'), false);
+  assert.equal(isBlockedIp('2606:2800:220:1:248:1893:25c8:1946'), false);
+
+  assert.equal(isLoopbackIp('127.0.0.1'), true);
+  assert.equal(isLoopbackIp('::1'), true);
+  assert.equal(isLoopbackIp('127.0.0.2'), false);
+
+  // Bare hostname defaults to https://
+  assert.equal(normalizeHttpOrigin('api.payments.example').origin, 'https://api.payments.example');
+  // Plain http refused without opt-in, and refused for non-loopback or missing port even with opt-in
+  assert.throws(() => normalizeHttpOrigin('http://127.0.0.1:8080'), RunnerError);
+  assert.throws(() => normalizeHttpOrigin('http://example.com:8080', { allowLoopbackHttp: true }), RunnerError);
+  assert.throws(() => normalizeHttpOrigin('http://localhost:8080', { allowLoopbackHttp: true }), RunnerError);
+  assert.throws(() => normalizeHttpOrigin('http://127.0.0.1', { allowLoopbackHttp: true }), RunnerError);
+  assert.throws(() => normalizeHttpOrigin('https://*.example.com'), RunnerError);
+  assert.throws(() => normalizeHttpOrigin('https://user:pass@example.com'), RunnerError);
+  assert.throws(() => normalizeHttpOrigin('https://example.com/path'), RunnerError);
+  assert.throws(() => normalizeHttpOrigin('https://169.254.169.254'), RunnerError);
+  assert.throws(() => normalizeHttpOrigin('https://127.0.0.1'), RunnerError);
+  assert.equal(
+    normalizeHttpOrigin('http://127.0.0.1:4567', { allowLoopbackHttp: true }).origin,
+    'http://127.0.0.1:4567',
+  );
+
+  // DNS resolution returning private or metadata IP is blocked before connecting.
+  const grant = normalizeGrant({ http: ['https://api.payments.example'] });
+  const blockedMetadata = await executeGrantedHttp(
+    { method: 'GET', url: 'https://api.payments.example/charge' },
+    grant,
+    { lookupFn: async () => [{ address: '169.254.169.254', family: 4 }] },
+  );
+  assert.deepEqual(blockedMetadata, { ok: false, errorTag: 'destination-ip-prohibited' });
+
+  // Mixed public + private DNS answer also fails closed.
+  const blockedMixed = await executeGrantedHttp(
+    { method: 'GET', url: 'https://api.payments.example/charge' },
+    grant,
+    { lookupFn: async () => [{ address: '93.184.216.34', family: 4 }, { address: '10.0.0.5', family: 4 }] },
+  );
+  assert.deepEqual(blockedMixed, { ok: false, errorTag: 'destination-ip-prohibited' });
+});
+
+test('boxed component reaches granted origin, is denied on ungranted origin and 302 redirect, and reads zero host env vars', async () => {
+  let portBHits = 0;
+  const serverB = await startHttpServer((_req, res) => {
+    portBHits += 1;
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('SECRET_FROM_B');
+  });
+  const serverA = await startHttpServer((req, res) => {
+    if (req.url === '/pay') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ receipt: 're_port_a_ok' }));
+      return;
+    }
+    if (req.url === '/redirect-to-b') {
+      res.writeHead(302, { location: `${serverB.origin}/secret` });
+      res.end();
+      return;
+    }
+    if (req.url === '/oversized') {
+      res.writeHead(200, { 'content-type': 'application/octet-stream' });
+      res.end(Buffer.alloc(16 * 1024, 0x41));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  try {
+    const glue = `
+      export async function instantiate(_getCoreModule, imports) {
+        const host = imports['caveat:task/host@0.1.0'];
+        const env = imports['wasi:cli/environment@0.2.2'];
+        const clocks = imports['wasi:clocks/wall-clock@0.2.2'];
+        const rand = imports['wasi:random/random@0.2.2'];
+        const seed = imports['wasi:random/insecure-seed@0.2.2'];
+        const sockets = imports['wasi:sockets/tcp-create-socket@0.2.2'];
+        const httpTypes = imports['wasi:http/types@0.2.2'];
+        const httpOut = imports['wasi:http/outgoing-handler@0.2.2'];
+
+        function doGet(authority, pathWithQuery) {
+          const req = new httpTypes.OutgoingRequest(new httpTypes.Fields());
+          req.setMethod({ tag: 'get' });
+          req.setScheme({ tag: 'HTTP' });
+          req.setAuthority(authority);
+          req.setPathWithQuery(pathWithQuery);
+          const fut = httpOut.handle(req);
+          const res = fut.get().val;
+          if (res.tag === 'err') return { ok: false, errorTag: res.val.tag };
+          const status = res.val.status();
+          const locVals = res.val.headers().get('location');
+          const location = locVals.length ? new TextDecoder().decode(locVals[0]) : null;
+          const stream = res.val.consume().stream();
+          const chunks = [];
+          while (true) {
+            try { chunks.push(stream.blockingRead(4096n)); } catch (e) { if (e?.tag === 'closed') break; throw e; }
+          }
+          const total = chunks.reduce((s, c) => s + c.length, 0);
+          const merged = new Uint8Array(total);
+          let off = 0;
+          for (const c of chunks) { merged.set(c, off); off += c.length; }
+          return { ok: true, status, location, text: new TextDecoder().decode(merged) };
+        }
+
+        return {
+          perform(req) {
+            // 1. Zero host environment variables and zero ungranted clock/random/sockets.
+            if (env.getEnvironment().length !== 0) throw new Error('leaked env');
+            if (env.getArguments().length !== 0) throw new Error('leaked argv');
+            const now = clocks.now();
+            if (now.seconds !== 0n || now.nanoseconds !== 0) throw new Error('leaked clock');
+            const s = seed.insecureSeed();
+            if (s[0] !== 0n || s[1] !== 0n) throw new Error('leaked insecure seed');
+            let randDenied = false;
+            try { rand.getRandomBytes(8n); } catch { randDenied = true; }
+            if (!randDenied) throw new Error('random should be denied');
+            let socketDenied = false;
+            try { sockets.createTcpSocket('ipv4'); } catch { socketDenied = true; }
+            if (!socketDenied) throw new Error('sockets should be denied');
+
+            // 2. Allowed PORT_A succeeds.
+            const okA = doGet('127.0.0.1:${serverA.port}', '/pay');
+            if (!okA.ok || okA.status !== 200) throw new Error('PORT_A failed');
+            const parsed = JSON.parse(okA.text);
+
+            // 3. Ungranted PORT_B is denied.
+            const denyB = doGet('127.0.0.1:${serverB.port}', '/secret');
+            if (denyB.ok || denyB.errorTag !== 'HTTP-request-denied') throw new Error('PORT_B should be denied');
+
+            // 4. 302 redirect from PORT_A to PORT_B is NOT auto-followed, and following Location is denied.
+            const redir = doGet('127.0.0.1:${serverA.port}', '/redirect-to-b');
+            if (!redir.ok || redir.status !== 302) throw new Error('expected raw 302');
+            const follow = doGet('127.0.0.1:${serverB.port}', '/secret');
+            if (follow.ok || follow.errorTag !== 'HTTP-request-denied') throw new Error('redirect follow must be denied');
+
+            // 5. Response body past maxHttpBytes is refused.
+            const over = doGet('127.0.0.1:${serverA.port}', '/oversized');
+            if (over.ok || over.errorTag !== 'HTTP-response-body-size') throw new Error('oversized must fail');
+
+            // 6. Report valid receipt.
+            const reply = host.report('refunded', JSON.stringify({ receipt: parsed.receipt }));
+            if (reply.tag !== 'accepted') throw new Error('expected accepted reply');
+          },
+          lookup() {},
+        };
+      }
+    `;
+
+    const componentBytes = buildComponentBinary({
+      imports: [
+        HOST_INTERFACE,
+        'wasi:cli/environment@0.2.2',
+        'wasi:clocks/wall-clock@0.2.2',
+        'wasi:random/random@0.2.2',
+        'wasi:random/insecure-seed@0.2.2',
+        'wasi:sockets/tcp-create-socket@0.2.2',
+        'wasi:http/types@0.2.2',
+        'wasi:http/outgoing-handler@0.2.2',
+      ],
+      tag: 'http-confinement',
+    });
+
+    await withTempDir(async dir => {
+      const storeDir = path.join(dir, 'store');
+      const runner = await openRunner({
+        runtime: real,
+        source: REFUND_PROGRAM,
+        store: await fileStore(storeDir),
+        agent: 'runner',
+        box: createJcoBox({ jco: makeTestJco({ 'http-confinement': { glue } }) }),
+        tasks: [{
+          agent: 'payments',
+          answers: 'refund',
+          start: 'refund_started',
+          stop: 'refund_stopped',
+          attempts: 1,
+          timeout: 5000,
+          component: componentBytes,
+          grant: {
+            http: [serverA.origin],
+            allowLoopbackHttp: true,
+            maxHttpBytes: 4096,
+          },
+        }],
+      });
+      try {
+        await runner.send('request_refund', { order: 'H-1', amount: 120 }, { agent: 'support' });
+        await runner.send('approve', { order: 'H-1' }, { agent: 'manager' });
+        await runner.idle();
+
+        assert.equal(portBHits, 0, 'ungranted PORT_B must never receive a single HTTP request');
+        assert.equal(runner.view().bindings.refund.status, 'paid or failed');
+        const explained = await runner.explain();
+        assert.equal(explained.events.length, 4);
+        assert.equal(explained.events[3].payload.receipt, 're_port_a_ok');
+      } finally {
+        await runner.close();
+      }
+    });
+  } finally {
+    await serverA.close();
+    await serverB.close();
+  }
+});
+
+// ------------------------------------------------------------------ 5. Timeout termination: real Wasm infinite loop + hung HTTP + concurrent send
+
+test('infinite WebAssembly CPU loop is terminated on timeout, retried with same key, without blocking concurrent runner.send', async () => {
+  // Server tracks attempts and records the exact request.key from each try.
+  const seenKeys = [];
+  const server = await startHttpServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    const key = u.searchParams.get('key');
+    seenKeys.push(key);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ attempt: seenKeys.length }));
+  });
+
+  try {
+    const glue = `
+      export async function instantiate(getCoreModule, imports, instantiateCore) {
+        const host = imports['caveat:task/host@0.1.0'];
+        const httpTypes = imports['wasi:http/types@0.2.2'];
+        const httpOut = imports['wasi:http/outgoing-handler@0.2.2'];
+        const mod = await getCoreModule('spin.core.wasm');
+        const core = await instantiateCore(mod, {});
+        return {
+          perform(req) {
+            const outReq = new httpTypes.OutgoingRequest(new httpTypes.Fields());
+            outReq.setMethod({ tag: 'get' });
+            outReq.setScheme({ tag: 'HTTP' });
+            outReq.setAuthority('127.0.0.1:${server.port}');
+            outReq.setPathWithQuery('/try?key=' + encodeURIComponent(req.key));
+            const res = httpOut.handle(outReq).get().val.val;
+            const chunk = res.consume().stream().blockingRead(4096n);
+            const { attempt } = JSON.parse(new TextDecoder().decode(chunk));
+            if (attempt === 1) {
+              // Genuine WebAssembly infinite CPU loop: only worker.terminate() can stop it!
+              core.exports.spin();
+            }
+            host.report('refunded', JSON.stringify({ receipt: 're_after_loop_' + attempt }));
+          },
+          lookup() {},
+        };
+      }
+    `;
+
+    const componentBytes = buildComponentBinary({
+      imports: [HOST_INTERFACE, 'wasi:http/types@0.2.2', 'wasi:http/outgoing-handler@0.2.2'],
+      tag: 'wasm-infinite-loop',
+    });
+
+    await withTempDir(async dir => {
+      const storeDir = path.join(dir, 'store');
+      const runner = await openRunner({
+        runtime: real,
+        source: REFUND_PROGRAM,
+        store: await fileStore(storeDir),
+        agent: 'runner',
+        generateKey: () => 'rk_same_loop_key',
+        box: createJcoBox({
+          jco: makeTestJco({
+            'wasm-infinite-loop': { glue, coreModules: { 'spin.core.wasm': CORE_WASM_INFINITE_LOOP } },
+          }),
+        }),
+        tasks: [{
+          agent: 'payments',
+          answers: 'refund',
+          start: 'refund_started',
+          stop: 'refund_stopped',
+          attempts: 2,
+          timeout: 150,
+          component: componentBytes,
+          grant: { http: [server.origin], allowLoopbackHttp: true },
+        }],
+      });
+      try {
+        await runner.send('request_refund', { order: 'L-1', amount: 80 }, { agent: 'support' });
+        await runner.send('approve', { order: 'L-1' }, { agent: 'manager' });
+
+        // Concurrent runner.send while the Wasm infinite loop is spinning inside the Worker.
+        const pingResult = await runner.send('ping', {}, { agent: 'support' });
+        assert.equal(pingResult.accepted, true);
+        assert.equal(runner.view().bindings.refund.pings, 1);
+
+        await runner.idle();
+        assert.deepEqual(seenKeys, ['rk_same_loop_key', 'rk_same_loop_key']);
+        assert.equal(runner.view().bindings.refund.status, 'paid or failed');
+      } finally {
+        await runner.close();
+      }
+    });
+  } finally {
+    await server.close();
+  }
+});
+
+test('hung HTTP endpoint is aborted and terminated on timeout, retried with same key, without blocking concurrent runner.send', async () => {
+  const seenKeys = [];
+  const hungSockets = [];
+  const server = await startHttpServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    seenKeys.push(u.searchParams.get('key'));
+    if (seenKeys.length === 1) {
+      // Never respond on try 1!
+      hungSockets.push(res.socket);
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ receipt: 're_retry_ok' }));
+  });
+
+  try {
+    const glue = `
+      export async function instantiate(_getCoreModule, imports) {
+        const host = imports['caveat:task/host@0.1.0'];
+        const httpTypes = imports['wasi:http/types@0.2.2'];
+        const httpOut = imports['wasi:http/outgoing-handler@0.2.2'];
+        return {
+          perform(req) {
+            const outReq = new httpTypes.OutgoingRequest(new httpTypes.Fields());
+            outReq.setMethod({ tag: 'get' });
+            outReq.setScheme({ tag: 'HTTP' });
+            outReq.setAuthority('127.0.0.1:${server.port}');
+            outReq.setPathWithQuery('/pay?key=' + encodeURIComponent(req.key));
+            const res = httpOut.handle(outReq).get().val;
+            if (res.tag === 'err') return;
+            const chunk = res.val.consume().stream().blockingRead(4096n);
+            const { receipt } = JSON.parse(new TextDecoder().decode(chunk));
+            host.report('refunded', JSON.stringify({ receipt }));
+          },
+          lookup() {},
+        };
+      }
+    `;
+
+    const componentBytes = buildComponentBinary({
+      imports: [HOST_INTERFACE, 'wasi:http/types@0.2.2', 'wasi:http/outgoing-handler@0.2.2'],
+      tag: 'hung-http',
+    });
+
+    await withTempDir(async dir => {
+      const storeDir = path.join(dir, 'store');
+      const runner = await openRunner({
+        runtime: real,
+        source: REFUND_PROGRAM,
+        store: await fileStore(storeDir),
+        agent: 'runner',
+        generateKey: () => 'rk_same_hung_key',
+        box: createJcoBox({ jco: makeTestJco({ 'hung-http': { glue } }) }),
+        tasks: [{
+          agent: 'payments',
+          answers: 'refund',
+          start: 'refund_started',
+          stop: 'refund_stopped',
+          attempts: 2,
+          timeout: 150,
+          component: componentBytes,
+          grant: { http: [server.origin], allowLoopbackHttp: true },
+        }],
+      });
+      try {
+        await runner.send('request_refund', { order: 'HUNG-1', amount: 45 }, { agent: 'support' });
+        await runner.send('approve', { order: 'HUNG-1' }, { agent: 'manager' });
+
+        // Concurrent send must succeed while try 1 is blocked on the hung HTTP server.
+        const pingResult = await runner.send('ping', {}, { agent: 'support' });
+        assert.equal(pingResult.accepted, true);
+
+        await runner.idle();
+        assert.deepEqual(seenKeys, ['rk_same_hung_key', 'rk_same_hung_key']);
+        assert.equal(runner.view().bindings.refund.status, 'paid or failed');
+      } finally {
+        for (const s of hungSockets) try { s.destroy(); } catch { /* ignore */ }
+        await runner.close();
+      }
+    });
+  } finally {
+    await server.close();
+  }
+});
+
+// ------------------------------------------------------------------ 6. Memory ceiling & report size cap
+
+test('grant.memoryMb clamps core Wasm linear memory growth and maxReportBytes refuses oversized report payloads', async () => {
+  const glue = `
+    export async function instantiate(getCoreModule, imports, instantiateCore) {
+      const host = imports['caveat:task/host@0.1.0'];
+      const mod = await getCoreModule('mem.core.wasm');
+      const core = await instantiateCore(mod, {});
+      return {
+        perform() {
+          // grant.memoryMb = 1 => 16 pages max. Start at 1 page; +1 succeeds (prev 1), +32 must fail (-1)!
+          const okGrow = core.exports.grow(1);
+          if (okGrow !== 1) throw new Error('expected grow(1) to return 1, got ' + okGrow);
+          const blockedGrow = core.exports.grow(32);
+          if (blockedGrow !== -1) throw new Error('expected grow(32) past memoryMb to return -1, got ' + blockedGrow);
+
+          // Oversized report payload must be refused cleanly without touching the store.
+          const huge = JSON.stringify({ receipt: 'x'.repeat(2048) });
+          const refused = host.report('refunded', huge);
+          if (refused.tag !== 'refused' || refused.val.code !== 'payload_invalid') {
+            throw new Error('expected oversized report refusal, got ' + JSON.stringify(refused));
+          }
+
+          const accepted = host.report('refunded', JSON.stringify({ receipt: 're_mem_ok' }));
+          if (accepted.tag !== 'accepted') throw new Error('expected accepted');
+        },
+        lookup() {},
+      };
+    }
+  `;
+
+  const componentBytes = buildComponentBinary({ imports: [HOST_INTERFACE], tag: 'mem-cap' });
+
+  await withTempDir(async dir => {
+    const storeDir = path.join(dir, 'store');
+    const runner = await openRunner({
+      runtime: real,
+      source: REFUND_PROGRAM,
+      store: await fileStore(storeDir),
+      agent: 'runner',
+      box: createJcoBox({
+        jco: makeTestJco({
+          'mem-cap': { glue, coreModules: { 'mem.core.wasm': buildCoreMemoryGrowerWasm(1) } },
+        }),
+        maxReportBytes: 256,
+      }),
+      tasks: [{
+        agent: 'payments',
+        answers: 'refund',
+        start: 'refund_started',
+        stop: 'refund_stopped',
+        attempts: 1,
+        timeout: 5000,
+        component: componentBytes,
+        grant: { memoryMb: 1 },
+      }],
+    });
+    try {
+      await runner.send('request_refund', { order: 'M-1', amount: 20 }, { agent: 'support' });
+      await runner.send('approve', { order: 'M-1' }, { agent: 'manager' });
+      await runner.idle();
+      assert.equal(runner.view().bindings.refund.status, 'paid or failed');
+    } finally {
+      await runner.close();
+    }
+  });
+});
+
+// ------------------------------------------------------------------ 7. Wall Rules 1, 2, 5 & 6 (refused reports leave events.jsonl unchanged; lookup & stop)
+
+test('hostile reports outside agent sends or with another revision receive refused(refusal) and leave events.jsonl byte-for-byte unchanged', async () => {
+  const glue = `
+    export async function instantiate(_getCoreModule, imports) {
+      const host = imports['caveat:task/host@0.1.0'];
+      return {
+        perform(req) {
+          if (!host.waiting()) throw new Error('expected waiting() true');
+          // 1. Disallowed event (belongs to manager, not payments).
+          const r1 = host.report('approve', JSON.stringify({ order: 'FORGED' }));
+          if (r1.tag !== 'refused' || r1.val.origin !== 'input' || r1.val.code !== 'unknown_event') {
+            throw new Error('expected unknown_event refusal: ' + JSON.stringify(r1));
+          }
+          // 2. Conflicting revision.
+          const r2 = host.report('refunded', JSON.stringify({ revision: Number(req.revision) + 1, receipt: 're_wrong' }));
+          if (r2.tag !== 'refused' || r2.val.origin !== 'input' || r2.val.code !== 'payload_invalid') {
+            throw new Error('expected payload_invalid refusal: ' + JSON.stringify(r2));
+          }
+          // 3. Invalid JSON & non-object JSON.
+          const r3 = host.report('refunded', '{not-json');
+          if (r3.tag !== 'refused' || r3.val.code !== 'payload_invalid') throw new Error('expected invalid JSON refusal');
+          const r4 = host.report('refunded', '[1, 2, 3]');
+          if (r4.tag !== 'refused' || r4.val.code !== 'payload_invalid') throw new Error('expected array JSON refusal');
+          // Intentionally report nothing valid in perform so give-up calls lookup!
+        },
+        lookup(req) {
+          // Verify request.key and request.revision (BigInt) arrived cleanly and settle via lookup.
+          if (req.revision !== 1n || req.key !== 'rk_wall_key') throw new Error('bad lookup req');
+          const ok = host.report('refunded', JSON.stringify({ receipt: 're_from_lookup' }));
+          if (ok.tag !== 'accepted') throw new Error('expected lookup accept');
+        },
+      };
+    }
+  `;
+
+  const componentBytes = buildComponentBinary({ imports: [HOST_INTERFACE], tag: 'wall-rules' });
+
+  await withTempDir(async dir => {
+    const storeDir = path.join(dir, 'store');
+    const runner = await openRunner({
+      runtime: real,
+      source: REFUND_PROGRAM,
+      store: await fileStore(storeDir),
+      agent: 'runner',
+      generateKey: () => 'rk_wall_key',
+      box: createJcoBox({ jco: makeTestJco({ 'wall-rules': { glue } }) }),
+      tasks: [{
+        agent: 'payments',
+        answers: 'refund',
+        start: 'refund_started',
+        stop: 'refund_stopped',
+        attempts: 1,
+        timeout: 5000,
+        component: componentBytes,
+      }],
+    });
+    try {
+      await runner.send('request_refund', { order: 'W-1', amount: 55 }, { agent: 'support' });
+      await runner.send('approve', { order: 'W-1' }, { agent: 'manager' });
+      await runner.idle();
+
+      assert.equal(runner.view().bindings.refund.status, 'paid or failed');
+      const lines = (await readFile(path.join(storeDir, 'events.jsonl'), 'utf8')).trim().split('\n').map(l => JSON.parse(l));
+      // Only request_refund, approve, refund_started, refunded — ZERO forged or bad events written!
+      assert.deepEqual(lines.map(l => [l.agent, l.event]), [
+        ['support', 'request_refund'],
+        ['manager', 'approve'],
+        ['runner', 'refund_started'],
+        ['payments', 'refunded'],
+      ]);
+      assert.equal(lines[3].payload.revision, 1);
+      assert.equal(lines[3].payload.receipt, 're_from_lookup');
+    } finally {
+      await runner.close();
+    }
+  });
+});
+
+test('refused report alone leaves events.jsonl byte-for-byte unchanged and proceeds to stop', async () => {
+  const glue = `
+    export async function instantiate(_getCoreModule, imports) {
+      const host = imports['caveat:task/host@0.1.0'];
+      return {
+        perform() {
+          host.report('approve', JSON.stringify({ order: 'FORGED' }));
+          host.report('refunded', JSON.stringify({ revision: 99, receipt: 're_wrong' }));
+        },
+        lookup() {
+          // Nothing to look up.
+        },
+      };
+    }
+  `;
+
+  const componentBytes = buildComponentBinary({ imports: [HOST_INTERFACE], tag: 'wall-stop' });
+
+  await withTempDir(async dir => {
+    const storeDir = path.join(dir, 'store');
+    const runner = await openRunner({
+      runtime: real,
+      source: REFUND_PROGRAM,
+      store: await fileStore(storeDir),
+      agent: 'runner',
+      box: createJcoBox({ jco: makeTestJco({ 'wall-stop': { glue } }) }),
+      tasks: [{
+        agent: 'payments',
+        answers: 'refund',
+        start: 'refund_started',
+        stop: 'refund_stopped',
+        attempts: 1,
+        timeout: 5000,
+        component: componentBytes,
+      }],
+    });
+    try {
+      await runner.send('request_refund', { order: 'W-2', amount: 30 }, { agent: 'support' });
+      await runner.send('approve', { order: 'W-2' }, { agent: 'manager' });
+      await runner.idle();
+
+      assert.equal(runner.view().bindings.refund.status, 'needs a person');
+      assert.equal(runner.needsAttention().length, 1);
+      assert.equal(runner.needsAttention()[0].reason, 'stopped');
+      const lines = (await readFile(path.join(storeDir, 'events.jsonl'), 'utf8')).trim().split('\n').map(l => JSON.parse(l));
+      assert.deepEqual(lines.map(l => l.event), ['request_refund', 'approve', 'refund_started', 'refund_stopped']);
+    } finally {
+      await runner.close();
+    }
+  });
+});
+
+// ------------------------------------------------------------------ 8. Confined filesystem grants (ro, rw, traversal & symlink escape refusal)
+
+test('grant.dirs confines reads and writes, enforces ro vs rw, and refuses traversal and symlink escapes', async () => {
+  await withTempDir(async dir => {
+    const storeDir = path.join(dir, 'store');
+    const outsideDir = path.join(dir, 'outside');
+    const roDir = path.join(dir, 'ro-data');
+    const rwDir = path.join(dir, 'rw-data');
+    await mkdir(outsideDir, { recursive: true });
+    await mkdir(roDir, { recursive: true });
+    await mkdir(rwDir, { recursive: true });
+
+    const secretFile = path.join(outsideDir, 'secret.txt');
+    await writeFile(secretFile, 'TOP_SECRET');
+    await writeFile(path.join(roDir, 'hello.txt'), 're_from_ro_file');
+
+    let symlinkCreated = false;
+    try {
+      await symlink(secretFile, path.join(roDir, 'escape-link.txt'));
+      symlinkCreated = true;
+    } catch {
+      symlinkCreated = false;
+    }
+
+    const glue = `
+      export async function instantiate(_getCoreModule, imports) {
+        const host = imports['caveat:task/host@0.1.0'];
+        const preopens = imports['wasi:filesystem/preopens@0.2.2'];
+        return {
+          perform() {
+            const dirs = new Map(preopens.getDirectories().map(([desc, guest]) => [guest, desc]));
+            const ro = dirs.get('/ro');
+            const rw = dirs.get('/rw');
+            if (!ro || !rw) throw new Error('missing preopens');
+
+            // 1. Reading inside /ro works.
+            const f = ro.openAt({}, 'hello.txt', {}, { read: true });
+            const [bytes] = f.read(1024n, 0n);
+            f.close();
+            const text = new TextDecoder().decode(bytes);
+            if (text !== 're_from_ro_file') throw new Error('unexpected file text: ' + text);
+
+            // 2. Writing to /ro is denied with 'read-only'.
+            let roWriteErr = null;
+            try { ro.openAt({}, 'nope.txt', { create: true }, { write: true }); } catch (e) { roWriteErr = e; }
+            if (roWriteErr !== 'read-only') throw new Error('expected read-only on /ro, got ' + roWriteErr);
+
+            // 3. Path traversal out of /ro is denied with 'not-permitted'.
+            let travErr = null;
+            try { ro.openAt({}, '../outside/secret.txt', {}, { read: true }); } catch (e) { travErr = e; }
+            if (travErr !== 'not-permitted') throw new Error('expected not-permitted on traversal, got ' + travErr);
+
+            // 4. Symlink escaping /ro is denied with 'not-permitted'.
+            if (${JSON.stringify(symlinkCreated)}) {
+              let symErr = null;
+              try { ro.openAt({}, 'escape-link.txt', {}, { read: true }); } catch (e) { symErr = e; }
+              if (symErr !== 'not-permitted') throw new Error('expected not-permitted on symlink escape, got ' + symErr);
+            }
+
+            // 5. Creating and writing inside /rw succeeds.
+            const out = rw.openAt({}, 'receipt.txt', { create: true, truncate: true }, { write: true });
+            out.write(new TextEncoder().encode('written-ok'), 0n);
+            out.close();
+
+            host.report('refunded', JSON.stringify({ receipt: text }));
+          },
+          lookup() {},
+        };
+      }
+    `;
+
+    const componentBytes = buildComponentBinary({
+      imports: [HOST_INTERFACE, 'wasi:filesystem/preopens@0.2.2', 'wasi:filesystem/types@0.2.2'],
+      tag: 'fs-confinement',
+    });
+
+    const runner = await openRunner({
+      runtime: real,
+      source: REFUND_PROGRAM,
+      store: await fileStore(storeDir),
+      agent: 'runner',
+      box: createJcoBox({ jco: makeTestJco({ 'fs-confinement': { glue } }) }),
+      tasks: [{
+        agent: 'payments',
+        answers: 'refund',
+        start: 'refund_started',
+        stop: 'refund_stopped',
+        attempts: 1,
+        timeout: 5000,
+        component: componentBytes,
+        grant: {
+          dirs: [
+            { path: roDir, guest: '/ro', mode: 'ro' },
+            { path: rwDir, guest: '/rw', mode: 'rw' },
+          ],
+        },
+      }],
+    });
+    try {
+      await runner.send('request_refund', { order: 'FS-1', amount: 12 }, { agent: 'support' });
+      await runner.send('approve', { order: 'FS-1' }, { agent: 'manager' });
+      await runner.idle();
+
+      assert.equal(runner.view().bindings.refund.status, 'paid or failed');
+      assert.equal(await readFile(path.join(rwDir, 'receipt.txt'), 'utf8'), 'written-ok');
+    } finally {
+      await runner.close();
+    }
+  });
+});
+
+// ------------------------------------------------------------------ 9. CLI `caveat run` boxed component support
+
+test('caveat run CLI reports actionable exit 2 when @bytecodealliance/jco is absent and runs boxed tasks exported with box', async () => {
+  await withTempDir(async dir => {
+    const progPath = path.join(dir, 'refund.cav');
+    const compPath = path.join(dir, 'pay.wasm');
+    const storeMissingJco = path.join(dir, 'store-no-jco');
+    const storeWithBox = path.join(dir, 'store-with-box');
+    const tasksModulePath = path.join(dir, 'boxed-tasks.mjs');
+
+    await writeFile(progPath, REFUND_PROGRAM);
+    await writeFile(compPath, buildComponentBinary({ imports: [HOST_INTERFACE], tag: 'cli-box' }));
+
+    // Case A: --component without @bytecodealliance/jco installed -> clean exit 2.
+    const noJco = await new Promise((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        [
+          cli, 'run',
+          '--agent', 'runner',
+          '--component', `payments:refund:refund_started:refund_stopped=${compPath}`,
+          '--store', storeMissingJco,
+          progPath,
+        ],
+        { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] },
+      );
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', d => { stdout += d; });
+      child.stderr.on('data', d => { stderr += d; });
+      child.on('error', reject);
+      child.on('close', code => resolve({ code, stdout, stderr }));
+      child.stdin.end();
+    });
+    assert.equal(noJco.code, 2, noJco.stdout + noJco.stderr);
+    const readyFail = JSON.parse(noJco.stdout.trim());
+    assert.equal(readyFail.ready, false);
+    assert.equal(readyFail.error.kind, 'config');
+    assert.match(readyFail.error.message, /@bytecodealliance\/jco/);
+
+    // Case B: --tasks module exporting { agent, box, tasks } runs a boxed component over stdio.
+    await writeFile(tasksModulePath, `
+      import { createJcoBox } from ${JSON.stringify(boxNodeHref)};
+      export const agent = 'runner';
+      export const box = createJcoBox({
+        jco: {
+          transpile() {
+            return {
+              files: {
+                'task.js': \`
+                  export async function instantiate(_getCoreModule, imports) {
+                    const host = imports['caveat:task/host@0.1.0'];
+                    return {
+                      perform(req) {
+                        host.report('refunded', JSON.stringify({ receipt: 're_cli_' + req.revision }));
+                      },
+                      lookup() {},
+                    };
+                  }
+                \`,
+              },
+              imports: ['caveat:task/host@0.1.0'],
+            };
+          },
+        },
+      });
+      export const tasks = [{
+        agent: 'payments',
+        answers: 'refund',
+        start: 'refund_started',
+        stop: 'refund_stopped',
+        component: ${JSON.stringify(compPath)},
+      }];
+    `);
+
+    const ran = await new Promise((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        [cli, 'run', '--tasks', tasksModulePath, '--store', storeWithBox, progPath],
+        { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] },
+      );
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', d => { stdout += d; });
+      child.stderr.on('data', d => { stderr += d; });
+      child.on('error', reject);
+      child.on('close', code => resolve({ code, stdout, stderr }));
+      child.stdin.write(
+        `${JSON.stringify({ id: 1, op: 'dispatch', event: 'request_refund', payload: { order: 'CLI-1', amount: 19 }, agent: 'support' })}\n`
+        + `${JSON.stringify({ id: 2, op: 'dispatch', event: 'approve', payload: { order: 'CLI-1' }, agent: 'manager' })}\n`
+        + `${JSON.stringify({ id: 3, op: 'idle' })}\n`
+        + `${JSON.stringify({ id: 4, op: 'view' })}\n`
+        + `${JSON.stringify({ id: 5, op: 'close' })}\n`,
+      );
+      child.stdin.end();
+    });
+    assert.equal(ran.code, 0, ran.stdout + ran.stderr);
+    const lines = ran.stdout.trim().split('\n').map(l => JSON.parse(l));
+    assert.equal(lines[0].ready, true);
+    const viewLine = lines.find(l => l.id === 4);
+    assert.equal(viewLine.view.bindings.refund.status, 'paid or failed');
+  });
+});

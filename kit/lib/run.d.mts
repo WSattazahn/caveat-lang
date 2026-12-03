@@ -1,5 +1,7 @@
 // Types for run.mjs: the JavaScript task runner (`caveat-lang/run`) and the
 // line-protocol server for `caveat run` (spec/caveat-runner-0.1.md).
+import type { BoxGrant } from './box.mjs';
+import type { ProtectedPaths, TaskBox } from './box-node.mjs';
 import type { DependentsReport, ExplainOptions, ExplainReport } from './explain.mjs';
 import type {
   ArchiveEntry,
@@ -56,8 +58,8 @@ export interface TaskRequest {
 /** Request-bound reporter passed to `perform` and `lookup`. Sets `revision` itself and refuses events outside the task agent's `sends`. */
 export type ReportFn = (event: string, payload?: object) => Promise<SendResult<View>>;
 
-/** One task bound to a decision series and a dedicated declared agent. */
-export interface TaskDefinition {
+/** One Step 2 JavaScript host task bound to a decision series and a dedicated declared agent. */
+export interface HostTaskDefinition {
   agent: string;
   answers: string;
   start: string;
@@ -66,7 +68,26 @@ export interface TaskDefinition {
   timeout?: number;
   perform: (request: TaskRequest, report: ReportFn) => Promise<unknown> | unknown;
   lookup?: (request: TaskRequest, report: ReportFn) => Promise<unknown> | unknown;
+  component?: never;
+  grant?: never;
 }
+
+/** One Step 3 capability-boxed WebAssembly Component task bound to a decision series and a dedicated declared agent. */
+export interface BoxedTaskDefinition {
+  agent: string;
+  answers: string;
+  start: string;
+  stop: string;
+  attempts?: number;
+  timeout?: number;
+  component: string | Uint8Array | ArrayBuffer;
+  grant?: BoxGrant;
+  perform?: never;
+  lookup?: never;
+}
+
+/** One task bound to a decision series and a dedicated declared agent. */
+export type TaskDefinition = HostTaskDefinition | BoxedTaskDefinition;
 
 export interface TaskSummary {
   readonly agent: string;
@@ -116,6 +137,8 @@ export interface OpenRunnerOptions {
   generateKey?: (context: KeyGeneratorContext) => string;
   moduleBindings?: RestoreOptions['moduleBindings'];
   flushRetryDelay?: number;
+  box?: TaskBox;
+  protectedPaths?: ProtectedPaths;
 }
 
 export interface CaveatRunner {

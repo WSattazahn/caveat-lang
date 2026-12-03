@@ -46,8 +46,8 @@ def run_demo(*, quiet: bool = False) -> None:
         stale_reply: List[Any] = []
         try_done = threading.Event()
 
-        def slow_pay(_request: caveat.TaskRequest, report: Any) -> None:
-            time.sleep(0.09)
+        def slow_pay(request: caveat.TaskRequest, report: Any) -> None:
+            assert request.signal.wait(timeout=2.0), "timed-out try did not signal abort"
             stale_reply.append(report("refunded", {"receipt": "re_stale_try"}))
             try_done.set()
 

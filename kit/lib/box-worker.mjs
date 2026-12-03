@@ -1,0 +1,922 @@
+// Isolated Node Worker thread for Step 3 boxed WebAssembly components
+// (docs/design/boxed-tasks.md). Runs untrusted guest code off the runner's
+// thread with Caveat's own deny-by-default WASI 0.2 host shim.
+// Holds no store, host, session, filesystem or network module imports; all
+// allowed host interactions cross the SharedArrayBuffer + MessagePort bridge
+// to kit/lib/box-node.mjs.
+import { isMainThread, parentPort, workerData } from 'node:worker_threads';
+
+const UTF8_DECODER = new TextDecoder('utf-8');
+const UTF8_ENCODER = new TextEncoder();
+
+class BoxAbortedError extends Error {
+  constructor() {
+    super('boxed try aborted');
+    this.name = 'BoxAbortedError';
+  }
+}
+
+class WasiExitError extends Error {
+  constructor(status) {
+    super(`component exited (${status})`);
+    this.name = 'WasiExitError';
+    this.status = status;
+  }
+}
+
+// ------------------------------------------------------------------ Core Wasm memory limit enforcement
+
+function readU32Leb(bytes, state) {
+  let result = 0;
+  let shift = 0;
+  for (let i = 0; i < 5; i++) {
+    if (state.offset >= bytes.length) throw new RangeError('truncated core Wasm binary');
+    const b = bytes[state.offset++];
+    result |= (b & 0x7f) << shift;
+    if ((b & 0x80) === 0) return result >>> 0;
+    shift += 7;
+  }
+  throw new RangeError('overlong LEB128 in core Wasm binary');
+}
+
+function encodeU32Leb(value) {
+  const out = [];
+  let v = value >>> 0;
+  do {
+    let b = v & 0x7f;
+    v >>>= 7;
+    if (v !== 0) b |= 0x80;
+    out.push(b);
+  } while (v !== 0);
+  return out;
+}
+
+// Enforces grant.memoryMb at the WebAssembly linear-memory instruction level by
+// clamping every declared memory in core section 5 to maxPages so Wasm
+// `memory.grow` fails cleanly once the cap is reached.
+function clampCoreMemoryLimits(bytes, maxPages) {
+  const src = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (src.length < 8 || src[0] !== 0x00 || src[1] !== 0x61 || src[2] !== 0x73 || src[3] !== 0x6d) {
+    return { bytes: src, initialPages: 0 };
+  }
+  const chunks = [src.subarray(0, 8)];
+  const state = { offset: 8 };
+  let modified = false;
+  let initialPages = 0;
+
+  while (state.offset < src.length) {
+    const sectionStart = state.offset;
+    const sectionId = src[state.offset++];
+    const sectionSize = readU32Leb(src, state);
+    const payloadStart = state.offset;
+    const payloadEnd = payloadStart + sectionSize;
+    if (payloadEnd > src.length) throw new RangeError('core Wasm section exceeds binary length');
+
+    if (sectionId === 5) {
+      const pState = { offset: payloadStart };
+      const count = readU32Leb(src, pState);
+      const patched = [...encodeU32Leb(count)];
+      for (let i = 0; i < count; i++) {
+        if (pState.offset >= payloadEnd) throw new RangeError('truncated core Wasm memory section');
+        const flags = src[pState.offset++];
+        const hasMax = (flags & 0x01) !== 0;
+        const isMemory64 = (flags & 0x04) !== 0;
+        if (isMemory64) {
+          throw new RangeError('memory64 core modules are not supported in Step 3');
+        }
+        const initial = readU32Leb(src, pState);
+        initialPages += initial;
+        if (initialPages > maxPages) {
+          throw new RangeError(`component initial linear memory (${initialPages} pages) exceeds grant.memoryMb limit (${maxPages} pages)`);
+        }
+        const declaredMax = hasMax ? readU32Leb(src, pState) : maxPages;
+        const clampedMax = Math.min(declaredMax, maxPages);
+        const newFlags = flags | 0x01;
+        if (!hasMax || clampedMax !== declaredMax) modified = true;
+        patched.push(newFlags, ...encodeU32Leb(initial), ...encodeU32Leb(clampedMax));
+      }
+      chunks.push(new Uint8Array([sectionId, ...encodeU32Leb(patched.length), ...patched]));
+    } else {
+      chunks.push(src.subarray(sectionStart, payloadEnd));
+    }
+    state.offset = payloadEnd;
+  }
+
+  if (!modified) return { bytes: src, initialPages };
+  const total = chunks.reduce((sum, part) => sum + part.length, 0);
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (const part of chunks) {
+    out.set(part, pos);
+    pos += part.length;
+  }
+  return { bytes: out, initialPages };
+}
+
+// ------------------------------------------------------------------ SharedArrayBuffer synchronous bridge
+
+function createBridge(port, sab) {
+  const ctrl = new Int32Array(sab, 0, 4);
+  const data = new Uint8Array(sab, 16);
+
+  function rpc(op, payload = {}) {
+    if (Atomics.load(ctrl, 0) === 2) throw new BoxAbortedError();
+    Atomics.store(ctrl, 0, 0);
+    port.postMessage({ op, ...payload });
+    while (true) {
+      const state = Atomics.load(ctrl, 0);
+      if (state === 1) break;
+      if (state === 2) throw new BoxAbortedError();
+      Atomics.wait(ctrl, 0, 0, 100);
+    }
+    const metaLen = Atomics.load(ctrl, 1);
+    const binLen = Atomics.load(ctrl, 2);
+    const metaCopy = data.slice(0, metaLen);
+    const meta = JSON.parse(UTF8_DECODER.decode(metaCopy));
+    const bin = binLen > 0 ? data.slice(metaLen, metaLen + binLen) : new Uint8Array(0);
+    if (meta?.aborted) throw new BoxAbortedError();
+    return { meta, bin };
+  }
+
+  return { rpc };
+}
+
+// ------------------------------------------------------------------ Deny-by-default WASI 0.2 host shim
+
+class WasiError {
+  constructor(message) {
+    this._message = String(message ?? 'io error');
+  }
+  toDebugString() {
+    return this._message;
+  }
+}
+
+class Pollable {
+  constructor(readyFn = () => true, blockFn = () => {}) {
+    this._ready = readyFn;
+    this._block = blockFn;
+  }
+  ready() {
+    return Boolean(this._ready());
+  }
+  block() {
+    this._block();
+  }
+}
+
+class InputStream {
+  constructor(readChunk) {
+    this._readChunk = readChunk;
+    this._closed = false;
+  }
+  read(len) {
+    return this.blockingRead(len);
+  }
+  blockingRead(len) {
+    if (this._closed) throw { tag: 'closed' };
+    const want = Number(len > 196608n ? 196608n : (len < 0n ? 0n : len));
+    const result = this._readChunk(want);
+    if (result === null) {
+      this._closed = true;
+      throw { tag: 'closed' };
+    }
+    return result;
+  }
+  skip(len) {
+    return this.blockingSkip(len);
+  }
+  blockingSkip(len) {
+    const chunk = this.blockingRead(len);
+    return BigInt(chunk.length);
+  }
+  subscribe() {
+    return new Pollable(() => true, () => {});
+  }
+}
+
+class OutputStream {
+  constructor(writeChunk, { limit = Infinity } = {}) {
+    this._writeChunk = writeChunk;
+    this._limit = limit;
+    this._written = 0;
+  }
+  checkWrite() {
+    if (this._written >= this._limit) return 0n;
+    return BigInt(Math.min(65536, this._limit - this._written));
+  }
+  write(contents) {
+    const bytes = contents instanceof Uint8Array ? contents : new Uint8Array(contents);
+    if (this._written + bytes.length > this._limit) {
+      throw { tag: 'last-operation-failed', val: new WasiError('output stream size limit exceeded') };
+    }
+    this._written += bytes.length;
+    this._writeChunk(bytes);
+  }
+  blockingWriteAndFlush(contents) {
+    this.write(contents);
+  }
+  flush() {}
+  blockingFlush() {}
+  writeZeroes(len) {
+    const n = Number(len);
+    if (n > 0) this.write(new Uint8Array(Math.min(n, 65536)));
+  }
+  blockingWriteZeroesAndFlush(len) {
+    this.writeZeroes(len);
+  }
+  splice(src, len) {
+    const bytes = src.blockingRead(len);
+    this.write(bytes);
+    return BigInt(bytes.length);
+  }
+  blockingSplice(src, len) {
+    return this.splice(src, len);
+  }
+  subscribe() {
+    return new Pollable(() => true, () => {});
+  }
+}
+
+function createWasiShim({ bridge, grant, maxReportBytes }) {
+  // 1. caveat:task/host@0.1.0
+  const caveatHost = {
+    waiting() {
+      const { meta } = bridge.rpc('waiting');
+      return Boolean(meta.waiting);
+    },
+    report(event, payloadJson) {
+      if (typeof event !== 'string' || typeof payloadJson !== 'string') {
+        return {
+          tag: 'refused',
+          val: { origin: 'input', code: 'payload_invalid', message: 'report requires (event: string, payload-json: string)' },
+        };
+      }
+      if (UTF8_ENCODER.encode(payloadJson).byteLength > maxReportBytes) {
+        return {
+          tag: 'refused',
+          val: { origin: 'input', code: 'payload_invalid', message: `report payload exceeds ${maxReportBytes} bytes` },
+        };
+      }
+      const { meta } = bridge.rpc('report', { event, payloadJson });
+      return meta;
+    },
+  };
+
+  // 2. wasi:io/*
+  const ioError = { Error: WasiError };
+  const ioPoll = {
+    Pollable,
+    poll(list) {
+      const ready = [];
+      for (let i = 0; i < list.length; i++) {
+        list[i].block();
+        ready.push(i);
+      }
+      return new Uint32Array(ready);
+    },
+  };
+  const ioStreams = { InputStream, OutputStream };
+
+  // 3. wasi:cli/* — always empty environment/argv, no host stdio leak
+  const cliEnvironment = {
+    getEnvironment() { return []; },
+    getArguments() { return []; },
+    initialCwd() { return undefined; },
+  };
+  const cliExit = {
+    exit(status) {
+      const code = status && typeof status === 'object' && status.tag === 'err' ? 1 : 0;
+      throw new WasiExitError(code);
+    },
+  };
+  const cliStdin = { getStdin: () => new InputStream(() => null) };
+  const cliStdout = { getStdout: () => new OutputStream(() => {}) };
+  const cliStderr = { getStderr: () => new OutputStream(() => {}) };
+  const cliTerminalInput = { TerminalInput: class TerminalInput {} };
+  const cliTerminalOutput = { TerminalOutput: class TerminalOutput {} };
+  const cliTerminalStdin = { getTerminalStdin: () => undefined };
+  const cliTerminalStdout = { getTerminalStdout: () => undefined };
+  const cliTerminalStderr = { getTerminalStderr: () => undefined };
+
+  // 4. wasi:clocks/* — zeroed unless grant.clock === true
+  const clocksWall = {
+    now() {
+      if (!grant.clock) return { seconds: 0n, nanoseconds: 0 };
+      const ms = Date.now();
+      return { seconds: BigInt(Math.floor(ms / 1000)), nanoseconds: (ms % 1000) * 1_000_000 };
+    },
+    resolution() {
+      return { seconds: 0n, nanoseconds: 1_000_000 };
+    },
+  };
+  const clocksMonotonic = {
+    now() {
+      return grant.clock ? process.hrtime.bigint() : 0n;
+    },
+    resolution() {
+      return 1000n;
+    },
+    subscribeInstant() {
+      return new Pollable(() => true, () => {});
+    },
+    subscribeDuration() {
+      return new Pollable(() => true, () => {});
+    },
+  };
+
+  // 5. wasi:random/* — insecure-seed returns [0n, 0n] when ungranted so
+  // guest standard libraries initialize cleanly without leaking host entropy;
+  // cryptographic random fails closed unless grant.random === true.
+  const randomMain = {
+    getRandomBytes(len) {
+      if (!grant.random) throw new Error('capability denied: grant.random is false');
+      const count = Number(len);
+      if (!Number.isSafeInteger(count) || count < 0 || count > 16 * 1024 * 1024) {
+        throw new RangeError('invalid random byte count');
+      }
+      const buf = new Uint8Array(count);
+      for (let off = 0; off < count; off += 65536) {
+        globalThis.crypto.getRandomValues(buf.subarray(off, Math.min(off + 65536, count)));
+      }
+      return buf;
+    },
+    getRandomU64() {
+      const bytes = randomMain.getRandomBytes(8n);
+      return new DataView(bytes.buffer, bytes.byteOffset, 8).getBigUint64(0, true);
+    },
+  };
+  const randomInsecure = {
+    getInsecureRandomBytes(len) {
+      const count = Number(len);
+      if (!Number.isSafeInteger(count) || count < 0 || count > 16 * 1024 * 1024) {
+        throw new RangeError('invalid random byte count');
+      }
+      if (!grant.random) return new Uint8Array(count);
+      return randomMain.getRandomBytes(BigInt(count));
+    },
+    getInsecureRandomU64() {
+      if (!grant.random) return 0n;
+      return randomMain.getRandomU64();
+    },
+  };
+  const randomInsecureSeed = {
+    insecureSeed() {
+      if (!grant.random) return [0n, 0n];
+      return [randomMain.getRandomU64(), randomMain.getRandomU64()];
+    },
+  };
+
+  // 6. wasi:filesystem/* — confined strictly to grant.dirs via host bridge
+  class DirectoryEntryStream {
+    constructor(entries) {
+      this._entries = entries;
+      this._index = 0;
+    }
+    readDirectoryEntry() {
+      if (this._index >= this._entries.length) return undefined;
+      return this._entries[this._index++];
+    }
+  }
+
+  class Descriptor {
+    constructor({ dirIndex, mode, relPath = '', fd = null, isDir = true }) {
+      this._dirIndex = dirIndex;
+      this._mode = mode;
+      this._relPath = relPath;
+      this._fd = fd;
+      this._isDir = isDir;
+    }
+
+    _join(subPath) {
+      if (!this._relPath) return subPath;
+      if (!subPath) return this._relPath;
+      return `${this._relPath}/${subPath}`;
+    }
+
+    getType() {
+      return this._isDir ? 'directory' : 'regular-file';
+    }
+
+    getFlags() {
+      return {
+        read: true,
+        write: this._mode === 'rw',
+        fileIntegritySync: false,
+        dataIntegritySync: false,
+        requestedWriteSync: false,
+        mutateDirectory: this._isDir && this._mode === 'rw',
+      };
+    }
+
+    stat() {
+      const { meta } = bridge.rpc('fsStat', { dirIndex: this._dirIndex, relPath: this._relPath });
+      if (!meta.ok) throw meta.errorCode;
+      return {
+        type: meta.type,
+        linkCount: 1n,
+        size: BigInt(meta.size),
+        dataAccessTimestamp: undefined,
+        dataModificationTimestamp: undefined,
+        statusChangeTimestamp: undefined,
+      };
+    }
+
+    statAt(_pathFlags, relPath) {
+      const target = this._join(relPath);
+      const { meta } = bridge.rpc('fsStat', { dirIndex: this._dirIndex, relPath: target });
+      if (!meta.ok) throw meta.errorCode;
+      return {
+        type: meta.type,
+        linkCount: 1n,
+        size: BigInt(meta.size),
+        dataAccessTimestamp: undefined,
+        dataModificationTimestamp: undefined,
+        statusChangeTimestamp: undefined,
+      };
+    }
+
+    openAt(_pathFlags, relPath, openFlags = {}, descriptorFlags = {}) {
+      const target = this._join(relPath);
+      const { meta } = bridge.rpc('fsOpen', {
+        dirIndex: this._dirIndex,
+        relPath: target,
+        create: Boolean(openFlags?.create),
+        directory: Boolean(openFlags?.directory),
+        exclusive: Boolean(openFlags?.exclusive),
+        truncate: Boolean(openFlags?.truncate),
+        write: Boolean(descriptorFlags?.write || descriptorFlags?.mutateDirectory),
+      });
+      if (!meta.ok) throw meta.errorCode;
+      return new Descriptor({
+        dirIndex: this._dirIndex,
+        mode: this._mode,
+        relPath: target,
+        fd: meta.fd ?? null,
+        isDir: Boolean(meta.isDir),
+      });
+    }
+
+    read(length, offset) {
+      if (this._fd === null) throw 'bad-descriptor';
+      const maxBytes = Math.min(Number(length), 196608);
+      const { meta, bin } = bridge.rpc('fsRead', { fd: this._fd, offset: Number(offset), length: maxBytes });
+      if (!meta.ok) throw meta.errorCode;
+      return [bin, Boolean(meta.eof)];
+    }
+
+    readViaStream(offset) {
+      let cursor = Number(offset);
+      return new InputStream(want => {
+        const [chunk, eof] = this.read(BigInt(want), BigInt(cursor));
+        cursor += chunk.length;
+        if (chunk.length === 0 && eof) return null;
+        return chunk;
+      });
+    }
+
+    write(buffer, offset) {
+      if (this._fd === null) throw 'bad-descriptor';
+      if (this._mode !== 'rw') throw 'read-only';
+      const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+      const { meta } = bridge.rpc('fsWrite', { fd: this._fd, offset: Number(offset), bytes });
+      if (!meta.ok) throw meta.errorCode;
+      return BigInt(meta.written);
+    }
+
+    writeViaStream(offset) {
+      let cursor = Number(offset);
+      return new OutputStream(bytes => {
+        const written = Number(this.write(bytes, BigInt(cursor)));
+        cursor += written;
+      });
+    }
+
+    readDirectory() {
+      const { meta } = bridge.rpc('fsReaddir', { dirIndex: this._dirIndex, relPath: this._relPath });
+      if (!meta.ok) throw meta.errorCode;
+      return new DirectoryEntryStream(meta.entries);
+    }
+
+    createDirectoryAt(relPath) {
+      if (this._mode !== 'rw') throw 'read-only';
+      const target = this._join(relPath);
+      const { meta } = bridge.rpc('fsMkdir', { dirIndex: this._dirIndex, relPath: target });
+      if (!meta.ok) throw meta.errorCode;
+    }
+
+    unlinkFileAt(relPath) {
+      if (this._mode !== 'rw') throw 'read-only';
+      const target = this._join(relPath);
+      const { meta } = bridge.rpc('fsUnlink', { dirIndex: this._dirIndex, relPath: target });
+      if (!meta.ok) throw meta.errorCode;
+    }
+
+    close() {
+      if (this._fd !== null) {
+        bridge.rpc('fsClose', { fd: this._fd });
+        this._fd = null;
+      }
+    }
+  }
+
+  const filesystemTypes = {
+    Descriptor,
+    DirectoryEntryStream,
+    filesystemErrorCode(err) {
+      return typeof err === 'string' ? err : undefined;
+    },
+  };
+  const filesystemPreopens = {
+    getDirectories() {
+      return grant.dirs.map((dir, index) => [
+        new Descriptor({ dirIndex: index, mode: dir.mode, relPath: '', isDir: true }),
+        dir.guest,
+      ]);
+    },
+  };
+
+  // 7. wasi:http/* — routed exclusively through host-enforced allowlist bridge
+  class Fields {
+    constructor(entries = []) {
+      this._entries = entries.map(([k, v]) => [
+        String(k),
+        v instanceof Uint8Array ? new Uint8Array(v) : UTF8_ENCODER.encode(String(v)),
+      ]);
+    }
+    static fromList(entries) {
+      return new Fields(entries);
+    }
+    get(name) {
+      const lower = String(name).toLowerCase();
+      return this._entries.filter(([k]) => k.toLowerCase() === lower).map(([, v]) => new Uint8Array(v));
+    }
+    has(name) {
+      const lower = String(name).toLowerCase();
+      return this._entries.some(([k]) => k.toLowerCase() === lower);
+    }
+    set(name, values) {
+      const lower = String(name).toLowerCase();
+      this._entries = this._entries.filter(([k]) => k.toLowerCase() !== lower);
+      for (const value of values) this.append(name, value);
+    }
+    delete(name) {
+      const lower = String(name).toLowerCase();
+      this._entries = this._entries.filter(([k]) => k.toLowerCase() === lower ? false : true);
+    }
+    append(name, value) {
+      this._entries.push([
+        String(name),
+        value instanceof Uint8Array ? new Uint8Array(value) : UTF8_ENCODER.encode(String(value)),
+      ]);
+    }
+    entries() {
+      return this._entries.map(([k, v]) => [k, new Uint8Array(v)]);
+    }
+    clone() {
+      return new Fields(this._entries);
+    }
+  }
+
+  class OutgoingBody {
+    constructor(maxBytes) {
+      this._chunks = [];
+      this._maxBytes = maxBytes;
+      this._streamTaken = false;
+    }
+    write() {
+      if (this._streamTaken) throw new Error('outgoing body stream already taken');
+      this._streamTaken = true;
+      return new OutputStream(chunk => {
+        this._chunks.push(new Uint8Array(chunk));
+      }, { limit: this._maxBytes });
+    }
+    static finish(_body, _trailers) {}
+    _collect() {
+      const total = this._chunks.reduce((sum, c) => sum + c.length, 0);
+      const out = new Uint8Array(total);
+      let pos = 0;
+      for (const chunk of this._chunks) {
+        out.set(chunk, pos);
+        pos += chunk.length;
+      }
+      return out;
+    }
+  }
+
+  class OutgoingRequest {
+    constructor(headers = new Fields()) {
+      this._headers = headers instanceof Fields ? headers : new Fields();
+      this._method = { tag: 'get' };
+      this._scheme = { tag: 'HTTPS' };
+      this._authority = undefined;
+      this._pathWithQuery = '/';
+      this._body = new OutgoingBody(grant.maxHttpBytes);
+    }
+    body() { return this._body; }
+    method() { return this._method; }
+    setMethod(method) { this._method = method; }
+    pathWithQuery() { return this._pathWithQuery; }
+    setPathWithQuery(p) { this._pathWithQuery = p ?? '/'; }
+    scheme() { return this._scheme; }
+    setScheme(s) { this._scheme = s; }
+    authority() { return this._authority; }
+    setAuthority(a) { this._authority = a; }
+    headers() { return this._headers; }
+  }
+
+  class RequestOptions {
+    constructor() {
+      this._connectTimeout = undefined;
+      this._firstByteTimeout = undefined;
+      this._betweenBytesTimeout = undefined;
+    }
+    connectTimeout() { return this._connectTimeout; }
+    setConnectTimeout(v) { this._connectTimeout = v; }
+    firstByteTimeout() { return this._firstByteTimeout; }
+    setFirstByteTimeout(v) { this._firstByteTimeout = v; }
+    betweenBytesTimeout() { return this._betweenBytesTimeout; }
+    setBetweenBytesTimeout(v) { this._betweenBytesTimeout = v; }
+  }
+
+  class IncomingBody {
+    constructor(responseId) {
+      this._responseId = responseId;
+      this._streamTaken = false;
+    }
+    stream() {
+      if (this._streamTaken) throw new Error('incoming body stream already consumed');
+      this._streamTaken = true;
+      let eofReached = false;
+      return new InputStream(want => {
+        if (eofReached) return null;
+        const { meta, bin } = bridge.rpc('httpReadBody', { responseId: this._responseId, maxBytes: want });
+        if (!meta.ok) throw { tag: 'last-operation-failed', val: new WasiError(meta.message ?? 'body read error') };
+        if (meta.eof) eofReached = true;
+        if (bin.length === 0 && meta.eof) return null;
+        return bin;
+      });
+    }
+    static finish(_body) {
+      return {
+        subscribe() { return new Pollable(() => true, () => {}); },
+        get() { return { tag: 'ok', val: { tag: 'ok', val: undefined } }; },
+      };
+    }
+  }
+
+  class IncomingResponse {
+    constructor(responseId, status, headers) {
+      this._responseId = responseId;
+      this._status = status;
+      this._headers = new Fields(headers);
+      this._consumed = false;
+    }
+    status() { return this._status; }
+    headers() { return this._headers; }
+    consume() {
+      if (this._consumed) throw new Error('incoming response body already consumed');
+      this._consumed = true;
+      return new IncomingBody(this._responseId);
+    }
+  }
+
+  class FutureIncomingResponse {
+    constructor(outcome) {
+      this._outcome = outcome;
+      this._taken = false;
+    }
+    subscribe() {
+      return new Pollable(() => true, () => {});
+    }
+    get() {
+      if (this._taken) return undefined;
+      this._taken = true;
+      return { tag: 'ok', val: this._outcome };
+    }
+  }
+
+  function decodeMethod(method) {
+    if (typeof method === 'string') return method.toUpperCase();
+    if (!method || typeof method !== 'object') return 'GET';
+    if (method.tag === 'other') return String(method.val ?? 'GET').toUpperCase();
+    return String(method.tag ?? 'get').toUpperCase();
+  }
+
+  function decodeScheme(scheme) {
+    let raw;
+    if (typeof scheme === 'string') raw = scheme.toLowerCase();
+    else if (!scheme || typeof scheme !== 'object') raw = 'https:';
+    else if (scheme.tag === 'other') raw = String(scheme.val ?? '').toLowerCase();
+    else raw = String(scheme.tag ?? 'https:').toLowerCase();
+    return raw.endsWith(':') ? raw : `${raw}:`;
+  }
+
+  const httpTypes = {
+    Fields,
+    Headers: Fields,
+    Trailers: Fields,
+    OutgoingRequest,
+    OutgoingBody,
+    RequestOptions,
+    IncomingResponse,
+    IncomingBody,
+    FutureIncomingResponse,
+    httpErrorCode(err) {
+      return err && typeof err === 'object' ? err : undefined;
+    },
+  };
+
+  const httpOutgoingHandler = {
+    handle(request, _options) {
+      if (!grant.http.length) {
+        return new FutureIncomingResponse({ tag: 'err', val: { tag: 'HTTP-request-denied' } });
+      }
+      const scheme = decodeScheme(request.scheme());
+      const authority = request.authority();
+      if (!authority) {
+        return new FutureIncomingResponse({ tag: 'err', val: { tag: 'HTTP-request-URI-invalid' } });
+      }
+      const pathWithQuery = request.pathWithQuery() || '/';
+      const url = `${scheme}//${authority}${pathWithQuery.startsWith('/') ? pathWithQuery : `/${pathWithQuery}`}`;
+      const method = decodeMethod(request.method());
+      const headers = request.headers().entries().map(([k, v]) => [k, UTF8_DECODER.decode(v)]);
+      const body = request.body()._collect();
+      const { meta } = bridge.rpc('httpRequest', { method, url, headers, body });
+      if (!meta.ok) {
+        return new FutureIncomingResponse({
+          tag: 'err',
+          val: { tag: meta.errorTag ?? 'HTTP-request-denied', ...(meta.detail !== undefined ? { val: meta.detail } : {}) },
+        });
+      }
+      return new FutureIncomingResponse({
+        tag: 'ok',
+        val: new IncomingResponse(meta.responseId, meta.status, meta.headers),
+      });
+    },
+  };
+
+  // 8. wasi:sockets/* — ALWAYS denied
+  const socketDenied = () => { throw 'access-denied'; };
+  const deniedSocketModule = new Proxy({}, {
+    get(_target, prop) {
+      if (prop === 'then' || typeof prop === 'symbol') return undefined;
+      return socketDenied;
+    },
+  });
+
+  const interfaces = new Map([
+    ['caveat:task/host', caveatHost],
+    ['wasi:io/error', ioError],
+    ['wasi:io/poll', ioPoll],
+    ['wasi:io/streams', ioStreams],
+    ['wasi:cli/environment', cliEnvironment],
+    ['wasi:cli/exit', cliExit],
+    ['wasi:cli/stdin', cliStdin],
+    ['wasi:cli/stdout', cliStdout],
+    ['wasi:cli/stderr', cliStderr],
+    ['wasi:cli/terminal-input', cliTerminalInput],
+    ['wasi:cli/terminal-output', cliTerminalOutput],
+    ['wasi:cli/terminal-stdin', cliTerminalStdin],
+    ['wasi:cli/terminal-stdout', cliTerminalStdout],
+    ['wasi:cli/terminal-stderr', cliTerminalStderr],
+    ['wasi:clocks/wall-clock', clocksWall],
+    ['wasi:clocks/monotonic-clock', clocksMonotonic],
+    ['wasi:random/random', randomMain],
+    ['wasi:random/insecure', randomInsecure],
+    ['wasi:random/insecure-seed', randomInsecureSeed],
+    ['wasi:filesystem/types', filesystemTypes],
+    ['wasi:filesystem/preopens', filesystemPreopens],
+    ['wasi:http/types', httpTypes],
+    ['wasi:http/outgoing-handler', httpOutgoingHandler],
+    ['wasi:sockets/instance-network', deniedSocketModule],
+    ['wasi:sockets/network', deniedSocketModule],
+    ['wasi:sockets/ip-name-lookup', deniedSocketModule],
+    ['wasi:sockets/tcp', deniedSocketModule],
+    ['wasi:sockets/tcp-create-socket', deniedSocketModule],
+    ['wasi:sockets/udp', deniedSocketModule],
+    ['wasi:sockets/udp-create-socket', deniedSocketModule],
+  ]);
+
+  function resolveInterface(specifier) {
+    if (typeof specifier !== 'string') return undefined;
+    if (interfaces.has(specifier)) return interfaces.get(specifier);
+    const at = specifier.indexOf('@');
+    if (at > 0) {
+      const base = specifier.slice(0, at);
+      const version = specifier.slice(at + 1);
+      if (base === 'caveat:task/host' && version === '0.1.0') return caveatHost;
+      if (base.startsWith('wasi:') && /^0\.2\.\d+/.test(version) && interfaces.has(base)) {
+        return interfaces.get(base);
+      }
+    }
+    return undefined;
+  }
+
+  return new Proxy({}, {
+    has(_target, prop) {
+      return typeof prop === 'string' && resolveInterface(prop) !== undefined;
+    },
+    get(_target, prop) {
+      if (typeof prop !== 'string') return undefined;
+      const found = resolveInterface(prop);
+      if (!found) throw new Error(`disallowed component import ${prop}`);
+      return found;
+    },
+    ownKeys() {
+      return [...interfaces.keys()];
+    },
+    getOwnPropertyDescriptor(_target, prop) {
+      if (typeof prop !== 'string') return undefined;
+      const found = resolveInterface(prop);
+      if (!found) return undefined;
+      return { enumerable: true, configurable: true, value: found };
+    },
+  });
+}
+
+// ------------------------------------------------------------------ Worker execution
+
+async function runWorker(data) {
+  const { entrySource, coreModules, grant, mode, request, sab, port, maxReportBytes } = data;
+  try {
+    const bridge = createBridge(port, sab);
+    const imports = createWasiShim({ bridge, grant, maxReportBytes });
+    const maxBytes = grant.memoryMb * 1024 * 1024;
+    const maxPages = Math.floor(maxBytes / 65536);
+
+    const moduleUrl = `data:text/javascript;base64,${Buffer.from(entrySource, 'utf8').toString('base64')}`;
+    const transpiled = await import(moduleUrl);
+    if (typeof transpiled.instantiate !== 'function') {
+      throw new Error('transpiled component module does not export instantiate()');
+    }
+
+    const coreMap = new Map(Object.entries(coreModules));
+    let totalInitialPages = 0;
+    const getCoreModule = async relPath => {
+      let bytes = coreMap.get(relPath);
+      if (!bytes) {
+        const clean = String(relPath).replace(/^\.\//, '');
+        bytes = coreMap.get(clean) ?? coreMap.get(clean.split('/').at(-1));
+      }
+      if (!bytes) throw new Error(`missing core Wasm module ${relPath}`);
+      const remainingPages = Math.max(0, maxPages - totalInitialPages);
+      const { bytes: clamped, initialPages } = clampCoreMemoryLimits(bytes, remainingPages);
+      totalInitialPages += initialPages;
+      if (totalInitialPages > maxPages) {
+        throw new RangeError(`component total linear memory (${totalInitialPages} pages) exceeds grant.memoryMb limit (${maxPages} pages)`);
+      }
+      return new WebAssembly.Module(clamped);
+    };
+
+    const seenMemories = new Set();
+    const instantiateCore = async (coreModule, coreImports) => {
+      const instance = await WebAssembly.instantiate(coreModule, coreImports);
+      for (const value of Object.values(instance.exports)) {
+        if (value instanceof WebAssembly.Memory) seenMemories.add(value);
+      }
+      let totalMemoryBytes = 0;
+      for (const memory of seenMemories) totalMemoryBytes += memory.buffer.byteLength;
+      if (totalMemoryBytes > maxBytes) {
+        throw new RangeError(`component linear memory (${totalMemoryBytes} bytes) exceeds grant.memoryMb (${grant.memoryMb} MiB)`);
+      }
+      return instance;
+    };
+
+    const instance = await transpiled.instantiate(getCoreModule, imports, instantiateCore);
+    const fn = mode === 'lookup' ? instance.lookup : instance.perform;
+    if (typeof fn !== 'function') {
+      throw new Error(`instantiated component does not export ${mode}()`);
+    }
+
+    const witRequest = {
+      id: request.id,
+      revision: BigInt(request.revision),
+      key: request.key,
+      value: request.value === null || request.value === undefined ? undefined : request.value,
+      grounds: request.grounds.map(g => ({
+        name: g.name,
+        value: g.value === null || g.value === undefined ? undefined : g.value,
+        note: g.note === null || g.note === undefined ? undefined : g.note,
+      })),
+    };
+
+    await fn(witRequest);
+    parentPort.postMessage({ done: true });
+  } catch (error) {
+    if (error instanceof BoxAbortedError) {
+      parentPort.postMessage({ done: true, aborted: true });
+      return;
+    }
+    parentPort.postMessage({
+      done: true,
+      error: error instanceof WasiExitError ? error.message : String(error?.message ?? error),
+    });
+  } finally {
+    try { port.close(); } catch { /* ignore */ }
+  }
+}
+
+if (!isMainThread && parentPort && workerData?.caveatBoxWorker === true) {
+  await runWorker(workerData);
+}

@@ -90,6 +90,10 @@
       "types": "./lib/run.d.mts",
       "default": "./lib/run.mjs"
     },
+    "./box": {
+      "types": "./lib/box-node.d.mts",
+      "default": "./lib/box-node.mjs"
+    },
     "./runtime/*": "./runtime/*"
   },
   "files": [

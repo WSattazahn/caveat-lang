@@ -247,8 +247,29 @@ Exports of `caveat-lang/run` (`kit/lib/run.mjs`, `kit/lib/run.d.mts`):
 - `RUNNER_STATE_SCHEMA = 'caveat-runner-state/0.1'`
 - `RUN_SCHEMA = 'caveat-run/0.1'`
 - `RunnerError` (`kind`: `'config' | 'store' | 'source' | 'agent' | 'fatal' | 'closed' | 'unknown'`)
-- `openRunner(options): Promise<CaveatRunner>`
+- `openRunner(options): Promise<CaveatRunner>` (accepts optional `box` from
+  `caveat-lang/box` and `protectedPaths` when any task supplies `component` +
+  `grant` instead of `perform` / `lookup`)
 - `createRunServer({ runner, program }): RunServer`
+
+Exports of `caveat-lang/box` (`kit/lib/box-node.mjs`, `kit/lib/box-node.d.mts`,
+Step 3 / 1.7 draft):
+
+- `COMPONENT_WORLD = 'caveat:task@0.1.0'`,
+  `HOST_INTERFACE = 'caveat:task/host@0.1.0'`
+  ([`spec/wit/caveat-task-0.1.0.wit`](wit/caveat-task-0.1.0.wit))
+- `inspectComponent(bytes, options?)`, `isAllowedComponentImport(name)`,
+  `validateTaskComponent(bytes, options?)`
+- `isBlockedIp(ip)`, `isLoopbackIp(ip)`, `normalizeHttpOrigin(entry, options?)`,
+  `normalizeGuestMountPath(guest)`, `normalizeGrant(grant?)`,
+  `isAncestorOrEqual(ancestor, target, options?)`, `pathsOverlap(a, b, options?)`
+- `validateProtectedDirs(dirs, protectedPaths?)`,
+  `executeGrantedHttp(request, grant, options?)`
+- `createJcoBox({ jco, maxComponentBytes?, maxReportBytes?, prepareTimeout?, lookupFn? })`:
+  wraps a caller-supplied `@bytecodealliance/jco` module (`caveat-lang` remains
+  strictly zero-dependency) and executes every boxed try inside a Node `Worker`
+  (`kit/lib/box-worker.mjs`) with Caveat's deny-by-default WASI 0.2 host shim
+  and preemptive `worker.terminate()` on timeout, cancellation or `close()`.
 
 `CaveatRunner` members:
 
@@ -291,8 +312,13 @@ JavaScript runner on shared inputs.
 ## 7. `caveat run` and `python -m caveat_lang run` CLIs (`caveat-run/0.1`)
 
 ```text
-caveat-lang run [--runtime <dir>] --tasks <module> --store <dir>
-                [--agent <name>] [--http <port>] [--allow-close] <program.cav>
+caveat-lang run [--runtime <dir>] [--tasks <module>]
+                [--component <agent>:<answers>:<start>:<stop>=<file.wasm>]...
+                [--grant-http <agent>=<origin>]...
+                [--grant-dir <agent>=<ro|rw>:<host_dir>:<guest_dir>]...
+                [--grant-clock <agent>]... [--grant-random <agent>]...
+                [--allow-loopback-http <agent>]...
+                --store <dir> [--agent <name>] [--http <port>] [--allow-close] <program.cav>
 
 python -m caveat_lang run --tasks <module_or_file> --store <dir>
                           [--agent <name>] [--http <port>] [--allow-close] <program.cav>
@@ -375,3 +401,9 @@ event-log entries (wall rule 5), and the store already retains the archive.
   WASI 0.2 baseline (`caveat:task@0.1.0`), engine/isolation architecture,
   zero-dependency caller-supplied engine adapters, and boxed-task threat model
   promises ahead of PRs 14–16.
+- 2026-12-02 (PR 14): added canonical WIT contract
+  ([`spec/wit/caveat-task-0.1.0.wit`](wit/caveat-task-0.1.0.wit) with
+  `use host.{request};`) and implemented the JavaScript capability-boxed
+  WebAssembly runner (`caveat-lang/box`, `kit/lib/box.mjs`,
+  `kit/lib/box-node.mjs`, `kit/lib/box-worker.mjs`), `openRunner({ box, protectedPaths })`
+  component tasks, and `caveat run --component` / `--grant-*` CLI flags.
