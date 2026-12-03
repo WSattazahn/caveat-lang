@@ -1,15 +1,18 @@
 [
   {
     "version": 1,
-    "text": "The package has no runtime dependencies."
+    "text": "Runtime dependencies: none."
   },
   {
     "version": 2,
-    "text": "The package now depends on a library at run time."
+    "text": "Runtime dependencies: present."
   },
   {
     "version": 3,
-    "text": "The release notes have not yet covered dependency changes."
+    "text": "The old release note said 'no runtime dependencies', but that claim was withdrawn."
   },
-  {"version":4,"text":"A further release depends on a different library."}
+  {
+    "version": 4,
+    "text": "This line does not use the dependency record format."
+  }
 ]

@@ -43,14 +43,15 @@ node experiments/task-language/test-claim-parity.mjs /path/to/python /path/to/jc
 
 ## Snapshot-backed trial
 
-Use the same development tools for the task that reads the frozen document
-bytes and reports their SHA-256. Run from the repository root:
+Build the guest without any document input. The host adapter consumes the
+fixture when it prepares a request, and only sends a typed fact and the
+document fingerprint to Caveat. Unrecognized prose stops for human review.
 
-```sh
-node experiments/task-language/task.mjs build experiments/task-language/snapshot_claim.cavtask experiments/task-language/snapshot_claim.cav /tmp/snapshot-task-demo wasm-tools /tmp/snapshot-target experiments/task-language/snapshot-fixture.json
+~~~sh
+node experiments/task-language/task.mjs build experiments/task-language/snapshot_claim.cavtask experiments/task-language/snapshot_claim.cav /tmp/snapshot-task-demo wasm-tools
 node experiments/task-language/test-snapshot-parity.mjs /path/to/python /path/to/jco-install /tmp/snapshot-task-demo/task.wasm
-```
+~~~
 
-This requires no filesystem permission for the guest. The builder embeds the
-provided text, so components built from private documents must not be shared.
-The keyword scorer is a deterministic test, not a general-purpose judge.
+Keep the trusted `task-binding.json` file created beside `task.wasm`:
+the checked loaders refuse an incorrect program, agent, or artifact.
+This is an integrity check, not a signature or proof of authorship.

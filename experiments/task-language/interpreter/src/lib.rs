@@ -6,50 +6,31 @@ wit_bindgen::generate!({
 
 use caveat::task::host::{report, waiting, Reply};
 
-const SNAPSHOTS: &str = include_str!(env!("CAVEAT_SNAPSHOT_IR"));
 const TASK: &str = include_str!(env!("CAVEAT_TASK_IR"));
 struct Task;
 
-fn score_snapshot(req: &Request) -> Result<(u32, &'static str), String> {
-    let version = req.value.ok_or("missing document version")?;
-    if !(1.0..=1000.0).contains(&version) || version.trunc() != version {
-        return Err("invalid document version".into());
+fn score_snapshot(req: &Request) -> Result<(u32, &str), String> {
+    let score = match req.value {
+        Some(value) if value == 1.0 => 90,
+        Some(value) if value == 2.0 => 10,
+        _ => return Err("snapshot requires human review".into()),
+    };
+    let ground_name = format!("docs@{}", req.revision);
+    let mut grounds = req.grounds.iter().filter(|g| g.name == ground_name);
+    let ground = grounds.next().ok_or("missing snapshot ground")?;
+    if grounds.next().is_some() || ground.value != req.value {
+        return Err("snapshot ground does not match request fact".into());
     }
-    let mut grounds = req
-        .grounds
-        .iter()
-        .filter(|g| g.name.starts_with("docs@") && g.value == Some(version));
-    let id = grounds
-        .next()
-        .and_then(|g| g.note.as_deref())
-        .ok_or("missing snapshot ground")?;
-    if grounds.next().is_some() {
-        return Err("ambiguous snapshot ground".into());
+    let id = ground.note.as_deref().ok_or("missing snapshot ID")?;
+    let digest = id.strip_prefix("sha256-").ok_or("invalid snapshot ID")?;
+    if digest.len() != 64
+        || !digest
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err("invalid snapshot ID".into());
     }
-    for line in SNAPSHOTS.lines() {
-        let mut fields = line.splitn(3, '\t');
-        let key: u32 = fields
-            .next()
-            .and_then(|s| s.parse().ok())
-            .ok_or("invalid snapshot version")?;
-        let stored = fields.next().ok_or("missing snapshot ID")?;
-        let text = fields.next().ok_or("missing document text")?;
-        if key == version as u32 {
-            if stored != id {
-                return Err("snapshot does not match request".into());
-            }
-            let lower = text.to_ascii_lowercase();
-            let score = if lower.contains("depends on") {
-                10
-            } else if lower.contains("no runtime dependencies") {
-                90
-            } else {
-                50
-            };
-            return Ok((score, stored));
-        }
-    }
-    Err("snapshot not in bundle".into())
+    Ok((score, id))
 }
 
 fn run(body: &str, req: Request) -> Result<(), String> {

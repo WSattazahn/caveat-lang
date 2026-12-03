@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { checkedComponent } from './checked-task.mjs';
 import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -33,12 +34,14 @@ function pythonRun(mode) {
 const directory = await mkdtemp(join(tmpdir(), 'caveat-claim-parity-'));
 try {
   const bytes = await readFile(component);
+  const sourceText = await readFile(source, 'utf8');
+  const guest = await checkedComponent(component, sourceText, 'judge');
   const runner = await openRunner({
     runtime: await loadRuntimeFromDirectory(process.env.CAVEAT_TEST_RUNTIME),
-    source: await readFile(source, 'utf8'), store: await fileStore(directory),
+    source: sourceText, store: await fileStore(directory),
     agent: 'runner', generateKey: req => 'claim-' + req.id, box: createJcoBox({ jco }),
     tasks: [{ agent: 'judge', answers: 'check', start: 'check_started', stop: 'check_stopped',
-      attempts: 1, timeout: 15000, component, grant: {} }],
+      attempts: 1, timeout: 15000, component: guest, grant: {} }],
   });
   const result = { views: [] };
   try {

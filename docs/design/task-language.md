@@ -12,12 +12,15 @@ and rejects bad report events, agent permissions and payloads before a guest
 is built. Both task bodies run in the existing WebAssembly box with no WASI
 imports. No main program syntax, runner API, grants or package exports change.
 
-The draft checker serializes checked operations and embeds them in a fixed
-Rust interpreter at build time. This does not yet implement the roadmap's
-runner-supplied task file. The embedding is experimental, and its validation
-report describes the checked program digest; the artifact alone is not an
-attestation that another runner is using that program. The runner still
-validates live reports and owns revision stamping, authority and resources.
+The checker serializes checked operations and embeds them in a fixed Rust
+interpreter at build time. The builder emits a sidecar naming the program's
+exact source hash, the expected agent and the component hash. The separate
+checked loaders in JavaScript and Python compare these against what they
+are about to use and pass the checked bytes into the real engine. The
+generic box can still run raw Wasm by design; the experimental examples all
+use the checked loader. An operator must trust the build record. It is an
+integrity check, not a signature or certification. The runner still owns
+revision stamping, authority and resource restrictions.
 
 See [draft rules](../../spec/caveat-task-draft.md). Defer ability-bearing tasks
 until grant review can be tested end to end. Per-input provenance and playback
@@ -39,15 +42,18 @@ input boundary reviewed separately.
 
 ## Frozen document follow-up
 
-The host explicitly supplies a bounded public fixture bundle at build time.
-The same verified text bytes used to calculate an ID are embedded in the
-component. The task resolves only the snapshot named by its request, and the
-experimental ledger requires the matching ID in a current judgment. This
-tests traceability without adding imports, granting filesystem access or
-changing the existing claim-checker program.
+The local host reads a bounded fixture bundle when handling requests, freezes
+its classifications and computes content IDs. The example accepts two exact
+data records: "Runtime dependencies: none." and "Runtime dependencies:
+present." Unrecognized or ambiguous prose is routed to human review. The
+ledger receives only the typed fact, version and content ID. The component
+does not contain or receive document text, needs no rebuild when the
+document changes, and has no added imports. The judgment binds to the
+current ledger ground and cites its hash. Tests inspect Wasm and event
+bytes for the absence of fixture text.
 
-A matching digest pins content; it does not authenticate the document's author
-or prove the judgment true. The document bytes are inside the Wasm artifact:
-do not share a component that embeds private input. Dynamic snapshot delivery,
-support for more document formats, and a full policy for trusted scorers are
-not part of this experiment.
+This demonstrates traceability from a trusted local source adapter, not
+semantic validation or proof that the adapter reported truthfully. A
+compromised host or forged build record is outside the prototype's threat
+model. A governed, signed build record and real-document adapters are
+separate design work.

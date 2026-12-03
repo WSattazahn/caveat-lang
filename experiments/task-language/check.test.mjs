@@ -95,3 +95,39 @@ test('duplicate versions, control characters, empty and oversized text fail clos
   ]) assert.throws(() => bundle(value), /unique version/);
   assert.throws(() => snapshotBundle(Buffer.alloc(16385)), /exceeds/);
 });
+
+import { createHash } from 'node:crypto';
+import { classifySnapshot, snapshotRequest } from './snapshots.mjs';
+import { verifyTaskBinding } from './checked-task.mjs';
+const hash = value => createHash('sha256').update(value).digest('hex');
+
+test('checked loader requires the exact program, agent and byte buffer', () => {
+  const program = 'synthetic program';
+  const component = Buffer.from('synthetic Wasm bytes');
+  const record = { schema: 'caveat-experimental-task-binding/1', status: 'built',
+    abilities: [], taskSha256: '0'.repeat(64), agent: 'judge',
+    programSha256: hash(program), componentSha256: hash(component) };
+  verifyTaskBinding(record, program, 'judge', component);
+  assert.throws(() => verifyTaskBinding(record, program + '\n', 'judge', component), /program mismatch/);
+  assert.throws(() => verifyTaskBinding(record, program, 'reviewer', component), /agent mismatch/);
+  assert.throws(() => verifyTaskBinding(record, program, 'judge', Buffer.from('other bytes')), /component mismatch/);
+  assert.throws(() => verifyTaskBinding(null, program, 'judge', component), /invalid checked task build record/);
+  assert.throws(() => verifyTaskBinding({ ...record, abilities: ['extra'] }, program, 'judge', component), /invalid checked task build record/);
+});
+
+test('the snapshot adapter abstains on withdrawn or quoted claims and excludes text from the request', () => {
+  assert.equal(classifySnapshot('Runtime dependencies: none.'), 1);
+  assert.equal(classifySnapshot('Runtime dependencies: present.'), 2);
+  for (const text of [
+    'The old note claimed "no runtime dependencies", then withdrew it.',
+    '"Runtime dependencies: none." is no longer the approved statement.',
+    'Runtime dependencies: present. Runtime dependencies: none.',
+  ]) assert.equal(classifySnapshot(text), 0);
+  const text = 'Runtime dependencies: none.';
+  const registry = bundle([{ version: 1, text }]);
+  const doc = registry[0].id;
+  assert.deepEqual(snapshotRequest(registry, 1, doc), { doc, version: 1, classification: 1 });
+  assert.equal(snapshotRequest(registry, 1, 'sha256-' + '0'.repeat(64)).classification, 0);
+  assert.equal(snapshotRequest(registry, 2, doc).classification, 0);
+  assert(!JSON.stringify(registry).includes(text));
+});

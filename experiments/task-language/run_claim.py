@@ -6,12 +6,14 @@ import sys
 import tempfile
 
 import caveat_lang as caveat
+from checked_task import checked_component
 
 
 def main():
     mode, source, scenario, component = sys.argv[1:]
     program = pathlib.Path(source)
     steps = json.loads(pathlib.Path(scenario).read_text(encoding="utf-8"))
+    source_text = program.read_bytes().decode('utf-8')
     options = {}
     if mode == "boxed":
         import wasmtime
@@ -19,13 +21,13 @@ def main():
             "box": caveat.create_wasmtime_box(wasmtime),
             "tasks": [dict(agent="judge", answers="check", start="check_started",
                            stop="check_stopped", attempts=1, timeout=15000,
-                           component=component, grant={})],
+                           component=checked_component(component, source_text, 'judge'), grant={})],
         }
     elif mode != "reference":
         raise ValueError("unknown test mode")
     with tempfile.TemporaryDirectory(prefix="caveat-claim-") as folder:
         with caveat.open_runner(
-            program.read_text(encoding="utf-8"), folder, agent="runner",
+            source_text, folder, agent="runner",
             generate_key=lambda req: "claim-" + req["id"], **options,
         ) as runner:
             if mode == "reference":

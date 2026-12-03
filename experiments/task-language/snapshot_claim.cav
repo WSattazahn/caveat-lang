@@ -4,7 +4,7 @@ claim claim_holds;
 
 evidence document from "the host-supplied document snapshot";
 evidence runner_log from "the task runner";
-evidence model_judge from "the no-tools claim judge task";
+evidence model_judge from "the structured snapshot fact task";
 evidence file_change from "the host's file-change notice";
 
 readings docs from document limit 16;
@@ -25,7 +25,7 @@ agent runner sends check_started, check_stopped;
 agent judge sends claim_judged;
 agent reviewer sends claim_judged;
 
-event request_check version min 1 max 1000, doc id;
+event request_check version min 1 max 1000, doc id, classification min 0 max 2;
 event document_changed;
 event check_started revision min 1 max 16, key id;
 event check_stopped revision min 1 max 16;
@@ -35,7 +35,7 @@ event claim_judged revision min 1 max 16, confidence min 0 max 100, snapshot id;
 on request_check when committed(check) and not reopened(check) and not resolved(check)
     reject "A claim check is still waiting for its judgment.";
 on request_check set pending_doc = doc;
-on request_check sample docs = version noting doc;
+on request_check sample docs = classification noting doc;
 on request_check when committed(check) and not reopened(check)
     reopen check because latest(docs);
 on request_check when not withdrawn(latest(docs))

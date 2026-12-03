@@ -48,12 +48,16 @@ message. No loops, user functions, capabilities or arbitrary expressions.
 
 ## Frozen document input experiment
 
-A snapshot task can report `{ confidence: score(snapshot), snapshot: snapshot.id }`
-to a program declaring those field types. The separate build input is a JSON
-array of one to eight unique versions (integer 1 through 1000) and single-line
-printable ASCII text (1 through 2048 bytes each). The builder computes the
-SHA-256 of each document's UTF-8 text and embeds both text and ID. The guest
-matches the request's version and the digest in one corresponding `docs@`
-ground. Missing, ambiguous or mismatched matches fail without a score. The
-score applies the existing offline demo's keyword rule. The evaluation
-reports the ID it actually matched, not an ID chosen by the task author.
+A snapshot task can report a numeric confidence and an ID using
+`{ confidence: score(snapshot), snapshot: snapshot.id }`. The host
+reads bounded data outside the box and supplies the fact in the request:
+0 means unknown, 1 means explicitly none, and 2 means explicitly present.
+The task refuses 0 or any other value, reads the matching `docs@N` ground,
+and sends 90 or 10 alongside that ground's content fingerprint. The
+synthetic adapter recognizes only its two exact structured statements, not
+arbitrary prose. No document text is embedded or passed to the guest.
+
+The build writes `task-binding.json` beside `task.wasm`. Both
+experimental loaders require a trusted copy of that record and verify
+the program hash, agent and exact Wasm bytes before handing it to an engine.
+The existing plain Wasm loading API is not changed.

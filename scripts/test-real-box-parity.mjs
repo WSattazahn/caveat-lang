@@ -1,6 +1,7 @@
 // Run the WAT baseline or compare independent Rust and C components on both real boxes.
 // Optional engines belong to the test environment, not the published packages.
 import assert from 'node:assert/strict';
+import { checkedComponent } from '../experiments/task-language/checked-task.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -34,15 +35,17 @@ async function testGuest(dir, component, label, expectedReceipts) {
   const storeDirectory = join(dir, label);
   const digest = () => readFile(component).then(bytes => createHash('sha256').update(bytes).digest('hex'));
   const sha256 = await digest();
+  const sourceText = await readFile(source, 'utf8');
+  const guest = label === 'Task-language' ? await checkedComponent(component, sourceText, 'payments') : component;
   const runner = await openRunner({
     runtime: await loadRuntimeFromDirectory(process.env.CAVEAT_TEST_RUNTIME),
-    source: await readFile(source, 'utf8'),
+    source: sourceText,
     store: await fileStore(storeDirectory),
     agent: 'runner', generateKey: request => 'real-' + request.id,
     box: createJcoBox({ jco }),
     tasks: [{
       agent: 'payments', answers: 'refund', start: 'refund_started', stop: 'refund_stopped',
-      attempts: 1, timeout: 15000, component, grant: {},
+      attempts: 1, timeout: 15000, component: guest, grant: {},
     }],
   });
   let result;
@@ -60,7 +63,7 @@ async function testGuest(dir, component, label, expectedReceipts) {
   for (const filename of ['events.jsonl', 'runner.json']) {
     result[filename] = (await readFile(join(storeDirectory, filename))).toString('hex');
   }
-  const pythonResult = JSON.parse(runPython('run', source, component));
+  const pythonResult = JSON.parse(runPython(label === 'Task-language' ? 'checked-run' : 'run', source, component));
   assert.equal(await digest(), sha256, 'both engines must read an unchanged component');
   assert.deepEqual(pythonResult, result, label + ': real engines must agree on records and explanations');
   const [first, second] = result.explain.decisions.find(series => series.name === 'refund').revisions;

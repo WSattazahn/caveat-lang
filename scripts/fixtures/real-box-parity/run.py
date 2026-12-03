@@ -14,12 +14,18 @@ def main():
         wat = pathlib.Path(source).read_text(encoding="utf-8")
         pathlib.Path(target).write_bytes(wasmtime.wat2wasm(wat))
         return
-    if mode != "run":
+    if mode not in ("run", "checked-run"):
         raise ValueError(f"unknown test mode: {mode}")
+
+    program = pathlib.Path(source).read_bytes().decode("utf-8")
+    if mode == "checked-run":
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "experiments" / "task-language"))
+        from checked_task import checked_component
+        target = checked_component(target, program, "payments")
 
     with tempfile.TemporaryDirectory(prefix="caveat-real-engine-py-") as directory:
         with caveat.open_runner(
-            pathlib.Path(source).read_text(encoding="utf-8"),
+            program,
             directory,
             agent="runner",
             generate_key=lambda request: "real-" + request["id"],
