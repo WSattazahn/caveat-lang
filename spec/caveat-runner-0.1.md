@@ -370,3 +370,8 @@ event-log entries (wall rule 5), and the store already retains the archive.
   ([`examples/tasks/README.md`](../examples/tasks/README.md)): refund agent,
   selective-rerun pipeline, and no-tools Claude claim checker, each with
   scenarios, live runner demos, and documented language workarounds.
+- 2026-12-02 (PR 13): added Step 3 design note
+  ([`docs/design/boxed-tasks.md`](../docs/design/boxed-tasks.md)) settling
+  WASI 0.2 baseline (`caveat:task@0.1.0`), engine/isolation architecture,
+  zero-dependency caller-supplied engine adapters, and boxed-task threat model
+  promises ahead of PRs 14–16.
