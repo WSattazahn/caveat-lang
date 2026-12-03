@@ -40,3 +40,17 @@ record a lookup attempt because it has no lookup function.
 node experiments/task-language/task.mjs build experiments/task-language/claim_checker.cavtask examples/tasks/claim-checker/claim_checker.cav /tmp/claim-task-demo wasm-tools
 node experiments/task-language/test-claim-parity.mjs /path/to/python /path/to/jco-install /tmp/claim-task-demo/task.wasm
 ```
+
+## Snapshot-backed trial
+
+Use the same development tools for the task that reads the frozen document
+bytes and reports their SHA-256. Run from the repository root:
+
+```sh
+node experiments/task-language/task.mjs build experiments/task-language/snapshot_claim.cavtask experiments/task-language/snapshot_claim.cav /tmp/snapshot-task-demo wasm-tools /tmp/snapshot-target experiments/task-language/snapshot-fixture.json
+node experiments/task-language/test-snapshot-parity.mjs /path/to/python /path/to/jco-install /tmp/snapshot-task-demo/task.wasm
+```
+
+This requires no filesystem permission for the guest. The builder embeds the
+provided text, so components built from private documents must not be shared.
+The keyword scorer is a deterministic test, not a general-purpose judge.

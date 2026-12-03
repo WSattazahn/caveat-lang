@@ -1,0 +1,15 @@
+[
+  {
+    "version": 1,
+    "text": "The package has no runtime dependencies."
+  },
+  {
+    "version": 2,
+    "text": "The package now depends on a library at run time."
+  },
+  {
+    "version": 3,
+    "text": "The release notes have not yet covered dependency changes."
+  },
+  {"version":4,"text":"A further release depends on a different library."}
+]

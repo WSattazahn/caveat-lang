@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { loadRuntimeFromDirectory } from '../../kit/lib/node.mjs';
+import { snapshotBundle } from './snapshots.mjs';
 import { checkTask, encodeTask } from './check.mjs';
 
 const program = await readFile(new URL('../../examples/tasks/refund-agent/refund.cav', import.meta.url), 'utf8');
@@ -59,4 +60,38 @@ for (const [name, source, error] of [
 test('detects narrower numeric bounds in a revised Caveat program', () => {
   const narrower = rt.interface(claimProgram.replace('confidence min 0 max 100;', 'confidence min 0 max 80;'));
   assert.throws(() => checkClaim(claimTask, narrower), /event field bounds/);
+});
+
+const snapshotProgram = await readFile(new URL('./snapshot_claim.cav', import.meta.url), 'utf8');
+const snapshotTask = await readFile(new URL('./snapshot_claim.cavtask', import.meta.url), 'utf8');
+const checkSnapshot = (source, schema = rt.interface(snapshotProgram)) => checkTask(source, 'snapshot_claim.cav', schema);
+const bundle = value => snapshotBundle(Buffer.from(JSON.stringify(value)));
+
+test('a snapshot report binds a typed number and its actual input ID', () => {
+  assert.match(encodeTask(checkSnapshot(snapshotTask)), /snapshot-score\tclaim_judged\tconfidence\tsnapshot/);
+});
+test('snapshot report cannot omit or misspell the program ID field', () => {
+  assert.throws(() => checkSnapshot(snapshotTask.replace('snapshot: snapshot.id', 'source: snapshot.id')), /number and ID/);
+  assert.throws(() => checkSnapshot(snapshotTask.replace(', snapshot: snapshot.id', '')), /report fields/);
+});
+test('snapshot scoring is refused if any possible score is outside the ledger field bounds', () => {
+  const stricter = rt.interface(snapshotProgram.replace('confidence min 0 max 100', 'confidence min 15 max 100'));
+  assert.throws(() => checkSnapshot(snapshotTask, stricter), /scores do not fit/);
+});
+test('snapshot digests reflect text bytes, not the version number or caller label', () => {
+  const [a] = bundle([{version: 1, text: 'abc'}]);
+  assert.equal(a.id, 'sha256-ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+  assert.equal(bundle([{version: 2, text: 'abc'}])[0].id, a.id);
+  assert.notEqual(bundle([{version: 1, text: 'abcd'}])[0].id, a.id);
+  assert.throws(() => bundle([{version: 1, text: 'abcd', id: a.id}]), /unique version/);
+});
+test('duplicate versions, control characters, empty and oversized text fail closed', () => {
+  for (const value of [
+    [{version: 1, text: 'a'}, {version: 1, text: 'b'}],
+    [{version: 1, text: 'a\n'}],
+    [{version: 1, text: ''}],
+    [{version: 1, text: 'a'.repeat(2049)}],
+    [{version: 0, text: 'a'}],
+  ]) assert.throws(() => bundle(value), /unique version/);
+  assert.throws(() => snapshotBundle(Buffer.alloc(16385)), /exceeds/);
 });

@@ -1,5 +1,7 @@
 // Draft checker. No release CLI or public package export.
 const IDENT = '[A-Za-z_][A-Za-z0-9_]*';
+const SNAPSHOT_REPORT = new RegExp('^report (' + IDENT + ') \\{ (' + IDENT
+  + '): score\\(snapshot\\), (' + IDENT + '): snapshot\\.id \\};$');
 const REPORT = new RegExp('^report (' + IDENT + ') \\{ (' + IDENT + '): (.+) \\};$');
 const ID = /^"([A-Za-z0-9_-]{1,48})"( \+ text\(request\.value\))?$/;
 const IF_NUMBER = /^if\(request\.value == (\d{1,5}), (\d{1,5}), (\d{1,5})\)$/;
@@ -48,6 +50,26 @@ export function checkTask(source, programName, program) {
       }
       const fail = /^fail "([ -!#-\[\]-~]{1,100})";$/.exec(row.text);
       if (fail) { ops.push(['fail', fail[1]]); ended = true; continue; }
+      const snapshot = SNAPSHOT_REPORT.exec(row.text);
+      if (snapshot) {
+        const [, event, numberField, idField] = snapshot;
+        if (!waiting) reject(row, 'report must follow a waiting check');
+        if (!sends.includes(event)) reject(row, agent + ' cannot report ' + event);
+        const fields = program.events.find(item => item.name === event)?.parameters ?? [];
+        const revision = fields.find(f => f.name === 'revision');
+        const number = fields.find(f => f.name === numberField);
+        const id = fields.find(f => f.name === idField);
+        if (fields.length !== 3 || revision?.type !== 'number' || number?.type !== 'number'
+            || id?.type !== 'id' || numberField === 'revision' || idField === 'revision') {
+          reject(row, 'snapshot report needs a number and ID in addition to revision');
+        }
+        if (![10, 50, 90].every(value => value >= number.min && value <= number.max)) {
+          reject(row, 'snapshot scores do not fit the declared event bounds');
+        }
+        ops.push(['snapshot-score', event, numberField, idField]);
+        ended = true;
+        continue;
+      }
       const report = REPORT.exec(row.text);
       if (!report) reject(row, 'unknown statement');
       if (!waiting) reject(row, 'report must follow a waiting check');

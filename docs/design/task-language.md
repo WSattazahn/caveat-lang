@@ -36,3 +36,18 @@ judge. An unknown version stops for human review instead of inventing a score.
 The comparison covers identical records, reopening after withdrawal and the original
 decision's frozen grounds. A real document-judging task will need an explicit
 input boundary reviewed separately.
+
+## Frozen document follow-up
+
+The host explicitly supplies a bounded public fixture bundle at build time.
+The same verified text bytes used to calculate an ID are embedded in the
+component. The task resolves only the snapshot named by its request, and the
+experimental ledger requires the matching ID in a current judgment. This
+tests traceability without adding imports, granting filesystem access or
+changing the existing claim-checker program.
+
+A matching digest pins content; it does not authenticate the document's author
+or prove the judgment true. The document bytes are inside the Wasm artifact:
+do not share a component that embeds private input. Dynamic snapshot delivery,
+support for more document formats, and a full policy for trusted scorers are
+not part of this experiment.

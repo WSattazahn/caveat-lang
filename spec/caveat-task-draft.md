@@ -39,9 +39,21 @@ field, use a literal or a prefix plus the guarded number. For a number field,
 use `if(request.value == MATCH, YES, NO)` with nonnegative decimal integers
 of at most five digits. The comparison must follow a whole-number guard,
 both branches must be reachable, and both return values must fit the
-program's declared field bounds. A task cannot read document text.
+program's declared field bounds. A task cannot read files at runtime.
 The checker rejects any missing or extra field, wrong type, unknown event,
 or event that the declared agent cannot send. The runner supplies the
 required numeric `revision`; the task cannot assign it. On report
 acceptance the block returns success; on refusal it returns the refusal's
 message. No loops, user functions, capabilities or arbitrary expressions.
+
+## Frozen document input experiment
+
+A snapshot task can report `{ confidence: score(snapshot), snapshot: snapshot.id }`
+to a program declaring those field types. The separate build input is a JSON
+array of one to eight unique versions (integer 1 through 1000) and single-line
+printable ASCII text (1 through 2048 bytes each). The builder computes the
+SHA-256 of each document's UTF-8 text and embeds both text and ID. The guest
+matches the request's version and the digest in one corresponding `docs@`
+ground. Missing, ambiguous or mismatched matches fail without a score. The
+score applies the existing offline demo's keyword rule. The evaluation
+reports the ID it actually matched, not an ID chosen by the task author.
