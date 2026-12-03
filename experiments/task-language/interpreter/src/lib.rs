@@ -1,0 +1,80 @@
+//! Experimental interpreter for bounded, checked task instructions.
+wit_bindgen::generate!({
+    path: "../../../spec/wit/caveat-task-0.1.0.wit",
+    world: "task",
+});
+
+use caveat::task::host::{report, waiting, Reply};
+
+const TASK: &str = include_str!(env!("CAVEAT_TASK_IR"));
+struct Task;
+
+fn run(body: &str, req: Request) -> Result<(), String> {
+    let mut number = None;
+    let mut checked_waiting = false;
+    for (i, line) in body.lines().enumerate() {
+        if i >= 16 {
+            return Err("instruction budget exhausted".into());
+        }
+        let mut parts = line.split('\t');
+        match parts.next() {
+            Some("whole") => {
+                let lo: u32 = parts
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .ok_or("invalid lower bound")?;
+                let hi: u32 = parts
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .ok_or("invalid upper bound")?;
+                let value = req.value.ok_or("missing amount")?;
+                if !(f64::from(lo)..=f64::from(hi)).contains(&value) || value.trunc() != value {
+                    return Err("amount must be a whole number in the declared bounds".into());
+                }
+                number = Some(value as u32);
+            }
+            Some("waiting") => {
+                if !waiting() {
+                    return Err("request is no longer waiting".into());
+                }
+                checked_waiting = true;
+            }
+            Some("fail") => return Err(parts.next().unwrap_or("task failed").into()),
+            Some(kind @ ("receipt-number" | "receipt-literal")) => {
+                if !checked_waiting {
+                    return Err("missing waiting check".into());
+                }
+                let event = parts.next().ok_or("missing event")?;
+                let field = parts.next().ok_or("missing field")?;
+                let prefix = parts.next().ok_or("missing identifier")?;
+                // Source checker permits only plain ASCII identifiers and prefixes.
+                let payload = if kind == "receipt-number" {
+                    format!(
+                        r#"{{"{field}":"{prefix}{}"}}"#,
+                        number.ok_or("missing whole-number guard")?
+                    )
+                } else {
+                    format!(r#"{{"{field}":"{prefix}"}}"#)
+                };
+                return match report(event, &payload) {
+                    Reply::Accepted => Ok(()),
+                    Reply::Refused(reason) => Err(reason.message),
+                };
+            }
+            _ => return Err("unknown instruction".into()),
+        }
+    }
+    Err("task ended without a report or failure".into())
+}
+
+impl Guest for Task {
+    fn perform(req: Request) -> Result<(), String> {
+        run(TASK.split_once("\n\n").ok_or("invalid task")?.0, req)
+    }
+
+    fn lookup(req: Request) -> Result<(), String> {
+        run(TASK.split_once("\n\n").ok_or("invalid task")?.1, req)
+    }
+}
+
+export!(Task);

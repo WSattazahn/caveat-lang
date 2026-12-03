@@ -1,0 +1,42 @@
+# Caveat Task draft 0.0 (not a compatibility promise)
+
+A task file has the three headers below, then exactly one `perform` and
+one `lookup` block in that order. The only ability declaration is
+`abilities none;` (no network, files, clock or randomness). The checker
+reads an explicitly supplied Caveat program with the named basename. A task
+file cannot pick a file to read. A runnable build must use the checker.
+
+```text
+program "refund.cav";
+agent payments;
+abilities none;
+perform {
+  require whole request.value between 0 and 10000;
+  require waiting;
+  report refunded { receipt: "synthetic-" + text(request.value) };
+}
+lookup {
+  fail "no lookup";
+}
+```
+
+Statements occupy one line; blank lines and full-line `#` comments are
+ignored. Task source is at most 8192 UTF-8 bytes and each body has at most 16
+statements. Identifiers are ASCII letters, digits and underscores (first
+character a letter or underscore). Strings are ASCII without control
+characters, quotes or escapes; ID literals and prefixes use letters, digits,
+underscores and hyphens. A block terminates with one `report` or `fail`;
+no statement follows it. Either block can explicitly fail. A `report` is
+permitted only after `require waiting;` in that block.
+
+`require whole request.value between MIN and MAX;` checks a present,
+finite whole number in the inclusive range. Bounds are decimal integers
+between 0 and 10000. Missing value, an invalid number, a no-longer-waiting
+request, and a refused report return an error. `text(request.value)` writes
+the guarded whole number in base ten, without leading zeroes. In this draft,
+a report writes one ID field as a constant or as a prefix plus that number.
+The checker rejects any missing or extra field, wrong type, unknown event,
+or event that the declared agent cannot send. The runner supplies the
+required numeric `revision`; the task cannot assign it. On report
+acceptance the block returns success; on refusal it returns the refusal's
+message. No loops, user functions, capabilities or arbitrary expressions.

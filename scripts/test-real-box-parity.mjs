@@ -14,8 +14,8 @@ import { openRunner } from '../kit/lib/run.mjs';
 import { fileStore } from '../kit/lib/starter-node.mjs';
 
 const [python, jcoRoot, ...guests] = process.argv.slice(2);
-assert(python && jcoRoot && [0, 2].includes(guests.length),
-  'usage: node scripts/test-real-box-parity.mjs <python> <jco-install-directory> [<rust.wasm> <c.wasm>]');
+assert(python && jcoRoot && [0, 2, 3].includes(guests.length),
+  'usage: node scripts/test-real-box-parity.mjs <python> <jco-install-directory> [<rust.wasm> <c.wasm> [<task.wasm>]]');
 const jcoRequire = createRequire(join(resolve(jcoRoot), 'package.json'));
 const jco = await import(pathToFileURL(jcoRequire.resolve('@bytecodealliance/jco')).href);
 const fixtures = fileURLToPath(new URL('./fixtures/real-box-parity/', import.meta.url));
@@ -91,6 +91,12 @@ try {
     const c = await testGuest(dir, resolve(guests[1]), 'C', receipts);
     assert.notEqual(rust.sha256, c.sha256, 'the two languages must supply different component bytes');
     assert.deepEqual(rust.result, c.result, 'all four runs must agree');
+    if (guests[2]) {
+      const task = await testGuest(dir, resolve(guests[2]), 'Task-language', receipts);
+      assert(![rust.sha256, c.sha256].includes(task.sha256), 'task interpreter must be a separate component');
+      assert.deepEqual(task.result, rust.result, 'all six runs must agree');
+      console.log('Caveat task, Rust and C x Jco and Wasmtime: 6/6 agree on records and explanations.');
+    }
     console.log('Rust and C × Jco and Wasmtime: 4/4 agree on events.jsonl, runner.json, view and explain.');
   }
 } finally {
