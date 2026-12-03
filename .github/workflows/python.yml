@@ -72,6 +72,7 @@ jobs:
             "$venv/bin/python" -m unittest discover -s python/tests -p 'test_explain.py' -v
             "$venv/bin/python" -m unittest discover -s python/tests -p 'test_host.py' -v
             "$venv/bin/python" -m unittest discover -s python/tests -p 'test_run.py' -v
+            "$venv/bin/python" -m unittest discover -s python/tests -p 'test_box.py' -v
             "$venv/bin/python" -m unittest discover -s python/tests -p 'test_task_examples.py' -v
           done
       - uses: ./.github/actions/upload-artifact
@@ -125,6 +126,7 @@ jobs:
           "$bin/python" -m unittest discover -s python/tests -p 'test_explain.py' -v
           "$bin/python" -m unittest discover -s python/tests -p 'test_host.py' -v
           "$bin/python" -m unittest discover -s python/tests -p 'test_run.py' -v
+          "$bin/python" -m unittest discover -s python/tests -p 'test_box.py' -v
           "$bin/python" -m unittest discover -s python/tests -p 'test_task_examples.py' -v
       - uses: ./.github/actions/upload-artifact
         with:
@@ -147,6 +149,7 @@ jobs:
           /tmp/test/bin/python -m unittest discover -s python/tests -p 'test_explain.py' -v
           /tmp/test/bin/python -m unittest discover -s python/tests -p 'test_host.py' -v
           /tmp/test/bin/python -m unittest discover -s python/tests -p 'test_run.py' -v
+          /tmp/test/bin/python -m unittest discover -s python/tests -p 'test_box.py' -v
           /tmp/test/bin/python -m unittest discover -s python/tests -p 'test_task_examples.py' -v
       - uses: ./.github/actions/upload-artifact
         with:

@@ -57,9 +57,11 @@ from ._store import FileStore, MemoryStore, Store, file_store, memory_store
 
 __all__ = [
     "CHECKPOINT_SCHEMA",
+    "COMPONENT_WORLD",
     "DEPENDENTS_SCHEMA",
     "DISPATCH_SCHEMA",
     "EXPLAIN_SCHEMA",
+    "HOST_INTERFACE",
     "LOG_CHECKPOINT_SCHEMA",
     "ORIGINS",
     "RUN_SCHEMA",
@@ -97,6 +99,7 @@ __all__ = [
     "ViewField",
     "check",
     "create_run_server",
+    "create_wasmtime_box",
     "decision_history",
     "dependents",
     "explain",
@@ -104,7 +107,10 @@ __all__ = [
     "format_dependents",
     "format_explanation",
     "format_undo_list",
+    "inspect_component",
     "interface",
+    "is_allowed_component_import",
+    "is_blocked_ip",
     "memory_store",
     "open",
     "open_host",
@@ -115,6 +121,7 @@ __all__ = [
     "scope_session",
     "source_digest",
     "undo_list",
+    "validate_task_component",
 ]
 
 __version__ = "1.6.0"
@@ -804,6 +811,8 @@ def decision_history(view: JsonObject, decision: str) -> List[JsonObject]:
 
 
 from .run import (  # noqa: E402
+    COMPONENT_WORLD,
+    HOST_INTERFACE,
     RUN_SCHEMA,
     RUNNER_STATE_SCHEMA,
     Runner,
@@ -812,5 +821,10 @@ from .run import (  # noqa: E402
     TaskRequest,
     TaskSummary,
     create_run_server,
+    create_wasmtime_box,
+    inspect_component,
+    is_allowed_component_import,
+    is_blocked_ip,
     open_runner,
+    validate_task_component,
 )
