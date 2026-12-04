@@ -19,6 +19,7 @@ on:
       - 'examples/tasks/**'
       - 'tests/fixtures/runner-parity/**'
       - 'scripts/fixtures/real-box-parity/**'
+      - 'scripts/build-refund-guests.mjs'
       - 'scripts/test-real-box-parity.mjs'
       - 'rust-toolchain.toml'
       - 'scripts/third-party-notices.mjs'
@@ -162,8 +163,17 @@ jobs:
     name: same bytes as the npm kit
     needs: linux
     runs-on: ubuntu-24.04
+    outputs:
+      tested: ${{ steps.checkout.outputs.commit }}
+      job-id: ${{ job.check_run_id }}
+      wat: ${{ steps.wat.outputs.WAT_sha256 }}
+      rust: ${{ steps.guests.outputs.Rust_sha256 }}
+      c: ${{ steps.guests.outputs.C_sha256 }}
+      wat-outcome: ${{ steps.wat.outcome }}
+      guests-outcome: ${{ steps.guests.outcome }}
     steps:
       - uses: actions/checkout@v5
+        id: checkout
       - run: .github/ci/retry-download.sh rustup toolchain install && rustc --version
       - uses: actions/cache@v5
         with:
@@ -190,6 +200,7 @@ jobs:
           /tmp/test/bin/pip install wheelhouse/*.whl
           /tmp/test/bin/python -m unittest discover -s python/tests -v
       - name: One compiled refund component agrees on real Jco and Wasmtime
+        id: wat
         run: |
           npm install --prefix "$RUNNER_TEMP/caveat-box-engine" --ignore-scripts --no-audit --no-fund @bytecodealliance/jco@1.43.0
           /tmp/test/bin/pip install --only-binary=:all: wasmtime==51.0.0
@@ -213,8 +224,29 @@ jobs:
             "$tools/wasm-tools-1.264.0-x86_64-linux/wasm-tools" \
             "$tools/wasi-sdk-34.0-x86_64-linux/bin/clang"
       - name: Rust and C refund guests agree on Jco and Wasmtime
+        id: guests
         run: |
           node scripts/test-real-box-parity.mjs /tmp/test/bin/python "$RUNNER_TEMP/caveat-box-engine" \
             "$RUNNER_TEMP/refund-guests/refund-rust.wasm" "$RUNNER_TEMP/refund-guests/refund-c.wasm"
       - name: The example agent runs
         run: /tmp/test/bin/python python/examples/claim_checker.py
+
+  boxed-refund-parity:
+    name: Boxed refund parity (Jco + Wasmtime)
+    needs: same-bytes
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Test parity reporting
+        run: node --test scripts/fixtures/real-box-parity/report.test.mjs
+      - name: Report engine agreement and link to the comparison job
+        env:
+          WAT_SHA256: ${{ needs.same-bytes.outputs.wat }}
+          RUST_SHA256: ${{ needs.same-bytes.outputs.rust }}
+          C_SHA256: ${{ needs.same-bytes.outputs.c }}
+          WAT_OUTCOME: ${{ needs.same-bytes.outputs.wat-outcome }}
+          GUESTS_OUTCOME: ${{ needs.same-bytes.outputs.guests-outcome }}
+          TESTED_SHA: ${{ needs.same-bytes.outputs.tested }}
+          SOURCE_JOB_ID: ${{ needs.same-bytes.outputs.job-id }}
+        run: node scripts/fixtures/real-box-parity/report.mjs
