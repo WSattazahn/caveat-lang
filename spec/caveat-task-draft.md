@@ -55,9 +55,12 @@ A snapshot task can report a numeric confidence and an ID using
 reads bounded data outside the box and supplies the fact in the request:
 0 means unknown, 1 means explicitly none, and 2 means explicitly present.
 The task refuses 0 or any other value, reads the matching `docs@N` ground,
-and sends 90 or 10 alongside that ground's content fingerprint. The
-synthetic adapter recognizes only its two exact structured statements, not
-arbitrary prose. No document text is embedded or passed to the guest.
+and sends 90 or 10 alongside that ground's content fingerprint. The checker
+validates both scores against the ledger field's bounds and embeds them as
+operands. The Wasm interpreter reads those operands instead of selecting
+its own score constants. The synthetic adapter recognizes only its two exact
+structured statements, not arbitrary prose. No document text is embedded or
+passed to the guest.
 
 The build writes `task-binding.json` beside `task.wasm`. Both
 experimental loaders require a trusted copy of that record and verify

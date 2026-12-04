@@ -2,6 +2,8 @@
 const IDENT = '[A-Za-z_][A-Za-z0-9_]*';
 const SNAPSHOT_REPORT = new RegExp('^report (' + IDENT + ') \\{ (' + IDENT
   + '): score\\(snapshot\\), (' + IDENT + '): snapshot\\.id \\};$');
+// Classified 1 = no dependencies; 2 = dependencies present. Unknown never reports.
+const SNAPSHOT_SCORES = Object.freeze([90, 10]);
 const REPORT = new RegExp('^report (' + IDENT + ') \\{ (' + IDENT + '): (.+) \\};$');
 const ID = /^"([A-Za-z0-9_-]{1,48})"( \+ text\(request\.value\))?$/;
 const IF_NUMBER = /^if\(request\.value == (\d{1,5}), (\d{1,5}), (\d{1,5})\)$/;
@@ -63,10 +65,10 @@ export function checkTask(source, programName, program) {
             || id?.type !== 'id' || numberField === 'revision' || idField === 'revision') {
           reject(row, 'snapshot report needs a number and ID in addition to revision');
         }
-        if (![10, 90].every(value => value >= number.min && value <= number.max)) {
+        if (!SNAPSHOT_SCORES.every(value => value >= number.min && value <= number.max)) {
           reject(row, 'snapshot scores do not fit the declared event bounds');
         }
-        ops.push(['snapshot-score', event, numberField, idField]);
+        ops.push(['snapshot-score', event, numberField, idField, ...SNAPSHOT_SCORES]);
         ended = true;
         continue;
       }

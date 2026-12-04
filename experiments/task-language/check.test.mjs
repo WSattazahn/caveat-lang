@@ -68,15 +68,20 @@ const checkSnapshot = (source, schema = rt.interface(snapshotProgram)) => checkT
 const bundle = value => snapshotBundle(Buffer.from(JSON.stringify(value)));
 
 test('a snapshot report binds a typed number and its actual input ID', () => {
-  assert.match(encodeTask(checkSnapshot(snapshotTask)), /snapshot-score\tclaim_judged\tconfidence\tsnapshot/);
+  assert.equal(encodeTask(checkSnapshot(snapshotTask)).split('\n')[1],
+    'snapshot-score\tclaim_judged\tconfidence\tsnapshot\t90\t10');
 });
 test('snapshot report cannot omit or misspell the program ID field', () => {
   assert.throws(() => checkSnapshot(snapshotTask.replace('snapshot: snapshot.id', 'source: snapshot.id')), /number and ID/);
   assert.throws(() => checkSnapshot(snapshotTask.replace(', snapshot: snapshot.id', '')), /report fields/);
 });
 test('snapshot scoring is refused if any possible score is outside the ledger field bounds', () => {
-  const stricter = rt.interface(snapshotProgram.replace('confidence min 0 max 100', 'confidence min 15 max 100'));
-  assert.throws(() => checkSnapshot(snapshotTask, stricter), /scores do not fit/);
+  for (const limits of ['confidence min 11 max 100', 'confidence min 0 max 89']) {
+    const narrower = rt.interface(snapshotProgram.replace('confidence min 0 max 100', limits));
+    assert.throws(() => checkSnapshot(snapshotTask, narrower), /scores do not fit/);
+  }
+  const exact = rt.interface(snapshotProgram.replace('confidence min 0 max 100', 'confidence min 10 max 90'));
+  assert.deepEqual(checkSnapshot(snapshotTask, exact).perform[1].slice(-2), [90, 10]);
 });
 test('snapshot digests reflect text bytes, not the version number or caller label', () => {
   const [a] = bundle([{version: 1, text: 'abc'}]);

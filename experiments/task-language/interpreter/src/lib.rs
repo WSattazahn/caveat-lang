@@ -9,10 +9,10 @@ use caveat::task::host::{report, waiting, Reply};
 const TASK: &str = include_str!(env!("CAVEAT_TASK_IR"));
 struct Task;
 
-fn score_snapshot(req: &Request) -> Result<(u32, &str), String> {
+fn score_snapshot(req: &Request, none: u32, present: u32) -> Result<(u32, &str), String> {
     let score = match req.value {
-        Some(value) if value == 1.0 => 90,
-        Some(value) if value == 2.0 => 10,
+        Some(1.0) => none,
+        Some(2.0) => present,
         _ => return Err("snapshot requires human review".into()),
     };
     let ground_name = format!("docs@{}", req.revision);
@@ -71,7 +71,18 @@ fn run(body: &str, req: Request) -> Result<(), String> {
                 let event = parts.next().ok_or("missing event")?;
                 let field = parts.next().ok_or("missing confidence field")?;
                 let id_field = parts.next().ok_or("missing snapshot field")?;
-                let (score, id) = score_snapshot(&req)?;
+                let none = parts
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .ok_or("invalid score for no dependencies")?;
+                let present = parts
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .ok_or("invalid score for dependencies present")?;
+                if parts.next().is_some() {
+                    return Err("unexpected snapshot score operand".into());
+                }
+                let (score, id) = score_snapshot(&req, none, present)?;
                 let payload = format!(r#"{{"{field}":{score},"{id_field}":"{id}"}}"#);
                 return match report(event, &payload) {
                     Reply::Accepted => Ok(()),
