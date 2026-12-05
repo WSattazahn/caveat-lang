@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { checkedComponent, readUtf8 } from '../experiments/task-language/checked-task.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { appendFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -79,6 +79,9 @@ async function testGuest(dir, component, label, expectedReceipts) {
     expectedReceipts.map((receipt, index) => ({ revision: index + 1, receipt })),
   );
   console.log(label + ': Jco and Wasmtime agree; component SHA-256 ' + sha256);
+  if (process.env.GITHUB_OUTPUT) {
+    await appendFile(process.env.GITHUB_OUTPUT, label + '_sha256=' + sha256 + '\n');
+  }
   return { result, sha256 };
 }
 
