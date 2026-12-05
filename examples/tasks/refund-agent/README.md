@@ -9,7 +9,7 @@ can withdraw the ticket and reopen the refund at any point.
 | File | What it is |
 | --- | --- |
 | [`refund.cav`](refund.cav) | The Caveat program (exact program from `docs/design/general-layer.md`). |
-| [`refund.scenarios.json`](refund.scenarios.json) | Eight scenarios (`R01`–`R08`) covering every rule, agent boundary, timeout/stop handoff, late receipt, restart while no longer waiting, and stale stop ordering. |
+| [`refund.scenarios.json`](refund.scenarios.json) | Eleven scenarios (`R01`–`R11`) covering every rule, agent boundary, timeout/stop handoff, late receipt, restart while no longer waiting, stale stop ordering, and amount checks against the named revision. |
 | [`tasks.mjs`](tasks.mjs) | Runnable JavaScript task module for `caveat run` and `openRunner` (with an idempotent mock payment provider). |
 | [`tasks.py`](tasks.py) | Runnable Python task module for `python -m caveat_lang run` and `open_runner` (using `@runner.task` and `@pay.lookup`). |
 | [`run_demo.mjs`](run_demo.mjs) | Live JavaScript runner demo for timeout + late receipt, restart on a reopened request, and a payload naming another request. |
@@ -53,10 +53,29 @@ python -m caveat_lang run --tasks examples/tasks/refund-agent/tasks.py --store /
    again; `lookup` runs once with the recorded key `rk_restart_demo`, and when
    still unanswered the runner sends `refund_stopped` with `waiting: false`.
 3. **A payload naming another request:** While handling `refund@1`, the task
-   calls `report('refunded', { revision: 2, receipt: 're_wrong' })`. The runner
+   calls `report('refunded', { revision: 2, amount: 15, receipt: 're_wrong' })`. The runner
    refuses it as `input/payload_invalid` before touching the session or store,
    leaving `events.jsonl` byte-for-byte unchanged, then accepts the valid
    report with `revision: 1` stamped by the runner.
+
+## The amount on a receipt
+
+`refunded` requires both the receipt ID and the amount reported by the payment
+provider. The JS and Python task modules use the provider's returned `amount`
+in both `perform` and `lookup`. The program compares it with the frozen value
+of the named `refund@N`, so a report of 500 cannot settle a corrected 450
+approval. Refusal leaves the decision, receipts, journal and accepted-event
+log unchanged. A corrected report can still settle that same revision.
+
+This check also preserves late receipts: after a newer approval for 450, a
+late report for an older 500 revision must still name 500. Receipt IDs remain
+opaque; an ID containing `500` with a reported amount of 450 is not an amount
+mismatch. The ledger checks the supplied amount against its approval; it does
+not independently verify a payment provider's records.
+
+`scripts/test-task-examples.mjs` and `python/tests/test_task_examples.py` exercise
+stale provider amounts through both task entry points and verify that the
+valid 450 report is accepted after the stale report is refused.
 
 ## What the language made the author work around
 
@@ -87,8 +106,14 @@ python -m caveat_lang run --tasks examples/tasks/refund-agent/tasks.py --store /
    ([Decision Series Windows 0.1](../../../spec/caveat-decision-windows-0.1.md))
    removes the 16-refund cap, but requires adding a `state` revision counter
    (since `history_count(refund)` caps at 16 and there is no
-   `current_revision(refund)` expression yet) and still hits the session-wide
-   identifier table ceiling (~13,000–21,845 refunds with
+   `current_revision(refund)` expression yet). The amount guard also needs a
+   redesign: `history_at(refund, revision - 1)` is valid here because the
+   fixed history never prunes earlier revisions. A windowed variant would
+   need retained approved amounts keyed by absolute revision, or a mapping
+   from retained absolute revisions to their history indices, with an explicit
+   policy for receipts whose approval is no longer retained. A revision
+   counter alone would not preserve the amount check. Windowing also still
+   hits the session-wide identifier table ceiling (~13,000–21,845 refunds with
    `identifiers limit 65536`, three new identifiers per refund: `order`, `key`,
    and `receipt`).
 5. **Manual `started` and `stopped` tracking states.** Because the language has

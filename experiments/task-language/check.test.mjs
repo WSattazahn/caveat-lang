@@ -5,18 +5,36 @@ import { loadRuntimeFromDirectory } from '../../kit/lib/node.mjs';
 import { snapshotBundle } from './snapshots.mjs';
 import { checkTask, encodeTask } from './check.mjs';
 
-const program = await readFile(new URL('../../examples/tasks/refund-agent/refund.cav', import.meta.url), 'utf8');
-const task = await readFile(new URL('./refund.cavtask', import.meta.url), 'utf8');
+// Keep a single-field fixture as the real refund example gains an amount field.
+const program = 'identifiers limit 32;\nagent payments sends refunded;\nagent support;\nevent refunded revision min 1 max 16, receipt id;';
+const task = `program "refund.cav";
+agent payments;
+abilities none;
+perform {
+  require whole request.value between 0 and 10000;
+  require waiting;
+  report refunded { receipt: "synthetic-" + text(request.value) };
+}
+lookup {
+  fail "no lookup";
+}
+`;
 const rt = await loadRuntimeFromDirectory(process.env.CAVEAT_TEST_RUNTIME);
 const iface = rt.interface(program);
 const check = (source = task, name = 'refund.cav', schema = iface) => checkTask(source, name, schema);
 
-test('checks the real interface and emits bounded operations', () => {
+test('preserves single-field task operations checked against the runtime interface', () => {
   const parsed = check();
   assert.equal(parsed.agent, 'payments');
   assert.equal(encodeTask(parsed), 'whole\t0\t10000\nwaiting\nreceipt-number\trefunded\treceipt\tsynthetic-\n\nfail\tno lookup');
   assert.match(encodeTask(check(task.replace('synthetic-', 'other-'))), /\tother-/);
   assert.match(encodeTask(check(task.replace(' + text(request.value)', ''))), /receipt-literal/);
+});
+
+test('the current refund task checks against the current refund program', async () => {
+  const source = await readFile(new URL('../../examples/tasks/refund-agent/refund.cav', import.meta.url), 'utf8');
+  const taskSource = await readFile(new URL('./refund.cavtask', import.meta.url), 'utf8');
+  assert.equal(checkTask(taskSource, 'refund.cav', rt.interface(source)).agent, 'payments');
 });
 for (const [name, source, expected] of [
   ['denied agent', task.replace('agent payments;', 'agent support;'), /cannot report/],
@@ -38,6 +56,68 @@ test('rejects program mismatch, a newer required field, and an altered field typ
   const number = rt.interface(program.replace('receipt id;', 'receipt min 0 max 1;').replace('noting receipt;', ';'));
   assert.throws(() => check(task, 'refund.cav', extra), /do not match/);
   assert.throws(() => check(task, 'refund.cav', number), /do not match/);
+});
+
+const amountProgram = program.replace('receipt id;', 'amount min 0 max 10000, receipt id;');
+const amountTask = task.replace('receipt: ', 'amount: request.value, receipt: ');
+const checkAmount = (source = amountTask, schema = rt.interface(amountProgram)) => checkTask(source, 'refund.cav', schema);
+
+test('checks a numeric amount and opaque receipt in one bounded report', () => {
+  assert.deepEqual(checkAmount().perform[2],
+    ['report', 'refunded', 2, 'number-request', 'amount', 'receipt-number', 'receipt', 'synthetic-']);
+  assert.deepEqual(checkAmount(amountTask.replace('amount: request.value', 'amount: 500')).perform[2],
+    ['report', 'refunded', 2, 'number-literal', 'amount', 500, 'receipt-number', 'receipt', 'synthetic-']);
+  const reversed = amountTask.replace('amount: request.value, receipt: "synthetic-" + text(request.value)',
+    'receipt: "opaque-receipt", amount: request.value');
+  assert.deepEqual(checkAmount(reversed).perform[2],
+    ['report', 'refunded', 2, 'receipt-literal', 'receipt', 'opaque-receipt', 'number-request', 'amount']);
+});
+
+test('commas within numeric if expressions do not split report fields', () => {
+  const conditional = amountTask.replace('amount: request.value', 'amount: if(request.value == 500, 500, 450)');
+  assert.deepEqual(checkAmount(conditional).perform[2],
+    ['report', 'refunded', 2, 'number-if', 'amount', 500, 500, 450, 'receipt-number', 'receipt', 'synthetic-']);
+  assert.throws(() => checkAmount(conditional.replace(', 500, 450', ', 500, 10001')), /event field bounds/);
+});
+
+for (const [name, source, error] of [
+  ['missing field', task, /fields do not match/],
+  ['duplicate field', amountTask.replace('receipt: "synthetic-" + text(request.value)', 'amount: 500'), /fields do not match/],
+  ['unexpected field', amountTask.replace('amount:', 'paid:'), /fields do not match/],
+  ['runner-owned revision', amountTask.replace('amount:', 'revision:'), /fields do not match/],
+  ['string amount', amountTask.replace('amount: request.value', 'amount: "500"'), /value types/],
+  ['numeric ID', amountTask.replace('"synthetic-" + text(request.value)', '500'), /value types/],
+  ['unguarded numeric request', amountTask.replace('require whole request.value between 0 and 10000;', ''), /whole-number guard/],
+  ['out-of-range literal', amountTask.replace('amount: request.value', 'amount: 10001'), /event field bounds/],
+  ['fractional literal', amountTask.replace('amount: request.value', 'amount: 0.5'), /value types/],
+  ['trailing comma', amountTask.replace('text(request.value) };', 'text(request.value), };'), /value types/],
+]) test('rejects a multi-field report with ' + name, () => assert.throws(() => checkAmount(source), error));
+
+test('numeric request bounds cover every value permitted by the guards', () => {
+  const schema = rt.interface(amountProgram.replace('amount min 0 max 10000', 'amount min 100 max 500'));
+  assert.throws(() => checkAmount(amountTask, schema), /guard is outside/);
+  const narrowed = amountTask.replace('require waiting;', 'require whole request.value between 100 and 500;\n  require waiting;');
+  assert.equal(checkAmount(narrowed, schema).perform.at(-1)[0], 'report');
+  for (const amount of [100, 500]) {
+    const literal = amountTask.replace('amount: request.value', 'amount: ' + amount)
+      .replace('"synthetic-" + text(request.value)', '"opaque-receipt"')
+      .replace('require whole request.value between 0 and 10000;', '');
+    assert.equal(checkAmount(literal, schema).perform.at(-1)[0], 'report');
+  }
+  for (const amount of [99, 501]) {
+    assert.throws(() => checkAmount(amountTask.replace('amount: request.value', 'amount: ' + amount), schema), /event field bounds/);
+  }
+});
+
+test('a report permits at most eight fields in addition to the runner-owned revision', () => {
+  for (const count of [8, 9]) {
+    const names = Array.from({length: count}, (_, i) => 'field' + i);
+    const schema = rt.interface(program.replace('receipt id', names.map(name => name + ' min 0 max 10').join(', ')));
+    const report = 'report refunded { ' + names.map((name, i) => name + ': ' + i).join(', ') + ' };';
+    const source = task.replace(/report refunded .+;/, report);
+    if (count === 8) assert.equal(checkTask(source, 'refund.cav', schema).perform[2][2], 8);
+    else assert.throws(() => checkTask(source, 'refund.cav', schema), /exceeds 8 fields/);
+  }
 });
 
 const claimProgram = await readFile(new URL('../../examples/tasks/claim-checker/claim_checker.cav', import.meta.url), 'utf8');

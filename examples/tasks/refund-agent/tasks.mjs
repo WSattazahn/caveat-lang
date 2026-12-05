@@ -77,12 +77,12 @@ export function createRefundTasks(payments, { attempts = 2, timeout = 5000 } = {
         await report('refund_failed', {});
         return;
       }
-      await report('refunded', { receipt: result.id });
+      await report('refunded', { receipt: result.id, amount: result.amount });
     },
     async lookup(request, report) {
       const found = await payments.findByKey(request.key);
       if (found?.paid) {
-        await report('refunded', { receipt: found.id });
+        await report('refunded', { receipt: found.id, amount: found.amount });
       }
     },
   }];

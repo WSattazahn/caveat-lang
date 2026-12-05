@@ -4,7 +4,11 @@ const SNAPSHOT_REPORT = new RegExp('^report (' + IDENT + ') \\{ (' + IDENT
   + '): score\\(snapshot\\), (' + IDENT + '): snapshot\\.id \\};$');
 // Classified 1 = no dependencies; 2 = dependencies present. Unknown never reports.
 const SNAPSHOT_SCORES = Object.freeze([90, 10]);
-const REPORT = new RegExp('^report (' + IDENT + ') \\{ (' + IDENT + '): (.+) \\};$');
+const REPORT = new RegExp('^report (' + IDENT + ') \\{ (.+) \\};$');
+const REPORT_FIELD = new RegExp('^(' + IDENT + '): (.+)$');
+// The only expression containing commas is if(...), whose operands are numbers.
+const FIELD_SEPARATOR = new RegExp(', (?=' + IDENT + ': )');
+const MAX_REPORT_FIELDS = 8;
 const ID = /^"([A-Za-z0-9_-]{1,48})"( \+ text\(request\.value\))?$/;
 const IF_NUMBER = /^if\(request\.value == (\d{1,5}), (\d{1,5}), (\d{1,5})\)$/;
 
@@ -27,6 +31,38 @@ export function checkTask(source, programName, program) {
   const sends = program.agents?.find(item => item.name === agent)?.sends;
   if (!agent || !Array.isArray(sends)) reject(actor, 'unknown or missing agent');
   expect('abilities none;');
+
+  function reportField(row, field, expression, whole) {
+    const id = ID.exec(expression);
+    const choice = IF_NUMBER.exec(expression);
+    if (id && field.type === 'id') {
+      if (id[2] && !whole) reject(row, 'request.value must have a whole-number guard first');
+      return [id[2] ? 'receipt-number' : 'receipt-literal', field.name, id[1]];
+    }
+    if (field.type === 'number') {
+      const inBounds = value => value >= field.min && value <= field.max;
+      if (choice) {
+        if (!whole) reject(row, 'request.value must have a whole-number guard first');
+        const [pivot, yes, no] = choice.slice(1).map(Number);
+        if (pivot < whole[0] || pivot > whole[1] || whole[0] === whole[1]) {
+          reject(row, 'both if branches must be reachable within the input bounds');
+        }
+        if (![yes, no].every(inBounds)) reject(row, 'if result is outside the declared event field bounds');
+        return ['number-if', field.name, pivot, yes, no];
+      }
+      if (expression === 'request.value') {
+        if (!whole) reject(row, 'request.value must have a whole-number guard first');
+        if (!whole.every(inBounds)) reject(row, 'request.value guard is outside the declared event field bounds');
+        return ['number-request', field.name];
+      }
+      if (/^\d{1,5}$/.test(expression)) {
+        const value = Number(expression);
+        if (!inBounds(value)) reject(row, 'literal is outside the declared event field bounds');
+        return ['number-literal', field.name, value];
+      }
+    }
+    reject(row, 'report fields or value types do not match the Caveat program');
+  }
 
   function block(name) {
     expect(name + ' {');
@@ -75,32 +111,26 @@ export function checkTask(source, programName, program) {
       const report = REPORT.exec(row.text);
       if (!report) reject(row, 'unknown statement');
       if (!waiting) reject(row, 'report must follow a waiting check');
-      const [, event, field, expression] = report;
+      const [, event, body] = report;
       if (!sends.includes(event)) reject(row, agent + ' cannot report ' + event);
       const parameters = program.events.find(item => item.name === event)?.parameters;
       const revision = parameters?.find(item => item.name === 'revision');
       const payload = parameters?.filter(item => item.name !== 'revision');
-      if (revision?.type !== 'number' || payload?.length !== 1 || payload[0].name !== field) {
+      const fields = body.split(FIELD_SEPARATOR).map(text => REPORT_FIELD.exec(text));
+      if (fields.length > MAX_REPORT_FIELDS) reject(row, 'report exceeds 8 fields');
+      const names = fields.map(field => field?.[1]);
+      if (revision?.type !== 'number' || fields.some(field => !field) ||
+          new Set(names).size !== fields.length || payload?.length !== fields.length ||
+          names.some(name => !payload.some(field => field.name === name))) {
         reject(row, 'report fields do not match the Caveat program');
       }
-      const id = ID.exec(expression);
-      const choice = IF_NUMBER.exec(expression);
-      if (id && payload[0].type === 'id') {
-        if (id[2] && !whole) reject(row, 'request.value must have a whole-number guard first');
-        ops.push([id[2] ? 'receipt-number' : 'receipt-literal', event, field, id[1]]);
-      } else if (choice && payload[0].type === 'number') {
-        if (!whole) reject(row, 'request.value must have a whole-number guard first');
-        const [pivot, yes, no] = choice.slice(1).map(Number);
-        if (pivot < whole[0] || pivot > whole[1] || whole[0] === whole[1]) {
-          reject(row, 'both if branches must be reachable within the input bounds');
-        }
-        const { min, max } = payload[0];
-        if (![yes, no].every(value => value >= min && value <= max)) {
-          reject(row, 'if result is outside the declared event field bounds');
-        }
-        ops.push(['number-if', event, field, pivot, yes, no]);
+      const encoded = fields.map(([, name, expression]) =>
+        reportField(row, payload.find(field => field.name === name), expression, whole));
+      if (encoded.length === 1 && ['receipt-number', 'receipt-literal', 'number-if'].includes(encoded[0][0])) {
+        const [kind, ...operands] = encoded[0];
+        ops.push([kind, event, ...operands]);
       } else {
-        reject(row, 'report fields or value types do not match the Caveat program');
+        ops.push(['report', event, encoded.length, ...encoded.flat()]);
       }
       ended = true;
     }

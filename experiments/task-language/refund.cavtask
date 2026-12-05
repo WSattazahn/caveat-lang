@@ -5,7 +5,7 @@ abilities none;
 perform {
   require whole request.value between 0 and 10000;
   require waiting;
-  report refunded { receipt: "synthetic-" + text(request.value) };
+  report refunded { amount: request.value, receipt: "synthetic-" + text(request.value) };
 }
 lookup {
   fail "no lookup";

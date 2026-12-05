@@ -37,6 +37,59 @@ class TestTaskRunnerExamples(unittest.TestCase):
         mod = _load_module("_example_refund_demo", EXAMPLES / "refund-agent" / "run_demo.py")
         mod.run_demo(quiet=True)
 
+    def test_refund_agent_reports_provider_amount_and_reconciles(self) -> None:
+        tasks = _load_module("_example_refund_amount", EXAMPLES / "refund-agent" / "tasks.py")
+        source = (EXAMPLES / "refund-agent" / "refund.cav").read_text(encoding="utf-8")
+        for method in ("perform", "lookup"):
+            with self.subTest(method=method), tempfile.TemporaryDirectory(prefix="caveat-refund-amount-") as directory:
+                class StalePayments(tasks.MockPayments):
+                    def refund(self, **kwargs: Any) -> Any:
+                        paid = super().refund(**kwargs)
+                        if paid["amount"] == 450:
+                            if method == "lookup":
+                                raise TimeoutError("the synthetic response was lost; recover by lookup")
+                            return {**paid, "amount": 500}
+                        return paid
+
+                    def find_by_key(self, key: str) -> Any:
+                        paid = super().find_by_key(key)
+                        if method == "lookup" and paid and paid["amount"] == 450:
+                            return {**paid, "amount": 500}
+                        return paid
+
+                payments = StalePayments()
+                with caveat.open_runner(source, directory, agent="runner",
+                                        generate_key=lambda request: "amount-" + request["id"]) as runner:
+                    tasks.register_refund_tasks(runner, payments, attempts=1)
+                    runner.start()
+                    for order, amount in [("original", 500), ("corrected", 450)]:
+                        self.assertTrue(runner.send("request_refund", {"order": order, "amount": amount}, agent="support")["accepted"])
+                        self.assertTrue(runner.send("approve", {"order": order}, agent="manager")["accepted"])
+                        runner.idle()
+                    state = json.loads((pathlib.Path(directory) / "runner.json").read_text(encoding="utf-8"))
+                    refusals = state["requests"]["refund@2"]["refused_reports"]
+                    self.assertEqual(len(refusals), 1)
+                    self.assertEqual(refusals[0]["payload"]["amount"], 500)
+                    self.assertEqual(refusals[0]["rejection"], {
+                        "origin": "policy", "code": "reject",
+                        "message": "The reported amount does not match this refund's approval.",
+                    })
+                    if method == "lookup":
+                        pending = runner.snapshot()
+                        self.assertIsNone(pending["decision_series"]["refund"]["revisions"][1].get("outcome"))
+                        self.assertEqual(len(pending["reading_streams"]["receipts"]["occurrences"]), 1)
+                        self.assertEqual(runner.view()["bindings"]["refund"]["status"], "needs a person")
+                        paid = tasks.MockPayments.find_by_key(payments, "amount-refund@2")
+                        self.assertTrue(runner.send("refunded", {
+                            "revision": 2, "receipt": paid["id"], "amount": paid["amount"],
+                        }, agent="ops")["accepted"])
+                    self.assertEqual([
+                        {"revision": event["payload"]["revision"], "amount": event["payload"]["amount"]}
+                        for event in runner.explain()["events"] if event["event"] == "refunded"
+                    ], [{"revision": 1, "amount": 500}, {"revision": 2, "amount": 450}])
+                    self.assertEqual(runner.view()["bindings"]["refund"]["status"], "paid or failed")
+                    self.assertEqual(payments.calls, 2)
+
     def test_selective_pipeline_python_demo(self) -> None:
         mod = _load_module("_example_pipeline_demo", EXAMPLES / "selective-pipeline" / "run_demo.py")
         mod.run_demo(quiet=True)

@@ -255,7 +255,7 @@ jobs:
           "$python" -c 'import json,sys; data = json.load(sys.stdin); data[0]["text"] = data[1]["text"]; json.dump(data, sys.stdout)' \
             < "$task/snapshot-fixture.json" > "$build/changed-snapshot.json"
           node "$task/test-snapshot-parity.mjs" "$python" "$engine" "$build/snapshot/task.wasm" "$build/changed-snapshot.json"
-      - name: Compare three seeded refund mistakes across .cavtask, typed Python and TypeScript
+      - name: Compare refund report validation across .cavtask, typed Python and TypeScript
         run: |
           trial=experiments/task-language/refund-trial
           build="$RUNNER_TEMP/caveat-task-experiment"

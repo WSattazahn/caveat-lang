@@ -9,9 +9,41 @@ const cases = [
   ['correct', 'Correct refund'],
   ['missing-field', 'Omitted receipt'],
   ['wrong-agent', 'Manager reports a refund'],
-  ['stale-value', 'Old receipt after correction'],
+  ['stale-amount', 'Report 500 for the approval of 450'],
+  ['stale-receipt', 'Old receipt with the correct amount'],
 ];
 const expected = ['synthetic-500', 'synthetic-450'];
+const expectedRecords = expected.map((receipt, index) => ({ revision: index + 1, receipt }));
+const amountRefusal = "The reported amount does not match this refund's approval.";
+
+function checkRecovery(row) {
+  if (row.runtime === 'not-run') return 'Not run (statically rejected)';
+  assert.equal(row.runtime, 'rejected');
+  assert.deepEqual(row.refusal, { origin: 'policy', code: 'reject', message: amountRefusal });
+  assert.deepEqual(row.rejectedReport, { revision: 2, amount: 500, receipt: 'synthetic-450' });
+  assert.equal(row.unresolvedRevision, 2);
+  assert.deepEqual(row.recorded, expectedRecords.slice(0, 1));
+  assert.deepEqual(row.approvedAmounts, [500, 450]);
+  assert.deepEqual(row.reportedAmounts, [500]);
+  for (const field of ['snapshot', 'journal', 'receipts']) assert.equal(row.unchangedOnRefusal[field], true);
+  assert.equal(row.matchesExpected, false);
+  assert.equal(row.recovery.runtime, 'accepted');
+  assert.equal(row.recovery.sameLedger, true);
+  assert.deepEqual(row.recovery.report, { revision: 2, amount: 450, receipt: 'synthetic-450' });
+  assert.deepEqual(row.recovery.recorded, expectedRecords);
+  assert.equal(row.recovery.matchesExpected, true);
+  if (row.engines) {
+    assert.deepEqual(row.engines, ['Jco', 'Wasmtime']);
+    assert.equal(row.unchangedOnRefusal.events, true);
+    assert.equal(row.statusBeforeRecovery, 'needs a person');
+    assert.deepEqual(row.stopEvents, [{ revision: 2 }]);
+    assert.equal(row.recovery.agent, 'ops');
+    return 'Accepted by ops after task stop';
+  }
+  assert.equal(row.statusBeforeRecovery, 'asked');
+  assert.equal(row.recovery.agent, 'payments');
+  return 'Accepted by payments';
+}
 
 function firstDetection(row) {
   if (row.static === 'rejected' && row.runtime === 'not-run') return 'Before execution';
@@ -19,6 +51,8 @@ function firstDetection(row) {
   if (row.runtime === 'rejected') return 'At dispatch';
   assert.equal(row.runtime, 'accepted');
   assert.deepEqual(row.recorded.map(r => r.revision), [1, 2]);
+  assert.deepEqual(row.approvedAmounts, [500, 450]);
+  assert.deepEqual(row.reportedAmounts, [500, 450]);
   const matches = row.recorded.every((r, i) => r.receipt === expected[i]);
   assert.equal(row.matchesExpected, matches);
   if (row.id === 'correct') {
@@ -36,14 +70,20 @@ const summary = [
 ];
 for (const arm of arms) {
   assert.deepEqual(arm.results.map(r => r.id).sort(), cases.map(([id]) => id).sort(),
-    'each language must report the control and all three mistakes exactly once');
+    'each language must report the control and all four mistakes exactly once');
   assert.equal(arm.results.find(row => row.id === 'correct').runtime, 'accepted');
+  assert.match(arm.programSha256, /^[a-f0-9]{64}$/);
+  assert.equal(arm.programSha256, arms[0].programSha256, 'all arms must use identical Caveat program bytes');
 }
 for (const [id, label] of cases) {
   const stages = arms.map(arm => firstDetection(arm.results.find(row => row.id === id)));
   summary.push('| ' + [label, ...stages].join(' | ') + ' |');
 }
-summary.push('', 'The record comparison checks the two persisted receipt IDs against the approved amounts of 500 and 450.');
+summary.push('| ' + ['Retry corrected 450 on the same ledger',
+  ...arms.map(arm => checkRecovery(arm.results.find(row => row.id === 'stale-amount')))].join(' | ') + ' |');
+summary.push('', 'The stale amount is checked against the frozen approval for the named revision before any receipt or resolution is recorded.',
+  'Snapshot, decision journal and receipt stream stay unchanged at the refused dispatch; the boxed runner then records its separate stop event before ops reconciliation.',
+  'The stale receipt case reports the correct amounts of 500 and 450. The independent receipt comparison detects the old identifier; the amount rule does not authenticate a receipt.');
 const markdown = summary.join('\n') + '\n';
 if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, markdown);
 console.log(markdown);

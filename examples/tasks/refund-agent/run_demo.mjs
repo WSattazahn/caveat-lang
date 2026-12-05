@@ -63,7 +63,7 @@ export async function runDemo({ quiet = false } = {}) {
           if (!request.signal.aborted) {
             await new Promise((resolve) => request.signal.addEventListener('abort', resolve, { once: true }));
           }
-          staleReportResult = await report('refunded', { receipt: 're_stale_try' });
+          staleReportResult = await report('refunded', { receipt: 're_stale_try', amount: request.value });
           try1Finished();
         },
         async lookup() {
@@ -83,7 +83,7 @@ export async function runDemo({ quiet = false } = {}) {
       assert.equal(runner.needsAttention()[0].reason, 'stopped');
 
       // Late receipt arrives after stop and is reconciled by ops.
-      const settled = await runner.send('refunded', { revision: 1, receipt: 're_late_ops' }, { agent: 'ops' });
+      const settled = await runner.send('refunded', { revision: 1, receipt: 're_late_ops', amount: 500 }, { agent: 'ops' });
       assert.equal(settled.accepted, true);
       assert.equal(runner.view().bindings.refund.status, 'paid or failed');
       assert.equal(runner.needsAttention().length, 0);
@@ -141,7 +141,7 @@ export async function runDemo({ quiet = false } = {}) {
   });
 
   // 3. Payload naming another request (Wall Rule 2) + happy path with mock payments:
-  //    - Task tries `report('refunded', { revision: 2, receipt: 're_wrong' })` while answering `refund@1`.
+  //    - Task tries `report('refunded', { revision: 2, receipt: 're_wrong', amount: 15 })` while answering `refund@1`.
   //    - Runner refuses it before touching the session or store (sequence and log bytes unchanged).
   //    - Task then reports cleanly without overriding revision; runner stamps `revision: 1`.
   await withTempDir(async (dir) => {
@@ -161,7 +161,7 @@ export async function runDemo({ quiet = false } = {}) {
         async perform(request, report) {
           sequenceBefore = request.view.sequence;
           const logBytesBefore = await readFile(path.join(dir, 'events.jsonl'));
-          wrongRevReply = await report('refunded', { revision: request.revision + 1, receipt: 're_wrong' });
+          wrongRevReply = await report('refunded', { revision: request.revision + 1, receipt: 're_wrong', amount: request.value });
           assert.equal(wrongRevReply.accepted, false);
           assert.equal(wrongRevReply.rejection.origin, 'input');
           assert.equal(wrongRevReply.rejection.code, 'payload_invalid');

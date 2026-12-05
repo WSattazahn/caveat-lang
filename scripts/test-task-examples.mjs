@@ -8,7 +8,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -16,6 +16,10 @@ import { fileURLToPath } from 'node:url';
 
 import { runDemo as runRefundDemo } from '../examples/tasks/refund-agent/run_demo.mjs';
 import { runDemo as runPipelineDemo } from '../examples/tasks/selective-pipeline/run_demo.mjs';
+import { createMockPayments, createRefundTasks } from '../examples/tasks/refund-agent/tasks.mjs';
+import { loadRuntimeFromDirectory } from '../kit/lib/node.mjs';
+import { openRunner } from '../kit/lib/run.mjs';
+import { fileStore } from '../kit/lib/starter-node.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(ROOT, 'kit', 'bin', 'caveat.mjs');
@@ -59,6 +63,77 @@ for (const ex of EXAMPLES) {
 test('refund-agent: live JavaScript runner demo passes all three runner scenarios', async () => {
   await runRefundDemo({ quiet: true });
 });
+
+for (const method of ['perform', 'lookup']) {
+  test(`refund-agent: ${method} reports the provider amount; refusal is atomic and a corrected lookup settles the same request`, async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'caveat-refund-amount-'));
+    const payments = createMockPayments();
+    let stale = true;
+    const provider = {
+      async refund(input) {
+        const paid = await payments.refund(input);
+        return method === 'perform' && stale && paid.amount === 450 ? { ...paid, amount: 500 } : paid;
+      },
+      async findByKey(key) {
+        const paid = await payments.findByKey(key);
+        return method === 'lookup' && stale && paid?.amount === 450 ? { ...paid, amount: 500 } : paid;
+      },
+    };
+    const [task] = createRefundTasks(provider, { attempts: 1 });
+    const observed = [];
+    const runner = await openRunner({
+      runtime: await loadRuntimeFromDirectory(),
+      source: await readFile(path.join(ROOT, 'examples/tasks/refund-agent/refund.cav'), 'utf8'),
+      store: await fileStore(dir), agent: 'runner', generateKey: request => 'amount-' + request.id,
+      tasks: [{
+        ...task,
+        async perform(request, report) {
+          if (request.revision === 1) return task.perform(request, report);
+          if (method === 'lookup') {
+            await payments.refund({ order: 'corrected', amount: request.value, idempotencyKey: request.key, signal: request.signal });
+          }
+          const before = runner.snapshot();
+          const beforeLog = await readFile(path.join(dir, 'events.jsonl'));
+          let reply;
+          await task[method](request, async (event, payload) => {
+            reply = await report(event, payload);
+            return reply;
+          });
+          const after = runner.snapshot();
+          observed.push({ before, after, reply, sameLog: beforeLog.equals(await readFile(path.join(dir, 'events.jsonl'))) });
+          stale = false;
+          await task.lookup(request, report);
+        },
+      }],
+    });
+    try {
+      for (const [order, amount] of [['original', 500], ['corrected', 450]]) {
+        assert.equal((await runner.send('request_refund', { order, amount }, { agent: 'support' })).accepted, true);
+        assert.equal((await runner.send('approve', { order }, { agent: 'manager' })).accepted, true);
+        await runner.idle();
+      }
+      assert.equal(observed.length, 1);
+      const { before, after, reply, sameLog } = observed[0];
+      assert.equal(reply.accepted, false);
+      assert.deepEqual(reply.rejection, {
+        origin: 'policy', code: 'reject', message: "The reported amount does not match this refund's approval.",
+      });
+      assert.deepEqual(after, before, 'a refused provider amount must leave the complete snapshot unchanged');
+      assert.equal(sameLog, true, 'a refused provider amount must leave events.jsonl unchanged');
+      assert.equal(after.decision_series.refund.revisions[1].outcome, undefined);
+      assert.equal(after.reading_streams.receipts.occurrences.length, 1);
+      const explanation = await runner.explain();
+      assert.deepEqual(explanation.events.filter(event => event.event === 'refunded').map(event => ({
+        revision: event.payload.revision, amount: event.payload.amount,
+      })), [{ revision: 1, amount: 500 }, { revision: 2, amount: 450 }]);
+      assert.equal(runner.view().bindings.refund.status, 'paid or failed');
+      assert.equal(payments.calls, 2);
+    } finally {
+      await runner.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+}
 
 test('selective-pipeline: live JavaScript runner demo proves selective rerun counts and provenance', async () => {
   await runPipelineDemo({ quiet: true });

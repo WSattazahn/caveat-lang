@@ -29,7 +29,7 @@ event request_refund order id, amount min 0 max 10000;
 event approve order id;
 event refund_started revision min 1 max 16, key id;
 event refund_stopped revision min 1 max 16;
-event refunded revision min 1 max 16, receipt id;
+event refunded revision min 1 max 16, amount min 0 max 10000, receipt id;
 event refund_failed revision min 1 max 16;
 event flag_fraud order id;
 
@@ -60,6 +60,11 @@ on refund_stopped sample stops = revision;
 on refund_stopped when revision == history_count(refund) set stopped = revision;
 
 # An answer names the request it answers: refund@N.
+# Compare existing revisions with their frozen approval. Resolve handles an
+# unknown revision after the comparison is skipped.
+on refunded when if(revision == floor(revision) and revision <= history_count(refund),
+    amount != history_at(refund, revision - 1), false)
+    reject "The reported amount does not match this refund's approval.";
 on refunded sample receipts = revision noting receipt;
 on refunded resolve revision(refund, revision) = 1 because latest(receipts);
 on refund_failed sample failures = 1;

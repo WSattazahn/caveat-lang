@@ -102,13 +102,13 @@ def register_refund_tasks(
         if result["declined"]:
             report("refund_failed", {})
             return
-        report("refunded", {"receipt": result["id"]})
+        report("refunded", {"receipt": result["id"], "amount": result["amount"]})
 
     @pay.lookup
     def find(request: caveat.TaskRequest, report: Any) -> None:
         found = payments.find_by_key(request.key)
         if found and found["paid"]:
-            report("refunded", {"receipt": found["id"]})
+            report("refunded", {"receipt": found["id"], "amount": found["amount"]})
 
 
 def register(runner: caveat.Runner) -> None:

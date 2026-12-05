@@ -414,7 +414,7 @@ event request_refund order id, amount min 0 max 10000;
 event approve order id;
 event refund_started revision min 1 max 16, key id;
 event refund_stopped revision min 1 max 16;
-event refunded revision min 1 max 16, receipt id;
+event refunded revision min 1 max 16, amount min 0 max 10000, receipt id;
 event refund_failed revision min 1 max 16;
 event flag_fraud order id;
 
@@ -445,6 +445,11 @@ on refund_stopped sample stops = revision;
 on refund_stopped when revision == history_count(refund) set stopped = revision;
 
 # An answer names the request it answers: refund@N.
+# Compare existing revisions with their frozen approval. Resolve handles an
+# unknown revision after the comparison is skipped.
+on refunded when if(revision == floor(revision) and revision <= history_count(refund),
+    amount != history_at(refund, revision - 1), false)
+    reject "The reported amount does not match this refund's approval.";
 on refunded sample receipts = revision noting receipt;
 on refunded resolve revision(refund, revision) = 1 because latest(receipts);
 on refund_failed sample failures = 1;
@@ -461,9 +466,12 @@ bind refund.status = if(not committed(refund), "none",
         if(stopped == history_count(refund), "needs a person", "asked"))));
 ```
 
-On `caveat-lang@1.4.1` from npm, on 2026-11-01, the program loads, `check`
-reports no warnings, and eight scenarios pass. Each row below is a step in one
-of them, and the scenario checks its result, message included:
+On `caveat-lang@1.4.1` from npm, on 2026-11-01, the original version loaded,
+`check` reported no warnings, and eight scenarios passed. The current example
+also requires the reported amount to match its own approved revision. Eleven
+scenarios cover the amount check, correction after refusal, and late reports.
+Each row below is a step in one of them, and the scenario checks its result
+and message.
 
 | Sent | As | Result |
 | --- | --- | --- |
@@ -472,6 +480,8 @@ of them, and the scenario checks its result, message included:
 | `refunded` for revision 1 | `support` | refused, `input/wrong_agent` |
 | `refunded` for revision 2, which does not exist | `payments` | refused, `evaluation/not_committed` |
 | `refunded` for revision 1, after its start | `payments` | accepted; `refund.status` is `paid or failed` |
+| `refunded` with an amount different from that revision's approval | `payments` | refused as `policy/reject`, with the revision awaiting a valid report |
+| a corrected report for that same revision | `payments` | accepted with the matching amount |
 | `refunded` for revision 1 again | `payments` | refused, `evaluation/already_resolved` |
 | a second `approve` of the same ticket | `manager` | refused, `policy/reject`: "There is no new ticket to approve." |
 | `approve` after `flag_fraud` withdrew the ticket's reading `tickets@1` | `manager` | refused, `policy/reject`: "This ticket was withdrawn." |
@@ -494,7 +504,7 @@ Events
     2  approve by manager {"order":"B-2"}  accepted
     3  refund_started by runner {"revision":1,"key":"k-7"}  accepted
     4  flag_fraud by fraud {"order":"B-2"}  accepted
-    5  refunded by payments {"revision":1,"receipt":"re_10"}  accepted
+    5  refunded by payments {"revision":1,"amount":900,"receipt":"re_10"}  accepted
 …
     refund@1 = 900  reopened
       based on tickets@1
@@ -584,11 +594,11 @@ const runner = await openRunner({
       if (!request.waiting()) return;     // checked just before the outside call
       const paid = await payments.refund({ amount: request.value, idempotencyKey: request.key, signal: request.signal });
       if (paid.declined) return report('refund_failed', {});
-      return report('refunded', { receipt: paid.id });    // the runner adds revision: 2
+      return report('refunded', { amount: paid.amount, receipt: paid.id });    // the runner adds revision: 2
     },
     async lookup(request, report) {       // at most once, when the runner gives up on the request
       const found = await payments.findByKey(request.key);
-      if (found?.paid) return report('refunded', { receipt: found.id });
+      if (found?.paid) return report('refunded', { amount: found.amount, receipt: found.id });
     },
   }],
 });
@@ -608,13 +618,13 @@ def pay(request, report):
     paid = payments.refund(amount=request.value, idempotency_key=request.key)
     if paid.declined:
         return report("refund_failed", {})
-    report("refunded", {"receipt": paid.id})
+    report("refunded", {"amount": paid.amount, "receipt": paid.id})
 
 @pay.lookup
 def find(request, report):
     found = payments.find_by_key(request.key)
     if found and found.paid:
-        report("refunded", {"receipt": found.id})
+        report("refunded", {"amount": found.amount, "receipt": found.id})
 ```
 
 From the command line, `caveat run PROGRAM --tasks MODULE --store DIR` runs

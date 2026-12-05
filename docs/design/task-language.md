@@ -25,9 +25,11 @@ revision stamping, authority and resource restrictions.
 See [draft rules](../../spec/caveat-task-draft.md). Defer ability-bearing tasks
 until grant review can be tested end to end. Per-input provenance and playback
 of recorded task inputs are future work, distinct from the ledger replay
-exercised here. The first [three-language authoring trial](../../experiments/task-language/refund-trial/README.md)
-measures detection of three seeded refund mistakes. Human review, authoring
-time and the broader Step 4 scenarios remain open.
+exercised here. The [three-language authoring trial](../../experiments/task-language/refund-trial/README.md)
+now measures detection of four seeded refund mistakes. Its original
+receipt comparison is extended with a separate reported amount, checked
+against the exact approved revision, and a corrected report after refusal.
+Human review, authoring time and the broader Step 4 scenarios remain open.
 
 ## Second experiment: changed document
 

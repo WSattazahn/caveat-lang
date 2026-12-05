@@ -32,6 +32,7 @@ const expected = [
   { revision: 1, receipt: 'synthetic-500' },
   { revision: 2, receipt: 'synthetic-450' },
 ];
+const amountRefusal = "The reported amount does not match this refund's approval.";
 
 function replaceOnce(before, after) {
   assert.equal(control.split(before).length, 2, 'refund task no longer contains one ' + before);
@@ -39,9 +40,10 @@ function replaceOnce(before, after) {
 }
 const cases = [
   { id: 'correct', input: control },
-  { id: 'missing-field', input: replaceOnce('receipt: "synthetic-" + text(request.value)', ''), error: /unknown statement/ },
+  { id: 'missing-field', input: replaceOnce(', receipt: "synthetic-" + text(request.value)', ''), error: /report fields do not match/ },
   { id: 'wrong-agent', input: replaceOnce('agent payments;', 'agent manager;'), error: /manager cannot report refunded/ },
-  { id: 'stale-value', input: replaceOnce('"synthetic-" + text(request.value)', '"synthetic-500"') },
+  { id: 'stale-amount', input: replaceOnce('amount: request.value', 'amount: 500') },
+  { id: 'stale-receipt', input: replaceOnce('"synthetic-" + text(request.value)', '"synthetic-500"') },
 ];
 
 function command(executable, args) {
@@ -56,11 +58,58 @@ function checked(executable, args) {
   return r.stdout;
 }
 
+function recordedReceipts(snapshot) {
+  return snapshot.reading_streams.receipts.occurrences.map(reading => ({ revision: reading.value, receipt: reading.note }));
+}
+
 async function runJco(guest, directory) {
-  const runner = await openRunner({
+  const observations = {};
+  const engine = createJcoBox({ jco });
+  let runner;
+  const box = {
+    engine: engine.engine,
+    async prepareTask(config) {
+      const task = await engine.prepareTask(config);
+      return {
+        ...task,
+        runPerform(request, hooks) {
+          return task.runPerform(request, {
+            ...hooks,
+            async report(event, payload) {
+              const before = runner.snapshot();
+              const logFile = join(directory, 'events.jsonl');
+              const beforeLog = await readFile(logFile);
+              // Forward the exact report to the real runner. Its answer is
+              // returned unchanged to the actual compiled guest.
+              const reply = await hooks.report(event, payload);
+              if (event === 'refunded' && reply.accepted === false) {
+                const after = runner.snapshot();
+                const revision = after.decision_series.refund.revisions.find(item => item.id === request.id);
+                const unresolved = revision.outcome == null &&
+                  !recordedReceipts(after).some(reading => reading.revision === request.revision);
+                Object.assign(observations, {
+                  refusal: reply.rejection,
+                  rejectedReport: { ...payload, revision: request.revision },
+                  unchangedOnRefusal: {
+                    snapshot: isDeepStrictEqual(before, after),
+                    journal: isDeepStrictEqual(before.decision_journal, after.decision_journal),
+                    events: beforeLog.equals(await readFile(logFile)),
+                    receipts: isDeepStrictEqual(before.reading_streams.receipts, after.reading_streams.receipts),
+                  },
+                  unresolvedRevision: unresolved ? request.revision : null,
+                });
+              }
+              return reply;
+            },
+          });
+        },
+      };
+    },
+  };
+  runner = await openRunner({
     runtime: await loadRuntimeFromDirectory(process.env.CAVEAT_TEST_RUNTIME), source,
     store: await fileStore(directory), agent: 'runner', generateKey: request => 'real-' + request.id,
-    box: createJcoBox({ jco }), tasks: [{
+    box, tasks: [{
       agent: 'payments', answers: 'refund', start: 'refund_started', stop: 'refund_stopped',
       attempts: 1, timeout: 15000, component: guest, grant: {},
     }],
@@ -71,9 +120,29 @@ async function runJco(guest, directory) {
       assert.equal((await runner.send('request_refund', { order, amount }, { agent: 'support' })).accepted, true);
       assert.equal((await runner.send('approve', { order }, { agent: 'manager' })).accepted, true);
       await runner.idle();
+      if (!observations.refusal) assert.equal(runner.view().bindings.refund.status, 'paid or failed');
+    }
+    if (observations.refusal) {
+      assert.ok(Object.values(observations.unchangedOnRefusal).every(Boolean), JSON.stringify(observations));
+      assert.equal(observations.unresolvedRevision, 2);
+      observations.recordedBeforeRecovery = recordedReceipts(runner.snapshot());
+      observations.statusBeforeRecovery = runner.view().bindings.refund.status;
+      const explanation = await runner.explain();
+      observations.stopEvents = explanation.events.filter(event => event.event === 'refund_stopped').map(event => event.payload);
+      const second = explanation.decisions.find(series => series.name === 'refund').revisions[1];
+      assert.ok(second.outcome == null);
+      assert.deepEqual(observations.recordedBeforeRecovery, expected.slice(0, 1));
+      assert.equal(observations.statusBeforeRecovery, 'needs a person');
+      assert.deepEqual(observations.stopEvents, [{ revision: 2 }]);
+      const recovery = await runner.send('refunded', { revision: 2, amount: 450, receipt: 'synthetic-450' }, { agent: 'ops' });
+      assert.equal(recovery.accepted, true, JSON.stringify(recovery));
+      observations.recovery = {
+        agent: 'ops', runtime: 'accepted', sameLedger: true, recorded: recordedReceipts(runner.snapshot()),
+      };
+      assert.deepEqual(observations.recovery.recorded, expected);
       assert.equal(runner.view().bindings.refund.status, 'paid or failed');
     }
-    state = { view: runner.view(), explain: await runner.explain() };
+    state = { view: runner.view(), explain: await runner.explain(), observations };
   } finally { await runner.close(); }
   for (const file of ['events.jsonl', 'runner.json']) state[file] = (await readFile(join(directory, file))).toString('hex');
   return state;
@@ -87,10 +156,12 @@ try {
     await writeFile(task, input, 'utf8');
     const result = command(process.execPath, [checker, 'check', task, program]);
     const row = {id, taskSha256: sha(input)};
-    if (error) {
-      assert.equal(result.status, 1, id + ' should fail the actual checker');
-      assert.match(result.stderr, error);
-      results.push({...row, static: 'rejected', diagnostic: result.stderr.trim(), runtime: 'not-run', oracle: 'not-run'});
+    if (result.status !== 0) {
+      assert.notEqual(id, 'correct', 'the clean control failed its actual checker: ' + result.stderr);
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /^task line \d+: /, 'an infrastructure failure is not a source diagnostic');
+      if (error) assert.match(result.stderr, error);
+      results.push({...row, static: 'rejected', diagnostic: result.stderr.trim(), runtime: 'not-run', recorded: []});
       continue;
     }
     assert.equal(result.status, 0, result.stderr);
@@ -106,20 +177,42 @@ try {
     const guest = await checkedComponent(component, source, 'payments');
     const jcoResult = await runJco(guest, join(dir, id + '-store'));
     const wasmtimeResult = JSON.parse(checked(values.python, [
-      join(repo, 'scripts/fixtures/real-box-parity/run.py'), 'checked-run', program, component,
+      join(repo, 'scripts/fixtures/real-box-parity/run.py'), 'checked-refund-trial', program, component,
     ]));
     assert.deepEqual(jcoResult, wasmtimeResult, 'the two real engine results disagree');
     assert.equal(sha(await readFile(component)), sha(guest), 'component changed between runs');
-    const receipts = jcoResult.explain.events.filter(x => x.event === 'refunded').map(x => x.payload);
+    const reports = jcoResult.explain.events.filter(x => x.event === 'refunded').map(x => x.payload);
+    const finalReceipts = reports.map(({revision, receipt}) => ({revision, receipt}));
+    const observations = jcoResult.observations;
+    const receipts = observations.recordedBeforeRecovery || finalReceipts;
     const revisions = jcoResult.explain.decisions.find(x => x.name === 'refund').revisions;
     assert.deepEqual(revisions.map(r => r.value), [500, 450]);
     assert.deepEqual(revisions.map(r => r.outcome.value), [1, 1]);
-    const matches = isDeepStrictEqual(receipts, expected);
-    assert.equal(matches, id === 'correct', 'receipt oracle self-check failed');
-    if (id === 'stale-value') assert.deepEqual(receipts, [expected[0], {revision: 2, receipt: 'synthetic-500'}]);
-    results.push({...row, static: 'accepted', runtime: 'accepted', oracle: matches ? 'match' : 'mismatch',
+    const matches = !observations.refusal && isDeepStrictEqual(receipts, expected);
+    if (id === 'correct') {
+      assert.equal(matches, true, 'the correct task did not match the receipt oracle');
+      assert.deepEqual(reports.map(report => report.amount), [500, 450]);
+    }
+    if (id === 'stale-amount') {
+      assert.equal(observations.refusal?.message, amountRefusal);
+      assert.deepEqual(observations.rejectedReport, {revision: 2, amount: 500, receipt: 'synthetic-450'});
+      assert.deepEqual(receipts, expected.slice(0, 1));
+      assert.deepEqual(finalReceipts, expected);
+      assert.deepEqual(reports.map(report => report.amount), [500, 450]);
+    }
+    if (id === 'stale-receipt') {
+      assert.deepEqual(receipts, [expected[0], {revision: 2, receipt: 'synthetic-500'}]);
+      assert.deepEqual(reports.map(report => report.amount), [500, 450]);
+    }
+    const normalized = {...observations};
+    delete normalized.recordedBeforeRecovery;
+    if (observations.recovery) normalized.recovery = {
+      ...observations.recovery, report: reports.at(-1), matchesExpected: isDeepStrictEqual(finalReceipts, expected),
+    };
+    results.push({...row, static: 'accepted', runtime: observations.refusal ? 'rejected' : 'accepted', ...normalized,
       recorded: receipts, matchesExpected: matches, approvedAmounts: revisions.map(r => r.value),
+      reportedAmounts: reports.slice(0, receipts.length).map(report => report.amount),
       engines: ['Jco', 'Wasmtime'], componentSha256: sha(guest)});
   }
-  console.log(JSON.stringify({arm: 'cavtask', expected, results}, null, 2));
+  console.log(JSON.stringify({arm: 'cavtask', programSha256: sha(source), expected, results}, null, 2));
 } finally { await rm(dir, {recursive: true, force: true}); }

@@ -15,7 +15,7 @@ abilities none;
 perform {
   require whole request.value between 0 and 10000;
   require waiting;
-  report refunded { receipt: "synthetic-" + text(request.value) };
+  report refunded { amount: request.value, receipt: "synthetic-" + text(request.value) };
 }
 lookup {
   fail "no lookup";
@@ -35,18 +35,26 @@ permitted only after `require waiting;` in that block.
 finite whole number in the inclusive range. Bounds are decimal integers
 between 0 and 10000. Missing value, an invalid number, a no-longer-waiting
 request, and a refused report return an error. `text(request.value)` writes
-the guarded whole number in base ten, without leading zeroes. In this draft,
-a report writes one field other than the runner-owned revision. For an ID
-field, use a literal or a prefix plus the guarded number. For a number field,
-use `if(request.value == MATCH, YES, NO)` with nonnegative decimal integers
-of at most five digits. The comparison must follow a whole-number guard,
-both branches must be reachable, and both return values must fit the
-program's declared field bounds. A task cannot read files at runtime.
-The checker rejects any missing or extra field, wrong type, unknown event,
-or event that the declared agent cannot send. The runner supplies the
-required numeric `revision`; the task cannot assign it. On report
+the guarded whole number in base ten, without leading zeroes.
+
+A report supplies one to eight fields separated by commas. It must provide
+every non-`revision` field of its event exactly once, in any order. For an ID
+field, use a literal or a prefix plus the guarded number. A numeric field
+accepts the following expressions.
+
+| Expression | Load-time check |
+| --- | --- |
+| `request.value` | A preceding whole-number guard is required. Its full permitted range must fit the event field's bounds. Multiple guards intersect their ranges. |
+| `500` | A nonnegative decimal integer of at most five digits must fit the field's bounds. |
+| `if(request.value == MATCH, YES, NO)` | A preceding whole-number guard is required. Both branches must be reachable and both results must fit the field's bounds. All three operands are nonnegative decimal integers of at most five digits. |
+
+The checker rejects missing, duplicate or extra fields, wrong types, unknown
+events, and events the declared agent cannot send. The interpreter evaluates
+all fields and makes one report call for the complete payload. The runner
+supplies the required numeric `revision`; the task cannot assign it. On report
 acceptance the block returns success; on refusal it returns the refusal's
-message. No loops, user functions, capabilities or arbitrary expressions.
+message. A task cannot read files at runtime. No loops, user functions,
+capabilities or arbitrary expressions.
 
 ## Frozen document input experiment
 
