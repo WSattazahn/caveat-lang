@@ -99,7 +99,7 @@ program can't change back. The runtime records that the author said so. It
 does not check that the external action really can't be undone, and it does
 not carry the action out. The runtime records the evidence supplied to it and
 never acts or authorizes external actions; the task runner (`caveat-lang/run`
-and `caveat run`, 1.7 draft) starts only the caller-supplied tasks it is given,
+and `caveat run`, from 1.7.0) starts only the caller-supplied tasks it is given,
 for requests waiting when it starts them.
 
 An irreversible series is an ordinary decision series of one revision, with

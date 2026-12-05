@@ -1,4 +1,4 @@
-# Task runner worked examples (1.7 draft)
+# Task runner worked examples (from 1.7.0)
 
 Three end-to-end examples for the Step 2 task runner
 ([Runner 0.1](../../spec/caveat-runner-0.1.md), `caveat-lang/run`,

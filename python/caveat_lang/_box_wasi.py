@@ -1,4 +1,4 @@
-"""Deny-by-default WASI 0.2 host for boxed tasks under Wasmtime (1.7 draft).
+"""Deny-by-default WASI 0.2 host for boxed tasks under Wasmtime (from 1.7.0).
 
 This module runs inside the boxed child process (``python -m caveat_lang._box``)
 and gives a component the same WASI 0.2 calls, with the same answers, as the

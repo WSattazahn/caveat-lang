@@ -1,6 +1,6 @@
 # CAVEAT Task Runner 0.1 — running general work beside a checked record
 
-**Status:** not part of the [compatibility commitment](../docs/COMPATIBILITY.md#what-is-not-stable); it may change in any release. Draft for 1.7: it becomes stable when a 1.x release ships it. It builds on
+**Status:** stable from 1.7.0 under the [compatibility commitment](../docs/COMPATIBILITY.md); drafted for 1.7. It builds on
 [Agents 0.1](caveat-agents-0.1.md),
 [Outcomes 0.1](caveat-outcomes-0.1.md),
 [Reading Notes 0.1](caveat-reading-notes-0.1.md),
@@ -293,7 +293,7 @@ Exports of `caveat-lang/run` (`kit/lib/run.mjs`, `kit/lib/run.d.mts`):
 - `createRunServer({ runner, program }): RunServer`
 
 Exports of `caveat-lang/box` (`kit/lib/box-node.mjs`, `kit/lib/box-node.d.mts`,
-Step 3 / 1.7 draft):
+Step 3, from 1.7.0):
 
 - `COMPONENT_WORLD = 'caveat:task@0.1.0'`,
   `HOST_INTERFACE = 'caveat:task/host@0.1.0'`
@@ -591,3 +591,4 @@ caveat run: refund@2 key error: key service down
   request and is reported the same way. Before, nothing recorded or printed
   why a try failed, and a throwing `generateKey` ended the whole scheduling
   pass, so a later task's request did not start while it kept failing.
+- 0.1 (1.7.0): promoted to stable under the compatibility commitment.

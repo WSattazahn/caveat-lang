@@ -5,7 +5,7 @@ human developer. The `caveat-lang` package runs programs and checks them against
 scenario files without Rust; a repository checkout also has a native replay
 command. These tools do not authenticate evidence, inspect a model's internal
 reasoning, or authorize external actions; the runtime never acts, and the task
-runner (`caveat-lang/run` and `caveat run`, 1.7 draft) starts only the
+runner (`caveat-lang/run` and `caveat run`, from 1.7.0) starts only the
 caller-supplied tasks it is given, for requests waiting when it starts them.
 
 If a real integration exposes a missing capability, please
@@ -89,7 +89,7 @@ unflag, need a cap when its store has a size limit.
 A `decisions NAME limit N` series keeps every revision in the save with its
 frozen grounds, and each revision's lineage holds its predecessor's basis, so a
 program that recommits for as long as it runs grows its save with every
-recommit. (Through 1.6.0, decision series had no `window`; drafted for 1.7,
+recommit. (Through 1.6.0, decision series had no `window`; from 1.7.0,
 `decisions NAME window N` paired with `journal window M` lets superseded
 revisions retire and depart into the host archive — see
 [Decision Series Windows 0.1](../spec/caveat-decision-windows-0.1.md).)

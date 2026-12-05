@@ -274,7 +274,7 @@ for an external side effect ([Threat model](THREAT_MODEL.md)).
 Check which version you have installed (`caveat-lang --version` or
 `python -c "from importlib.metadata import version; print(version('caveat-lang'))"`)
 against the [compatibility commitment](COMPATIBILITY.md) and the latest
-release record ([1.6.0](releases/v1.6.0.md)):
+release record ([1.7.0](releases/v1.7.0.md)):
 
 - **1.5.1** ships the npm CLI, JS/TS session and starter libraries, `caveat
   serve` (stdio and `--state`), `caveat types` (TypeScript), all seven MCP
@@ -285,6 +285,10 @@ release record ([1.6.0](releases/v1.6.0.md)):
   `open_host` / `file_store` / `memory_store` / `scope_session` / `replay_onto`,
   optional `agent` on MCP events, and Choices 0.1 (`choose`, `lowest`,
   `highest`).
+- **1.7.0** adds the task runner (`caveat-lang/run`, `caveat run`,
+  `caveat_lang.run`, `python -m caveat_lang run`), capability-boxed
+  WebAssembly tasks (`caveat-lang/box`, `caveat_lang.create_wasmtime_box`),
+  and Decision Series Windows 0.1 (`decisions NAME window N`).
 
 ## Further reading
 
@@ -300,7 +304,7 @@ release record ([1.6.0](releases/v1.6.0.md)):
 - [Serve 0.1](../spec/caveat-serve-0.1.md) — stdio and local HTTP wire
   protocol
 - [Runner 0.1](../spec/caveat-runner-0.1.md) and
-  [Task runner worked examples](../examples/tasks/README.md) — 1.7 draft task
-  runner (`caveat-lang/run`, `caveat_lang.run`, `caveat run`,
+  [Task runner worked examples](../examples/tasks/README.md) — the task
+  runner from 1.7.0 (`caveat-lang/run`, `caveat_lang.run`, `caveat run`,
   `python -m caveat_lang run`)
 - [MCP setup and limits](../kit/docs/MCP.md) — local and hosted MCP clients

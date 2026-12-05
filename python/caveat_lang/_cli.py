@@ -21,7 +21,7 @@ from ._http import http_listen_error, start_http_server
 from ._store import file_store, read_text_file
 from .run import RUN_SCHEMA, RunnerError, create_run_server, open_runner
 
-USAGE = """CAVEAT Language for Python — task runner (1.7 draft)
+USAGE = """CAVEAT Language for Python — task runner
 
 Usage:
   python -m caveat_lang run [--tasks <module_or_file>]

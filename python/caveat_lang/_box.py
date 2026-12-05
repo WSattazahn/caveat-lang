@@ -1,4 +1,4 @@
-"""Python capability-boxed WebAssembly task engine (Step 3, 1.7 draft).
+"""Python capability-boxed WebAssembly task engine (Step 3, from 1.7.0).
 
 This is the sole Python box module permitted filesystem, subprocess, outbound
 HTTP/HTTPS and on-demand ``wasmtime`` engine imports (declared per file in

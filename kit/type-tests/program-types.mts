@@ -154,7 +154,7 @@ export async function host(runtime: CaveatRuntime, source: string, directory: st
   void entries;
 }
 
-// The task runner (1.7 draft) and capability-boxed WebAssembly runner export strict types too.
+// The task runner (from 1.7.0) and capability-boxed WebAssembly runner export strict types too.
 import { createRunServer, openRunner, RunnerError } from '../lib/run.mjs';
 import type { AttentionRequest, CaveatRunner, TaskRequest } from '../lib/run.mjs';
 import { createJcoBox, validateTaskComponent } from '../lib/box-node.mjs';
