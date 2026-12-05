@@ -77,6 +77,8 @@ const MAX_CORE_MODULES = 64;
 const MAX_WRITE_CHUNK_BYTES = 1024 * 1024;
 const HTTP_METHOD_TOKEN = /^[A-Z][A-Z0-9_-]{0,15}$/;
 const HEADER_NAME_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+// A request target the box sends: a path of printable ASCII (D132).
+const REQUEST_TARGET = /^\/[\x21-\x7e]*$/;
 const UNVERSIONED_ALLOWED_IMPORT = /^(?:caveat:task\/host|wasi:(?:io|cli|clocks|random|filesystem|sockets|http)\/[a-z][a-z0-9-]*)$/;
 const FORBIDDEN_GLUE_PATTERN = /\bfrom\s*['"](?:node:|file:)|\bimport\s*\(|\brequire\s*\(/;
 const UTF8_ENCODER = new TextEncoder();
@@ -373,13 +375,21 @@ export async function executeGrantedHttp(request, grant, { signal = undefined, l
     return { ok: false, errorTag: 'connection-terminated' };
   }
 
+  // The box sends the request target as the task set it (D132); without one,
+  // the URL's own path and query are used.
+  let target = `${parsed.pathname}${parsed.search}`;
+  if (request?.path !== undefined && request?.path !== null) {
+    target = String(request.path);
+    if (!REQUEST_TARGET.test(target)) return { ok: false, errorTag: 'HTTP-request-URI-invalid' };
+  }
+
   const transport = protocol === 'https:' ? https : http;
   const reqOptions = {
     host: pinnedIp,
     family: pinnedFamily,
     port: allowed.port,
     method,
-    path: `${parsed.pathname}${parsed.search}`,
+    path: target,
     headers: sanitized.headers,
     ...(protocol === 'https:' ? { servername: allowed.hostname } : {}),
   };
@@ -772,7 +782,7 @@ export function createJcoBox({
               return;
             }
             const outcome = await executeGrantedHttp(
-              { method: msg.method, url: msg.url, headers: msg.headers, body: msg.body },
+              { method: msg.method, url: msg.url, path: msg.path, headers: msg.headers, body: msg.body },
               normalizedGrant,
               { signal: tryAbort.signal, lookupFn },
             );
@@ -789,6 +799,13 @@ export function createJcoBox({
               status: outcome.status,
               headers: outcome.headers,
             });
+            return;
+          }
+
+          // The guest dropped a response it had not read to the end (D135).
+          if (op === 'httpDropBody') {
+            httpResponses.delete(msg.responseId);
+            writeSabReply(ctrl, data, { ok: true });
             return;
           }
 

@@ -43,14 +43,16 @@ Omit the two component paths to run only the WAT baseline.
 numbers, lists, reads and writes files in its granted folders, tries to leave
 them through `..` and a link, opens one file 70 times, and makes web calls to
 an allowed loopback server, a refused port, a name that resolves to loopback
-and a name that does not resolve, then holds 32 unread responses and asks for a
-33rd, and opens a socket. Every step turns its outcome into a short word, and
-the receipt joins them, so a refusal shows as plainly as a success. It moves
-no money.
+and a name that does not resolve. It then drops 33 responses, holds 32 and asks
+for a 33rd; tries the request parts and fields WASI's reference host (Wasmtime's
+`wasi-http`) accepts or refuses, and what it may take only once; sends an
+`ftp` request; sends a path and header bytes the server echoes back; and opens
+a socket. Every step turns its outcome into a short word, and the receipt joins
+them, so a refusal shows as plainly as a success. It moves no money.
 
 Jco must run it to the expected receipt; Wasmtime must then give the same
-records, view and explanations, and leave the same files in the read-write
-folder. Build it with the repository's pinned Rust compiler and its
+records, view and explanations, send the server the same path and header bytes,
+and leave the same files in the read-write folder. Build it with the repository's pinned Rust compiler and its
 `wasm32-wasip2` target:
 
 ```sh

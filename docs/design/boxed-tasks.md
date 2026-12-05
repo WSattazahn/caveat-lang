@@ -65,13 +65,18 @@ Why:
 inspects a component before touching the store (runner step 2), it accepts only:
 
 - `caveat:task/host@0.1.0`, and
-- standard WASI `0.2.x` interfaces (`wasi:io/*`, `wasi:cli/*`,
-  `wasi:clocks/*`, `wasi:random/*`, `wasi:filesystem/*`, `wasi:sockets/*`,
-  `wasi:http/*`).
+- the standard WASI `0.2.x` interfaces the box provides: `wasi:io/error`,
+  `poll` and `streams`; `wasi:cli/environment`, `exit`, `stdin`, `stdout`,
+  `stderr` and the five `terminal-*` interfaces; `wasi:clocks/wall-clock` and
+  `monotonic-clock`; `wasi:random/random`, `insecure` and `insecure-seed`;
+  `wasi:filesystem/types` and `preopens`; `wasi:http/types` and
+  `outgoing-handler`; and the seven `wasi:sockets/*` interfaces, which always
+  deny.
 
-Any import outside this set causes startup to fail closed with
+Any import outside this set, such as `wasi:cli/run`, `wasi:clocks/timezone` or
+`wasi:http/incoming-handler`, causes startup to fail closed with
 `RunnerError('config', ...)` naming the unrecognised import, before any start
-event is recorded. Every allowed WASI interface that is **not** explicitly
+event is recorded (D131; before, those passed startup and failed each try). Every allowed WASI interface that is **not** explicitly
 enabled by the task's `grant` is linked with an inert stub returning a clean
 denial/empty result (empty env, empty args, no preopened directories, denied
 HTTP, denied raw sockets). **`wasi:sockets/*` is never granted in Step 3** —
@@ -421,6 +426,20 @@ opening or writing to the store) and raises `RunnerError('config', ...)`:
      `allow_loopback_http` is `true` **and** the host is strictly `127.0.0.1`
      or `[::1]` with an explicit port (intended for local integration tests and
      loopback sidecars).
+   - When the task builds a request, its path, authority, method and scheme,
+     and each field, are checked by the rules of WASI's reference host
+     (Wasmtime's `wasi-http`, through the `http` crate), with the same answers
+     on both runners: a field with a malformed or forbidden name, or a value
+     with a control character, is refused when set; a request's and a
+     response's own headers cannot be changed; and a body, its stream and a
+     response's body are each taken once, a second take answering an error
+     rather than trapping (D132, D133, D134, D136).
+   - The request goes out with its path as the task set it, without its
+     fragment and with each byte outside printable ASCII percent-encoded, and
+     header values cross as bytes both ways (D132, D133). Only `http` and
+     `https` are sent; any other scheme is `HTTP-protocol-error`. A try holds
+     at most 32 responses it can still read; one it drops or reads to its end
+     no longer counts (D135).
    - At request time:
      - Check scheme + host + effective port against the normalised allowlist.
      - Resolve DNS once in the host, reject any resolved IP in loopback,

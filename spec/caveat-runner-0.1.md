@@ -473,3 +473,23 @@ event-log entries (wall rule 5), and the store already retains the archive.
   file error's code, not a trap (D128); list a folder in name order, by UTF-8
   bytes (D129, which differed on Windows); and answer none from
   `http-error-code` for an error that is not a web call's (D130).
+- 2026-12-05: a review of both WASI hosts against Wasmtime's own
+  (`wasmtime-wasi-http` 39) fixed eight differences on both runners. Startup
+  accepts only the WASI `0.2.x` interfaces the box provides, so a component
+  importing `wasi:cli/run`, `wasi:clocks/timezone` or
+  `wasi:http/incoming-handler` fails when the runner opens, not at each try
+  (D131). A request's path, authority, method and scheme are checked by the
+  `http` crate's rules when the task sets them; any scheme other than `http`
+  and `https` is `HTTP-protocol-error`; and the path goes out as set, without
+  its fragment and with each byte outside printable ASCII percent-encoded,
+  where Node had rewritten it as a URL and Python failed on a space or a
+  non-ASCII character (D132). Header values cross as bytes both ways, and a
+  value with a control character is `invalid-syntax` when set (D133). A
+  second `consume`, `stream` or `write` answers an error instead of trapping
+  (D134). A response the task drops no longer counts toward the 32 it may
+  hold (D135). A request's body is taken once, a request's and a response's
+  headers cannot be changed, and fields refuse malformed and forbidden names
+  (D136). The Python box gives a folder opened to read its own descriptor
+  without opening it as a file, which Windows refuses (D137), and links its
+  host when the runner opens, so a `wasmtime` whose component API does not
+  fit is refused then rather than failing each try (D138).

@@ -37,7 +37,7 @@ import time
 import urllib.parse
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union, cast
 
 from . import RunnerError
 from ._box_policy import (
@@ -67,6 +67,8 @@ _HTTP_METHOD_RE = re.compile(r"^[A-Z][A-Z0-9_-]{0,15}$")
 _HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 _DRIVE_PREFIX_RE = re.compile(r"^[a-zA-Z]:")
 _CRLF_OR_NUL_RE = re.compile(r"[\r\n\x00]")
+# A request target the box sends: a path of printable ASCII (D132).
+_REQUEST_TARGET_RE = re.compile(r"/[\x21-\x7e]*")
 
 
 @dataclass(frozen=True)
@@ -471,9 +473,15 @@ def execute_granted_http(
     if cancel_event is not None and cancel_event.is_set():
         return {"ok": False, "error_tag": "connection-terminated"}
 
+    # The box sends the request target as the task set it (D132); without
+    # one, the URL's own path and query are used.
     path_with_query = parsed.path or "/"
     if parsed.query:
         path_with_query = f"{path_with_query}?{parsed.query}"
+    if request.get("path") is not None:
+        path_with_query = str(request.get("path"))
+        if not _REQUEST_TARGET_RE.fullmatch(path_with_query):
+            return {"ok": False, "error_tag": "HTTP-request-URI-invalid"}
 
     conn_timeout = max(0.05, float(timeout))
     if protocol == "https:":
@@ -640,20 +648,21 @@ class _ChildHostBridge:
         url: str,
         headers: Sequence[Tuple[str, str]] = (),
         body: bytes = b"",
+        path: Optional[str] = None,
     ) -> Dict[str, Any]:
         if not self._grant.get("http"):
             return {"ok": False, "error_tag": "HTTP-request-denied"}
         if len(body) > int(self._grant.get("max_http_bytes", DEFAULT_MAX_HTTP_BYTES)):
             return {"ok": False, "error_tag": "HTTP-request-body-size"}
-        reply = self._rpc(
-            "http_request",
-            {
-                "method": method,
-                "url": url,
-                "headers": [[str(k), str(v)] for k, v in headers],
-                "body_b64": base64.b64encode(body).decode("ascii"),
-            },
-        )
+        message: Dict[str, Any] = {
+            "method": method,
+            "url": url,
+            "headers": [[str(k), str(v)] for k, v in headers],
+            "body_b64": base64.b64encode(body).decode("ascii"),
+        }
+        if path is not None:
+            message["path"] = path
+        reply = self._rpc("http_request", message)
         if reply.get("ok"):
             reply["body"] = base64.b64decode(reply.pop("body_b64", ""))
         return reply
@@ -1050,6 +1059,7 @@ def _handle_parent_rpc(
             {
                 "method": msg.get("method"),
                 "url": msg.get("url"),
+                "path": msg.get("path"),
                 "headers": msg.get("headers") or (),
                 "body": body_bytes,
             },
@@ -1129,6 +1139,15 @@ def _handle_parent_rpc(
             return {"ok": True, "is_dir": True, "fd": None}
         if len(open_fds) >= _MAX_OPEN_FILES_PER_TRY:
             return {"ok": False, "error_code": "too-many-links"}
+        # A folder opened to read without the directory flag is a folder
+        # descriptor, as in the Node box. Windows cannot os.open a folder, so
+        # it is recognized before opening (D137).
+        if not wants_write:
+            try:
+                if stat_module.S_ISDIR(os.lstat(target).st_mode):
+                    return {"ok": True, "is_dir": True, "fd": None}
+            except OSError:
+                pass
         flags = os.O_RDWR if wants_write else os.O_RDONLY
         if msg.get("create"):
             flags |= os.O_CREAT
@@ -1422,6 +1441,7 @@ def _prevalidate_with_wasmtime(wasmtime_mod: Any, component_bytes: bytes, timeou
         return
 
     err_box2: List[Optional[BaseException]] = [None]
+    linking = [False]
     done2 = threading.Event()
 
     def build_worker() -> None:
@@ -1431,7 +1451,23 @@ def _prevalidate_with_wasmtime(wasmtime_mod: Any, component_bytes: bytes, timeou
             if hasattr(cfg, "wasm_component_model"):
                 cfg.wasm_component_model = True
             eng = wasmtime_mod.Engine(cfg)
-            wasmtime_mod.component.Component(eng, component_bytes)
+            comp_ns = wasmtime_mod.component
+            component = comp_ns.Component(eng, component_bytes)
+            if engine_supports_wasi(comp_ns):
+                # Link Caveat's host as every try will, without instantiating, so
+                # a wasmtime whose component API no longer fits the host is
+                # refused here rather than failing every try (D138).
+                linking[0] = True
+                linker = comp_ns.Linker(eng)
+                import_names = list(component.type.imports(eng).keys())
+                _link_wasmtime_host(
+                    linker,
+                    cast(Any, None),
+                    record_cls=getattr(comp_ns, "Record", None),
+                    wasi=WasiHost(comp_ns, None, {}),
+                    import_names=import_names,
+                )
+                linker.define_unknown_imports_as_traps(component)
         except BaseException as error:  # noqa: BLE001
             err_box2[0] = error
         finally:
@@ -1444,6 +1480,12 @@ def _prevalidate_with_wasmtime(wasmtime_mod: Any, component_bytes: bytes, timeou
     if err_box2[0] is not None:
         if isinstance(err_box2[0], RunnerError):
             raise err_box2[0]
+        if linking[0]:
+            raise RunnerError(
+                "config",
+                f"this wasmtime cannot link Caveat's host for the component: {err_box2[0]}; "
+                "use a wasmtime the box is tested with (51.0.0)",
+            )
         raise RunnerError("config", f"wasmtime rejected component: {err_box2[0]}")
 
 

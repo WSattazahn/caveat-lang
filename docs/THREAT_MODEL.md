@@ -178,12 +178,14 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
   - *Deny by default:* ungranted WASI `0.2.x` imports are linked to Caveat's own
     inert stubs (empty env/args, no directories, no HTTP, no raw sockets, zeroed
     clock/seed, denied cryptographic randomness), and any import outside
-    `caveat:task/host@0.1.0` and allowed WASI `0.2.x` interfaces fails startup
-    before calling the engine or touching the store. Both runners give a
-    component the same WASI answers: Node through its shim, Python through
-    `caveat_lang/_box_wasi.py` in the box child. With a `wasmtime` too old to
-    define host resources, the Python runner refuses every WASI import at
-    startup (D117).
+    `caveat:task/host@0.1.0` and the WASI `0.2.x` interfaces the box provides
+    fails startup before calling the engine or touching the store (D131). Both
+    runners give a component the same WASI answers: Node through its shim,
+    Python through `caveat_lang/_box_wasi.py` in the box child. With a
+    `wasmtime` too old to define host resources, the Python runner refuses
+    every WASI import at startup (D117), and with one whose component API does
+    not fit Caveat's host, it refuses the component when the runner opens
+    (D138).
   - *No store or host-code grants:* startup resolves symlinks (`realpath`) and
     refuses any `grant.dirs` entry that equals, contains or lies inside the
     store directory, any `.wasm` component or `--tasks` module path, the `.cav`

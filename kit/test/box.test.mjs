@@ -1704,6 +1704,307 @@ test('D130: http-error-code answers none for an error that is not a web call err
   });
 });
 
+// What a guest's call answers: 'ok', 'refused' for a WASI `err` with no
+// payload, or the header-error case it carries.
+const ANSWER = `
+  const answer = fn => {
+    const got = code(fn);
+    if (got === 'ok') return 'ok';
+    if (got && typeof got === 'object' && 'payload' in got && got.payload === undefined) return 'refused';
+    if (got && typeof got === 'object' && typeof got.tag === 'string') return got.tag;
+    return 'trap';
+  };
+  const send = request => {
+    const outcome = handler.handle(request, undefined).get();
+    if (outcome?.tag !== 'ok') return 'no-outcome';
+    return outcome.val?.tag === 'ok' ? outcome.val.val : outcome.val?.val?.tag;
+  };
+`;
+
+test('D131: startup refuses WASI interfaces the box does not provide, and the box provides each one it allows', async () => {
+  // Every WASI 0.2.4 interface; the box provides all but three.
+  const wasi = [
+    'wasi:cli/environment', 'wasi:cli/exit', 'wasi:cli/run', 'wasi:cli/stderr', 'wasi:cli/stdin', 'wasi:cli/stdout',
+    'wasi:cli/terminal-input', 'wasi:cli/terminal-output', 'wasi:cli/terminal-stderr', 'wasi:cli/terminal-stdin',
+    'wasi:cli/terminal-stdout', 'wasi:clocks/monotonic-clock', 'wasi:clocks/timezone', 'wasi:clocks/wall-clock',
+    'wasi:filesystem/preopens', 'wasi:filesystem/types', 'wasi:http/incoming-handler', 'wasi:http/outgoing-handler',
+    'wasi:http/types', 'wasi:io/error', 'wasi:io/poll', 'wasi:io/streams', 'wasi:random/insecure',
+    'wasi:random/insecure-seed', 'wasi:random/random', 'wasi:sockets/instance-network', 'wasi:sockets/ip-name-lookup',
+    'wasi:sockets/network', 'wasi:sockets/tcp', 'wasi:sockets/tcp-create-socket', 'wasi:sockets/udp',
+    'wasi:sockets/udp-create-socket',
+  ];
+  const missing = new Set(['wasi:cli/run', 'wasi:clocks/timezone', 'wasi:http/incoming-handler']);
+  assert.equal(new Set(wasi).size, 32);
+  for (const name of wasi) {
+    for (const version of ['0.2.0', '0.2.4', '0.2.10', '0.2.0-rc-2023-12-05']) {
+      assert.equal(isAllowedComponentImport(`${name}@${version}`), !missing.has(name), `${name}@${version}`);
+    }
+    for (const version of ['0.3.0', '0.2', '']) {
+      assert.equal(isAllowedComponentImport(`${name}@${version}`), false, `${name}@${version}`);
+    }
+  }
+  assert.equal(isAllowedComponentImport('wasi:io/made-up@0.2.0'), false);
+  for (const name of missing) {
+    const component = buildComponentBinary({ imports: [HOST_INTERFACE, `${name}@0.2.4`] });
+    assert.throws(() => validateTaskComponent(component), error => error.message.includes(`disallowed interface ${name}@0.2.4`));
+  }
+
+  // What startup allows is what the box's shim answers.
+  await withTempDir(async dir => {
+    const receipts = await runShimGuest(dir, {
+      tag: 'd131',
+      grant: {},
+      perform: `return ${JSON.stringify(wasi)}.map(name => ((name + '@0.2.4') in imports ? '1' : '0')).join('');`,
+    });
+    assert.deepEqual(receipts, [wasi.map(name => (missing.has(name) ? '0' : '1')).join('')]);
+  });
+});
+
+test('D132: request parts follow WASI rules, and the path goes out as the task set it', async () => {
+  const seen = [];
+  const server = await startHttpServer((req, res) => {
+    seen.push(req.url);
+    res.end('ok');
+  });
+  const setters = {
+    path: [
+      ['/a b', 'refused'], ['/a<b', 'refused'], ['/a`b', 'refused'], ['/q?x="y"', 'refused'], ['/tab\there', 'refused'],
+      ['/a/../b/./c', 'ok'], ['/a\\b', 'ok'], ['/{"k"}', 'ok'], ["/q^?x='y'`", 'ok'], ['/café?q=ü#frag', 'ok'],
+      ['rel', 'ok'],
+    ],
+    authority: [
+      ['127.0.0.1:9/x', 'refused'], ['bad host', 'refused'], ['', 'refused'], ['a:1:2', 'refused'], ['[::1', 'refused'],
+      ['::1]', 'refused'], ['user@', 'refused'], ['a%20b', 'refused'], ['[::1]:80', 'ok'], ['u:p%20w@host:80', 'ok'],
+      ['user@127.0.0.1:9', 'ok'],
+    ],
+    method: [['GE T', 'refused'], ['PURGE', 'ok']],
+    scheme: [['ht:tp', 'refused'], ['a b', 'refused'], ['x'.repeat(65), 'refused'], ['1http', 'ok'], ['', 'ok'], ['~', 'ok']],
+  };
+  const sent = [
+    ["/café/../x?q='1'#frag", "/caf%C3%A9/../x?q='1'"],
+    ['/a\\b', '/a\\b'],
+    ['rel', '/rel'],
+    [null, '/'],
+  ];
+  try {
+    await withTempDir(async dir => {
+      const receipts = await runShimGuest(dir, {
+        tag: 'd132',
+        grant: { http: [server.origin], allowLoopbackHttp: true },
+        perform: `${ANSWER}
+          const cases = ${JSON.stringify(setters)};
+          const request = new http.OutgoingRequest(new http.Fields());
+          const calls = {
+            path: value => request.setPathWithQuery(value),
+            authority: value => request.setAuthority(value),
+            method: value => request.setMethod({ tag: 'other', val: value }),
+            scheme: value => request.setScheme({ tag: 'other', val: value }),
+          };
+          for (const [part, list] of Object.entries(cases)) {
+            for (const [value, expected] of list) {
+              const got = answer(() => calls[part](value));
+              if (got !== expected) return 'fail-' + part + ' ' + JSON.stringify(value) + ' ' + got;
+            }
+          }
+          const make = path => {
+            const out = new http.OutgoingRequest(new http.Fields());
+            out.setScheme({ tag: 'HTTP' });
+            out.setAuthority('127.0.0.1:${server.port}');
+            if (path !== null) out.setPathWithQuery(path);
+            return out;
+          };
+          for (const [path] of ${JSON.stringify(sent)}) {
+            const response = send(make(path));
+            if (typeof response?.status !== 'function' || response.status() !== 200) return 'fail-send ' + path;
+          }
+          // Only http and https are sent: any other scheme is HTTP-protocol-error.
+          const other = make('/never');
+          other.setScheme({ tag: 'other', val: 'http' });
+          const refused = send(other);
+          return refused === 'HTTP-protocol-error' ? 'd132-ok' : 'fail-other-scheme ' + refused;
+        `,
+      });
+      assert.deepEqual(receipts, ['d132-ok']);
+    });
+    assert.deepEqual(seen, sent.map(([, target]) => target));
+  } finally {
+    await server.close();
+  }
+});
+
+test('D132: the parent sends the target it is given, and refuses one that is not printable ASCII', async () => {
+  const seen = [];
+  const server = await startHttpServer((req, res) => {
+    seen.push(req.url);
+    res.end();
+  });
+  try {
+    const grant = normalizeGrant({ http: [server.origin], allowLoopbackHttp: true });
+    for (const target of ["/a/../b?x='y'", '/a\\b', '/caf%C3%A9']) {
+      const reply = await executeGrantedHttp({ url: `${server.origin}/`, path: target }, grant);
+      assert.equal(reply.ok, true, target);
+    }
+    assert.deepEqual(seen, ["/a/../b?x='y'", '/a\\b', '/caf%C3%A9']);
+    for (const target of ['/a b', '/café', 'no-slash']) {
+      const reply = await executeGrantedHttp({ url: `${server.origin}/`, path: target }, grant);
+      assert.deepEqual(reply, { ok: false, errorTag: 'HTTP-request-URI-invalid' }, target);
+    }
+    assert.equal(seen.length, 3);
+  } finally {
+    await server.close();
+  }
+});
+
+test('D133: header bytes reach the server and the guest unchanged, and control characters are refused', async () => {
+  const seen = [];
+  const server = await startHttpServer((req, res) => {
+    // Node reads header values one character per byte.
+    seen.push([...Buffer.from(req.headers['x-probe'] ?? '', 'latin1')], [...Buffer.from(req.headers['x-latin'] ?? '', 'latin1')]);
+    res.setHeader('x-bytes', Buffer.from([0xe9, 0x7a]).toString('latin1'));
+    res.end();
+  });
+  try {
+    await withTempDir(async dir => {
+      const receipts = await runShimGuest(dir, {
+        tag: 'd133',
+        grant: { http: [server.origin], allowLoopbackHttp: true },
+        perform: `${ANSWER}
+          const headers = new http.Fields();
+          if (answer(() => headers.append('x-probe', new Uint8Array([0x63, 0x61, 0x66, 0xc3, 0xa9]))) !== 'ok') return 'fail-utf8';
+          if (answer(() => headers.append('x-latin', new Uint8Array([0x61, 0xe9]))) !== 'ok') return 'fail-latin';
+          for (const value of [[0x61, 0x01, 0x62], [0x61, 0x7f], [0x61, 0x0d, 0x0a, 0x78]]) {
+            if (answer(() => headers.append('x-probe', new Uint8Array(value))) !== 'invalid-syntax') return 'fail-control ' + value;
+          }
+          if (answer(() => headers.append('x-tab', new Uint8Array([0x61, 0x09, 0x62]))) !== 'ok') return 'fail-tab';
+          const request = new http.OutgoingRequest(headers);
+          request.setScheme({ tag: 'HTTP' });
+          request.setAuthority('127.0.0.1:${server.port}');
+          const response = send(request);
+          if (typeof response?.headers !== 'function') return 'fail-send ' + response;
+          const got = response.headers().get('x-bytes');
+          if (got.length !== 1 || got[0].join(',') !== '233,122') return 'fail-received ' + JSON.stringify(got.map(v => [...v]));
+          return 'd133-ok';
+        `,
+      });
+      assert.deepEqual(receipts, ['d133-ok']);
+    });
+    assert.deepEqual(seen, [[0x63, 0x61, 0x66, 0xc3, 0xa9], [0x61, 0xe9]]);
+  } finally {
+    await server.close();
+  }
+});
+
+test('D134: a second take of a body or a stream answers err, not a trap', async () => {
+  const server = await startHttpServer((_req, res) => res.end('hello'));
+  try {
+    await withTempDir(async dir => {
+      const receipts = await runShimGuest(dir, {
+        tag: 'd134',
+        grant: { http: [server.origin], allowLoopbackHttp: true },
+        perform: `${ANSWER}
+          const request = new http.OutgoingRequest(new http.Fields());
+          request.setScheme({ tag: 'HTTP' });
+          request.setAuthority('127.0.0.1:${server.port}');
+          const outgoing = request.body();
+          if (answer(() => outgoing.write()) !== 'ok') return 'fail-write';
+          if (answer(() => outgoing.write()) !== 'refused') return 'fail-write-twice';
+          const response = send(request);
+          let body;
+          if (answer(() => { body = response.consume(); }) !== 'ok') return 'fail-consume';
+          if (answer(() => response.consume()) !== 'refused') return 'fail-consume-twice';
+          if (answer(() => body.stream()) !== 'ok') return 'fail-stream';
+          if (answer(() => body.stream()) !== 'refused') return 'fail-stream-twice';
+          return 'd134-ok';
+        `,
+      });
+      assert.deepEqual(receipts, ['d134-ok']);
+    });
+  } finally {
+    await server.close();
+  }
+});
+
+test('D135: a dropped response no longer counts toward the 32 a try may hold', async () => {
+  const server = await startHttpServer((_req, res) => res.end('ok'));
+  try {
+    await withTempDir(async dir => {
+      const receipts = await runShimGuest(dir, {
+        tag: 'd135',
+        grant: { http: [server.origin], allowLoopbackHttp: true },
+        perform: `${ANSWER}
+          const make = () => {
+            const request = new http.OutgoingRequest(new http.Fields());
+            request.setScheme({ tag: 'HTTP' });
+            request.setAuthority('127.0.0.1:${server.port}');
+            return request;
+          };
+          // Each way a guest lets go of a response frees its place.
+          for (let i = 0; i < 40; i++) {
+            const future = handler.handle(make(), undefined);
+            if (i % 4 === 0) { future[DISPOSE](); continue; }
+            const response = future.get().val.val;
+            future[DISPOSE]();
+            if (i % 4 === 1) { response[DISPOSE](); continue; }
+            const body = response.consume();
+            response[DISPOSE]();
+            if (i % 4 === 2) { body[DISPOSE](); continue; }
+            http.IncomingBody.finish(body);
+          }
+          // Responses the guest still holds count: the 33rd is refused.
+          const held = [];
+          for (let i = 0; i < 32; i++) {
+            const response = send(make());
+            if (typeof response?.status !== 'function') return 'fail-held ' + i + ' ' + response;
+            held.push(response);
+          }
+          if (send(make()) !== 'HTTP-request-denied') return 'fail-limit';
+          held.pop()[DISPOSE]();
+          return typeof send(make())?.status === 'function' ? 'd135-ok' : 'fail-after-drop';
+        `,
+      });
+      assert.deepEqual(receipts, ['d135-ok']);
+    });
+  } finally {
+    await server.close();
+  }
+});
+
+test('D136: request objects follow WASI take-once, immutable and header rules', async () => {
+  await withTempDir(async dir => {
+    const receipts = await runShimGuest(dir, {
+      tag: 'd136',
+      grant: {},
+      perform: `${ANSWER}
+        const headers = new http.Fields();
+        if (answer(() => headers.append('X-Name', new Uint8Array([0x61]))) !== 'ok') return 'fail-append';
+        if (headers.entries()[0][0] !== 'x-name') return 'fail-lowercase';
+        for (const [name, expected] of [['bad name', 'invalid-syntax'], ['', 'invalid-syntax'], ['Host', 'forbidden'],
+          ['connection', 'forbidden'], ['transfer-encoding', 'forbidden'], ['x-ok', 'ok']]) {
+          const got = answer(() => headers.set(name, [new Uint8Array([0x62])]));
+          if (got !== expected) return 'fail-set ' + name + ' ' + got;
+        }
+        if (answer(() => headers.delete('host')) !== 'forbidden') return 'fail-delete-forbidden';
+        if (answer(() => http.Fields.fromList([['x-a', new Uint8Array([0x61, 0x0a])]])) !== 'invalid-syntax') return 'fail-from-list';
+        if (answer(() => http.Fields.fromList([['upgrade', new Uint8Array([0x61])]])) !== 'forbidden') return 'fail-from-list-forbidden';
+        const request = new http.OutgoingRequest(headers);
+        // A request's headers can be read but not changed; a clone can.
+        const own = request.headers();
+        if (own.get('x-name')[0]?.[0] !== 0x61) return 'fail-read';
+        if (answer(() => own.append('x-more', new Uint8Array([0x63]))) !== 'immutable') return 'fail-immutable';
+        if (answer(() => own.delete('x-name')) !== 'immutable') return 'fail-immutable-delete';
+        if (answer(() => own.append('bad name', new Uint8Array([0x63]))) !== 'invalid-syntax') return 'fail-order';
+        if (answer(() => own.clone().append('x-more', new Uint8Array([0x63]))) !== 'ok') return 'fail-clone';
+        if (request.headers().has('x-more')) return 'fail-changed';
+        // A request's body is taken once.
+        if (answer(() => request.body()) !== 'ok') return 'fail-body';
+        if (answer(() => request.body()) !== 'refused') return 'fail-body-twice';
+        return 'd136-ok';
+      `,
+    });
+    assert.deepEqual(receipts, ['d136-ok']);
+  });
+});
+
 // ------------------------------------------------------------------ 9. CLI `caveat run` boxed component support
 
 test('caveat run CLI reports actionable exit 2 when @bytecodealliance/jco is absent and runs boxed tasks exported with box', async () => {

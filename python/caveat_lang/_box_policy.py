@@ -32,9 +32,43 @@ DEFAULT_MAX_REPORT_BYTES = 1024 * 1024
 DEFAULT_MAX_COMPONENT_BYTES = 16 * 1024 * 1024
 DEFAULT_PREPARE_TIMEOUT_S = 30.0
 
-_WASI_02_IMPORT = re.compile(
-    r"^wasi:(?:io|cli|clocks|random|filesystem|sockets|http)/[a-z][a-z0-9-]*@0\.2\.\d+(?:[-+][0-9A-Za-z.-]+)?$"
+# The WASI 0.2 interfaces both boxes provide (_box_wasi.py and the Node box's
+# box-worker.mjs). A component importing any other WASI interface would pass
+# startup and then fail every try, so startup refuses it (D131).
+PROVIDED_WASI_INTERFACES = frozenset(
+    (
+        "wasi:io/error",
+        "wasi:io/poll",
+        "wasi:io/streams",
+        "wasi:cli/environment",
+        "wasi:cli/exit",
+        "wasi:cli/stdin",
+        "wasi:cli/stdout",
+        "wasi:cli/stderr",
+        "wasi:cli/terminal-input",
+        "wasi:cli/terminal-output",
+        "wasi:cli/terminal-stdin",
+        "wasi:cli/terminal-stdout",
+        "wasi:cli/terminal-stderr",
+        "wasi:clocks/wall-clock",
+        "wasi:clocks/monotonic-clock",
+        "wasi:random/random",
+        "wasi:random/insecure",
+        "wasi:random/insecure-seed",
+        "wasi:filesystem/types",
+        "wasi:filesystem/preopens",
+        "wasi:http/types",
+        "wasi:http/outgoing-handler",
+        "wasi:sockets/instance-network",
+        "wasi:sockets/network",
+        "wasi:sockets/ip-name-lookup",
+        "wasi:sockets/tcp",
+        "wasi:sockets/tcp-create-socket",
+        "wasi:sockets/udp",
+        "wasi:sockets/udp-create-socket",
+    )
 )
+_WASI_02_VERSION = re.compile(r"^0\.2\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
 _VALID_GRANT_KEYS = frozenset(
     ("http", "dirs", "clock", "random", "memory_mb", "max_http_bytes", "allow_loopback_http")
 )
@@ -383,10 +417,13 @@ def _count_component_memories(raw: bytes) -> int:
 
 
 def is_allowed_component_import(name: str) -> bool:
-    """True iff ``name`` is ``caveat:task/host@0.1.0`` or an allowed WASI 0.2.x interface."""
+    """True iff ``name`` is ``caveat:task/host@0.1.0`` or, at a 0.2.x version, a WASI interface the box provides."""
     if not isinstance(name, str) or not name:
         return False
-    return name == HOST_INTERFACE or bool(_WASI_02_IMPORT.match(name))
+    if name == HOST_INTERFACE:
+        return True
+    base, sep, version = name.partition("@")
+    return bool(sep) and base in PROVIDED_WASI_INTERFACES and bool(_WASI_02_VERSION.match(version))
 
 
 def validate_task_component(
@@ -408,7 +445,7 @@ def validate_task_component(
             raise RunnerError(
                 "config",
                 f"component imports disallowed interface {imp.name}; "
-                f"only {HOST_INTERFACE} and standard WASI 0.2.x interfaces are allowed",
+                f"only {HOST_INTERFACE} and the WASI 0.2.x interfaces the box provides are allowed",
             )
         if imp.name == HOST_INTERFACE:
             seen_host = True
