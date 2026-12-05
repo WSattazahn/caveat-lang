@@ -800,11 +800,13 @@ def run_component(_bytes, mode, _req, bridge, _grant):
     assert reply["tag"] == "accepted", reply
 """,
             )
+            reports: List[Any] = []
             with caveat.open_runner(
                 REFUND_PROGRAM,
                 tmp_path / "store",
                 agent="runner",
                 box=caveat.create_wasmtime_box(eng, max_report_bytes=256),
+                on_error=reports.append,
                 tasks=[
                     {
                         "agent": "payments",
@@ -821,6 +823,58 @@ def run_component(_bytes, mode, _req, bridge, _grant):
                 runner.send("approve", {"order": "C-1"}, agent="manager")
                 runner.idle()
                 self.assertEqual(runner.view()["bindings"]["refund"]["status"], "paid or failed")
+                # D122: the crashed try is recorded as an error, with why.
+                stored = json.loads((tmp_path / "store" / "runner.json").read_text(encoding="utf-8"))
+                self.assertEqual(
+                    stored["requests"]["refund@1"]["failures"], [{"step": "perform", "attempt": 1, "reason": "error"}]
+                )
+                self.assertEqual(
+                    [str(report["error"]) for report in reports], ["the box process stopped before the try ended"]
+                )
+
+    def test_D122_a_boxed_try_or_lookup_that_raises_is_an_error_and_on_error_gets_its_message(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="caveat-py-box-d122-") as tmp:
+            tmp_path = pathlib.Path(tmp)
+            eng = write_test_engine_module(
+                tmp_path,
+                "_d122_eng",
+                """
+def run_component(_bytes, mode, _req, _bridge, _grant):
+    raise RuntimeError("provider said 502 in " + mode)
+""",
+            )
+            reports: List[Any] = []
+            with caveat.open_runner(
+                REFUND_PROGRAM,
+                tmp_path / "store",
+                agent="runner",
+                box=caveat.create_wasmtime_box(eng),
+                on_error=reports.append,
+                tasks=[
+                    {
+                        "agent": "payments",
+                        "answers": "refund",
+                        "start": "refund_started",
+                        "stop": "refund_stopped",
+                        "attempts": 1,
+                        "timeout": 5.0,
+                        "component": build_component_binary(),
+                    }
+                ],
+            ) as runner:
+                runner.send("request_refund", {"order": "D122-1", "amount": 20}, agent="support")
+                runner.send("approve", {"order": "D122-1"}, agent="manager")
+                runner.idle()
+                # The box used to end such a try as if it had returned, so the
+                # runner could not tell a crash from a task with nothing to report.
+                failures = [{"step": "perform", "attempt": 1, "reason": "error"}, {"step": "lookup", "reason": "error"}]
+                self.assertEqual(runner.needs_attention()[0]["failures"], failures)
+                stored = json.loads((tmp_path / "store" / "runner.json").read_text(encoding="utf-8"))
+                self.assertEqual(stored["requests"]["refund@1"]["failures"], failures)
+                self.assertEqual(
+                    [(report["step"], str(report["error"])) for report in reports],
+                    [("perform", "provider said 502 in perform"), ("lookup", "provider said 502 in lookup")],
+                )
 
     # ------------------------------------------------------------------ 8. Wall Rules 1, 2, 5 & 6 + component_task()
 

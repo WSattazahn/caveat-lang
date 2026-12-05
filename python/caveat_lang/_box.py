@@ -1317,6 +1317,11 @@ class _PreparedPythonBoxTask:
         watcher = threading.Thread(target=watch_abort, name=f"caveat-box-abort-{self.agent}", daemon=True)
         watcher.start()
 
+        # A try that fails inside the box (a trap, a raise, a second memory, an
+        # exit) raises with the child's message, so the runner can record why
+        # (D122). A try the runner ended through its signal ends quietly: the
+        # runner already knows why.
+        failure: Optional[str] = None
         try:
             assert proc.stdin is not None and proc.stdout is not None
             child_grant = {
@@ -1353,14 +1358,18 @@ class _PreparedPythonBoxTask:
                     break
                 raw_line = proc.stdout.readline()
                 if not raw_line:
+                    failure = "the box process stopped before the try ended"
                     break
                 try:
                     msg = json.loads(raw_line.decode("utf-8"))
                 except (UnicodeDecodeError, ValueError):
-                    break
+                    msg = None
                 if not isinstance(msg, dict):
+                    failure = "the box process sent a line that is not a JSON object"
                     break
                 if msg.get("op") == "done":
+                    if msg.get("ok") is not True:
+                        failure = str(msg.get("error") or "the boxed try failed")
                     break
                 reply = _handle_parent_rpc(
                     msg,
@@ -1379,9 +1388,10 @@ class _PreparedPythonBoxTask:
                     proc.stdin.write((json.dumps(reply, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8"))
                     proc.stdin.flush()
                 except OSError:
+                    failure = "the box process stopped before the try ended"
                     break
         except OSError:
-            pass
+            failure = "the box process stopped before the try ended"
         finally:
             finished.set()
             try_cancel.set()
@@ -1400,6 +1410,8 @@ class _PreparedPythonBoxTask:
             open_fds.clear()
             if watcher.is_alive():
                 watcher.join(timeout=1.0)
+        if failure is not None and not signal_event.is_set():
+            raise RuntimeError(failure)
 
     def run_perform(self, request: Mapping[str, Any], hooks: Mapping[str, Any]) -> None:
         self._run_boxed("perform", request, hooks)

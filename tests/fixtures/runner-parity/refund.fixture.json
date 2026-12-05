@@ -85,6 +85,30 @@
         { "op": "reopen" },
         { "op": "idle" }
       ]
+    },
+    {
+      "id": "failed_tries_say_why_across_restart",
+      "program": "refund",
+      "attempts": 2,
+      "keys": {
+        "refund@1": "rk_failed_0001"
+      },
+      "script": {
+        "refund@1": {
+          "perform": [
+            { "action": "noop" },
+            { "action": "throw", "message": "down" }
+          ],
+          "lookup": { "action": "noop" }
+        }
+      },
+      "steps": [
+        { "op": "send", "event": "request_refund", "agent": "support", "payload": { "order": "ORD-5", "amount": 500 } },
+        { "op": "send", "event": "approve", "agent": "manager", "payload": { "order": "ORD-5" } },
+        { "op": "idle" },
+        { "op": "reopen" },
+        { "op": "idle" }
+      ]
     }
   ]
 }

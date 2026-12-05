@@ -925,6 +925,17 @@ function parseCliComponentTasks(options) {
   return list;
 }
 
+// One stderr line for each try, lookup or key that failed (D122), as
+// `python -m caveat_lang run` writes it; stdout carries only the protocol. A
+// message on several lines (an engine's trap, say) is joined into one.
+function writeRunFailure(info) {
+  const step = info.step === 'perform' ? `perform try ${info.attempt}` : info.step;
+  const message = info.error === undefined || info.error === null
+    ? null
+    : (info.error instanceof Error ? info.error.message : String(info.error)).replace(/\s*[\r\n]+\s*/g, ' ');
+  process.stderr.write(`caveat run: ${info.id} ${step} ${info.reason ?? 'error'}${message === null ? '' : `: ${message}`}\n`);
+}
+
 // `caveat run` started by npx or from a global install cannot see the
 // project's packages from its own folder, so boxed tasks look for jco from the
 // folder the command runs in first, then beside the kit (D125).
@@ -1019,6 +1030,7 @@ async function runProgram(options) {
         ...(options.tasks ? { tasks: path.resolve(options.tasks) } : {}),
       },
       ...(typeof exported?.generateKey === 'function' ? { generateKey: exported.generateKey } : {}),
+      onError: writeRunFailure,
     });
   } catch (error) {
     const kind = error instanceof RunnerError ? error.kind : (error?.kind ?? 'load');

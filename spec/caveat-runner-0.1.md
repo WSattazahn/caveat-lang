@@ -161,6 +161,10 @@ and event log:
    recorded `refused_start` in `runner.json`, the runner generates a fresh
    128-bit key (or calls `options.generateKey` when supplied) and sends
    `task.start` as the runner's agent with `{ revision, key }`.
+   - If `generateKey` throws, the runner does not start `id` in this pass,
+     reports the error (section 6, `step: 'key'`) and goes on to the other
+     tasks' requests. The next accepted send, flush or finished try asks for
+     a key again.
    - If the program refuses the start, the runner records `refused_start` in
      `runner.json`, never starts `id` again (including across restarts), and
      lists `id` in `runner.needsAttention()` while it remains waiting.
@@ -179,6 +183,17 @@ and event log:
    - **Retry:** `perform` throws, times out, or returns without an accepted
      answer while the request is still waiting and `attempts < task.attempts`.
      The runner closes that try's `report` and retries with the same `key`.
+   - **Why a try failed:** a try that ends without an answer while the
+     request is still waiting, whether or not another try follows, is added
+     to `requests[id].failures` in `runner.json` with its `attempt` number
+     and its reason: `error` (it threw), `timed_out` (it ran past
+     `task.timeout`) or `no_answer` (it returned without an accepted answer).
+     A boxed try that traps, exits, would create a second memory, or whose box
+     worker or process stops, is an `error` too. The runner also reports it
+     with the value thrown (section 6). A try the runner ended by closing, or
+     whose request was reopened or answered meanwhile, is not recorded, nor is
+     a try with a refused report, whose `refused_reports` entry already says
+     why.
    - **Refused report:** the program refuses a task report with any code other
      than `evaluation/already_resolved`. The runner records the refused report
      in `runner.json` and stops retrying `perform`.
@@ -187,7 +202,9 @@ and event log:
    report refused):
    - If the task has a `lookup` function and `!requests[id].lookup_called`, the
      runner sets `lookup_called = true`, persists `runner.json`, and invokes
-     `lookup(request, report)` bounded by `task.timeout`.
+     `lookup(request, report)` bounded by `task.timeout`. A lookup that ends
+     without an answer is recorded and reported the same way, with
+     `step: 'lookup'` and no `attempt`.
    - If the request still has no answer after `lookup` (or the task has no
      `lookup`) and no `stop` event has been recorded for `id`, the runner sends
      `task.stop` as the runner's agent with `{ revision }`. If `task.stop` is
@@ -198,8 +215,8 @@ and event log:
      `runner.needsAttention()` until resolved (or cleared by the program).
 6. **Restart.** Reopening a store reads `events.jsonl` to recover every
    started request's `key` and every recorded `stop`, and reads `runner.json`
-   for `attempts`, `lookup_called`, `refused_start`, `refused_stop` and
-   `refused_reports`:
+   for `attempts`, `lookup_called`, `refused_start`, `refused_stop`,
+   `refused_reports` and `failures`:
    - A started, unanswered, unstopped request that is still waiting with
      `attempts < task.attempts`, `!lookup_called` and no refused reports
      resumes `perform` with its recorded `key`.
@@ -232,15 +249,25 @@ file; it is operational state for the runner alone.
           "payload": { "revision": 1, "receipt": "r1" },
           "rejection": { "origin": "policy", "code": "reject", "message": "..." }
         }
+      ],
+      "failures": [
+        { "step": "perform", "attempt": 1, "reason": "error" },
+        { "step": "lookup", "reason": "no_answer" }
       ]
     }
   }
 }
 ```
 
-Optional keys (`refused_start`, `refused_stop`, `refused_reports`) may be
-omitted when empty/absent. Opening refuses a `runner.json` with a different
-`schema`, malformed JSON, or a `source_sha256` that differs from the program.
+Optional keys (`refused_start`, `refused_stop`, `refused_reports`, `failures`)
+may be omitted when empty/absent. `failures` lists, in order, each try
+(`"step": "perform"`, with its `attempt`) and lookup (`"step": "lookup"`)
+that ended without an answer, and its `reason`: `error`, `timed_out` or
+`no_answer` (section 4). It holds no message: what a task throws can differ
+between languages and engines and can hold secrets, so the value thrown goes
+only to `onError` / `on_error` and the CLIs' stderr. Opening refuses a
+`runner.json` with a different `schema`, malformed JSON, a malformed
+`failures` entry, or a `source_sha256` that differs from the program.
 Restoring a store from an older backup forgets starts recorded since that
 backup; a person restores one only after checking external services for work
 done since the backup.
@@ -256,7 +283,13 @@ Exports of `caveat-lang/run` (`kit/lib/run.mjs`, `kit/lib/run.d.mts`):
 - `RunnerError` (`kind`: `'config' | 'store' | 'source' | 'agent' | 'fatal' | 'closed' | 'unknown'`)
 - `openRunner(options): Promise<CaveatRunner>` (accepts optional `box` from
   `caveat-lang/box` and `protectedPaths` when any task supplies `component` +
-  `grant` instead of `perform` / `lookup`)
+  `grant` instead of `perform` / `lookup`). The optional `onError(report)` is
+  called for each failed try (`{ step: 'perform', attempt, reason, id,
+  series, revision, error }`), each failed lookup (`{ step: 'lookup', reason,
+  id, series, revision, error }`) and each `generateKey` that throws
+  (`{ step: 'key', id, series, revision, error }`), with the value thrown as
+  `error` (`undefined` when the try timed out or returned). What it returns or
+  throws changes nothing.
 - `createRunServer({ runner, program }): RunServer`
 
 Exports of `caveat-lang/box` (`kit/lib/box-node.mjs`, `kit/lib/box-node.d.mts`,
@@ -288,7 +321,8 @@ Step 3 / 1.7 draft):
   `dependents(name, options?)`, `archive()`, `explain()`
 - `flush()`: retries pending log/checkpoint/archive writes and resumes scheduling.
 - `needsAttention()`: returns frozen summaries of requests requiring human
-  attention (`reason`: `'stopped' | 'start_refused' | 'stop_refused'`).
+  attention (`reason`: `'stopped' | 'start_refused' | 'stop_refused'`), each
+  with its `refusedReports` and its `failures` as `runner.json` records them.
 - `idle()`: resolves once all triggered starts, tries, lookups and stops have
   settled (or the runner closes).
 - `close()`: aborts running task signals, waits for in-flight workers to
@@ -321,13 +355,17 @@ Exports of `caveat_lang.run` (also re-exported from `caveat_lang`):
   (D117). The child runs in the folder holding `caveat_lang`, and a
   read-write `grant.dirs` entry may not overlap a folder it loads code from
   (D121).
-- `open_runner(source, store, *, agent, tasks=None, generate_key=None, module_bindings=None, flush_retry_delay=0.01, box=None, protected_paths=None) -> Runner`
+- `open_runner(source, store, *, agent, tasks=None, generate_key=None, module_bindings=None, flush_retry_delay=0.01, box=None, protected_paths=None, on_error=None) -> Runner`
   - Pass `tasks=[...]` to validate and begin scheduling immediately (supporting
     Step 2 `perform`/`lookup` callables and Step 3 `component`/`grant` tasks),
     or omit `tasks` to register tasks with `@runner.task(...)` / `@fn.lookup` or
     `runner.component_task(...)` before `runner.start()`, `runner.send(...)`, or
     `runner.idle()`.
   - `timeout` is specified in seconds (default `30.0`).
+  - `on_error(report)` receives the same reports as JavaScript's `onError`,
+    as a dict whose `error` is the exception raised (or `None`), on a runner
+    thread. What it returns or raises changes nothing. Each
+    `needs_attention()` item lists its `failures`.
 - `create_run_server(runner, *, program=None, store_path=None, runtime=None) -> RunServer`
 
 `Runner` is a context manager with snake_case equivalents (`source_sha256`,
@@ -416,6 +454,19 @@ Supported JSON request operations (stdio JSON lines or HTTP `POST /`):
 `restore` and `drainArchive` are **permanently refused** on both stdio and
 HTTP, regardless of flags: a restore would replace the record without matching
 event-log entries (wall rule 5), and the store already retains the archive.
+
+### Failed tries on stderr
+
+Stdout carries only the ready line and responses. Both CLIs write one line to
+stderr for each try, lookup or key that failed, with the message of what was
+thrown when there is one:
+
+```text
+caveat run: refund@1 perform try 1 error: provider said 502
+caveat run: refund@1 perform try 2 timed_out
+caveat run: refund@1 lookup no_answer
+caveat run: refund@2 key error: key service down
+```
 
 ### Exit statuses
 
@@ -528,3 +579,15 @@ event-log entries (wall rule 5), and the store already retains the archive.
   (D125). Before, it looked only beside the package and told the user to
   install jco in their project even when it was there. A copy that is found
   but fails to load is named in the error.
+- 2026-12-05: both runners record why each failed try and lookup failed
+  (D122). `runner.json` keeps a `failures` list for each request, with each
+  try's number and its reason (`error`, `timed_out` or `no_answer`), and
+  `needsAttention()` lists it, so a stopped request says what went wrong.
+  What a task threw goes to the new `onError` / `on_error` option, and
+  `caveat run` and `python -m caveat_lang run` print one line for each
+  failure to stderr. Both boxes now end a try that traps, raises or crashes
+  with an error carrying the box's message, where they had ended it as if
+  it had returned. A `generateKey` that throws now skips only its own
+  request and is reported the same way. Before, nothing recorded or printed
+  why a try failed, and a throwing `generateKey` ended the whole scheduling
+  pass, so a later task's request did not start while it kept failing.

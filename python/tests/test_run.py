@@ -874,6 +874,8 @@ class TestWallRulesAndLifecycle(unittest.TestCase):
                 self.assertEqual((p_calls, l_calls), (1, 1))
                 att = r1.needs_attention()
                 self.assertEqual(att[0]["reason"], "stopped")
+                # D122: refused_reports already says why the try failed, so only the lookup is listed.
+                self.assertEqual(att[0]["failures"], [{"step": "lookup", "reason": "no_answer"}])
                 self.assertEqual(
                     att[0]["refused_reports"],
                     [
@@ -898,6 +900,135 @@ class TestWallRulesAndLifecycle(unittest.TestCase):
                     r2.needs_attention()[0]["refused_reports"][0]["rejection"]["message"],
                     "Provider failure requires manual sign-off.",
                 )
+
+    def test_D122_a_raising_generate_key_skips_only_its_own_request_and_says_so(self) -> None:
+        pipeline = (REPO / "examples" / "tasks" / "selective-pipeline" / "pipeline.cav").read_text(encoding="utf-8")
+        failing = True
+        started: List[str] = []
+        reports: List[Any] = []
+
+        def generate_key(ctx: Any) -> str:
+            if failing and ctx["series"] == "clean_prices":
+                raise RuntimeError("key service down")
+            return f"rk_{ctx['series']}_{ctx['revision']}"
+
+        def on_error(report: Any) -> None:
+            reports.append(report)
+            raise RuntimeError("an on_error that raises changes nothing")
+
+        def cleaner(agent: str, series: str, answer: str) -> Dict[str, Any]:
+            def perform(req: Any, report: Any) -> None:
+                started.append(f"{req.id} {req.key}")
+                report(answer, {"normalized": 7, "tag": "clean"})
+
+            return {
+                "agent": agent,
+                "answers": series,
+                "start": f"{series}_started",
+                "stop": f"{series}_stopped",
+                "attempts": 1,
+                "timeout": 5.0,
+                "perform": perform,
+            }
+
+        with caveat.open_runner(
+            pipeline,
+            caveat.memory_store(),
+            agent="runner",
+            generate_key=generate_key,
+            on_error=on_error,
+            tasks=[
+                cleaner("price_cleaner", "clean_prices", "prices_cleaned"),
+                cleaner("rate_cleaner", "clean_rates", "rates_cleaned"),
+            ],
+        ) as runner:
+            self.assertTrue(runner.send("ingest_prices", {"batch": "P1", "raw_cents": 100}, agent="feeds")["accepted"])
+            self.assertTrue(runner.send("ingest_rates", {"batch": "R1", "raw_bps": 200}, agent="feeds")["accepted"])
+            runner.idle()
+            # The price task comes first in every pass and its key always failed;
+            # the rate request still started. A failed key used to end the whole pass.
+            self.assertEqual(started, ["clean_rates@1 rk_clean_rates_1"])
+            self.assertEqual(runner.waiting_request("clean_prices"), "clean_prices@1")
+            self.assertIsNone(runner.waiting_request("clean_rates"))
+            self.assertGreaterEqual(
+                len(reports), 2, "each pass that reached the price request said why it did not start it"
+            )
+            for report in reports:
+                self.assertEqual(str(report["error"]), "key service down")
+                self.assertEqual(
+                    {**report, "error": None},
+                    {"step": "key", "id": "clean_prices@1", "series": "clean_prices", "revision": 1, "error": None},
+                )
+            self.assertEqual(runner.needs_attention(), (), "a request that never started has no failed try to list")
+
+            failing = False
+            runner.flush()
+            runner.idle()
+            self.assertEqual(started, ["clean_rates@1 rk_clean_rates_1", "clean_prices@1 rk_clean_prices_1"])
+            self.assertIsNone(runner.waiting_request("clean_prices"))
+
+        with self.assertRaisesRegex(TypeError, "on_error must be callable"):
+            caveat.open_runner(pipeline, caveat.memory_store(), agent="runner", tasks=[], on_error="log")
+
+    def test_D122_each_failed_try_and_lookup_says_why_and_a_restart_keeps_it(self) -> None:
+        reports: List[Any] = []
+        tries = 0
+        lookups = 0
+
+        def perform(req: Any, _report: Any) -> None:
+            nonlocal tries
+            tries += 1
+            if tries == 1:
+                raise RuntimeError("provider said 502")
+            if tries == 2:
+                req.signal.wait(10.0)
+            # The third try returns without reporting an answer.
+
+        def lookup(_req: Any, _report: Any) -> None:
+            nonlocal lookups
+            lookups += 1
+
+        failures = [
+            {"step": "perform", "attempt": 1, "reason": "error"},
+            {"step": "perform", "attempt": 2, "reason": "timed_out"},
+            {"step": "perform", "attempt": 3, "reason": "no_answer"},
+            {"step": "lookup", "reason": "no_answer"},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+
+            def open_one() -> caveat.Runner:
+                return caveat.open_runner(
+                    REFUND_PROGRAM,
+                    tmp,
+                    agent="runner",
+                    on_error=reports.append,
+                    tasks=[_base_task(attempts=3, timeout=0.5, perform=perform, lookup=lookup)],
+                )
+
+            with open_one() as r1:
+                r1.send("request_refund", {"order": "F-1", "amount": 120}, agent="support")
+                r1.send("approve", {"order": "F-1"}, agent="manager")
+                r1.idle()
+                self.assertEqual((tries, lookups), (3, 1))
+                att = r1.needs_attention()
+                self.assertEqual(len(att), 1)
+                self.assertEqual(att[0]["reason"], "stopped")
+                self.assertEqual(att[0]["failures"], failures)
+                self.assertEqual(
+                    [{k: v for k, v in report.items() if k != "error"} for report in reports],
+                    [{**failure, "id": "refund@1", "series": "refund", "revision": 1} for failure in failures],
+                )
+                self.assertIsInstance(reports[0]["error"], RuntimeError)
+                self.assertEqual(str(reports[0]["error"]), "provider said 502")
+                self.assertEqual([report["error"] for report in reports[1:]], [None, None, None])
+                stored = json.loads((pathlib.Path(tmp) / "runner.json").read_text(encoding="utf-8"))
+                self.assertEqual(stored["requests"]["refund@1"]["failures"], failures)
+
+            with open_one() as r2:
+                r2.idle()
+                self.assertEqual((tries, lookups), (3, 1), "a restart runs no try or lookup again")
+                self.assertEqual(r2.needs_attention()[0]["failures"], failures)
+                self.assertEqual(len(reports), 4)
 
     def test_wall_rule_7_durable_start_reopen_refused_start_and_cancellation_race(self) -> None:
         # 1. Failed append_log on start retries via flush before perform runs.
@@ -1417,6 +1548,67 @@ class TestRunServerAndCli(unittest.TestCase):
                         child.stdout.close()
                     if child.stderr is not None:
                         child.stderr.close()
+
+
+    def test_D122_cli_writes_one_stderr_line_for_each_failed_try_and_lookup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            program_path = pathlib.Path(tmp) / "refund.cav"
+            tasks_path = pathlib.Path(tmp) / "tasks_failing.py"
+            program_path.write_text(REFUND_PROGRAM, encoding="utf-8")
+            tasks_path.write_text(
+                "agent = 'runner'\n"
+                "tries = 0\n"
+                "def pay(request, report):\n"
+                "    global tries\n"
+                "    tries += 1\n"
+                "    if tries == 1:\n"
+                "        raise RuntimeError('provider said 502')\n"
+                "def look(request, report):\n"
+                "    pass\n"
+                "tasks = [{'agent': 'payments', 'answers': 'refund',\n"
+                "          'start': 'refund_started', 'stop': 'refund_stopped',\n"
+                "          'attempts': 2, 'timeout': 5.0, 'perform': pay, 'lookup': look}]\n",
+                encoding="utf-8",
+            )
+            requests = [
+                {
+                    "id": 1,
+                    "op": "dispatch",
+                    "event": "request_refund",
+                    "agent": "support",
+                    "payload": {"order": "E-1", "amount": 70},
+                },
+                {"id": 2, "op": "dispatch", "event": "approve", "agent": "manager", "payload": {"order": "E-1"}},
+                {"id": 3, "op": "idle"},
+                {"id": 4, "op": "needsAttention"},
+                {"id": 5, "op": "close"},
+            ]
+            res = subprocess.run(
+                [
+                    sys.executable, "-m", "caveat_lang", "run", "--tasks", str(tasks_path),
+                    "--store", str(pathlib.Path(tmp) / "store"), str(program_path),
+                ],
+                input="".join(json.dumps(item) + "\n" for item in requests),
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(
+                res.stderr,
+                "caveat run: refund@1 perform try 1 error: provider said 502\n"
+                "caveat run: refund@1 perform try 2 no_answer\n"
+                "caveat run: refund@1 lookup no_answer\n",
+            )
+            lines = [json.loads(line) for line in res.stdout.strip().splitlines()]
+            self.assertEqual(
+                next(line for line in lines if line.get("id") == 4)["requests"][0]["failures"],
+                [
+                    {"step": "perform", "attempt": 1, "reason": "error"},
+                    {"step": "perform", "attempt": 2, "reason": "no_answer"},
+                    {"step": "lookup", "reason": "no_answer"},
+                ],
+            )
 
 
 class TestJavaScriptParityAndInterop(unittest.TestCase):

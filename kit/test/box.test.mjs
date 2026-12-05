@@ -188,6 +188,19 @@ const CORE_WASM_INFINITE_LOOP = new Uint8Array([
   0x0a, 0x09, 0x01, 0x07, 0x00, 0x03, 0x40, 0x0c, 0x00, 0x0b, 0x0b,
 ]);
 
+// Real Core WebAssembly module whose exported "trap" runs `unreachable`.
+const CORE_WASM_TRAP = new Uint8Array([
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  // Type section: () -> ()
+  0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+  // Function section: func 0 has type 0
+  0x03, 0x02, 0x01, 0x00,
+  // Export section: export "trap" func 0
+  0x07, 0x08, 0x01, 0x04, 0x74, 0x72, 0x61, 0x70, 0x00, 0x00,
+  // Code section: unreachable, end
+  0x0a, 0x05, 0x01, 0x03, 0x00, 0x00, 0x0b,
+]);
+
 // Real Core WebAssembly module with UNBOUNDED memory (flags 0x00, initial 1 page)
 // and exported grow(delta: i32) -> i32 executing `memory.grow`:
 //   (module
@@ -864,6 +877,9 @@ test('infinite WebAssembly CPU loop is terminated on timeout, retried with same 
         await runner.idle();
         assert.deepEqual(seenKeys, ['rk_same_loop_key', 'rk_same_loop_key']);
         assert.equal(runner.view().bindings.refund.status, 'paid or failed');
+        // D122: runner.json says why the first try failed.
+        const state = JSON.parse(await readFile(path.join(storeDir, 'runner.json'), 'utf8'));
+        assert.deepEqual(state.requests['refund@1'].failures, [{ step: 'perform', attempt: 1, reason: 'timed_out' }]);
       } finally {
         await runner.close();
       }
@@ -1130,6 +1146,59 @@ test('D119: grant.memoryMb holds for the whole try: one memory reaches it and a 
         lines.filter(l => l.event === 'refunded').map(l => l.payload.receipt),
         ['grew-to-grant.held-at-grant.second-memory-refused.foreign-module-refused'],
       );
+    } finally {
+      await runner.close();
+    }
+  });
+});
+
+test('D122: a boxed try or lookup that traps or throws is recorded as an error, and onError gets its message', async () => {
+  const glue = `
+    export function instantiate(getCoreModule, imports, instantiateCore) {
+      const core = instantiateCore(getCoreModule('trap.core.wasm'), {});
+      return {
+        perform() { core.exports.trap(); },
+        lookup() { throw new Error('provider said 502'); },
+      };
+    }
+  `;
+
+  await withTempDir(async dir => {
+    const storeDir = path.join(dir, 'store');
+    const reports = [];
+    const runner = await openRunner({
+      runtime: real,
+      source: REFUND_PROGRAM,
+      store: await fileStore(storeDir),
+      agent: 'runner',
+      onError: report => { reports.push(report); },
+      box: createJcoBox({
+        jco: makeTestJco({ traps: { glue, coreModules: { 'trap.core.wasm': CORE_WASM_TRAP } } }),
+      }),
+      tasks: [{
+        agent: 'payments',
+        answers: 'refund',
+        start: 'refund_started',
+        stop: 'refund_stopped',
+        attempts: 1,
+        timeout: 5000,
+        component: buildComponentBinary({ imports: [HOST_INTERFACE], tag: 'traps' }),
+        grant: {},
+      }],
+    });
+    try {
+      await runner.send('request_refund', { order: 'D122-1', amount: 20 }, { agent: 'support' });
+      await runner.send('approve', { order: 'D122-1' }, { agent: 'manager' });
+      await runner.idle();
+      // The box used to end such a try as if it had returned, so the runner
+      // could not tell a trap from a task that had nothing to report.
+      const failures = [{ step: 'perform', attempt: 1, reason: 'error' }, { step: 'lookup', reason: 'error' }];
+      assert.deepEqual(runner.needsAttention()[0].failures, failures);
+      const state = JSON.parse(await readFile(path.join(storeDir, 'runner.json'), 'utf8'));
+      assert.deepEqual(state.requests['refund@1'].failures, failures);
+      assert.deepEqual(reports.map(report => report.step), ['perform', 'lookup']);
+      assert.match(reports[0].error.message, /unreachable/);
+      assert.equal(reports[1].error.message, 'provider said 502');
     } finally {
       await runner.close();
     }
