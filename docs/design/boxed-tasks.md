@@ -86,7 +86,7 @@ bypassed via raw sockets.
 | Runner | Component engine | Isolation boundary per try | WASI host implementation |
 | --- | --- | --- | --- |
 | **JavaScript (Node 20+)** | `@bytecodealliance/jco` transpilation to ES/Wasm modules, instantiated inside a Node `worker_threads.Worker` | Fresh worker (or clean per-try worker termination) killed via `worker.terminate()` on timeout or `close()` | Caveat's own deny-by-default WASI 0.2 host shim inside the worker, with `waiting()`, `report()` and allowlisted HTTP bridged to the runner/host policy |
-| **Python (CPython 3.9+, 64-bit)** | `wasmtime` (`wasmtime.component`) with `epoch_interruption` enabled, executed inside an isolated spawned child process | Child process killed via `terminate()` / `kill()` on timeout, cancellation or `close()` (with epoch ticks as defense-in-depth for CPU loops) | Caveat's host interface (`caveat:task/host@0.1.0`) on `wasmtime.component.Linker`. In 1.7 the Python runner has no WASI host yet: it refuses at startup a component that imports any WASI interface (D117), so files, clocks, random numbers and web calls run only under Node |
+| **Python (CPython 3.9+, 64-bit)** | `wasmtime` (`wasmtime.component`) with `epoch_interruption` enabled, executed inside an isolated spawned child process | Child process killed via `terminate()` / `kill()` on timeout, cancellation or `close()` (with epoch ticks as defense-in-depth for CPU loops) | Caveat's own deny-by-default WASI 0.2 host (`caveat_lang/_box_wasi.py`) and host interface on `wasmtime.component.Linker` inside the child, giving the same answers as the Node shim; every file and web call crosses to the parent runner, which confines it to the grant. With a `wasmtime` too old to define host resources (51.0.0 is tested), a component that imports a WASI interface is refused at startup (D117) |
 
 Why this split:
 
@@ -106,11 +106,14 @@ Why this split:
    exposes host filesystem/env/network unless explicitly stripped, and its
    network toggle is coarse on/off; `wasmtime-py`'s prebuilt bindings do not
    provide host-allowlisted `wasi:http/outgoing-handler` (`docs/design/general-layer.md: L836-847`).
-   The Node runner therefore binds **Caveat's own deny-by-default WASI 0.2
-   host layer**. The Python runner's WASI layer is not built yet: in 1.7 it
-   gives a component only `caveat:task/host@0.1.0` and refuses at startup a
-   component that imports any WASI interface (D117), so no grant is open to a
-   Python boxed task.
+   Both runners therefore bind **Caveat's own deny-by-default WASI 0.2 host
+   layer**: the Node shim in the worker, and `caveat_lang/_box_wasi.py` in the
+   Python child, which imports nothing that reaches outside and never
+   configures Wasmtime's own WASI. Its clocks, random numbers, files and web
+   calls come from the child's bridge, and files and web calls cross to the
+   parent, which applies the grant. A guest makes the same calls and gets the
+   same answers on both, as a Rust program built for `wasm32-wasip2` shows in
+   CI (`scripts/fixtures/real-box-parity/rust-wasi/`).
 4. **Synchronous `report` / `waiting` across the isolation boundary.**
    - In Node, the `Worker` communicates `waiting()` and `report(event, payloadJson)`
      back to the runner thread synchronously via `MessagePort` +
@@ -363,8 +366,8 @@ tasks: [{
 
 Python uses the matching snake_case keys (`memory_mb`, `max_http_bytes`,
 `allow_loopback_http`) and also accepts `component` + `grant` in task dicts or
-`@runner.component_task(...)`. In 1.7 it validates a grant the same way, but
-its components cannot import the WASI interfaces a grant opens (D117).
+`@runner.component_task(...)`. It validates a grant the same way and opens
+the same WASI interfaces under it.
 
 ### Startup validation rules on `grant`
 
@@ -400,6 +403,13 @@ opening or writing to the store) and raises `RunnerError('config', ...)`:
      - **No `'rw'` grant** may equal or be an ancestor of the `.cav` program
        path or any directory on the process's module/import search path that
        the runner itself loaded code from.
+     - **In Python, no `'rw'` grant** may equal, contain or lie inside a folder
+       each try's box child loads code from: the folder holding `caveat_lang`,
+       the engine module's folder, the standard library and the Python
+       installation (`sys.prefix`, `sys.exec_prefix` and their bases). The
+       child runs in the folder holding `caveat_lang`, with `-s` (and `-P` on
+       Python 3.11 and later), so the runner's working folder and the user's
+       site folder are not on its module path (D121).
    - Inside a granted directory, every guest file operation is confined to the
      preopened directory descriptor and refuses symlinks whose resolved target
      escapes the granted root.

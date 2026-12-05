@@ -30,13 +30,17 @@ const commit = sha(env.TESTED_SHA, 40);
 const wat = guest('WAT', env.WAT_SHA256, env.WAT_OUTCOME);
 const rust = guest('Rust', env.RUST_SHA256, env.GUESTS_OUTCOME);
 const c = guest('C', env.C_SHA256, env.GUESTS_OUTCOME);
+// A Rust task that makes WASI file, clock, random and web calls (rust-wasi/).
+const wasi = guest('Rust WASI', env.WASI_SHA256, env.WASI_OUTCOME);
 const matrix = env.GUESTS_OUTCOME === 'success' && rust.hash && c.hash && rust.hash !== c.hash;
-const verified = Boolean(commit && env.WAT_OUTCOME === 'success' && wat.hash && matrix);
+const verified = Boolean(commit && env.WAT_OUTCOME === 'success' && wat.hash && matrix
+  && env.WASI_OUTCOME === 'success' && wasi.hash);
 const reason = [];
 if (!commit) reason.push('The tested checkout SHA is missing or malformed.');
 if (env.WAT_OUTCOME !== 'success') reason.push('The WAT step did not finish successfully.');
 if (env.GUESTS_OUTCOME !== 'success') reason.push('The Rust/C comparison step did not finish successfully.');
-const missing = [wat, rust, c].filter(row => !row.hash);
+if (env.WASI_OUTCOME !== 'success') reason.push('The WASI step did not finish successfully.');
+const missing = [wat, rust, c, wasi].filter(row => !row.hash);
 if (missing.length) reason.push('Valid agreement receipts are missing for ' + missing.map(row => row.name).join(', ') + '.');
 if (rust.hash && c.hash && rust.hash === c.hash) reason.push('Rust and C supplied identical component digests.');
 
@@ -52,7 +56,7 @@ const lines = [
   '| Guest | Wasmtime | Jco | Same-component agreement | Component SHA-256 |',
   '| --- | --- | --- | --- | --- |',
 ];
-for (const row of [wat, rust, c]) {
+for (const row of [wat, rust, c, wasi]) {
   const digest = row.hash ? '`' + row.hash + '`' : '—';
   lines.push('| ' + [row.name, row.execution, row.execution, row.agreement, digest].join(' | ') + ' |');
 }

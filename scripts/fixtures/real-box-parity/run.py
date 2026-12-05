@@ -9,16 +9,18 @@ import wasmtime
 
 
 def main():
-    mode, source, target = sys.argv[1:]
+    mode, source, target, *rest = sys.argv[1:]
     if mode == "compile":
         wat = pathlib.Path(source).read_text(encoding="utf-8")
         pathlib.Path(target).write_bytes(wasmtime.wat2wasm(wat))
         return
-    if mode not in ("run", "stopped"):
+    if mode not in ("run", "stopped", "wasi"):
         raise ValueError(f"unknown test mode: {mode}")
     # "stopped" runs one order whose every try must fail (D119's second memory).
+    # "wasi" runs one order of the WASI guest under the grant given as JSON.
     orders = [("T-1", 500), ("T-1-corrected", 450)] if mode == "run" else [("T-1", 500)]
-    expected = "paid or failed" if mode == "run" else "needs a person"
+    expected = "needs a person" if mode == "stopped" else "paid or failed"
+    grant = json.loads(rest[0]) if mode == "wasi" else {}
 
     with tempfile.TemporaryDirectory(prefix="caveat-real-engine-py-") as directory:
         with caveat.open_runner(
@@ -30,7 +32,7 @@ def main():
             tasks=[{
                 "agent": "payments", "answers": "refund", "start": "refund_started",
                 "stop": "refund_stopped", "attempts": 1, "timeout": 15000,
-                "component": target, "grant": {},
+                "component": target, "grant": grant,
             }],
         ) as runner:
             for order, amount in orders:

@@ -337,7 +337,7 @@ export async function executeGrantedHttp(request, grant, { signal = undefined, l
   let pinnedFamily;
   if (allowed.loopbackHttp) {
     if (!grant.allowLoopbackHttp || !isLoopbackIp(allowed.hostname)) {
-      return { ok: false, errorTag: 'destination-ip-prohibited' };
+      return { ok: false, errorTag: 'destination-IP-prohibited' };
     }
     pinnedIp = allowed.hostname;
     pinnedFamily = allowed.hostname.includes(':') ? 6 : 4;
@@ -345,7 +345,7 @@ export async function executeGrantedHttp(request, grant, { signal = undefined, l
     const literalFamily = net.isIP(allowed.hostname);
     if (literalFamily !== 0) {
       if (isBlockedIp(allowed.hostname) && !(grant.allowLoopbackHttp && isLoopbackIp(allowed.hostname))) {
-        return { ok: false, errorTag: 'destination-ip-prohibited' };
+        return { ok: false, errorTag: 'destination-IP-prohibited' };
       }
       pinnedIp = allowed.hostname;
       pinnedFamily = literalFamily;
@@ -361,7 +361,7 @@ export async function executeGrantedHttp(request, grant, { signal = undefined, l
       }
       for (const entry of addresses) {
         if (!entry?.address || isBlockedIp(entry.address)) {
-          return { ok: false, errorTag: 'destination-ip-prohibited' };
+          return { ok: false, errorTag: 'destination-IP-prohibited' };
         }
       }
       pinnedIp = addresses[0].address;
@@ -840,6 +840,9 @@ export function createJcoBox({
             if (!resolved.ok) { writeSabReply(ctrl, data, { ok: false, errorCode: resolved.errorCode }); return; }
             try {
               const list = await readdir(resolved.hostPath, { withFileTypes: true });
+              // Name order (by UTF-8 bytes), as in the Python box, so a guest
+              // lists a folder the same way on both engines (D129).
+              list.sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
               const entries = list.map(ent => ({
                 name: ent.name,
                 type: ent.isDirectory() ? 'directory' : (ent.isSymbolicLink() ? 'symbolic-link' : 'regular-file'),

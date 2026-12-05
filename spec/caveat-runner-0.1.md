@@ -303,12 +303,17 @@ Exports of `caveat_lang.run` (also re-exported from `caveat_lang`):
   zero-dependency) and executes each boxed try inside a fresh spawned child
   process (`python -m caveat_lang._box`) with `epoch_interruption`,
   `Store.set_limits`, and forced `terminate()`/`kill()` on timeout,
-  cancellation or `close()`. The child gives a component only
-  `caveat:task/host@0.1.0`: no WASI files, clocks, random numbers or web
-  calls. A component that imports a WASI interface is refused when the runner
-  opens, with `RunnerError` kind `config`, unless the engine module supplies
-  its own host (`run_component`); its grant has nothing to open. Boxed tasks
-  that need WASI run under the Node runner.
+  cancellation or `close()`. The child links `caveat:task/host@0.1.0` and
+  Caveat's own WASI 0.2 host (`caveat_lang/_box_wasi.py`), which gives a
+  component the same files, clocks, random numbers and web calls under its
+  grant, with the same answers, as the Node runner; every file and web call
+  crosses to the parent, which confines it to the grant. With a `wasmtime`
+  whose component API cannot define host resources, a component that imports
+  a WASI interface is refused when the runner opens, with `RunnerError` kind
+  `config`, unless the engine module supplies its own host (`run_component`)
+  (D117). The child runs in the folder holding `caveat_lang`, and a
+  read-write `grant.dirs` entry may not overlap a folder it loads code from
+  (D121).
 - `open_runner(source, store, *, agent, tasks=None, generate_key=None, module_bindings=None, flush_retry_delay=0.01, box=None, protected_paths=None) -> Runner`
   - Pass `tasks=[...]` to validate and begin scheduling immediately (supporting
     Step 2 `perform`/`lookup` callables and Step 3 `component`/`grant` tasks),
@@ -450,3 +455,21 @@ event-log entries (wall rule 5), and the store already retains the archive.
   depth, and fail a try that would create a second memory (a module
   instantiated twice). Before, each memory had its own limit, so a component
   with several memories could use several times its grant.
+- 2026-12-05: the Python boxed runner gives a component Caveat's own WASI 0.2
+  host (`caveat_lang/_box_wasi.py`): the same files, clocks, random numbers
+  and web calls under its grant, with the same answers, as the Node runner,
+  shown in CI by a Rust program built for `wasm32-wasip2` on both engines. It
+  refuses a WASI-importing component at startup (D117) only when its
+  `wasmtime` cannot define host resources. The box child runs in the folder
+  holding `caveat_lang`, with `-s` (and `-P` on Python 3.11 and later), so
+  modules in the runner's working folder or the user's site folder do not
+  load in it, and a read-write `grant.dirs` entry may not overlap the folder
+  holding `caveat_lang`, the engine's folder, the standard library or the
+  Python installation (D121). Both runners close a file when the guest drops
+  its last handle, so the 64 open files a try may hold count only files it
+  still holds (D126); name refused web calls `destination-IP-prohibited` and
+  give `DNS-error` its record, which the guest would otherwise trap on
+  (D127); fail a stream read or write with `last-operation-failed` and the
+  file error's code, not a trap (D128); list a folder in name order, by UTF-8
+  bytes (D129, which differed on Windows); and answer none from
+  `http-error-code` for an error that is not a web call's (D130).

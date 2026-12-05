@@ -346,6 +346,7 @@ export const PYTHON_FILE_IMPORTS = {
     'secrets',
     'socket',
     'ssl',
+    'stat',
     'subprocess',
     'sys',
     'time',
