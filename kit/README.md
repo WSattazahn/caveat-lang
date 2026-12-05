@@ -604,6 +604,10 @@ The task runner (`caveat-lang/run` and `caveat run`, 1.7 draft,
 builds on the log-backed starter host to run caller-supplied tasks for waiting
 decision requests, with startup interface checks, request-bound `report`,
 idempotency keys, retries, `lookup` and `needsAttention()` handoff.
+Boxed WebAssembly tasks (`caveat run --component`) also need
+`@bytecodealliance/jco`, which this package does not install: add it to your
+project (`npm install @bytecodealliance/jco`) and run `caveat run` from that
+folder, which also works through `npx`.
 
 ## TypeScript and bundlers
 

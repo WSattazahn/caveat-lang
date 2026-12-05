@@ -2,7 +2,7 @@
 // (caveat-lang/box, docs/design/boxed-tasks.md, spec/wit/caveat-task-0.1.0.wit).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
@@ -2106,5 +2106,91 @@ test('caveat run CLI reports actionable exit 2 when @bytecodealliance/jco is abs
     assert.equal(lines[0].ready, true);
     const viewLine = lines.find(l => l.id === 4);
     assert.equal(viewLine.view.bindings.refund.status, 'paid or failed');
+  });
+});
+
+test('D125: caveat run loads @bytecodealliance/jco from the folder it runs in, as under npx or a global install', async () => {
+  await withTempDir(async dir => {
+    const progPath = path.join(dir, 'refund.cav');
+    const compPath = path.join(dir, 'pay.wasm');
+    await writeFile(progPath, REFUND_PROGRAM);
+    await writeFile(compPath, buildComponentBinary({ imports: [HOST_INTERFACE], tag: 'cli-d125' }));
+    // The project's own copy: a stand-in with jco's package name and transpile().
+    const jcoDir = path.join(dir, 'node_modules', '@bytecodealliance', 'jco');
+    await mkdir(jcoDir, { recursive: true });
+    await writeFile(path.join(jcoDir, 'package.json'), JSON.stringify({
+      name: '@bytecodealliance/jco', version: '0.0.0-d125', type: 'module', exports: { '.': './api.js' },
+    }));
+    await writeFile(path.join(jcoDir, 'api.js'), `
+      export function transpile() {
+        return {
+          files: {
+            'task.js': \`
+              export async function instantiate(_getCoreModule, imports) {
+                const host = imports['caveat:task/host@0.1.0'];
+                return {
+                  perform(req) {
+                    host.report('refunded', JSON.stringify({ receipt: 're_d125_' + req.revision }));
+                  },
+                  lookup() {},
+                };
+              }
+            \`,
+          },
+          imports: ['caveat:task/host@0.1.0'],
+        };
+      }
+    `);
+
+    const ran = await new Promise((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        [
+          cli, 'run',
+          '--agent', 'runner',
+          '--component', `payments:refund:refund_started:refund_stopped=${compPath}`,
+          '--store', path.join(dir, 'store'),
+          progPath,
+        ],
+        { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] },
+      );
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', d => { stdout += d; });
+      child.stderr.on('data', d => { stderr += d; });
+      child.on('error', reject);
+      child.on('close', code => resolve({ code, stdout, stderr }));
+      child.stdin.write(
+        `${JSON.stringify({ id: 1, op: 'dispatch', event: 'request_refund', payload: { order: 'D125', amount: 19 }, agent: 'support' })}\n`
+        + `${JSON.stringify({ id: 2, op: 'dispatch', event: 'approve', payload: { order: 'D125' }, agent: 'manager' })}\n`
+        + `${JSON.stringify({ id: 3, op: 'idle' })}\n`
+        + `${JSON.stringify({ id: 4, op: 'view' })}\n`
+        + `${JSON.stringify({ id: 5, op: 'close' })}\n`,
+      );
+      child.stdin.end();
+    });
+    assert.equal(ran.code, 0, ran.stdout + ran.stderr);
+    const lines = ran.stdout.trim().split('\n').map(l => JSON.parse(l));
+    assert.equal(lines[0].ready, true, ran.stdout);
+    assert.equal(lines.find(l => l.id === 4).view.bindings.refund.status, 'paid or failed');
+
+    // A project copy that is found but fails to load is named, not reported missing.
+    await writeFile(path.join(jcoDir, 'api.js'), "throw new Error('broken d125 install');\n");
+    const broken = spawnSync(
+      process.execPath,
+      [
+        cli, 'run',
+        '--agent', 'runner',
+        '--component', `payments:refund:refund_started:refund_stopped=${compPath}`,
+        '--store', path.join(dir, 'store-broken'),
+        progPath,
+      ],
+      { cwd: dir, input: '', encoding: 'utf8', timeout: 60_000 },
+    );
+    assert.equal(broken.status, 2, broken.stdout + broken.stderr);
+    const failed = JSON.parse(broken.stdout.trim());
+    assert.equal(failed.ready, false);
+    assert.equal(failed.error.kind, 'config');
+    assert.match(failed.error.message, /^cannot load @bytecodealliance\/jco from .*api\.js: broken d125 install$/);
   });
 });

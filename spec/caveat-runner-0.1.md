@@ -369,6 +369,13 @@ python -m caveat_lang run [--tasks <module_or_file>]
   `agent` (optional if `--agent` is passed on the CLI) and either `tasks`
   (sequence of task definition mappings) or `register(runner)` (registering
   tasks with `@runner.task(...)`), plus optional `generate_key`.
+- **Boxed component tasks (`--component`, or a task with `component`):** a
+  JavaScript `--tasks` module may export `box` (from `createJcoBox`).
+  Otherwise `caveat run` imports `@bytecodealliance/jco`, which `caveat-lang`
+  does not install, looking from the folder it runs in first and then beside
+  the package, so a project's own copy works under `npx` or a global install;
+  without one it prints a ready line with `ready: false` and exits `2`. The
+  Python CLI imports `wasmtime` from the environment it runs in.
 
 ### Ready line and operations
 
@@ -515,3 +522,9 @@ event-log entries (wall rule 5), and the store already retains the archive.
   waiting thread (a finished try or scheduling pass) started the limit again,
   so it could wait far longer than asked, and it returned `None` either way
   (D124).
+- 2026-12-05: `caveat run` looks for `@bytecodealliance/jco` from the folder
+  it runs in before the package's own folder, so boxed tasks work when the
+  command comes from `npx` or a global install and the project has jco
+  (D125). Before, it looked only beside the package and told the user to
+  install jco in their project even when it was there. A copy that is found
+  but fails to load is named in the error.
