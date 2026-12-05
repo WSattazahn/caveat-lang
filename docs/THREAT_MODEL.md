@@ -201,8 +201,10 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
     `wasmtime` `epoch_interruption` and `Store.set_limits`, only Caveat's
     host interface linked (in 1.7 a component that imports any WASI interface
     is refused at startup, D117), and forced `terminate()`/`kill()` on
-    `timeout`, cancellation or `close()`). Core linear memory limits are capped by
-    `grant.memoryMb` / `memory_mb`, `maxComponentBytes` / `max_component_bytes`
+    `timeout`, cancellation or `close()`). A try gets one linear memory, capped by
+    `grant.memoryMb` / `memory_mb`: a component whose core modules define more
+    than one is refused at startup, and a try that would create a second memory
+    fails (D119). `maxComponentBytes` / `max_component_bytes`
     and `prepareTimeout` / `prepare_timeout` bound startup loading and
     compilation/transpilation, and `maxHttpBytes` / `maxReportBytes` /
     open-handle caps bound host-side buffers.

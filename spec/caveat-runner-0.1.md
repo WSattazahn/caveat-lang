@@ -444,3 +444,9 @@ event-log entries (wall rule 5), and the store already retains the archive.
   that throws (a caller's `generateKey`, say) ends that pass, as in Python,
   instead of the process; the next accepted send, flush or finished try
   schedules again (D122).
+- 2026-12-05: a boxed try gets one linear memory, so `memoryMb` /
+  `memory_mb` holds for the whole try (D119). Both runners refuse at startup a
+  component whose core modules define more than one memory, at any nesting
+  depth, and fail a try that would create a second memory (a module
+  instantiated twice). Before, each memory had its own limit, so a component
+  with several memories could use several times its grant.

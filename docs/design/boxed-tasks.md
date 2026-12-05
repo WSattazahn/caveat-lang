@@ -208,7 +208,8 @@ with these exact guarantees and explicit non-guarantees:
    blocked by default even if an allowed hostname resolves to one.
 5. **Bounded execution and failure containment.** Every try runs off the
    runner's thread with a linear-memory ceiling (`grant.memoryMb`, clamped on
-   core WebAssembly memory limits before compilation), startup component and
+   core WebAssembly memory limits before compilation; a try may create only
+   one linear memory, so the ceiling covers the whole try, D119), startup component and
    transpile caps (`maxComponentBytes`, `prepareTimeout`), bounded HTTP/report
    payload sizes and handle counts, and forced termination (`worker.terminate()`
    / child process kill) on `timeout` or `close()`. A guest trap, infinite loop
@@ -378,7 +379,8 @@ opening or writing to the store) and raises `RunnerError('config', ...)`:
 3. **Component import check:** The `.wasm` bytes must parse as a WebAssembly
    Component implementing `caveat:task@0.1.0` (`perform` and `lookup` exports)
    and importing only `caveat:task/host@0.1.0` plus allowed WASI `0.2.x`
-   interfaces.
+   interfaces. Its core modules, at any nesting depth, may define at most one
+   linear memory between them (D119), so `memoryMb` holds for the whole try.
 4. **Protected-path exclusion on `grant.dirs`:**
    - Every granted host `path` must exist as a directory and is canonicalised
      with `realpath`.

@@ -1027,6 +1027,115 @@ test('grant.memoryMb clamps core Wasm linear memory growth and maxReportBytes re
   });
 });
 
+// D119: a core module defining `count` memories of 1 page each, with no maximum.
+function coreModuleDefiningMemories(count) {
+  const payload = [...u32Leb(count)];
+  for (let i = 0; i < count; i++) payload.push(0x00, 0x01);
+  return [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, ...section(5, payload)];
+}
+
+// D119: a core module that imports its memory ("env" "memory", 1 page) and defines none.
+function coreModuleImportingMemory() {
+  const coreName = text => [...u32Leb(Buffer.byteLength(text)), ...Buffer.from(text, 'utf8')];
+  const payload = [0x01, ...coreName('env'), ...coreName('memory'), 0x02, 0x00, 0x01];
+  return [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, ...section(2, payload)];
+}
+
+test('D119: a component that defines more than one linear memory is refused at startup, at any depth', () => {
+  const base = buildComponentBinary({ imports: [HOST_INTERFACE] });
+  const withSections = (...extra) => new Uint8Array([...base, ...extra.flat()]);
+  const oneMemory = section(1, coreModuleDefiningMemories(1));
+  const importsMemory = section(1, coreModuleImportingMemory());
+
+  assert.equal(validateTaskComponent(withSections(oneMemory)).world, COMPONENT_WORLD);
+  assert.equal(validateTaskComponent(withSections(oneMemory, importsMemory)).world, COMPONENT_WORLD);
+  assert.throws(
+    () => validateTaskComponent(withSections(oneMemory, oneMemory)),
+    /component defines 2 linear memories; a boxed task may define only one, so that its memory limit holds for the whole try/,
+  );
+  const nested = section(4, [0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00, ...oneMemory]);
+  assert.throws(() => validateTaskComponent(withSections(oneMemory, nested)), /component defines 2 linear memories/);
+  assert.throws(
+    () => validateTaskComponent(withSections(section(1, coreModuleDefiningMemories(2)))),
+    /component defines 2 linear memories/,
+  );
+  assert.throws(
+    () => validateTaskComponent(withSections(section(1, [0x01, 0x02, 0x03, 0x04, 0x01, 0x00, 0x00, 0x00]))),
+    /core module without the WebAssembly header/,
+  );
+});
+
+test('D119: grant.memoryMb holds for the whole try: one memory reaches it and a second memory is refused', async () => {
+  const glue = `
+    export function instantiate(getCoreModule, imports, instantiateCore) {
+      const host = imports['caveat:task/host@0.1.0'];
+      const mod = getCoreModule('mem.core.wasm');
+      const core = instantiateCore(mod, {});
+      const checks = [];
+      // grant.memoryMb = 1 => 16 pages for the whole try. The memory starts at 1 page.
+      checks.push(core.exports.grow(15) === 1 ? 'grew-to-grant' : 'grow-failed');
+      checks.push(core.exports.grow(1) === -1 ? 'held-at-grant' : 'grew-past-grant');
+      try {
+        instantiateCore(mod, {});
+        checks.push('second-memory-created');
+      } catch (error) {
+        checks.push(/second linear memory/.test(error.message) ? 'second-memory-refused' : 'other-' + error.message);
+      }
+      try {
+        instantiateCore(new WebAssembly.Module(new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00])), {});
+        checks.push('foreign-module-run');
+      } catch (error) {
+        checks.push(/did not load/.test(error.message) ? 'foreign-module-refused' : 'other-' + error.message);
+      }
+      return {
+        perform() {
+          const reply = host.report('refunded', JSON.stringify({ receipt: checks.join('.') }));
+          if (reply.tag !== 'accepted') throw new Error('expected accepted: ' + JSON.stringify(reply));
+        },
+        lookup() {},
+      };
+    }
+  `;
+
+  await withTempDir(async dir => {
+    const storeDir = path.join(dir, 'store');
+    const runner = await openRunner({
+      runtime: real,
+      source: REFUND_PROGRAM,
+      store: await fileStore(storeDir),
+      agent: 'runner',
+      box: createJcoBox({
+        jco: makeTestJco({
+          'whole-try': { glue, coreModules: { 'mem.core.wasm': buildCoreMemoryGrowerWasm(1) } },
+        }),
+      }),
+      tasks: [{
+        agent: 'payments',
+        answers: 'refund',
+        start: 'refund_started',
+        stop: 'refund_stopped',
+        attempts: 1,
+        timeout: 5000,
+        component: buildComponentBinary({ imports: [HOST_INTERFACE], tag: 'whole-try' }),
+        grant: { memoryMb: 1 },
+      }],
+    });
+    try {
+      await runner.send('request_refund', { order: 'D119-1', amount: 20 }, { agent: 'support' });
+      await runner.send('approve', { order: 'D119-1' }, { agent: 'manager' });
+      await runner.idle();
+      assert.equal(runner.view().bindings.refund.status, 'paid or failed');
+      const lines = (await readFile(path.join(storeDir, 'events.jsonl'), 'utf8')).trim().split('\n').map(l => JSON.parse(l));
+      assert.deepEqual(
+        lines.filter(l => l.event === 'refunded').map(l => l.payload.receipt),
+        ['grew-to-grant.held-at-grant.second-memory-refused.foreign-module-refused'],
+      );
+    } finally {
+      await runner.close();
+    }
+  });
+});
+
 // ------------------------------------------------------------------ 7. Wall Rules 1, 2, 5 & 6 (refused reports leave events.jsonl unchanged; lookup & stop)
 
 test('hostile reports outside agent sends or with another revision receive refused(refusal) and leave events.jsonl byte-for-byte unchanged', async () => {

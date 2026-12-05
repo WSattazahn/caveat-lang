@@ -270,6 +270,62 @@ export function inspectComponent(input, { maxComponentBytes = DEFAULT_MAX_COMPON
   });
 }
 
+// Counts the linear memories a core module's own memory section defines.
+// Imported memories are not counted: only a memory section creates one.
+function countCoreModuleMemories(bytes, start, end) {
+  if (end - start < 8 || bytes[start] !== 0x00 || bytes[start + 1] !== 0x61
+      || bytes[start + 2] !== 0x73 || bytes[start + 3] !== 0x6d) {
+    throw new RunnerError('config', 'component binary contains a core module without the WebAssembly header');
+  }
+  const reader = new BinaryReader(bytes);
+  reader.offset = start + 8;
+  let count = 0;
+  while (reader.offset < end) {
+    const sectionId = reader.readByte(end);
+    const sectionSize = reader.readU32(end);
+    const sectionEnd = reader.offset + sectionSize;
+    if (sectionEnd > end) {
+      throw new RunnerError('config', 'component binary contains a core module section that extends past its module');
+    }
+    if (sectionId === 5) count += reader.readU32(sectionEnd);
+    reader.offset = sectionEnd;
+  }
+  return count;
+}
+
+// Counts the linear memories the core modules inside a component define, at
+// any nesting depth (D119). A boxed task may define only one, so that its
+// memory limit holds for the whole try. A module instantiated more than once
+// is caught when the try instantiates it.
+function countComponentMemories(bytes) {
+  let total = 0;
+  const bodies = [{ start: 8, end: bytes.length }];
+  while (bodies.length > 0) {
+    const { start, end } = bodies.pop();
+    const reader = new BinaryReader(bytes);
+    reader.offset = start;
+    while (reader.offset < end) {
+      const sectionId = reader.readByte(end);
+      const sectionSize = reader.readU32(end);
+      const sectionEnd = reader.offset + sectionSize;
+      if (sectionEnd > end) {
+        throw new RunnerError('config', `component section ${sectionId} extends past end of binary`);
+      }
+      if (sectionId === 1) {
+        total += countCoreModuleMemories(bytes, reader.offset, sectionEnd);
+      } else if (sectionId === 4) {
+        if (sectionSize < 8 || bytes[reader.offset] !== 0x00 || bytes[reader.offset + 1] !== 0x61
+            || bytes[reader.offset + 2] !== 0x73 || bytes[reader.offset + 3] !== 0x6d) {
+          throw new RunnerError('config', 'component binary contains a nested component without the WebAssembly header');
+        }
+        bodies.push({ start: reader.offset + 8, end: sectionEnd });
+      }
+      reader.offset = sectionEnd;
+    }
+  }
+  return total;
+}
+
 /**
  * True iff `name` is `caveat:task/host@0.1.0` or a standard WASI 0.2.x interface
  * permitted by Step 3.
@@ -312,6 +368,13 @@ export function validateTaskComponent(bytes, options = {}) {
         `component does not export required ${COMPONENT_WORLD} function ${required}`,
       );
     }
+  }
+  const memories = countComponentMemories(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+  if (memories > 1) {
+    throw new RunnerError(
+      'config',
+      `component defines ${memories} linear memories; a boxed task may define only one, so that its memory limit holds for the whole try`,
+    );
   }
   return info;
 }

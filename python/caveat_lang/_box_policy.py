@@ -324,6 +324,64 @@ def inspect_component(
     return ComponentInspection(world=COMPONENT_WORLD, imports=tuple(imports), exports=tuple(exports))
 
 
+_WASM_MAGIC = b"\x00asm"
+
+
+def _count_core_module_memories(raw: bytes, start: int, end: int) -> int:
+    """Count the linear memories a core module's own memory section defines.
+
+    Imported memories are not counted: only a memory section creates one.
+    """
+    if end - start < 8 or raw[start : start + 4] != _WASM_MAGIC:
+        raise RunnerError("config", "component binary contains a core module without the WebAssembly header")
+    reader = _BinaryReader(raw)
+    reader.offset = start + 8
+    count = 0
+    while reader.offset < end:
+        section_id = reader.read_byte(end)
+        section_size = reader.read_u32(end)
+        section_end = reader.offset + section_size
+        if section_end > end:
+            raise RunnerError(
+                "config", "component binary contains a core module section that extends past its module"
+            )
+        if section_id == 5:
+            count += reader.read_u32(section_end)
+        reader.offset = section_end
+    return count
+
+
+def _count_component_memories(raw: bytes) -> int:
+    """Count the linear memories the core modules inside a component define, at any depth (D119).
+
+    A boxed task may define only one, so that its memory limit holds for the
+    whole try. A module instantiated more than once is caught when the try
+    instantiates it.
+    """
+    total = 0
+    bodies: List[Tuple[int, int]] = [(8, len(raw))]
+    while bodies:
+        start, end = bodies.pop()
+        reader = _BinaryReader(raw)
+        reader.offset = start
+        while reader.offset < end:
+            section_id = reader.read_byte(end)
+            section_size = reader.read_u32(end)
+            section_end = reader.offset + section_size
+            if section_end > end:
+                raise RunnerError("config", f"component section {section_id} extends past end of binary")
+            if section_id == 1:
+                total += _count_core_module_memories(raw, reader.offset, section_end)
+            elif section_id == 4:
+                if section_size < 8 or raw[reader.offset : reader.offset + 4] != _WASM_MAGIC:
+                    raise RunnerError(
+                        "config", "component binary contains a nested component without the WebAssembly header"
+                    )
+                bodies.append((reader.offset + 8, section_end))
+            reader.offset = section_end
+    return total
+
+
 def is_allowed_component_import(name: str) -> bool:
     """True iff ``name`` is ``caveat:task/host@0.1.0`` or an allowed WASI 0.2.x interface."""
     if not isinstance(name, str) or not name:
@@ -361,6 +419,13 @@ def validate_task_component(
                 "config",
                 f"component does not export required {COMPONENT_WORLD} function {required}",
             )
+    memories = _count_component_memories(bytes(data))
+    if memories > 1:
+        raise RunnerError(
+            "config",
+            f"component defines {memories} linear memories; a boxed task may define only one, "
+            "so that its memory limit holds for the whole try",
+        )
     return info
 
 

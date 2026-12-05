@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFile, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -82,12 +82,54 @@ async function testGuest(dir, component, label, expectedReceipts) {
   return { result, sha256 };
 }
 
+// D119: a try may create only one linear memory, so that grant.memoryMb holds
+// for the whole try. The WAT baseline with its memory's module instantiated a
+// second time must fail every try on both engines, with the same records.
+async function testSecondMemoryRefused(dir) {
+  const once = '  (core instance $store (instantiate $storage))\n';
+  const wat = await readFile(join(fixtures, 'receipt.wat'), 'utf8');
+  assert.equal(wat.split(once).length, 2, 'receipt.wat must instantiate its storage module once');
+  const twiceWat = join(dir, 'memory-twice.wat');
+  await writeFile(twiceWat, wat.replace(once, once + '  (core instance $spare (instantiate $storage))\n'));
+  const component = join(dir, 'memory-twice.wasm');
+  runPython('compile', twiceWat, component);
+  const storeDirectory = join(dir, 'memory-twice');
+  const runner = await openRunner({
+    runtime: await loadRuntimeFromDirectory(process.env.CAVEAT_TEST_RUNTIME),
+    source: await readFile(source, 'utf8'),
+    store: await fileStore(storeDirectory),
+    agent: 'runner', generateKey: request => 'real-' + request.id,
+    box: createJcoBox({ jco }),
+    tasks: [{
+      agent: 'payments', answers: 'refund', start: 'refund_started', stop: 'refund_stopped',
+      attempts: 1, timeout: 15000, component, grant: {},
+    }],
+  });
+  let result;
+  try {
+    assert.equal((await runner.send('request_refund', { order: 'T-1', amount: 500 }, { agent: 'support' })).accepted, true);
+    assert.equal((await runner.send('approve', { order: 'T-1' }, { agent: 'manager' })).accepted, true);
+    await runner.idle();
+    assert.equal(runner.view().bindings.refund.status, 'needs a person', 'Jco must refuse the second memory');
+    result = { view: runner.view(), explain: await runner.explain() };
+  } finally {
+    await runner.close();
+  }
+  for (const filename of ['events.jsonl', 'runner.json']) {
+    result[filename] = (await readFile(join(storeDirectory, filename))).toString('hex');
+  }
+  assert.deepEqual(JSON.parse(runPython('stopped', source, component)), result,
+    'D119: real engines must both refuse a second memory, with the same records');
+  console.log('D119: Jco and Wasmtime both refuse a second linear memory in one try.');
+}
+
 const dir = await mkdtemp(join(tmpdir(), 'caveat-real-box-parity-'));
 try {
   if (guests.length === 0) {
     const component = join(dir, 'receipt.wasm');
     runPython('compile', join(fixtures, 'receipt.wat'), component);
     await testGuest(dir, component, 'WAT', ['real-engine-fixture', 'real-engine-fixture']);
+    await testSecondMemoryRefused(dir);
   } else {
     const receipts = ['synthetic-500', 'synthetic-450'];
     const rust = await testGuest(dir, resolve(guests[0]), 'Rust', receipts);
