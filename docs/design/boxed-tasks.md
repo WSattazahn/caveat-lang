@@ -150,8 +150,10 @@ uses (`kit/lib/starter.mjs: L265`, `docs/PACKAGE_SECURITY.md: L45-46`, `L135-137
     their own project and passes the imported module (or passes `box` into
     `openRunner({ runtime, source, store, agent, box, tasks })`).
   - On the CLI (`caveat run`), when a task declares `component`, the CLI loads
-    `@bytecodealliance/jco` from the caller's environment on demand and fails
-    with exit status `2` and an actionable message if it is not installed.
+    `@bytecodealliance/jco` on demand, looking from the folder it runs in
+    first (so a project's own copy works under `npx` or a global install),
+    then beside the package, and fails with exit status `2` and an actionable
+    message if it is not installed there (D125).
   - All `worker_threads`, `fs` (component loading & `realpath` checks), and
     outbound `http`/`https` capabilities live solely in `kit/lib/box-node.mjs`
     (declared in `scripts/kit-capabilities.mjs` and `docs/PACKAGE_SECURITY.md`

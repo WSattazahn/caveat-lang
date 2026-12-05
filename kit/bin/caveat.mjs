@@ -16,6 +16,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -924,6 +925,17 @@ function parseCliComponentTasks(options) {
   return list;
 }
 
+// `caveat run` started by npx or from a global install cannot see the
+// project's packages from its own folder, so boxed tasks look for jco from the
+// folder the command runs in first, then beside the kit (D125).
+function resolveProjectJco(folder) {
+  try {
+    return createRequire(path.join(folder, 'package.json')).resolve('@bytecodealliance/jco');
+  } catch {
+    return null;
+  }
+}
+
 async function runProgram(options) {
   const write = value => process.stdout.write(`${JSON.stringify(value)}\n`);
   const failReady = (kind, message) => {
@@ -971,12 +983,16 @@ async function runProgram(options) {
   const hasBoxedTasks = tasks.some(task => task && typeof task === 'object' && task.component !== undefined);
   if (hasBoxedTasks && !box) {
     let jco;
+    const projectJco = resolveProjectJco(process.cwd());
     try {
-      jco = await import('@bytecodealliance/jco');
-    } catch {
+      jco = await import(projectJco ? pathToFileURL(projectJco).href : '@bytecodealliance/jco');
+    } catch (error) {
+      if (projectJco) {
+        return failReady('config', `cannot load @bytecodealliance/jco from ${projectJco}: ${error?.message ?? error}`);
+      }
       return failReady(
         'config',
-        'boxed WebAssembly component tasks require @bytecodealliance/jco; install it in your project (npm install @bytecodealliance/jco)',
+        'boxed WebAssembly component tasks require @bytecodealliance/jco; install it in your project (npm install @bytecodealliance/jco) and run caveat run from that folder',
       );
     }
     const { createJcoBox } = await import('../lib/box-node.mjs');
