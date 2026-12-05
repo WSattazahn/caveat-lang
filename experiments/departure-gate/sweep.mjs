@@ -38,6 +38,7 @@ const newerThanBaseline = {
   'bench/carmack/programs/release-gate.cav': /\bunqualify\b/,
   'kit/examples/intel-betrayal/intel.cav': /\bwithdraw every\b|\bsum\s*\(\s*for\s/,
   'python/tests/fixtures/agents.cav': /^agent \w+ sends\b/m,
+  'kit/type-tests/senders.cav': /^agent \w+ sends\b/m,
   'web/agents.cav': /^agent \w+ sends\b/m,
   'scripts/review-shortlist/fixture.cav': /\bunqualify\b/,
   'scripts/done-check/done.cav': /\bciting\b/,
@@ -45,6 +46,7 @@ const newerThanBaseline = {
   'examples/lean-bridge/grounds.cav': /\bunqualify\b/,
   'examples/tasks/claim-checker/claim_checker.cav': /^agent \w+ sends\b/m,
   'examples/tasks/refund-agent/refund.cav': /^agent \w+ sends\b/m,
+  'experiments/task-language/snapshot_claim.cav': /^agent \w+ sends\b/m,
   'examples/tasks/selective-pipeline/pipeline.cav': /^agent \w+ sends\b/m,
   // rc.15 treats only_if as an authored numeric function and refuses the
   // boolean argument. 1.4 began accepting this unused body through intrinsic

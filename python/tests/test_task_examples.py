@@ -12,6 +12,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from typing import Any, List
@@ -32,10 +33,296 @@ def _load_module(name: str, file_path: pathlib.Path) -> Any:
     return module
 
 
+def _observe_refund_refusals(tasks: Any, runner: Any, payments: Any, directory: str, **options: Any) -> List[Any]:
+    """Observe the real callbacks without altering their inputs or report handle."""
+    refusals: List[Any] = []
+    task = runner.task
+    events = pathlib.Path(directory) / "events.jsonl"
+
+    def observe(phase: str, callback: Any) -> Any:
+        def invoke(request: Any, report: Any) -> Any:
+            before = runner.snapshot()
+            events_before = events.read_bytes()
+            reports: List[Any] = []
+
+            def forward(event: str, payload: Any) -> Any:
+                reports.append((event, payload))
+                return report(event, payload)
+
+            try:
+                return callback(request, forward)
+            except Exception as exc:
+                refusals.append({
+                    "phase": phase, "request": request.id, "error": str(exc), "reports": reports,
+                    "before": before, "after": runner.snapshot(),
+                    "events_before": events_before, "events_after": events.read_bytes(),
+                })
+                raise
+
+        return invoke
+
+    def attach(**config: Any) -> Any:
+        register = task(**config)
+
+        def decorate(callback: Any) -> Any:
+            handle = register(observe("perform", callback))
+
+            class ObservedHandle:
+                def lookup(self, lookup: Any) -> Any:
+                    return handle.lookup(observe("lookup", lookup))
+
+            return ObservedHandle()
+
+        return decorate
+
+    with mock.patch.object(runner, "task", side_effect=attach):
+        tasks.register_refund_tasks(runner, payments, **options)
+    return refusals
+
+
 class TestTaskRunnerExamples(unittest.TestCase):
     def test_refund_agent_python_demo(self) -> None:
         mod = _load_module("_example_refund_demo", EXAMPLES / "refund-agent" / "run_demo.py")
         mod.run_demo(quiet=True)
+
+    def test_refund_agent_reports_provider_amount_and_reconciles(self) -> None:
+        tasks = _load_module("_example_refund_amount", EXAMPLES / "refund-agent" / "tasks.py")
+        source = (EXAMPLES / "refund-agent" / "refund.cav").read_text(encoding="utf-8")
+        for method in ("perform", "lookup"):
+            with self.subTest(method=method), tempfile.TemporaryDirectory(prefix="caveat-refund-amount-") as directory:
+                class StalePayments(tasks.MockPayments):
+                    verify_stale_amount = False
+
+                    def refund(self, **kwargs: Any) -> Any:
+                        paid = super().refund(**kwargs)
+                        if paid["amount"] == 450:
+                            if method == "lookup":
+                                raise TimeoutError("the synthetic response was lost; recover by lookup")
+                            self.verify_stale_amount = True
+                            return {**paid, "amount": 500}
+                        return paid
+
+                    def find_by_key(self, key: str) -> Any:
+                        paid = super().find_by_key(key)
+                        if paid and paid["amount"] == 450 and (method == "lookup" or self.verify_stale_amount):
+                            self.verify_stale_amount = False
+                            return {**paid, "amount": 500}
+                        return paid
+
+                payments = StalePayments()
+                with caveat.open_runner(source, directory, agent="runner",
+                                        generate_key=lambda request: "amount-" + request["id"]) as runner:
+                    tasks.register_refund_tasks(runner, payments, attempts=1)
+                    runner.start()
+                    for order, amount in [("original", 500), ("corrected", 450)]:
+                        self.assertTrue(runner.send("request_refund", {"order": order, "amount": amount}, agent="support")["accepted"])
+                        self.assertTrue(runner.send("approve", {"order": order}, agent="manager")["accepted"])
+                        runner.idle()
+                    state = json.loads((pathlib.Path(directory) / "runner.json").read_text(encoding="utf-8"))
+                    refusals = state["requests"]["refund@2"]["refused_reports"]
+                    self.assertEqual(len(refusals), 1)
+                    self.assertEqual(refusals[0]["payload"]["amount"], 500)
+                    self.assertEqual(refusals[0]["rejection"], {
+                        "origin": "policy", "code": "reject",
+                        "message": "The reported amount does not match this refund's approval.",
+                    })
+                    if method == "lookup":
+                        pending = runner.snapshot()
+                        self.assertIsNone(pending["decision_series"]["refund"]["revisions"][1].get("outcome"))
+                        self.assertEqual(len(pending["reading_streams"]["receipts"]["occurrences"]), 1)
+                        self.assertEqual(runner.view()["bindings"]["refund"]["status"], "needs a person")
+                        paid = tasks.MockPayments.find_by_key(payments, "amount-refund@2")
+                        self.assertTrue(runner.send("refunded", {
+                            "revision": 2, "receipt": paid["id"], "amount": paid["amount"],
+                        }, agent="ops")["accepted"])
+                    self.assertEqual([
+                        {"revision": event["payload"]["revision"], "amount": event["payload"]["amount"]}
+                        for event in runner.explain()["events"] if event["event"] == "refunded"
+                    ], [{"revision": 1, "amount": 500}, {"revision": 2, "amount": 450}])
+                    self.assertEqual(runner.view()["bindings"]["refund"]["status"], "paid or failed")
+                    self.assertEqual(payments.calls, 2)
+
+    def test_refund_provider_records_are_detached_from_callers(self) -> None:
+        tasks = _load_module("_example_refund_detached", EXAMPLES / "refund-agent" / "tasks.py")
+        payments = tasks.MockPayments()
+        args = {"order": "order-a", "amount": 450, "idempotency_key": "key-a", "signal": threading.Event()}
+        first = payments.refund(**args)
+        original = dict(first)
+        first.update({"id": "forged", "amount": 500, "order": "other"})
+        self.assertEqual(payments.refund(**args), original)
+        found = payments.find_by_key("key-a")
+        found["id"] = "forged-lookup"
+        inspection = payments.by_key
+        inspection["key-a"]["paid"] = False
+        inspection["invented"] = dict(first)
+        self.assertEqual(payments.find_by_key("key-a"), original)
+        self.assertEqual(payments.by_key, {"key-a": original})
+
+    def test_refund_borrowed_receipt_is_refused_then_reconciled_on_same_ledger(self) -> None:
+        tasks = _load_module("_example_refund_receipt", EXAMPLES / "refund-agent" / "tasks.py")
+        source = (EXAMPLES / "refund-agent" / "refund.cav").read_text(encoding="utf-8")
+
+        class BorrowedReceipt(tasks.MockPayments):
+            first_id = None
+            proposed = None
+
+            def __init__(self) -> None:
+                super().__init__()
+                self.lookup_keys: List[str] = []
+
+            def refund(self, **kwargs: Any) -> Any:
+                paid = super().refund(**kwargs)
+                if self.first_id is None:
+                    self.first_id = paid["id"]
+                    return paid
+                self.proposed = {**paid, "id": self.first_id}
+                return self.proposed
+
+            def find_by_key(self, key: str) -> Any:
+                self.lookup_keys.append(key)
+                paid = super().find_by_key(key)
+                if self.proposed is not None:
+                    # A shared response must not conceal its stale ID by being
+                    # changed during the independent provider lookup.
+                    self.proposed["id"] = paid["id"]
+                return paid
+
+        with tempfile.TemporaryDirectory(prefix="caveat-refund-receipt-") as directory:
+            payments = BorrowedReceipt()
+            with caveat.open_runner(source, directory, agent="runner",
+                                    generate_key=lambda request: "receipt-" + request["id"]) as runner:
+                refusals = _observe_refund_refusals(tasks, runner, payments, directory, attempts=1)
+                runner.start()
+                for order in ("order-a", "order-b"):
+                    self.assertTrue(runner.send("request_refund", {"order": order, "amount": 450}, agent="support")["accepted"])
+                    self.assertTrue(runner.send("approve", {"order": order}, agent="manager")["accepted"])
+                    runner.idle()
+                self.assertEqual(len(refusals), 1)
+                refusal = refusals[0]
+                self.assertEqual((refusal["phase"], refusal["request"]), ("perform", "refund@2"))
+                self.assertEqual(refusal["error"], "Payment provider record does not match this refund report.")
+                self.assertEqual(refusal["reports"], [])
+                self.assertEqual(refusal["before"], refusal["after"])
+                self.assertEqual(refusal["events_before"], refusal["events_after"])
+                self.assertIsNone(refusal["after"]["decision_series"]["refund"]["revisions"][1].get("outcome"))
+                self.assertEqual(len(refusal["after"]["reading_streams"]["receipts"]["occurrences"]), 1)
+                self.assertEqual([
+                    event["payload"] for event in runner.explain()["events"] if event["event"] == "refunded"
+                ], [
+                    {"revision": 1, "amount": 450, "receipt": "re_receipt-refund@1"},
+                    {"revision": 2, "amount": 450, "receipt": "re_receipt-refund@2"},
+                ])
+                self.assertEqual(payments.lookup_keys, ["receipt-refund@1", "receipt-refund@2", "receipt-refund@2"])
+                self.assertEqual(payments.calls, 2)
+                self.assertEqual(runner.view()["bindings"]["refund"]["status"], "paid or failed")
+
+    def test_refund_untrusted_provider_records_leave_the_request_unresolved(self) -> None:
+        tasks = _load_module("_example_refund_unverified", EXAMPLES / "refund-agent" / "tasks.py")
+        source = (EXAMPLES / "refund-agent" / "refund.cav").read_text(encoding="utf-8")
+
+        def unavailable(_paid: Any) -> Any:
+            raise ConnectionError("the provider record is unavailable")
+
+        cases = {
+            "missing": lambda paid: None,
+            "unavailable": unavailable,
+            "unpaid": lambda paid: {**paid, "paid": False},
+            "wrong-order-same-amount": lambda paid: {**paid, "order": "another-order"},
+            "blank-id": lambda paid: {**paid, "id": " "},
+            "ambiguous-status": lambda paid: {**paid, "declined": True},
+            "boolean-amount": lambda paid: {**paid, "amount": True},
+            "nonfinite-amount": lambda paid: {**paid, "amount": float("nan")},
+            "missing-id": lambda paid: {key: value for key, value in paid.items() if key != "id"},
+            "decline-with-wrong-amount": lambda paid: {**paid, "paid": False, "declined": True, "id": None, "amount": 500},
+        }
+        for name, corrupt in cases.items():
+            with self.subTest(case=name), tempfile.TemporaryDirectory(prefix="caveat-refund-unverified-") as directory:
+                class UntrustedRecord(tasks.MockPayments):
+                    def refund(self, **kwargs: Any) -> Any:
+                        paid = super().refund(**kwargs)
+                        return corrupt(paid) if name == "decline-with-wrong-amount" else paid
+
+                    def find_by_key(self, key: str) -> Any:
+                        return corrupt(super().find_by_key(key))
+
+                payments = UntrustedRecord()
+                with caveat.open_runner(source, directory, agent="runner") as runner:
+                    refusals = _observe_refund_refusals(tasks, runner, payments, directory, attempts=1)
+                    runner.start()
+                    self.assertTrue(runner.send("request_refund", {"order": "this-order", "amount": 450}, agent="support")["accepted"])
+                    self.assertTrue(runner.send("approve", {"order": "this-order"}, agent="manager")["accepted"])
+                    runner.idle()
+                    self.assertEqual(len(refusals), 1 if name == "missing" else 2)
+                    for refusal in refusals:
+                        self.assertEqual(refusal["error"], (
+                            "the provider record is unavailable" if name == "unavailable"
+                            else "Payment provider record does not match this refund report."
+                        ))
+                        self.assertEqual(refusal["reports"], [])
+                        self.assertEqual(refusal["before"], refusal["after"])
+                        self.assertEqual(refusal["events_before"], refusal["events_after"])
+                    snapshot = runner.snapshot()
+                    self.assertIsNone(snapshot["decision_series"]["refund"]["revisions"][0].get("outcome"))
+                    self.assertEqual(snapshot["reading_streams"]["receipts"]["occurrences"], [])
+                    self.assertEqual(snapshot["reading_streams"]["failures"]["occurrences"], [])
+                    self.assertEqual(runner.view()["bindings"]["refund"]["status"], "needs a person")
+                    self.assertEqual(payments.calls, 1)
+
+    def test_refund_lookup_reconciles_definite_paid_and_declined_records(self) -> None:
+        tasks = _load_module("_example_refund_lookup", EXAMPLES / "refund-agent" / "tasks.py")
+        source = (EXAMPLES / "refund-agent" / "refund.cav").read_text(encoding="utf-8")
+        for kind in ("paid-lost", "declined-lost", "paid-timeout"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory(prefix="caveat-refund-lookup-") as directory:
+                class LostResponse(tasks.MockPayments):
+                    def refund(self, **kwargs: Any) -> Any:
+                        super().refund(**kwargs)
+                        raise TimeoutError("the provider response was lost")
+
+                payments = (
+                    tasks.MockPayments(should_timeout=lambda _ctx: True, record_on_timeout=True)
+                    if kind == "paid-timeout" else LostResponse(should_decline=lambda _ctx: kind == "declined-lost")
+                )
+                with caveat.open_runner(source, directory, agent="runner") as runner:
+                    tasks.register_refund_tasks(runner, payments, attempts=1, timeout=0.05)
+                    runner.start()
+                    self.assertTrue(runner.send("request_refund", {"order": "lookup-order", "amount": 450}, agent="support")["accepted"])
+                    self.assertTrue(runner.send("approve", {"order": "lookup-order"}, agent="manager")["accepted"])
+                    runner.idle()
+                    snapshot = runner.snapshot()
+                    self.assertEqual(snapshot["decision_series"]["refund"]["revisions"][0]["outcome"]["value"], 0 if kind == "declined-lost" else 1)
+                    self.assertEqual(len(snapshot["reading_streams"]["receipts"]["occurrences"]), 0 if kind == "declined-lost" else 1)
+                    self.assertEqual(len(snapshot["reading_streams"]["failures"]["occurrences"]), 1 if kind == "declined-lost" else 0)
+                    self.assertEqual(runner.view()["bindings"]["refund"]["status"], "paid or failed")
+                    self.assertEqual(payments.calls, 1)
+
+    def test_refund_claimed_decline_requires_matching_provider_evidence(self) -> None:
+        tasks = _load_module("_example_refund_claimed_decline", EXAMPLES / "refund-agent" / "tasks.py")
+        source = (EXAMPLES / "refund-agent" / "refund.cav").read_text(encoding="utf-8")
+
+        class ClaimedDecline(tasks.MockPayments):
+            def refund(self, **kwargs: Any) -> Any:
+                paid = super().refund(**kwargs)
+                return {**paid, "paid": False, "declined": True, "id": None}
+
+        with tempfile.TemporaryDirectory(prefix="caveat-refund-decline-") as directory:
+            payments = ClaimedDecline()
+            with caveat.open_runner(source, directory, agent="runner") as runner:
+                refusals = _observe_refund_refusals(tasks, runner, payments, directory, attempts=1)
+                runner.start()
+                self.assertTrue(runner.send("request_refund", {"order": "paid-order", "amount": 450}, agent="support")["accepted"])
+                self.assertTrue(runner.send("approve", {"order": "paid-order"}, agent="manager")["accepted"])
+                runner.idle()
+                self.assertEqual(len(refusals), 1)
+                refusal = refusals[0]
+                self.assertEqual(refusal["error"], "Payment provider record does not match this refund report.")
+                self.assertEqual(refusal["reports"], [])
+                self.assertEqual(refusal["before"], refusal["after"])
+                self.assertEqual(refusal["events_before"], refusal["events_after"])
+                snapshot = runner.snapshot()
+                self.assertEqual(snapshot["decision_series"]["refund"]["revisions"][0]["outcome"]["value"], 1)
+                self.assertEqual(snapshot["reading_streams"]["failures"]["occurrences"], [])
+                self.assertEqual(len(snapshot["reading_streams"]["receipts"]["occurrences"]), 1)
+                self.assertEqual(payments.calls, 1)
 
     def test_selective_pipeline_python_demo(self) -> None:
         mod = _load_module("_example_pipeline_demo", EXAMPLES / "selective-pipeline" / "run_demo.py")

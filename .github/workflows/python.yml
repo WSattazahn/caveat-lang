@@ -17,6 +17,7 @@ on:
       - 'runtime/**'
       - 'kit/**'
       - 'examples/tasks/**'
+      - 'experiments/task-language/**'
       - 'tests/fixtures/runner-parity/**'
       - 'scripts/fixtures/real-box-parity/**'
       - 'scripts/build-refund-guests.mjs'
@@ -228,6 +229,46 @@ jobs:
         run: |
           node scripts/test-real-box-parity.mjs /tmp/test/bin/python "$RUNNER_TEMP/caveat-box-engine" \
             "$RUNNER_TEMP/refund-guests/refund-rust.wasm" "$RUNNER_TEMP/refund-guests/refund-c.wasm"
+      - name: Build and verify the experimental task language
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          task=experiments/task-language
+          python=/tmp/test/bin/python
+          engine="$RUNNER_TEMP/caveat-box-engine"
+          guests="$RUNNER_TEMP/refund-guests"
+          wasm_tools="$RUNNER_TEMP/caveat-guest-tools/wasm-tools-1.264.0-x86_64-linux/wasm-tools"
+          build="$RUNNER_TEMP/caveat-task-experiment"
+          mkdir "$build"
+
+          node --test "$task/check.test.mjs"
+          "$python" "$task/test_checked_task.py" -v
+          node "$task/task.mjs" build "$task/refund.cavtask" examples/tasks/refund-agent/refund.cav "$build/refund" "$wasm_tools" "$build/target"
+          node "$task/task.mjs" build "$task/claim_checker.cavtask" examples/tasks/claim-checker/claim_checker.cav "$build/claim" "$wasm_tools" "$build/target"
+          node "$task/task.mjs" build "$task/snapshot_claim.cavtask" "$task/snapshot_claim.cav" "$build/snapshot" "$wasm_tools" "$build/target"
+
+          node scripts/test-real-box-parity.mjs "$python" "$engine" "$guests/refund-rust.wasm" "$guests/refund-c.wasm" "$build/refund/task.wasm"
+          node "$task/test-claim-parity.mjs" "$python" "$engine" "$build/claim/task.wasm"
+          node "$task/test-snapshot-parity.mjs" "$python" "$engine" "$build/snapshot/task.wasm"
+
+          # Change only the input document, then run the same compiled component again.
+          "$python" -c 'import json,sys; data = json.load(sys.stdin); data[0]["text"] = data[1]["text"]; json.dump(data, sys.stdout)' \
+            < "$task/snapshot-fixture.json" > "$build/changed-snapshot.json"
+          node "$task/test-snapshot-parity.mjs" "$python" "$engine" "$build/snapshot/task.wasm" "$build/changed-snapshot.json"
+      - name: Compare refund report validation across .cavtask, typed Python and TypeScript
+        run: |
+          trial=experiments/task-language/refund-trial
+          build="$RUNNER_TEMP/caveat-task-experiment"
+          python=/tmp/test/bin/python
+          "$python" -m pip install 'mypy==1.19.1'
+          "$python" "$trial/python/trial.py" --repo . > "$build/python-trial.json"
+          node "$trial/typescript/test.mjs" > "$build/typescript-trial.json"
+          node "$trial/cavtask/run.mjs" --repo . --python "$python" \
+            --jco-root "$RUNNER_TEMP/caveat-box-engine" \
+            --wasm-tools "$RUNNER_TEMP/caveat-guest-tools/wasm-tools-1.264.0-x86_64-linux/wasm-tools" \
+            --control-component "$build/refund/task.wasm" --target-dir "$build/target" > "$build/cavtask-trial.json"
+          node "$trial/test-results.mjs" "$build/cavtask-trial.json" "$build/python-trial.json" "$build/typescript-trial.json"
+          node "$trial/summarize.mjs" "$build/cavtask-trial.json" "$build/python-trial.json" "$build/typescript-trial.json"
       - name: The example agent runs
         run: /tmp/test/bin/python python/examples/claim_checker.py
 

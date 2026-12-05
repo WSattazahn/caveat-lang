@@ -38,6 +38,14 @@ test('caveat types prints the declarations kit/type-tests compiles', async () =>
   assert.equal(plain.stdout.replace('"caveat-lang/types"', '"../lib/types.mjs"'), result.stdout);
 });
 
+test('the sender-aware TypeScript fixture comes from the CLI', async () => {
+  const fixture = path.join(kit, 'type-tests', 'senders.cav');
+  const result = caveat(['types', '--from', '../lib/types.mjs', fixture]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, await readFile(path.join(kit, 'type-tests', 'senders.d.ts'), 'utf8'),
+    'regenerate: node kit/bin/caveat.mjs types --from ../lib/types.mjs kit/type-tests/senders.cav > kit/type-tests/senders.d.ts');
+});
+
 test('caveat types --json prints the interface itself', async () => {
   const result = caveat(['types', '--json', gauge]);
   assert.equal(result.status, 0, result.stderr);

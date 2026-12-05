@@ -15,7 +15,10 @@ impl Guest for Refund {
         if !caveat::task::host::waiting() {
             return Err("request is no longer waiting".into());
         }
-        let payload = format!(r#"{{"receipt":"synthetic-{}"}}"#, amount as u32);
+        let payload = format!(
+            r#"{{"amount":{},"receipt":"synthetic-{}"}}"#,
+            amount as u32, amount as u32
+        );
         match caveat::task::host::report("refunded", &payload) {
             caveat::task::host::Reply::Accepted => Ok(()),
             caveat::task::host::Reply::Refused(reason) => Err(reason.message),

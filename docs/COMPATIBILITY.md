@@ -69,6 +69,7 @@ checks that the two agree.
   nothing implements yet.
 - The 1.7 drafts `caveat-decision-windows-0.1.md` and `caveat-runner-0.1.md`,
   which become stable when a 1.x release ships them.
+- Experimental task language: `caveat-task-draft.md`, not shipped or stable.
 - Games and presentation: `game-session-0.1.md`, `caveat3d-0.1.md`,
   `caveat3d-0.2.md` and `presentation.md`.
 - Native only: `caveat-rs-0.1.md`, `source-library-0.1.md` and

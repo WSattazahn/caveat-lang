@@ -10,6 +10,8 @@ export interface Program {
     pick: { bed: "north" | "south"; size: "small" | "large"; who: string };
     read: { celsius: number };
   };
+  /** Allowed dispatch senders for each event. A claimed event requires a named sender. */
+  senders: { [K in keyof Program['events']]: { agent?: undefined } };
   /** Displayed values by target and property; an optional one is shown only while a condition holds. */
   bindings: {
     gauge: { covered: boolean; label?: string; value: number };
