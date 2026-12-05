@@ -26,6 +26,10 @@ node scripts/test-real-box-parity.mjs /path/to/python /path/to/jco-install /tmp/
 The test checks matching refund records, including the original $500 decision
 and the corrected $450 decision. Nothing is sent to a payment provider.
 
+The [refund authoring trial](refund-trial/README.md) compares the draft checker
+with Caveat-generated Python and TypeScript types on three deliberate mistakes.
+Its CI summary shows the first stage at which each mistake was detected.
+
 ## Claim-checker experiment
 
 A second task uses the existing claim-checking ledger. It supplies fixture

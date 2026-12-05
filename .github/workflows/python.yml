@@ -255,6 +255,19 @@ jobs:
           "$python" -c 'import json,sys; data = json.load(sys.stdin); data[0]["text"] = data[1]["text"]; json.dump(data, sys.stdout)' \
             < "$task/snapshot-fixture.json" > "$build/changed-snapshot.json"
           node "$task/test-snapshot-parity.mjs" "$python" "$engine" "$build/snapshot/task.wasm" "$build/changed-snapshot.json"
+      - name: Compare three seeded refund mistakes across .cavtask, typed Python and TypeScript
+        run: |
+          trial=experiments/task-language/refund-trial
+          build="$RUNNER_TEMP/caveat-task-experiment"
+          python=/tmp/test/bin/python
+          "$python" -m pip install 'mypy==1.19.1'
+          "$python" "$trial/python/trial.py" --repo . > "$build/python-trial.json"
+          node "$trial/typescript/test.mjs" > "$build/typescript-trial.json"
+          node "$trial/cavtask/run.mjs" --repo . --python "$python" \
+            --jco-root "$RUNNER_TEMP/caveat-box-engine" \
+            --wasm-tools "$RUNNER_TEMP/caveat-guest-tools/wasm-tools-1.264.0-x86_64-linux/wasm-tools" \
+            --control-component "$build/refund/task.wasm" --target-dir "$build/target" > "$build/cavtask-trial.json"
+          node "$trial/summarize.mjs" "$build/cavtask-trial.json" "$build/python-trial.json" "$build/typescript-trial.json"
       - name: The example agent runs
         run: /tmp/test/bin/python python/examples/claim_checker.py
 
