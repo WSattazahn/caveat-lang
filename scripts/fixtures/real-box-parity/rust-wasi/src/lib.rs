@@ -11,12 +11,15 @@ wit_bindgen::generate!({
 });
 
 use std::collections::HashMap;
+use std::fmt::Debug;
 use std::fs;
 use std::io::Write;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use wasi::http::outgoing_handler::handle;
-use wasi::http::types::{ErrorCode, Fields, IncomingBody, Method, OutgoingBody, OutgoingRequest, Scheme};
+use wasi::http::types::{
+    Fields, HeaderError, IncomingBody, IncomingResponse, Method, OutgoingBody, OutgoingRequest, Scheme,
+};
 
 struct Probe;
 
@@ -24,16 +27,38 @@ fn kind(error: std::io::Error) -> String {
     format!("{:?}", error.kind())
 }
 
-/// The case name of a web-call error, without its type or payload.
-fn error_name(code: &ErrorCode) -> String {
-    let text = format!("{code:?}");
+/// The case name of a WASI variant, such as a web-call error, without its
+/// type or payload.
+fn case_name(value: &impl Debug) -> String {
+    let text = format!("{value:?}");
     let case = text.split('(').next().unwrap_or("");
     case.rsplit("::").next().unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric()).collect()
 }
 
-/// One web call. Gives `s<status>` and, when the body is read, `b<length>` and
+/// `1` for each value the call accepts and `0` for each it refuses.
+fn bits(values: &[&str], accepts: impl Fn(&str) -> bool) -> String {
+    values.iter().map(|value| if accepts(value) { '1' } else { '0' }).collect()
+}
+
+fn bit(ok: bool) -> char {
+    if ok {
+        '1'
+    } else {
+        '0'
+    }
+}
+
+/// `ok`, or the case of the header error.
+fn header(result: Result<(), HeaderError>) -> String {
+    match result {
+        Ok(()) => "ok".into(),
+        Err(error) => case_name(&error),
+    }
+}
+
+/// One web call. Gives `s<status>`, the body as text, the `x-reply` header and
 /// the trailers; or the error's case name.
-fn fetch(scheme: Scheme, authority: &str, method: Method, body: Option<&[u8]>, read_body: bool) -> String {
+fn fetch(scheme: Scheme, authority: &str, method: Method, body: Option<&[u8]>) -> String {
     let headers = Fields::new();
     if headers.append("x-probe", b"1").is_err() {
         return "header".into();
@@ -60,19 +85,16 @@ fn fetch(scheme: Scheme, authority: &str, method: Method, body: Option<&[u8]>, r
     }
     let future = match handle(request, None) {
         Ok(future) => future,
-        Err(code) => return error_name(&code),
+        Err(code) => return case_name(&code),
     };
     future.subscribe().block();
     let response = match future.get() {
         Some(Ok(Ok(response))) => response,
-        Some(Ok(Err(code))) => return error_name(&code),
+        Some(Ok(Err(code))) => return case_name(&code),
         Some(Err(())) => return "taken".into(),
         None => return "pending".into(),
     };
     let status = response.status();
-    if !read_body {
-        return format!("s{status}");
-    }
     let reply = match response.headers().get("x-reply").first() {
         Some(value) => String::from_utf8_lossy(value).into_owned(),
         None => "none".into(),
@@ -96,6 +118,119 @@ fn fetch(scheme: Scheme, authority: &str, method: Method, body: Option<&[u8]>, r
     };
     let text: String = String::from_utf8_lossy(&text).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
     format!("s{status}.{text}.h{reply}.t{trailers}")
+}
+
+/// Sends a GET for `path` and gives the response, or the error's case name.
+fn send(scheme: &Scheme, authority: &str, path: &str, headers: Fields) -> Result<IncomingResponse, String> {
+    let request = OutgoingRequest::new(headers);
+    if request.set_scheme(Some(scheme)).is_err()
+        || request.set_authority(Some(authority)).is_err()
+        || request.set_path_with_query(Some(path)).is_err()
+    {
+        return Err("setup".into());
+    }
+    let future = handle(request, None).map_err(|code| case_name(&code))?;
+    future.subscribe().block();
+    match future.get() {
+        Some(Ok(Ok(response))) => Ok(response),
+        Some(Ok(Err(code))) => Err(case_name(&code)),
+        Some(Err(())) => Err("taken".into()),
+        None => Err("pending".into()),
+    }
+}
+
+/// A response's body read to its end, each byte other than a letter or a digit
+/// shown as `_`.
+fn read_text(response: IncomingResponse) -> String {
+    let Ok(body) = response.consume() else { return "noconsume".into() };
+    let mut bytes = Vec::new();
+    {
+        let Ok(stream) = body.stream() else { return "noread".into() };
+        while let Ok(chunk) = stream.blocking_read(64) {
+            bytes.extend_from_slice(&chunk);
+        }
+    }
+    let _ = IncomingBody::finish(body);
+    bytes.iter().map(|&byte| if byte.is_ascii_alphanumeric() { char::from(byte) } else { '_' }).collect()
+}
+
+/// The rules WASI's reference host (Wasmtime's, through the http crate)
+/// applies to a request's parts and to fields, which both boxes follow, and
+/// what a task may take only once (D132, D134, D136).
+fn request_rules(parts: &mut Vec<String>, allowed: &str) {
+    let request = OutgoingRequest::new(Fields::new());
+    let paths = ["/a b", "/a<b", "/q?x=\"y\"", "/a\\b", "/caf\u{e9}?q=\u{fc}#f", "rel"];
+    parts.push(format!("path.{}", bits(&paths, |path| request.set_path_with_query(Some(path)).is_ok())));
+    let authorities = ["a:1:2", "[::1", "user@", "a%20b", "[::1]:80", "u:p%20w@host:80"];
+    parts.push(format!("auth.{}", bits(&authorities, |authority| request.set_authority(Some(authority)).is_ok())));
+    let schemes = ["ht:tp", "a b", "1http", ""];
+    let scheme_ok = |scheme: &str| request.set_scheme(Some(&Scheme::Other(scheme.into()))).is_ok();
+    parts.push(format!("scheme.{}", bits(&schemes, scheme_ok)));
+    let methods = ["GE T", "PURGE"];
+    parts.push(format!("method.{}", bits(&methods, |method| request.set_method(&Method::Other(method.into())).is_ok())));
+
+    let fields = Fields::new();
+    parts.push(format!(
+        "fields.{}.{}.{}.{}",
+        header(fields.append("bad name", b"1")),
+        header(fields.append("host", b"1")),
+        header(fields.append("x-a", b"a\nb")),
+        header(fields.append("x-a", b"a\tb")),
+    ));
+    parts.push(match Fields::from_list(&[("x-a".to_string(), b"a\x7f".to_vec())]) {
+        Ok(_) => "list.ok".into(),
+        Err(error) => format!("list.{}", case_name(&error)),
+    });
+    // A request's headers can be read but not changed; a copy of them can.
+    let own = request.headers();
+    parts.push(format!("own.{}.{}", header(own.append("x-a", b"1")), header(own.clone().append("x-a", b"1"))));
+
+    // A request's body and its stream, and a response's body and its stream,
+    // are each taken once: a second take is an error, not a trap.
+    let mut taken = String::new();
+    let sent = OutgoingRequest::new(Fields::new());
+    let body = sent.body();
+    taken.push(bit(body.is_ok()));
+    taken.push(bit(sent.body().is_ok()));
+    if let Ok(body) = &body {
+        taken.push(bit(body.write().is_ok()));
+        taken.push(bit(body.write().is_ok()));
+    }
+    match send(&Scheme::Http, allowed, "/probe", Fields::new()) {
+        Ok(response) => {
+            let body = response.consume();
+            taken.push(bit(body.is_ok()));
+            taken.push(bit(response.consume().is_ok()));
+            if let Ok(body) = &body {
+                taken.push(bit(body.stream().is_ok()));
+                taken.push(bit(body.stream().is_ok()));
+            }
+        }
+        Err(name) => taken.push_str(&name),
+    }
+    parts.push(format!("take.{taken}"));
+
+    // Only http and https are sent.
+    parts.push(match send(&Scheme::Other("ftp".into()), allowed, "/probe", Fields::new()) {
+        Ok(_) => "SENT".into(),
+        Err(name) => format!("other.{name}"),
+    });
+
+    // The path goes out as set, without its fragment and with each byte
+    // outside printable ASCII escaped; header bytes cross unchanged both ways,
+    // and a response's headers cannot be changed (D133). The server answers
+    // the target it saw and the header bytes in hex.
+    let headers = Fields::new();
+    let _ = headers.append("x-probe", b"caf\xc3\xa9");
+    let _ = headers.append("x-latin", b"a\xe9");
+    parts.push(match send(&Scheme::Http, allowed, "/caf\u{e9}/../x?q='1'#frag", headers) {
+        Ok(response) => {
+            let bytes: String = response.headers().get("x-bytes").iter().flatten().map(|b| format!("{b:02x}")).collect();
+            let frozen = header(response.headers().append("x-a", b"1"));
+            format!("wire.s{}.xb{bytes}.{frozen}.{}", response.status(), read_text(response))
+        }
+        Err(name) => format!("wire.{name}"),
+    });
 }
 
 fn steps() -> Vec<String> {
@@ -201,14 +336,25 @@ fn steps() -> Vec<String> {
     let mut ports = ports.split_whitespace();
     let allowed = format!("127.0.0.1:{}", ports.next().unwrap_or("0"));
     let refused = format!("127.0.0.1:{}", ports.next().unwrap_or("0"));
-    parts.push(fetch(Scheme::Http, &allowed, Method::Get, None, true));
-    parts.push(fetch(Scheme::Http, &allowed, Method::Post, Some(b"abc"), true));
-    parts.push(fetch(Scheme::Http, &refused, Method::Get, None, true));
-    parts.push(fetch(Scheme::Https, "localhost:9", Method::Get, None, true));
-    parts.push(fetch(Scheme::Https, "caveat-probe.invalid", Method::Get, None, true));
-    // At most 32 unread responses are held at once.
-    let held: Vec<String> = (0..33).map(|_| fetch(Scheme::Http, &allowed, Method::Get, None, false)).collect();
-    parts.push(format!("held{}.{}", held.iter().filter(|s| s.as_str() == "s200").count(), held.last().cloned().unwrap_or_default()));
+    parts.push(fetch(Scheme::Http, &allowed, Method::Get, None));
+    parts.push(fetch(Scheme::Http, &allowed, Method::Post, Some(b"abc")));
+    parts.push(fetch(Scheme::Http, &refused, Method::Get, None));
+    parts.push(fetch(Scheme::Https, "localhost:9", Method::Get, None));
+    parts.push(fetch(Scheme::Https, "caveat-probe.invalid", Method::Get, None));
+    // At most 32 responses the task can still read are held at once; one it
+    // drops no longer counts (D135).
+    let dropped = (0..33).filter(|_| send(&Scheme::Http, &allowed, "/probe", Fields::new()).is_ok()).count();
+    let mut held = Vec::new();
+    let mut last = String::from("none");
+    for _ in 0..33 {
+        match send(&Scheme::Http, &allowed, "/probe", Fields::new()) {
+            Ok(response) => held.push(response),
+            Err(name) => last = name,
+        }
+    }
+    parts.push(format!("dropped{dropped}.held{}.{last}", held.len()));
+    drop(held);
+    request_rules(&mut parts, &allowed);
 
     // Sockets are always denied.
     parts.push(match std::net::TcpStream::connect("127.0.0.1:9") {

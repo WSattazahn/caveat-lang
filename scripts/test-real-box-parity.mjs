@@ -148,28 +148,49 @@ async function testSecondMemoryRefused(dir) {
 // The WASI guest (fixtures/real-box-parity/rust-wasi) under a grant of a
 // read-only and a read-write folder, the clock, random numbers and three web
 // origins. Both engines start from the same folders and must write the same
-// records and the same receipt, and leave the same files.
+// records and the same receipt, send the same requests and leave the same
+// files.
 const WASI_RECEIPT = [
   'env0', 'args0', 'clock1', 'slept', 'map1', 'rand16',
   'hello', 'len6', 'dir.escape.hello.txt.ports.txt.sub', 'link1', 'PermissionDenied', 'ReadOnlyFilesystem',
   'subdir1', 'readdirUncategorized',
   'big1', 'made', 'AlreadyExists', 'removed', 'opened70', 'Unsupported',
   's200.GET_0_1.hok.tnone', 's200.POST_3_1.hok.tnone', 'HttpRequestDenied', 'DestinationIpProhibited', 'DnsError',
-  'held32.HttpRequestDenied', 'tcpPermissionDenied',
+  'dropped33.held32.HttpRequestDenied',
+  // The rules WASI's reference host applies to a request's parts and to
+  // fields, and what a task takes only once (D132 to D136).
+  'path.000111', 'auth.000011', 'scheme.0011', 'method.01',
+  'fields.InvalidSyntax.Forbidden.InvalidSyntax.ok', 'list.InvalidSyntax', 'own.Immutable.ok',
+  'take.10101010', 'other.HttpProtocolError',
+  'wire.s200.xbe97a.Immutable._caf_C3_A9____x_q__1__636166c3a9_61e9',
+  'tcpPermissionDenied',
 ].join('-');
+// What the server saw of the one request sent to a path other than /probe.
+const WASI_SEEN = [["/caf%C3%A9/../x?q='1'", '636166c3a9', '61e9']];
 
 async function testWasiGuest(dir, component) {
   const data = join(dir, 'wasi-data');
   const out = join(dir, 'wasi-out');
   const outside = join(dir, 'wasi-outside');
   const servers = [];
+  const seen = [];
   const listen = () => new Promise(resolvePort => {
     const server = createServer((request, response) => {
       let length = 0;
       request.on('data', chunk => { length += chunk.length; });
       request.on('end', () => {
-        response.writeHead(200, { 'content-type': 'text/plain', 'x-reply': 'ok' });
-        response.end(`${request.method}:${length}:${request.headers['x-probe'] ?? '-'}`);
+        if (request.url === '/probe') {
+          response.writeHead(200, { 'content-type': 'text/plain', 'x-reply': 'ok' });
+          response.end(`${request.method}:${length}:${request.headers['x-probe'] ?? '-'}`);
+          return;
+        }
+        // Any other target: answer the target and header bytes that arrived
+        // (Node reads a header one character per byte), with a header that
+        // is not UTF-8 (D132, D133).
+        const hex = name => Buffer.from(request.headers[name] ?? '', 'latin1').toString('hex');
+        seen.push([request.url, hex('x-probe'), hex('x-latin')]);
+        response.writeHead(200, { 'x-bytes': Buffer.from([0xe9, 0x7a]).toString('latin1') });
+        response.end(`${request.url}|${hex('x-probe')}|${hex('x-latin')}`);
       });
     });
     servers.push(server);
@@ -222,6 +243,7 @@ async function testWasiGuest(dir, component) {
     }
     const receipts = result.explain.events.filter(event => event.event === 'refunded').map(event => event.payload.receipt);
     assert.deepEqual(receipts, [WASI_RECEIPT], 'Jco must give the WASI guest the expected answers');
+    assert.deepEqual(seen.splice(0), WASI_SEEN, 'Jco must send the path and header bytes as the guest set them');
     const nodeFiles = await outFiles();
     assert.deepEqual(nodeFiles, { names: ['made', 'synced.txt'], synced: 'synced' });
 
@@ -229,6 +251,7 @@ async function testWasiGuest(dir, component) {
     const grant = { dirs, http: origins, allow_loopback_http: true, clock: true, random: true };
     const pythonResult = JSON.parse(await runPythonAsync('wasi', source, component, JSON.stringify(grant)));
     assert.deepEqual(pythonResult, result, 'WASI: real engines must agree on records and explanations');
+    assert.deepEqual(seen, WASI_SEEN, 'WASI: both engines must send the same path and header bytes');
     assert.deepEqual(await outFiles(), nodeFiles, 'WASI: both engines must leave the same files');
   } finally {
     for (const server of servers) server.close();

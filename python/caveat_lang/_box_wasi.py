@@ -36,6 +36,28 @@ _FNV_PRIME_64 = 0x100000001B3
 _MASK_64 = 0xFFFFFFFFFFFFFFFF
 _MAX_REP = 0xFFFFFFFF
 
+# A request's parts are checked by the rules of WASI's reference host
+# (Wasmtime's wasi-http, through the http crate), so a task gets the same
+# refusals on both boxes and on Wasmtime's own host (D132, D136).
+_AUTHORITY = re.compile(r"[A-Za-z0-9!$&'()*+,\-.:;=@\[\]_~%]+")
+_TOKEN = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
+# The http crate takes any scheme of up to 64 of these; only http and https are sent.
+_SCHEME = re.compile(r"[A-Za-z0-9+.~\-]{0,64}")
+# Headers WASI's reference host does not let a guest set.
+_FORBIDDEN_HEADERS = frozenset(
+    (
+        "connection",
+        "keep-alive",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "proxy-connection",
+        "transfer-encoding",
+        "upgrade",
+        "host",
+        "http2-settings",
+    )
+)
+
 # Host resource type ids. A resource that an interface `use`s from another
 # interface is the same resource, so it is defined once, where it is declared.
 _ERROR = 1
@@ -191,8 +213,10 @@ class _DirectoryEntryStream(_HostObject):
 
 
 class _Fields(_HostObject):
-    def __init__(self, entries: Sequence[Tuple[Any, Any]] = ()) -> None:
-        self.entries: List[Tuple[str, bytes]] = [(str(name), _field_bytes(value)) for name, value in entries]
+    def __init__(self, entries: Sequence[Tuple[Any, Any]] = (), immutable: bool = False) -> None:
+        self.entries: List[Tuple[str, bytes]] = [(str(name).lower(), _field_bytes(value)) for name, value in entries]
+        # A request's or a response's own headers cannot be changed (D136).
+        self.immutable = immutable
 
     def get(self, name: str) -> List[bytes]:
         lower = str(name).lower()
@@ -211,9 +235,88 @@ class _Fields(_HostObject):
 
 
 def _field_bytes(value: Any) -> bytes:
+    """A field value's bytes. A text value is a header the parent read, one character per byte (D133)."""
     if isinstance(value, (bytes, bytearray, memoryview)):
         return bytes(value)
-    return str(value).encode("utf-8")
+    text = str(value)
+    try:
+        return text.encode("latin-1")
+    except UnicodeEncodeError:
+        return text.encode("utf-8")
+
+
+def _header_error(name: str, values: Sequence[bytes] = ()) -> Optional[str]:
+    """The header-error WASI's reference host gives for a field, before it checks mutability (D136)."""
+    if not _TOKEN.fullmatch(name):
+        return "invalid-syntax"
+    if name.lower() in _FORBIDDEN_HEADERS:
+        return "forbidden"
+    for value in values:
+        if any((byte < 0x20 and byte != 0x09) or byte == 0x7F for byte in value):
+            return "invalid-syntax"
+    return None
+
+
+def _valid_authority(text: str) -> bool:
+    """The http crate's rule for an authority, as Wasmtime applies it (D132)."""
+    if not _AUTHORITY.fullmatch(text):
+        return False
+    colons = 0
+    opened = closed = percent = False
+    at = -1
+    for index, char in enumerate(text):
+        if char == ":":
+            if colons >= 8:
+                return False
+            colons += 1
+        elif char == "[":
+            if percent or opened:
+                return False
+            opened = True
+        elif char == "]":
+            if not opened or closed:
+                return False
+            closed = True
+            colons = 0
+            percent = False
+        elif char == "@":
+            # What came before was the user part, whose colons and escapes are allowed.
+            at = index
+            colons = 0
+            percent = False
+        elif char == "%":
+            percent = True
+    return opened == closed and colons <= 1 and at != len(text) - 1 and not percent
+
+
+def _valid_path_with_query(text: str) -> bool:
+    """The http crate's rule for a request's path and query, as Wasmtime applies it (D132)."""
+    in_query = False
+    for char in text:
+        code = ord(char)
+        if code == 0x23:  # '#' begins the fragment, which is not sent
+            return True
+        if code >= 0x7F:  # DEL and every non-ASCII character
+            continue
+        if not in_query and code == 0x3F:
+            in_query = True
+            continue
+        if in_query:
+            allowed = code == 0x21 or 0x24 <= code <= 0x3B or code == 0x3D or 0x3F <= code <= 0x7E
+        else:
+            allowed = code in (0x21, 0x22, 0x3D) or 0x24 <= code <= 0x3B or 0x40 <= code <= 0x5F or 0x61 <= code <= 0x7E
+        if not allowed:
+            return False
+    return True
+
+
+def _request_target(path_with_query: Optional[str]) -> str:
+    """The request line's target: the path as the task set it, without its
+    fragment, with each byte outside printable ASCII percent-encoded (D132)."""
+    path = (path_with_query or "").split("#", 1)[0]
+    if not path.startswith("/"):
+        path = "/" + path
+    return "".join(chr(byte) if 0x21 <= byte <= 0x7E else f"%{byte:02X}" for byte in path.encode("utf-8"))
 
 
 class _OutgoingBody(_HostObject):
@@ -234,6 +337,7 @@ class _OutgoingRequest(_HostObject):
         self.authority: Optional[str] = None
         self.path_with_query: Optional[str] = "/"
         self.body = _OutgoingBody(max_body_bytes)
+        self.body_taken = False
 
 
 class _RequestOptions(_HostObject):
@@ -403,6 +507,12 @@ class WasiHost:
         obj = self._objects.pop(rep)
         if isinstance(obj, _Descriptor):
             obj.close()
+        # A response body the guest can no longer read no longer counts
+        # toward the responses a try may hold (D135).
+        elif isinstance(obj, _IncomingBody) or (isinstance(obj, _IncomingResponse) and not obj.consumed):
+            self._http_bodies.pop(obj.response_id, None)
+        elif isinstance(obj, _FutureIncomingResponse) and not obj.taken and isinstance(obj.outcome, _IncomingResponse):
+            self._http_bodies.pop(obj.outcome.response_id, None)
 
     # ------------------------------------------------------------ values
 
@@ -856,25 +966,48 @@ class WasiHost:
             ("future-incoming-response", _FUTURE_INCOMING_RESPONSE),
         ):
             self._resource(instance, name, kind)
+        # A `result` with no payloads is tagged.
         ok = self._variant("ok")
+        err = self._variant("err")
 
         def fields(store: Any, this: Any) -> _Fields:
             return cast(_Fields, self._get(store, this, _FIELDS))
 
-        def fields_set(store: Any, this: Any, name: str, values: Sequence[bytes]) -> None:
+        # result<_, header-error> is untagged: None is `ok`, a header-error `err`.
+        def refusal(target: _Fields, name: str, values: Sequence[bytes] = ()) -> Any:
+            problem = _header_error(name, values) or ("immutable" if target.immutable else None)
+            return None if problem is None else self._variant(problem)
+
+        def fields_set(store: Any, this: Any, name: str, values: Sequence[bytes]) -> Any:
             target = fields(store, this)
-            target.delete(name)
-            for value in values:
+            refused = refusal(target, name, values)
+            if refused is None:
+                target.delete(name)
+                for value in values:
+                    target.append(name, value)
+            return refused
+
+        def fields_delete(store: Any, this: Any, name: str) -> Any:
+            target = fields(store, this)
+            refused = refusal(target, name)
+            if refused is None:
+                target.delete(name)
+            return refused
+
+        def fields_append(store: Any, this: Any, name: str, value: bytes) -> Any:
+            target = fields(store, this)
+            refused = refusal(target, name, [value])
+            if refused is None:
                 target.append(name, value)
-            return None
+            return refused
 
-        def fields_delete(store: Any, this: Any, name: str) -> None:
-            fields(store, this).delete(name)
-            return None
-
-        def fields_append(store: Any, this: Any, name: str, value: bytes) -> None:
-            fields(store, this).append(name, value)
-            return None
+        def fields_from_list(store: Any, entries: Sequence[Tuple[str, bytes]]) -> Any:
+            # result<own<fields>, header-error> is untagged: a handle is `ok`.
+            for name, value in entries:
+                problem = _header_error(name, [value])
+                if problem is not None:
+                    return self._variant(problem)
+            return self._own(_Fields(entries), _FIELDS)
 
         def http_error_code(store: Any, error: Any) -> None:
             self._get(store, error, _ERROR)
@@ -882,8 +1015,7 @@ class WasiHost:
 
         instance.add_func("http-error-code", http_error_code)
         instance.add_func("[constructor]fields", lambda store: self._own(_Fields(), _FIELDS))
-        # result<own<fields>, header-error> is untagged: a handle is `ok`.
-        instance.add_func("[static]fields.from-list", lambda store, entries: self._own(_Fields(entries), _FIELDS))
+        instance.add_func("[static]fields.from-list", fields_from_list)
         instance.add_func("[method]fields.get", lambda store, this, name: fields(store, this).get(name))
         instance.add_func("[method]fields.has", lambda store, this, name: fields(store, this).has(name))
         instance.add_func("[method]fields.set", fields_set)
@@ -902,27 +1034,50 @@ class WasiHost:
             max_bytes = int(self._grant.get("max_http_bytes", 0))
             return self._own(_OutgoingRequest(owned, max_bytes, self._variant), _OUTGOING_REQUEST)
 
+        # The setters refuse what WASI's reference host refuses (D132, D136).
         def set_method(store: Any, this: Any, value: Any) -> Any:
-            request(store, this).method = value
+            target = request(store, this)
+            if getattr(value, "tag", None) == "other" and not _TOKEN.fullmatch(str(getattr(value, "payload", ""))):
+                return err
+            target.method = value
             return ok
 
         def set_path_with_query(store: Any, this: Any, value: Optional[str]) -> Any:
-            request(store, this).path_with_query = "/" if value is None else value
+            target = request(store, this)
+            if value is not None and not _valid_path_with_query(value):
+                return err
+            target.path_with_query = "/" if value is None else value
             return ok
 
         def set_scheme(store: Any, this: Any, value: Any) -> Any:
-            request(store, this).scheme = value
+            target = request(store, this)
+            if getattr(value, "tag", None) == "other" and not _SCHEME.fullmatch(str(getattr(value, "payload", ""))):
+                return err
+            target.scheme = value
             return ok
 
         def set_authority(store: Any, this: Any, value: Optional[str]) -> Any:
-            request(store, this).authority = value
+            target = request(store, this)
+            if value is not None and not _valid_authority(value):
+                return err
+            target.authority = value
             return ok
 
+        def request_body(store: Any, this: Any) -> Any:
+            # result<own<outgoing-body>> is untagged: a handle is `ok`, None `err`.
+            # A request's body may be taken once (D136).
+            target = request(store, this)
+            if target.body_taken:
+                return None
+            target.body_taken = True
+            return self._own(target.body, _OUTGOING_BODY)
+
+        def request_headers(store: Any, this: Any) -> Any:
+            # A request's headers cannot be changed once it is made (D136).
+            return self._own(_Fields(request(store, this).headers.entries, immutable=True), _FIELDS)
+
         instance.add_func("[constructor]outgoing-request", new_request)
-        # result<own<outgoing-body>> is untagged: a handle is `ok`.
-        instance.add_func(
-            "[method]outgoing-request.body", lambda store, this: self._own(request(store, this).body, _OUTGOING_BODY)
-        )
+        instance.add_func("[method]outgoing-request.body", request_body)
         instance.add_func("[method]outgoing-request.method", lambda store, this: request(store, this).method)
         instance.add_func("[method]outgoing-request.set-method", set_method)
         instance.add_func(
@@ -933,9 +1088,7 @@ class WasiHost:
         instance.add_func("[method]outgoing-request.set-scheme", set_scheme)
         instance.add_func("[method]outgoing-request.authority", lambda store, this: request(store, this).authority)
         instance.add_func("[method]outgoing-request.set-authority", set_authority)
-        instance.add_func(
-            "[method]outgoing-request.headers", lambda store, this: self._own(request(store, this).headers, _FIELDS)
-        )
+        instance.add_func("[method]outgoing-request.headers", request_headers)
 
         def options(store: Any, this: Any) -> _RequestOptions:
             return cast(_RequestOptions, self._get(store, this, _REQUEST_OPTIONS))
@@ -959,10 +1112,12 @@ class WasiHost:
             )
             instance.add_func(f"[method]request-options.set-{wit_name}", option_setter(attribute))
 
+        # A body's stream, and a response's body, may each be taken once; a
+        # second call answers `err` (None), as WASI says, not a trap (D134).
         def body_write(store: Any, this: Any) -> Any:
             body = self._get(store, this, _OUTGOING_BODY)
             if body.stream_taken:
-                raise RuntimeError("outgoing body stream already taken")
+                return None
             body.stream_taken = True
             return self._own(_OutputStream(body.chunks.append, body.max_bytes), _OUTPUT_STREAM)
 
@@ -981,20 +1136,22 @@ class WasiHost:
         def consume(store: Any, this: Any) -> Any:
             target = response(store, this)
             if target.consumed:
-                raise RuntimeError("incoming response body already consumed")
+                return None
             target.consumed = True
             return self._own(_IncomingBody(target.response_id), _INCOMING_BODY)
 
+        def response_headers(store: Any, this: Any) -> Any:
+            # A response's headers cannot be changed (D136).
+            return self._own(_Fields(response(store, this).headers.entries, immutable=True), _FIELDS)
+
         instance.add_func("[method]incoming-response.status", lambda store, this: response(store, this).status)
-        instance.add_func(
-            "[method]incoming-response.headers", lambda store, this: self._own(response(store, this).headers, _FIELDS)
-        )
+        instance.add_func("[method]incoming-response.headers", response_headers)
         instance.add_func("[method]incoming-response.consume", consume)
 
         def body_stream(store: Any, this: Any) -> Any:
             body = self._get(store, this, _INCOMING_BODY)
             if body.stream_taken:
-                raise RuntimeError("incoming body stream already consumed")
+                return None
             body.stream_taken = True
             return self._own(_InputStream(self._http_body_reader(body.response_id)), _INPUT_STREAM)
 
@@ -1069,17 +1226,26 @@ class WasiHost:
         """Sends one request through the parent; gives an incoming response or an error-code."""
         if not self._grant.get("http"):
             return self._http_error("HTTP-request-denied")
+        # Only http and https are sent; WASI's reference host answers any other
+        # scheme with HTTP-protocol-error (D132).
+        if getattr(request.scheme, "tag", None) == "other":
+            return self._http_error("HTTP-protocol-error")
         authority = request.authority
         if not authority:
             return self._http_error("HTTP-request-URI-invalid")
         scheme = _decode_scheme(request.scheme)
-        path = request.path_with_query or "/"
-        url = f"{scheme}//{authority}{path if path.startswith('/') else '/' + path}"
-        # The parent holds at most 32 unread response bodies per try, as Node's does.
+        # The origin travels as a URL and the request target beside it, as the
+        # task set it, so neither box rewrites the path (D132).
+        url = f"{scheme}//{authority}/"
+        # A try holds at most 32 response bodies the guest can still read, as Node's does (D135).
         if len(self._http_bodies) >= _MAX_HTTP_RESPONSES_PER_TRY:
             return self._http_error("HTTP-request-denied")
-        headers = [(name, value.decode("utf-8", "replace")) for name, value in request.headers.entries]
-        reply = self._bridge.wasi_http_request(_decode_method(request.method), url, headers, request.body.collect())
+        # Header values cross as one character per byte, so the parent sends the guest's bytes (D133).
+        headers = [(name, value.decode("latin-1")) for name, value in request.headers.entries]
+        target = _request_target(request.path_with_query)
+        reply = self._bridge.wasi_http_request(
+            _decode_method(request.method), url, headers, request.body.collect(), target
+        )
         if not reply.get("ok"):
             return self._http_error(reply.get("error_tag"))
         response_id = self._next_response_id
