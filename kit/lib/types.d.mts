@@ -31,6 +31,28 @@ export interface ProgramTypes {
 export type PayloadArgument<T extends ProgramTypes, K extends keyof T['events']> =
   {} extends T['events'][K] ? [payload?: T['events'][K]] : [payload: T['events'][K]];
 
+type EventName<T extends ProgramTypes> = keyof T['events'] & string;
+type WithSenders<T extends ProgramTypes> = { senders: Record<EventName<T>, { agent?: string | undefined }> };
+
+// Older declarations describe payloads and bindings only. Keep their dispatch signatures.
+type AnonymousEvent<T extends ProgramTypes> = T extends WithSenders<T>
+  ? { [K in EventName<T>]: {} extends T['senders'][K] ? K : never }[EventName<T>]
+  : EventName<T>;
+
+// A value usable for every event in K is the intersection of their parameter types.
+type CommonValue<M, K extends keyof M> =
+  { [E in K]: (value: M[E]) => void }[K] extends (value: infer V) => void ? V : never;
+
+type SenderOptions<S, Extra> = Omit<DispatchOptions, 'agent'> & S & Extra;
+
+// Infer K from the event. Callers may also forward a tuple that already pairs
+// each event with its own payload and sender.
+type DispatchArgs<T extends ProgramTypes, K extends EventName<T>, Extra = unknown> =
+  T extends WithSenders<T>
+    ? [event: K, payload: CommonValue<T['events'], K>, options: SenderOptions<CommonValue<T['senders'], K>, Extra>]
+      | (K extends unknown ? [event: K, payload: T['events'][K], options: SenderOptions<T['senders'][K], Extra>] : never)
+    : [event: K, payload: T['events'][K], options: DispatchOptions & Extra];
+
 /** The view, with the program's bindings and what each one cites. */
 export type TypedView<T extends ProgramTypes> = Omit<View, 'bindings' | 'binding_explanations'> & {
   bindings: T['bindings'];
@@ -44,14 +66,14 @@ export type TypedDispatchViewOutcome<T extends ProgramTypes> =
 export interface TypedSession<T extends ProgramTypes> {
   readonly state: SessionState;
   dispatch: {
-    <K extends keyof T['events'] & string>(event: K, payload: T['events'][K], options: DispatchOptions): DispatchOutcome;
-    <K extends keyof T['events'] & string>(event: K, ...payload: PayloadArgument<T, K>): DispatchOutcome;
+    <K extends EventName<T>>(...args: DispatchArgs<T, K>): DispatchOutcome;
+    <K extends AnonymousEvent<T>>(event: K, ...payload: PayloadArgument<T, K>): DispatchOutcome;
   };
   dispatchView: {
-    <K extends keyof T['events'] & string>(event: K, payload: T['events'][K], options: DispatchOptions & { fields: readonly ViewField[] }): DispatchViewOutcome<ViewSelection>;
-    <K extends keyof T['events'] & string>(event: K, payload: T['events'][K], options: DispatchOptions & { reuse: true }): DispatchViewOutcome<DeepReadonly<TypedView<T>>>;
-    <K extends keyof T['events'] & string>(event: K, payload: T['events'][K], options: DispatchOptions): TypedDispatchViewOutcome<T>;
-    <K extends keyof T['events'] & string>(event: K, ...payload: PayloadArgument<T, K>): TypedDispatchViewOutcome<T>;
+    <K extends EventName<T>>(...args: DispatchArgs<T, K, { fields: readonly ViewField[] }>): DispatchViewOutcome<ViewSelection>;
+    <K extends EventName<T>>(...args: DispatchArgs<T, K, { reuse: true }>): DispatchViewOutcome<DeepReadonly<TypedView<T>>>;
+    <K extends EventName<T>>(...args: DispatchArgs<T, K>): TypedDispatchViewOutcome<T>;
+    <K extends AnonymousEvent<T>>(event: K, ...payload: PayloadArgument<T, K>): TypedDispatchViewOutcome<T>;
   };
   snapshotText: () => string;
   snapshot: () => Snapshot;

@@ -1,0 +1,11 @@
+identifiers limit 8;
+agent manager sends approve, release;
+agent payments sends refunded;
+agent ops sends refunded;
+agent support sends request;
+agent reviewer;
+event request order id;
+event approve order id;
+event release;
+event refunded receipt id;
+event note;

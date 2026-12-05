@@ -9,22 +9,29 @@ source fragment at a time. Each case gets a fresh ledger.
 | --- | --- | --- | --- |
 | Correct report | Both receipts correct | Both receipts correct | Both receipts correct |
 | Omit the required receipt field | Before execution | Before execution | Before execution |
-| Have the manager report the refund | Before execution | Before execution | At dispatch |
+| Have the manager report the refund | Before execution | Before execution | Before execution |
 | Always report `synthetic-500` | Record comparison | Record comparison | Record comparison |
 
 The draft checker rejected the empty report body with the generic diagnostic
 `unknown statement`. It named the unauthorized agent and event for the second
-mistake. Python's generated payload type requires a receipt, and its generated
-dispatch overload ties each event to the agents allowed to send it. The
-TypeScript declarations checked the payload. They accepted `manager` as a
-dispatch option. Caveat then refused that report with `wrong_agent` and
-recorded no receipt.
+mistake. The generated Python and TypeScript interfaces both require a
+receipt and allow `payments` or `ops` as the named sender of `refunded`.
+With the updated declarations, TypeScript 5.9.3 rejected the `manager`
+call with `TS2345` before the ledger opened for that case.
 
 The stale literal was a valid receipt ID in all three implementations.
 All three accepted the report and recorded `synthetic-500` for the second
 revision while its approved value was 450. The independent expected-receipt
 comparison caught the mistake. For the compiled stale task, Jco and Wasmtime
 also agreed on the event bytes, runner state, views and explanations.
+
+## Baseline on the original PR head
+
+At 02:08 UTC on December 5, 2026, the original comparison ran on PR #543
+at `dbe89f3bfc229abdd96a04b6778043ad94d0b9e5`. TypeScript 5.9.3 accepted
+the manager as the sender of `refunded`. The runtime returned
+`input/wrong_agent` on the first report, and the receipt stream stayed empty.
+[Original comparison source](https://github.com/WSattazahn/caveat-lang/blob/dbe89f3bfc229abdd96a04b6778043ad94d0b9e5/experiments/task-language/refund-trial/typescript/test.mjs) · [GitHub Actions output](https://github.com/WSattazahn/caveat-lang/actions/runs/47464772506/job/145500179983)
 
 ## What was measured
 
