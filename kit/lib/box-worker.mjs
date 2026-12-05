@@ -147,12 +147,27 @@ function createBridge(port, sab) {
 // ------------------------------------------------------------------ Deny-by-default WASI 0.2 host shim
 
 class WasiError {
-  constructor(message) {
+  constructor(message, code = undefined) {
     this._message = String(message ?? 'io error');
+    // The filesystem error code `filesystem-error-code` gives back, if any.
+    this._code = typeof code === 'string' ? code : undefined;
   }
   toDebugString() {
     return this._message;
   }
+}
+
+// jco calls this when the guest drops its last handle to a resource.
+const DISPOSE = Symbol.dispose || Symbol.for('dispose');
+
+// A read or write that fails with a filesystem error code is the stream's
+// `last-operation-failed`, which the guest can ask the code of; thrown as a
+// bare code it would trap the guest (D128).
+function streamFailure(error) {
+  if (typeof error === 'string') {
+    return { tag: 'last-operation-failed', val: new WasiError(error, error) };
+  }
+  return error;
 }
 
 class Pollable {
@@ -179,7 +194,12 @@ class InputStream {
   blockingRead(len) {
     if (this._closed) throw { tag: 'closed' };
     const want = Number(len > 196608n ? 196608n : (len < 0n ? 0n : len));
-    const result = this._readChunk(want);
+    let result;
+    try {
+      result = this._readChunk(want);
+    } catch (error) {
+      throw streamFailure(error);
+    }
     if (result === null) {
       this._closed = true;
       throw { tag: 'closed' };
@@ -214,7 +234,11 @@ class OutputStream {
       throw { tag: 'last-operation-failed', val: new WasiError('output stream size limit exceeded') };
     }
     this._written += bytes.length;
-    this._writeChunk(bytes);
+    try {
+      this._writeChunk(bytes);
+    } catch (error) {
+      throw streamFailure(error);
+    }
   }
   blockingWriteAndFlush(contents) {
     this.write(contents);
@@ -586,13 +610,19 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
         this._fd = null;
       }
     }
+
+    // Dropping a file's last handle closes it in the parent, so that the
+    // try's open-file limit counts files the guest still holds (D126).
+    [DISPOSE]() {
+      this.close();
+    }
   }
 
   const filesystemTypes = {
     Descriptor,
     DirectoryEntryStream,
     filesystemErrorCode(err) {
-      return typeof err === 'string' ? err : undefined;
+      return err instanceof WasiError ? err._code : undefined;
     },
   };
   const filesystemPreopens = {
@@ -803,8 +833,11 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
     IncomingBody,
     FutureTrailers,
     FutureIncomingResponse,
-    httpErrorCode(err) {
-      return err && typeof err === 'object' ? err : undefined;
+    // option<error-code>: the box's stream errors carry no web-call error
+    // code, so this is none; the error itself is not an error-code, and
+    // answering it would trap the guest (D130).
+    httpErrorCode(_err) {
+      return undefined;
     },
   };
 
@@ -825,9 +858,12 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
       const body = request.body()._collect();
       const { meta } = bridge.rpc('httpRequest', { method, url, headers, body });
       if (!meta.ok) {
+        const tag = meta.errorTag ?? 'HTTP-request-denied';
+        // DNS-error carries a record; without one the guest would trap (D127).
+        const val = tag === 'DNS-error' ? { rcode: undefined, infoCode: undefined } : meta.detail;
         return new FutureIncomingResponse({
           tag: 'err',
-          val: { tag: meta.errorTag ?? 'HTTP-request-denied', ...(meta.detail !== undefined ? { val: meta.detail } : {}) },
+          val: { tag, ...(val !== undefined ? { val } : {}) },
         });
       }
       return new FutureIncomingResponse({

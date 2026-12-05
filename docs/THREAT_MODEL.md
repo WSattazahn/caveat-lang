@@ -179,12 +179,17 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
     inert stubs (empty env/args, no directories, no HTTP, no raw sockets, zeroed
     clock/seed, denied cryptographic randomness), and any import outside
     `caveat:task/host@0.1.0` and allowed WASI `0.2.x` interfaces fails startup
-    before calling the engine or touching the store. The Python runner has no
-    WASI host in 1.7, so it refuses every WASI import at startup (D117).
+    before calling the engine or touching the store. Both runners give a
+    component the same WASI answers: Node through its shim, Python through
+    `caveat_lang/_box_wasi.py` in the box child. With a `wasmtime` too old to
+    define host resources, the Python runner refuses every WASI import at
+    startup (D117).
   - *No store or host-code grants:* startup resolves symlinks (`realpath`) and
     refuses any `grant.dirs` entry that equals, contains or lies inside the
     store directory, any `.wasm` component or `--tasks` module path, the `.cav`
-    program path, or the installed Caveat package; runtime file operations walk
+    program path, or the installed Caveat package (and, in Python, any
+    read-write entry that overlaps a folder the box child loads code from,
+    D121); runtime file operations walk
     every path segment and refuse traversal (`..`) and symlink escapes outside
     the granted root.
   - *Allowlisted HTTP only:* `wasi:sockets/*` is never granted; `grant.http`
@@ -199,8 +204,8 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
     executed and aborted in `kit/lib/box-node.mjs`) and in Python inside a fresh
     spawned child process (`python -m caveat_lang._box`, with clean environment,
     `wasmtime` `epoch_interruption` and `Store.set_limits`, only Caveat's
-    host interface linked (in 1.7 a component that imports any WASI interface
-    is refused at startup, D117), and forced `terminate()`/`kill()` on
+    host interface and Caveat's own WASI host linked, every file and web call
+    crossing to the parent runner, and forced `terminate()`/`kill()` on
     `timeout`, cancellation or `close()`). A try gets one linear memory, capped by
     `grant.memoryMb` / `memory_mb`: a component whose core modules define more
     than one is refused at startup, and a try that would create a second memory

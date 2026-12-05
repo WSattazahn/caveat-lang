@@ -11,10 +11,11 @@ const checkout = 'a'.repeat(40);
 const wat = '1'.repeat(64);
 const rust = '2'.repeat(64);
 const c = '3'.repeat(64);
+const wasi = '4'.repeat(64);
 const run = 'https://github.com/example/project/actions/runs/73';
 const success = {
-  WAT_SHA256: wat, RUST_SHA256: rust, C_SHA256: c,
-  WAT_OUTCOME: 'success', GUESTS_OUTCOME: 'success', TESTED_SHA: checkout,
+  WAT_SHA256: wat, RUST_SHA256: rust, C_SHA256: c, WASI_SHA256: wasi,
+  WAT_OUTCOME: 'success', GUESTS_OUTCOME: 'success', WASI_OUTCOME: 'success', TESTED_SHA: checkout,
   SOURCE_JOB_ID: '98', GITHUB_REPOSITORY: 'example/project',
   GITHUB_RUN_ID: '73', GITHUB_RUN_ATTEMPT: '2',
 };
@@ -32,14 +33,14 @@ async function runReport(t, changes = {}) {
   return run;
 }
 
-test('verified result names the tested commit, exact job and all three component receipts', async t => {
+test('verified result names the tested commit, exact job and all four component receipts', async t => {
   const result = await runReport(t);
   assert.equal(result.status, 0);
   assert.equal(result.stderr, '');
   assert.match(result.stdout, /Technical result: Verified/);
   assert.ok(result.stdout.includes(checkout));
   assert.ok(result.stdout.includes('[Source job](' + run + '/job/98)'));
-  for (const [name, hash] of [['WAT', wat], ['Rust', rust], ['C', c]]) {
+  for (const [name, hash] of [['WAT', wat], ['Rust', rust], ['C', c], ['Rust WASI', wasi]]) {
     assert.ok(result.stdout.includes('| ' + name + ' | Ran | Ran | Confirmed | `' + hash + '` |'));
   }
   assert.match(result.stdout, /cross-guest comparison.*Confirmed/);
@@ -58,10 +59,11 @@ test('partial failure preserves verified guests and leaves the cross-guest resul
 
 test('skipped steps list skipped guests without implying an execution', async t => {
   const result = await runReport(t, {
-    WAT_OUTCOME: 'skipped', GUESTS_OUTCOME: 'skipped', WAT_SHA256: '', RUST_SHA256: '', C_SHA256: '',
+    WAT_OUTCOME: 'skipped', GUESTS_OUTCOME: 'skipped', WASI_OUTCOME: 'skipped',
+    WAT_SHA256: '', RUST_SHA256: '', C_SHA256: '', WASI_SHA256: '',
   });
   assert.equal(result.status, 1);
-  assert.equal(result.stdout.match(/\| Skipped \| Skipped \| Skipped \|/g).length, 3);
+  assert.equal(result.stdout.match(/\| Skipped \| Skipped \| Skipped \|/g).length, 4);
   assert.match(result.stdout, /cross-guest comparison.*Skipped/);
 });
 
@@ -86,6 +88,17 @@ test('receipts from identical Rust and C bytes cannot establish independent gues
 test('late failure with every guest receipt cannot verify the combined Rust/C comparison', async t => {
   const result = await runReport(t, { GUESTS_OUTCOME: 'failure' });
   assert.equal(result.status, 1);
-  assert.equal(result.stdout.match(/\| Ran \| Ran \| Confirmed \|/g).length, 3);
+  assert.equal(result.stdout.match(/\| Ran \| Ran \| Confirmed \|/g).length, 4);
   assert.match(result.stdout, /cross-guest comparison.*Unconfirmed/);
+});
+
+test('a WASI step that fails or leaves no receipt cannot verify the result', async t => {
+  const failed = await runReport(t, { WASI_OUTCOME: 'failure', WASI_SHA256: '' });
+  assert.equal(failed.status, 1);
+  assert.match(failed.stdout, /Technical result: Unconfirmed/);
+  assert.match(failed.stdout, /\| Rust WASI \| Unconfirmed \| Unconfirmed \| Unconfirmed/);
+  assert.match(failed.stderr, /WASI step did not finish successfully/);
+  const late = await runReport(t, { WASI_OUTCOME: 'failure' });
+  assert.equal(late.status, 1);
+  assert.match(late.stdout, /\| Rust WASI \| Ran \| Ran \| Confirmed/);
 });

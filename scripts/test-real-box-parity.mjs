@@ -1,9 +1,11 @@
-// Run the WAT baseline or compare independent Rust and C components on both real boxes.
+// Run the WAT baseline, compare independent Rust and C components, or compare a
+// Rust component that uses WASI, on both real boxes.
 // Optional engines belong to the test environment, not the published packages.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -14,8 +16,9 @@ import { openRunner } from '../kit/lib/run.mjs';
 import { fileStore } from '../kit/lib/starter-node.mjs';
 
 const [python, jcoRoot, ...guests] = process.argv.slice(2);
-assert(python && jcoRoot && [0, 2].includes(guests.length),
-  'usage: node scripts/test-real-box-parity.mjs <python> <jco-install-directory> [<rust.wasm> <c.wasm>]');
+const wasiGuest = guests[0] === '--wasi' && guests.length === 2 ? guests[1] : null;
+assert(python && jcoRoot && (wasiGuest || [0, 2].includes(guests.length)),
+  'usage: node scripts/test-real-box-parity.mjs <python> <jco-install-directory> [<rust.wasm> <c.wasm> | --wasi <wasi.wasm>]');
 const jcoRequire = createRequire(join(resolve(jcoRoot), 'package.json'));
 const jco = await import(pathToFileURL(jcoRequire.resolve('@bytecodealliance/jco')).href);
 const fixtures = fileURLToPath(new URL('./fixtures/real-box-parity/', import.meta.url));
@@ -29,6 +32,25 @@ const runPython = (...args) => {
   assert.equal(run.status, 0, run.stderr);
   return run.stdout;
 };
+
+// The WASI guest calls web servers in this process, so Python runs while the
+// event loop keeps serving them.
+const runPythonAsync = (...args) => new Promise((resolveRun, rejectRun) => {
+  const child = spawn(python, [join(fixtures, 'run.py'), ...args], {
+    windowsHide: true, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', chunk => { stdout += chunk; });
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  const timer = setTimeout(() => child.kill(), 90000);
+  child.on('error', rejectRun);
+  child.on('close', status => {
+    clearTimeout(timer);
+    if (status === 0) resolveRun(stdout);
+    else rejectRun(new Error('run.py failed (' + status + '): ' + stderr));
+  });
+});
 
 async function testGuest(dir, component, label, expectedReceipts) {
   const storeDirectory = join(dir, label);
@@ -123,9 +145,104 @@ async function testSecondMemoryRefused(dir) {
   console.log('D119: Jco and Wasmtime both refuse a second linear memory in one try.');
 }
 
+// The WASI guest (fixtures/real-box-parity/rust-wasi) under a grant of a
+// read-only and a read-write folder, the clock, random numbers and three web
+// origins. Both engines start from the same folders and must write the same
+// records and the same receipt, and leave the same files.
+const WASI_RECEIPT = [
+  'env0', 'args0', 'clock1', 'slept', 'map1', 'rand16',
+  'hello', 'len6', 'dir.escape.hello.txt.ports.txt.sub', 'link1', 'PermissionDenied', 'ReadOnlyFilesystem',
+  'subdir1', 'readdirUncategorized',
+  'big1', 'made', 'AlreadyExists', 'removed', 'opened70', 'Unsupported',
+  's200.GET_0_1.hok.tnone', 's200.POST_3_1.hok.tnone', 'HttpRequestDenied', 'DestinationIpProhibited', 'DnsError',
+  'held32.HttpRequestDenied', 'tcpPermissionDenied',
+].join('-');
+
+async function testWasiGuest(dir, component) {
+  const data = join(dir, 'wasi-data');
+  const out = join(dir, 'wasi-out');
+  const outside = join(dir, 'wasi-outside');
+  const servers = [];
+  const listen = () => new Promise(resolvePort => {
+    const server = createServer((request, response) => {
+      let length = 0;
+      request.on('data', chunk => { length += chunk.length; });
+      request.on('end', () => {
+        response.writeHead(200, { 'content-type': 'text/plain', 'x-reply': 'ok' });
+        response.end(`${request.method}:${length}:${request.headers['x-probe'] ?? '-'}`);
+      });
+    });
+    servers.push(server);
+    server.listen(0, '127.0.0.1', () => resolvePort(server.address().port));
+  });
+  const [allowedPort, refusedPort] = [await listen(), await listen()];
+  const reset = async () => {
+    for (const folder of [data, out, outside]) await rm(folder, { recursive: true, force: true });
+    await mkdir(join(data, 'sub'), { recursive: true });
+    await mkdir(out, { recursive: true });
+    await mkdir(outside, { recursive: true });
+    await writeFile(join(data, 'hello.txt'), 'hello\n');
+    await writeFile(join(data, 'ports.txt'), `${allowedPort} ${refusedPort}\n`);
+    await writeFile(join(outside, 'secret.txt'), 'secret');
+    await symlink(outside, join(data, 'escape'), 'dir');
+  };
+  const origins = [`http://127.0.0.1:${allowedPort}`, 'https://localhost:9', 'https://caveat-probe.invalid'];
+  const dirs = [{ path: data, guest: '/data', mode: 'ro' }, { path: out, guest: '/out', mode: 'rw' }];
+  const outFiles = async () => {
+    const names = (await readdir(out)).sort();
+    return { names, synced: await readFile(join(out, 'synced.txt'), 'utf8') };
+  };
+  try {
+    await reset();
+    const storeDirectory = join(dir, 'wasi');
+    const runner = await openRunner({
+      runtime: await loadRuntimeFromDirectory(process.env.CAVEAT_TEST_RUNTIME),
+      source: await readFile(source, 'utf8'),
+      store: await fileStore(storeDirectory),
+      agent: 'runner', generateKey: request => 'real-' + request.id,
+      box: createJcoBox({ jco }),
+      tasks: [{
+        agent: 'payments', answers: 'refund', start: 'refund_started', stop: 'refund_stopped',
+        attempts: 1, timeout: 30000, component,
+        grant: { dirs, http: origins, allowLoopbackHttp: true, clock: true, random: true },
+      }],
+    });
+    let result;
+    try {
+      assert.equal((await runner.send('request_refund', { order: 'T-1', amount: 500 }, { agent: 'support' })).accepted, true);
+      assert.equal((await runner.send('approve', { order: 'T-1' }, { agent: 'manager' })).accepted, true);
+      await runner.idle();
+      assert.equal(runner.view().bindings.refund.status, 'paid or failed', 'Jco must run the WASI guest to its receipt');
+      result = { view: runner.view(), explain: await runner.explain() };
+    } finally {
+      await runner.close();
+    }
+    for (const filename of ['events.jsonl', 'runner.json']) {
+      result[filename] = (await readFile(join(storeDirectory, filename))).toString('hex');
+    }
+    const receipts = result.explain.events.filter(event => event.event === 'refunded').map(event => event.payload.receipt);
+    assert.deepEqual(receipts, [WASI_RECEIPT], 'Jco must give the WASI guest the expected answers');
+    const nodeFiles = await outFiles();
+    assert.deepEqual(nodeFiles, { names: ['made', 'synced.txt'], synced: 'synced' });
+
+    await reset();
+    const grant = { dirs, http: origins, allow_loopback_http: true, clock: true, random: true };
+    const pythonResult = JSON.parse(await runPythonAsync('wasi', source, component, JSON.stringify(grant)));
+    assert.deepEqual(pythonResult, result, 'WASI: real engines must agree on records and explanations');
+    assert.deepEqual(await outFiles(), nodeFiles, 'WASI: both engines must leave the same files');
+  } finally {
+    for (const server of servers) server.close();
+  }
+  const sha256 = createHash('sha256').update(await readFile(component)).digest('hex');
+  console.log('WASI: Jco and Wasmtime agree on files, clock, random numbers and web calls; component SHA-256 ' + sha256);
+  if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, 'WASI_sha256=' + sha256 + '\n');
+}
+
 const dir = await mkdtemp(join(tmpdir(), 'caveat-real-box-parity-'));
 try {
-  if (guests.length === 0) {
+  if (wasiGuest) {
+    await testWasiGuest(dir, resolve(wasiGuest));
+  } else if (guests.length === 0) {
     const component = join(dir, 'receipt.wasm');
     runPython('compile', join(fixtures, 'receipt.wat'), component);
     await testGuest(dir, component, 'WAT', ['real-engine-fixture', 'real-engine-fixture']);

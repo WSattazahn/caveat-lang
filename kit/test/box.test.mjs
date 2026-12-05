@@ -605,7 +605,7 @@ test('HTTP origin normalization, SSRF IP blocking, and DNS pinning enforce stric
     grant,
     { lookupFn: async () => [{ address: '169.254.169.254', family: 4 }] },
   );
-  assert.deepEqual(blockedMetadata, { ok: false, errorTag: 'destination-ip-prohibited' });
+  assert.deepEqual(blockedMetadata, { ok: false, errorTag: 'destination-IP-prohibited' });
 
   // Mixed public + private DNS answer also fails closed.
   const blockedMixed = await executeGrantedHttp(
@@ -613,7 +613,7 @@ test('HTTP origin normalization, SSRF IP blocking, and DNS pinning enforce stric
     grant,
     { lookupFn: async () => [{ address: '93.184.216.34', family: 4 }, { address: '10.0.0.5', family: 4 }] },
   );
-  assert.deepEqual(blockedMixed, { ok: false, errorTag: 'destination-ip-prohibited' });
+  assert.deepEqual(blockedMixed, { ok: false, errorTag: 'destination-IP-prohibited' });
 });
 
 test('boxed component reaches granted origin, is denied on ungranted origin and 302 redirect, and reads zero host env vars', async () => {
@@ -1515,6 +1515,192 @@ test('D118: the WASI shim answers the file and web-call calls standard guests ma
     } finally {
       await runner.close();
     }
+  });
+});
+
+// A guest that calls the WASI shim the way jco's generated code does: it
+// drops a handle through Symbol.dispose and reads a result's error from the
+// value thrown. `perform` is the body of a function returning the receipt.
+async function runShimGuest(dir, { tag, perform, grant, lookupFn = undefined }) {
+  const storeDir = path.join(dir, `store-${tag}`);
+  const glue = `
+    export async function instantiate(_getCoreModule, imports) {
+      const host = imports['caveat:task/host@0.1.0'];
+      const preopens = imports['wasi:filesystem/preopens@0.2.2'];
+      const types = imports['wasi:filesystem/types@0.2.2'];
+      const http = imports['wasi:http/types@0.2.2'];
+      const handler = imports['wasi:http/outgoing-handler@0.2.2'];
+      const DISPOSE = Symbol.dispose ?? Symbol.for('dispose');
+      const code = fn => { try { fn(); return 'ok'; } catch (e) { return e; } };
+      return {
+        perform() {
+          const receipt = (() => { ${perform} })();
+          host.report('refunded', JSON.stringify({ receipt }));
+        },
+        lookup() {},
+      };
+    }
+  `;
+  const runner = await openRunner({
+    runtime: real,
+    source: REFUND_PROGRAM,
+    store: await fileStore(storeDir),
+    agent: 'runner',
+    box: createJcoBox({ jco: makeTestJco({ [tag]: { glue } }), ...(lookupFn ? { lookupFn } : {}) }),
+    tasks: [{
+      agent: 'payments',
+      answers: 'refund',
+      start: 'refund_started',
+      stop: 'refund_stopped',
+      attempts: 1,
+      timeout: 5000,
+      component: buildComponentBinary({
+        imports: [HOST_INTERFACE, 'wasi:filesystem/preopens@0.2.2', 'wasi:filesystem/types@0.2.2',
+          'wasi:http/types@0.2.2', 'wasi:http/outgoing-handler@0.2.2'],
+        tag,
+      }),
+      grant,
+    }],
+  });
+  try {
+    await runner.send('request_refund', { order: `${tag}-1`, amount: 12 }, { agent: 'support' });
+    await runner.send('approve', { order: `${tag}-1` }, { agent: 'manager' });
+    await runner.idle();
+  } finally {
+    await runner.close();
+  }
+  const lines = (await readFile(path.join(storeDir, 'events.jsonl'), 'utf8')).trim().split('\n').map(l => JSON.parse(l));
+  return lines.filter(l => l.event === 'refunded').map(l => l.payload.receipt);
+}
+
+test('D126: dropping a file closes it, so a guest can open files one at a time past the 64-file limit', async () => {
+  await withTempDir(async dir => {
+    const data = path.join(dir, 'data');
+    await mkdir(data);
+    await writeFile(path.join(data, 'hello.txt'), 'hello');
+    const receipts = await runShimGuest(dir, {
+      tag: 'd126',
+      grant: { dirs: [{ path: data, guest: '/data', mode: 'ro' }] },
+      perform: `
+        const [[root]] = preopens.getDirectories();
+        const open = () => root.openAt({ symlinkFollow: true }, 'hello.txt', {}, { read: true });
+        for (let i = 0; i < 70; i++) {
+          const file = open();
+          if (typeof file[DISPOSE] !== 'function') return 'fail-no-dispose';
+          file[DISPOSE]();
+        }
+        // Files the guest still holds count: the 65th open is refused.
+        const held = [];
+        for (let i = 0; i < 64; i++) held.push(open());
+        if (code(open) !== 'too-many-links') return 'fail-limit';
+        held.pop()[DISPOSE]();
+        if (code(open) !== 'ok') return 'fail-reopen';
+        return 'd126-ok';
+      `,
+    });
+    assert.deepEqual(receipts, ['d126-ok']);
+  });
+});
+
+test('D127: refused web calls carry the payload their WASI case declares, under its WIT name', async () => {
+  await withTempDir(async dir => {
+    const receipts = await runShimGuest(dir, {
+      tag: 'd127',
+      grant: { http: ['https://dns-fails.example', 'https://metadata.example'] },
+      lookupFn: async host => {
+        if (host === 'dns-fails.example') throw new Error('getaddrinfo ENOTFOUND');
+        return [{ address: '169.254.169.254', family: 4 }];
+      },
+      perform: `
+        const send = authority => {
+          const request = new http.OutgoingRequest(new http.Fields());
+          request.setScheme({ tag: 'HTTPS' });
+          request.setAuthority(authority);
+          const outcome = handler.handle(request, undefined).get();
+          if (outcome?.tag !== 'ok' || outcome.val?.tag !== 'err') return undefined;
+          return outcome.val.val;
+        };
+        const dns = send('dns-fails.example');
+        if (dns?.tag !== 'DNS-error') return 'fail-dns-tag';
+        if (!dns.val || !('rcode' in dns.val) || !('infoCode' in dns.val)) return 'fail-dns-payload';
+        const blocked = send('metadata.example');
+        if (blocked?.tag !== 'destination-IP-prohibited' || 'val' in blocked) return 'fail-blocked';
+        return 'd127-ok';
+      `,
+    });
+    assert.deepEqual(receipts, ['d127-ok']);
+  });
+});
+
+test('D128: a stream read or write that fails is last-operation-failed with its code, not a trap', async () => {
+  await withTempDir(async dir => {
+    const data = path.join(dir, 'data');
+    await mkdir(path.join(data, 'sub'), { recursive: true });
+    await writeFile(path.join(data, 'hello.txt'), 'hello');
+    const receipts = await runShimGuest(dir, {
+      tag: 'd128',
+      grant: { dirs: [{ path: data, guest: '/data', mode: 'ro' }] },
+      perform: `
+        const [[root]] = preopens.getDirectories();
+        // Reading a folder as a file, as Rust's fs::read_to_string does.
+        const folder = root.openAt({ symlinkFollow: true }, 'sub', {}, { read: true });
+        const read = code(() => folder.readViaStream(0n).blockingRead(1024n));
+        if (read?.tag !== 'last-operation-failed') return 'fail-read';
+        if (types.filesystemErrorCode(read.val) !== 'bad-descriptor') return 'fail-read-code';
+        if (read.val.toDebugString() !== 'bad-descriptor') return 'fail-read-message';
+        const file = root.openAt({ symlinkFollow: true }, 'hello.txt', {}, { read: true });
+        const wrote = code(() => file.writeViaStream(0n).blockingWriteAndFlush(new Uint8Array([1])));
+        if (wrote?.tag !== 'last-operation-failed') return 'fail-write';
+        if (types.filesystemErrorCode(wrote.val) !== 'read-only') return 'fail-write-code';
+        return 'd128-ok';
+      `,
+    });
+    assert.deepEqual(receipts, ['d128-ok']);
+  });
+});
+
+test('D129: a folder lists in name order (by UTF-8 bytes), as in the Python box', async () => {
+  await withTempDir(async dir => {
+    const data = path.join(dir, 'data');
+    await mkdir(data);
+    // Made out of order. Node's readdir already sorts by bytes on Linux and
+    // macOS (libuv), but not on Windows, where NTFS lists _mid.txt last.
+    for (const name of ['beta', '9.txt', 'zeta.txt', 'Alpha.txt', '10.txt', '_mid.txt']) {
+      if (name === 'beta') await mkdir(path.join(data, name));
+      else await writeFile(path.join(data, name), name);
+    }
+    const receipts = await runShimGuest(dir, {
+      tag: 'd129',
+      grant: { dirs: [{ path: data, guest: '/data', mode: 'ro' }] },
+      perform: `
+        const [[root]] = preopens.getDirectories();
+        const names = [];
+        const stream = root.readDirectory();
+        for (let entry = stream.readDirectoryEntry(); entry; entry = stream.readDirectoryEntry()) names.push(entry.name);
+        return names.join('-').replace(/[^A-Za-z0-9-]/g, '');
+      `,
+    });
+    assert.deepEqual(receipts, ['10txt-9txt-Alphatxt-midtxt-beta-zetatxt']);
+  });
+});
+
+test('D130: http-error-code answers none for an error that is not a web call error', async () => {
+  await withTempDir(async dir => {
+    const data = path.join(dir, 'data');
+    await mkdir(data);
+    await writeFile(path.join(data, 'hello.txt'), 'hello');
+    const receipts = await runShimGuest(dir, {
+      tag: 'd130',
+      grant: { dirs: [{ path: data, guest: '/data', mode: 'ro' }] },
+      perform: `
+        const [[root]] = preopens.getDirectories();
+        const file = root.openAt({ symlinkFollow: true }, 'hello.txt', {}, { read: true });
+        const wrote = code(() => file.writeViaStream(0n).blockingWriteAndFlush(new Uint8Array([1])));
+        if (wrote?.tag !== 'last-operation-failed') return 'fail-write';
+        return http.httpErrorCode(wrote.val) === undefined ? 'd130-ok' : 'fail-not-none';
+      `,
+    });
+    assert.deepEqual(receipts, ['d130-ok']);
   });
 });
 

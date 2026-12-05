@@ -35,3 +35,30 @@ node scripts/test-real-box-parity.mjs /path/to/python /path/to/jco-install /tmp/
 ```
 
 Omit the two component paths to run only the WAT baseline.
+
+## WASI calls
+
+`rust-wasi/` is a synthetic task written as an ordinary Rust program for
+`wasm32-wasip2`: it reads its environment and arguments, the clocks and random
+numbers, lists, reads and writes files in its granted folders, tries to leave
+them through `..` and a link, opens one file 70 times, and makes web calls to
+an allowed loopback server, a refused port, a name that resolves to loopback
+and a name that does not resolve, then holds 32 unread responses and asks for a
+33rd, and opens a socket. Every step turns its outcome into a short word, and
+the receipt joins them, so a refusal shows as plainly as a success. It moves
+no money.
+
+Jco must run it to the expected receipt; Wasmtime must then give the same
+records, view and explanations, and leave the same files in the read-write
+folder. Build it with the repository's pinned Rust compiler and its
+`wasm32-wasip2` target:
+
+```sh
+rustup target add wasm32-wasip2
+cargo build --locked --release --target wasm32-wasip2 \
+  --manifest-path scripts/fixtures/real-box-parity/rust-wasi/Cargo.toml --target-dir /tmp/wasi-guest
+node scripts/test-real-box-parity.mjs /path/to/python /path/to/jco-install \
+  --wasi /tmp/wasi-guest/wasm32-wasip2/release/caveat_wasi_fixture.wasm
+```
+
+The report's **Rust WASI** row gives this component's SHA-256.
