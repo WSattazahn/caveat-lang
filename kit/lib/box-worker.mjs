@@ -368,6 +368,33 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
   };
 
   // 6. wasi:filesystem/* — confined strictly to grant.dirs via host bridge
+
+  // The shim has no inode numbers. A descriptor's metadata hash is a fixed
+  // 128-bit digest of its preopen and its path inside the grant (two 64-bit
+  // FNV-1a passes), so the same path always gives the same hash (D118).
+  // wasi-libc reads it for st_ino and d_ino, so Rust's std::fs calls it on
+  // every stat and directory listing.
+  const FNV_PRIME_64 = 0x100000001b3n;
+  const MASK_64 = 0xffffffffffffffffn;
+  function fnv1a64(bytes, basis) {
+    let hash = basis;
+    for (const byte of bytes) {
+      hash ^= BigInt(byte);
+      hash = (hash * FNV_PRIME_64) & MASK_64;
+    }
+    return hash;
+  }
+  function normalizeGuestPath(relPath) {
+    return String(relPath ?? '').split('/').filter(part => part && part !== '.').join('/');
+  }
+  function metadataHashOf(dirIndex, relPath) {
+    const bytes = UTF8_ENCODER.encode(`${dirIndex}\0${normalizeGuestPath(relPath)}`);
+    return { lower: fnv1a64(bytes, 0xcbf29ce484222325n), upper: fnv1a64(bytes, 0x84222325cbf29ce4n) };
+  }
+  // Descriptor calls the shim does not provide answer `unsupported` instead
+  // of trapping the guest.
+  const unsupported = () => { throw 'unsupported'; };
+
   class DirectoryEntryStream {
     constructor(entries) {
       this._entries = entries;
@@ -388,10 +415,10 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
       this._isDir = isDir;
     }
 
+    // `.` segments are dropped: wasi-libc opens a preopen's own folder as
+    // `.`, and the host refuses `.` and `..` segments (D118).
     _join(subPath) {
-      if (!this._relPath) return subPath;
-      if (!subPath) return this._relPath;
-      return `${this._relPath}/${subPath}`;
+      return normalizeGuestPath(`${this._relPath}/${subPath ?? ''}`);
     }
 
     getType() {
@@ -422,9 +449,13 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
       };
     }
 
-    statAt(_pathFlags, relPath) {
+    statAt(pathFlags, relPath) {
       const target = this._join(relPath);
-      const { meta } = bridge.rpc('fsStat', { dirIndex: this._dirIndex, relPath: target });
+      const { meta } = bridge.rpc('fsStat', {
+        dirIndex: this._dirIndex,
+        relPath: target,
+        noFollow: !pathFlags?.symlinkFollow,
+      });
       if (!meta.ok) throw meta.errorCode;
       return {
         type: meta.type,
@@ -511,6 +542,40 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
       const { meta } = bridge.rpc('fsUnlink', { dirIndex: this._dirIndex, relPath: target });
       if (!meta.ok) throw meta.errorCode;
     }
+
+    metadataHash() {
+      return metadataHashOf(this._dirIndex, this._relPath);
+    }
+
+    metadataHashAt(pathFlags, relPath) {
+      const target = this._join(relPath);
+      const { meta } = bridge.rpc('fsStat', {
+        dirIndex: this._dirIndex,
+        relPath: target,
+        noFollow: !pathFlags?.symlinkFollow,
+      });
+      if (!meta.ok) throw meta.errorCode;
+      return metadataHashOf(this._dirIndex, target);
+    }
+
+    isSameObject(other) {
+      return other instanceof Descriptor
+        && other._dirIndex === this._dirIndex
+        && normalizeGuestPath(other._relPath) === normalizeGuestPath(this._relPath);
+    }
+
+    appendViaStream() { unsupported(); }
+    advise() { unsupported(); }
+    syncData() { unsupported(); }
+    sync() { unsupported(); }
+    setSize() { unsupported(); }
+    setTimes() { unsupported(); }
+    setTimesAt() { unsupported(); }
+    linkAt() { unsupported(); }
+    readlinkAt() { unsupported(); }
+    removeDirectoryAt() { unsupported(); }
+    renameAt() { unsupported(); }
+    symlinkAt() { unsupported(); }
 
     close() {
       if (this._fd !== null) {
@@ -658,10 +723,22 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
       });
     }
     static finish(_body) {
-      return {
-        subscribe() { return new Pollable(() => true, () => {}); },
-        get() { return { tag: 'ok', val: { tag: 'ok', val: undefined } }; },
-      };
+      return new FutureTrailers();
+    }
+  }
+
+  // The bridge reads no trailers, so a finished body has none (D118).
+  class FutureTrailers {
+    constructor() {
+      this._taken = false;
+    }
+    subscribe() {
+      return new Pollable(() => true, () => {});
+    }
+    get() {
+      if (this._taken) return { tag: 'err', val: undefined };
+      this._taken = true;
+      return { tag: 'ok', val: { tag: 'ok', val: undefined } };
     }
   }
 
@@ -690,7 +767,7 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
       return new Pollable(() => true, () => {});
     }
     get() {
-      if (this._taken) return undefined;
+      if (this._taken) return { tag: 'err', val: undefined };
       this._taken = true;
       return { tag: 'ok', val: this._outcome };
     }
@@ -721,6 +798,7 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
     RequestOptions,
     IncomingResponse,
     IncomingBody,
+    FutureTrailers,
     FutureIncomingResponse,
     httpErrorCode(err) {
       return err && typeof err === 'object' ? err : undefined;

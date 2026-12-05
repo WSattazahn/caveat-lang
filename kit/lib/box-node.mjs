@@ -230,6 +230,24 @@ async function resolveConfinedPath(rootReal, relPath, { allowMissingLeaf = false
   return { ok: true, hostPath: current, exists: true };
 }
 
+// The path `fsStat` examines. Without `noFollow` every segment is followed
+// and must stay inside rootReal. With it, the last segment is examined itself:
+// its parent must resolve inside rootReal, and a symbolic link there is
+// reported as a link, whatever it points at (D118). wasi-libc reads every
+// directory entry this way.
+async function resolveStatTarget(rootReal, relPath, noFollow) {
+  if (!noFollow) {
+    const resolved = await resolveConfinedPath(rootReal, relPath);
+    return resolved.ok ? { ok: true, hostPath: resolved.hostPath, noFollow: false } : resolved;
+  }
+  const parts = splitCleanRelativePath(relPath);
+  if (parts === null) return { ok: false, errorCode: 'not-permitted' };
+  if (parts.length === 0) return { ok: true, hostPath: rootReal, noFollow: false };
+  const parent = await resolveConfinedPath(rootReal, parts.slice(0, -1).join('/'));
+  if (!parent.ok) return parent;
+  return { ok: true, hostPath: path.join(parent.hostPath, parts.at(-1)), noFollow: true };
+}
+
 // ------------------------------------------------------------------ Host-side allowlisted HTTP
 
 function sanitizeHeaders(rawHeaders, hostHeader) {
@@ -799,14 +817,15 @@ export function createJcoBox({
           if (op === 'fsStat') {
             const dir = resolvedDirs[msg.dirIndex];
             if (!dir) { writeSabReply(ctrl, data, { ok: false, errorCode: 'bad-descriptor' }); return; }
-            const resolved = await resolveConfinedPath(dir.realPath, msg.relPath ?? '');
+            const resolved = await resolveStatTarget(dir.realPath, msg.relPath ?? '', msg.noFollow === true);
             if (!resolved.ok) { writeSabReply(ctrl, data, { ok: false, errorCode: resolved.errorCode }); return; }
             try {
-              const info = await stat(resolved.hostPath);
+              const info = resolved.noFollow ? await lstat(resolved.hostPath) : await stat(resolved.hostPath);
+              const link = info.isSymbolicLink();
               writeSabReply(ctrl, data, {
                 ok: true,
-                type: info.isDirectory() ? 'directory' : 'regular-file',
-                size: info.size,
+                type: link ? 'symbolic-link' : (info.isDirectory() ? 'directory' : 'regular-file'),
+                size: link ? 0 : info.size,
               });
             } catch (error) {
               writeSabReply(ctrl, data, { ok: false, errorCode: mapFsError(error) });
