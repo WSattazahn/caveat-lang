@@ -82,7 +82,14 @@ writing the store:
      runner's agent and every other task's agent.
    - `answers` is a declared decision series in `interface.decisions`, distinct
      from every other task's `answers`. Let `N = series.limit` (whether
-     declared `limit N` or `window N`).
+     declared `limit N` or `window N`). For a `window N` series (`"window":
+     true` in the interface), each `max >= N` below is `max > N` instead: a
+     window series numbers its requests without end, so a revision
+     parameter's maximum is the most requests the series can ever answer.
+     When a request's number passes it, the runtime refuses its start event
+     with `input/bound_exceeded` and the request waits in `needsAttention()`
+     (`needs_attention()` in Python) as `start_refused`. A program meant to
+     run long declares a high maximum, up to `1000000000000`.
    - `agent`'s `sends` list is non-empty, and every event in that `sends` list
      declares a `number` parameter named `revision` with `min <= 1` and
      `max >= N`.
@@ -493,3 +500,10 @@ event-log entries (wall rule 5), and the store already retains the archive.
   without opening it as a file, which Windows refuses (D137), and links its
   host when the runner opens, so a `wasmtime` whose component API does not
   fit is refused then rather than failing each try (D138).
+- 2026-12-05: for a `window N` decision series, both runners refuse at
+  startup a revision parameter whose maximum is not above `N`, on the task's,
+  start and stop events. Such a series stopped at its first request past the
+  window: that request's start was refused and nothing went further (D120).
+  Section 2 now says a window series' revision maximum is the most requests
+  it can ever answer. Python's startup messages print revision bounds as
+  JavaScript does (`1..8`, not `1.0..8.0`).

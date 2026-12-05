@@ -326,7 +326,10 @@ class TestStartupValidation(unittest.TestCase):
         )
         with self.assertRaises(caveat.RunnerError) as err:
             caveat.open_runner(narrow_task, caveat.memory_store(), agent="runner", tasks=[_base_task()])
-        self.assertIn("allow 1..16", str(err.exception))
+        self.assertEqual(
+            str(err.exception),
+            "task payments event refunded's revision parameter (1..8) must allow 1..16 for series refund",
+        )
 
         start_no_key = REFUND_PROGRAM.replace(
             "event refund_started revision min 1 max 16, key id;",
@@ -557,6 +560,90 @@ class TestWallRulesAndLifecycle(unittest.TestCase):
             )
             self.assertIsNone(runner.waiting_request("refund"))
             self.assertTrue(any(item.get("history") == "refund" and item.get("record") == "refund@1" for item in runner.archive()))
+
+    def test_D120_window_series_needs_revision_maximum_past_its_window(self) -> None:
+        answered: List[int] = []
+
+        def window_task() -> Dict[str, Any]:
+            return {
+                "agent": "payments",
+                "answers": "refund",
+                "start": "refund_started",
+                "stop": "refund_stopped",
+                "attempts": 1,
+                "timeout": 5.0,
+                "perform": lambda req, report: (
+                    answered.append(req.revision),
+                    report("refunded", {"receipt": f"re_{req.revision}"}),
+                ),
+            }
+
+        start = "event refund_started revision min 1 max 1000000, key id;"
+        stop = "event refund_stopped revision min 1 max 1000000;"
+        answer = "event refunded revision min 1 max 1000000, receipt id;"
+
+        # `window 2` with a maximum of 2 would stop at the third request: refused at
+        # startup on the start, stop or answer event, as is a minimum above 1, before
+        # the store is touched.
+        for old, new, who in (
+            (
+                start,
+                "event refund_started revision min 1 max 2, key id;",
+                "start event refund_started's revision parameter (1..2)",
+            ),
+            (
+                stop,
+                "event refund_stopped revision min 1 max 2;",
+                "stop event refund_stopped's revision parameter (1..2)",
+            ),
+            (
+                answer,
+                "event refunded revision min 1 max 2, receipt id;",
+                "task payments event refunded's revision parameter (1..2)",
+            ),
+            (
+                start,
+                "event refund_started revision min 2 max 1000000, key id;",
+                "start event refund_started's revision parameter (2..1000000)",
+            ),
+        ):
+            store = caveat.memory_store()
+            with self.assertRaises(caveat.RunnerError, msg=new) as err:
+                caveat.open_runner(
+                    WINDOWED_REFUND_PROGRAM.replace(old, new), store, agent="runner", tasks=[window_task()]
+                )
+            self.assertEqual(err.exception.kind, "config")
+            self.assertEqual(
+                str(err.exception),
+                f"{who} must allow 1..3 or more for window series refund: a window series numbers its requests "
+                "without end, so this maximum is the most requests it can ever answer (declare a high one, "
+                "such as 1000000000000)",
+            )
+            self.assertEqual(store.read_log(), [])
+            self.assertIsNone(store.read_checkpoint())
+            self.assertIsNone(store.read_runner_state())
+
+        # A maximum of 3 opens and answers three requests; the fourth is refused at
+        # its start (input/bound_exceeded) and waits for a person.
+        narrow = (
+            WINDOWED_REFUND_PROGRAM.replace(start, "event refund_started revision min 1 max 3, key id;")
+            .replace(stop, "event refund_stopped revision min 1 max 3;")
+            .replace(answer, "event refunded revision min 1 max 3, receipt id;")
+        )
+        with caveat.open_runner(narrow, caveat.memory_store(), agent="runner", tasks=[window_task()]) as runner:
+            for i in range(1, 5):
+                self.assertTrue(
+                    runner.send("request_refund", {"order": f"D120-{i}", "amount": i}, agent="support")["accepted"]
+                )
+                self.assertTrue(runner.send("approve", {"order": f"D120-{i}"}, agent="manager")["accepted"])
+                runner.idle()
+            self.assertEqual(answered, [1, 2, 3])
+            attention = runner.needs_attention()
+            self.assertEqual(len(attention), 1)
+            self.assertEqual(attention[0]["id"], "refund@4")
+            self.assertEqual(attention[0]["reason"], "start_refused")
+            self.assertEqual(attention[0]["refused_start"]["origin"], "input")
+            self.assertEqual(attention[0]["refused_start"]["code"], "bound_exceeded")
 
     def test_wall_rule_6_retries_timeout_lookup_stop_ops_and_already_resolved(self) -> None:
         # 1. Retries reuse same key, timeout closes try report, provider charges once.

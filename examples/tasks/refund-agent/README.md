@@ -87,7 +87,10 @@ python -m caveat_lang run --tasks examples/tasks/refund-agent/tasks.py --store /
    ([Decision Series Windows 0.1](../../../spec/caveat-decision-windows-0.1.md))
    removes the 16-refund cap, but requires adding a `state` revision counter
    (since `history_count(refund)` caps at 16 and there is no
-   `current_revision(refund)` expression yet) and still hits the session-wide
+   `current_revision(refund)` expression yet), raising the `revision`
+   parameters' maximum above 16 (the runner refuses a window series whose
+   maximum is not past its window, and the maximum is the most refunds the
+   ledger can ever pay, so declare a high one) and still hits the session-wide
    identifier table ceiling (~13,000–21,845 refunds with
    `identifiers limit 65536`, three new identifiers per refund: `order`, `key`,
    and `receipt`).

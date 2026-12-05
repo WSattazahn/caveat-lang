@@ -292,7 +292,8 @@ test('startup checks runner/task declarations, revision bounds, store capabiliti
   const narrowTaskRev = REFUND_PROGRAM.replace('event refunded revision min 1 max 16, receipt id;', 'event refunded revision min 1 max 8, receipt id;');
   await assert.rejects(
     openRunner({ runtime: real, source: narrowTaskRev, store: memoryStore(), agent: 'runner', tasks: [baseTask()] }),
-    err => err instanceof RunnerError && err.kind === 'config' && /allow 1\.\.16/.test(err.message),
+    err => err instanceof RunnerError && err.kind === 'config'
+      && err.message === "task payments event refunded's revision parameter (1..8) must allow 1..16 for series refund",
   );
   const narrowStartRev = REFUND_PROGRAM.replace('event refund_started revision min 1 max 16, key id;', 'event refund_started revision min 2 max 16, key id;');
   await assert.rejects(
@@ -590,6 +591,70 @@ test('windowed decision series runs requests past its window size with monotonic
     assert.deepEqual(runner.needsAttention(), []);
     const archived = await runner.archive();
     assert.ok(archived.some(item => item.history === 'refund' && item.record === 'refund@1'), 'retired refund@1 departed to archive');
+  } finally {
+    await runner.close();
+  }
+});
+
+test('D120: a window series needs a revision maximum past its window, and its maximum is the most requests it answers', async () => {
+  const answered = [];
+  const windowTask = () => ({
+    agent: 'payments',
+    answers: 'refund',
+    start: 'refund_started',
+    stop: 'refund_stopped',
+    attempts: 1,
+    timeout: 5_000,
+    async perform(request, report) {
+      answered.push(request.revision);
+      await report('refunded', { receipt: `re_${request.revision}` });
+    },
+  });
+  const START = 'event refund_started revision min 1 max 1000000, key id;';
+  const STOP = 'event refund_stopped revision min 1 max 1000000;';
+  const ANSWER = 'event refunded revision min 1 max 1000000, receipt id;';
+
+  // `window 2` with a maximum of 2 would stop at the third request: refused at
+  // startup on the start, stop or answer event, as is a minimum above 1, before
+  // the store is touched.
+  for (const [from, to, who] of [
+    [START, 'event refund_started revision min 1 max 2, key id;', 'start event refund_started\'s revision parameter (1..2)'],
+    [STOP, 'event refund_stopped revision min 1 max 2;', 'stop event refund_stopped\'s revision parameter (1..2)'],
+    [ANSWER, 'event refunded revision min 1 max 2, receipt id;', 'task payments event refunded\'s revision parameter (1..2)'],
+    [START, 'event refund_started revision min 2 max 1000000, key id;', 'start event refund_started\'s revision parameter (2..1000000)'],
+  ]) {
+    const store = memoryStore();
+    await assert.rejects(
+      openRunner({ runtime: real, source: WINDOWED_REFUND_PROGRAM.replace(from, to), store, agent: 'runner', tasks: [windowTask()] }),
+      err => err instanceof RunnerError && err.kind === 'config'
+        && err.message === `${who} must allow 1..3 or more for window series refund: a window series numbers its requests without end, so this maximum is the most requests it can ever answer (declare a high one, such as 1000000000000)`,
+      to,
+    );
+    assert.deepEqual(await store.readLog(), []);
+    assert.equal(await store.readCheckpoint(), null);
+    assert.equal(await store.readRunnerState(), null);
+  }
+
+  // A maximum of 3 opens and answers three requests; the fourth is refused at
+  // its start (input/bound_exceeded) and waits for a person.
+  const narrow = WINDOWED_REFUND_PROGRAM
+    .replace(START, 'event refund_started revision min 1 max 3, key id;')
+    .replace(STOP, 'event refund_stopped revision min 1 max 3;')
+    .replace(ANSWER, 'event refunded revision min 1 max 3, receipt id;');
+  const runner = await openRunner({ runtime: real, source: narrow, store: memoryStore(), agent: 'runner', tasks: [windowTask()] });
+  try {
+    for (let i = 1; i <= 4; i++) {
+      assert.equal((await runner.send('request_refund', { order: `D120-${i}`, amount: i }, { agent: 'support' })).accepted, true);
+      assert.equal((await runner.send('approve', { order: `D120-${i}` }, { agent: 'manager' })).accepted, true);
+      await runner.idle();
+    }
+    assert.deepEqual(answered, [1, 2, 3]);
+    const attention = runner.needsAttention();
+    assert.equal(attention.length, 1);
+    assert.equal(attention[0].id, 'refund@4');
+    assert.equal(attention[0].reason, 'start_refused');
+    assert.equal(attention[0].refusedStart.origin, 'input');
+    assert.equal(attention[0].refusedStart.code, 'bound_exceeded');
   } finally {
     await runner.close();
   }
