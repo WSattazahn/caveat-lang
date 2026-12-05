@@ -156,6 +156,18 @@ function validateRevisionParam(eventInfo, series, role) {
   if (!param || param.type !== 'number') {
     throw new RunnerError('config', `${role} event ${eventInfo.name} must declare a numeric revision parameter`);
   }
+  // A window series numbers its requests without end, so the maximum is the
+  // most requests it can ever answer; one no higher than the window stops the
+  // series the first time its window would turn over (D120).
+  if (series.window === true) {
+    if (!(param.min <= 1 && param.max > series.limit)) {
+      throw new RunnerError(
+        'config',
+        `${role} event ${eventInfo.name}'s revision parameter (${param.min}..${param.max}) must allow 1..${series.limit + 1} or more for window series ${series.name}: a window series numbers its requests without end, so this maximum is the most requests it can ever answer (declare a high one, such as 1000000000000)`,
+      );
+    }
+    return;
+  }
   if (!(param.min <= 1 && param.max >= series.limit)) {
     throw new RunnerError(
       'config',

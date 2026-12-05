@@ -448,12 +448,15 @@ in two halves:
    - For a `limit N` series (`window` absent/false), each `revision` parameter
      must accept `1..N` (`min <= 1` and `max >= N`).
    - For a `window N` series (`window: true`), the series' cumulative ordinal
-     grows past `N`, so each `revision` parameter must accept `min <= 1` and at
-     least `max >= N`. Programs intended for long runs declare a high bound
-     (up to Caveat's numeric bound `1e12`, e.g. `revision min 1 max
-     1000000000000`). If a running ledger ever reaches a `revision` parameter's
-     declared `max`, the runtime refuses the start event with
-     `input/bound_exceeded`, which the runner handles as a refused start.
+     grows past `N`, so each `revision` parameter must accept `min <= 1` and
+     `max > N`: a maximum of `N` would stop the series at its first request
+     past the window, before the window ever turns over. The maximum is the
+     most requests the series can ever answer, so programs intended for long
+     runs declare a high bound (up to Caveat's numeric bound `1e12`, e.g.
+     `revision min 1 max 1000000000000`). When a request's ordinal passes a
+     `revision` parameter's declared `max`, the runtime refuses the start
+     event with `input/bound_exceeded`, which the runner handles as a refused
+     start.
 3. **Pairing with `journal window`.** For a long-running runner ledger whose
    save must stay flat, the program declares windows on its decision series,
    its streams/renewables **and** `journal window M` (large enough that normal
@@ -563,3 +566,6 @@ From [Caveat's invariants](../docs/CAVEAT_ESSENCE.md):
   `kit/test/decision-windows.test.mjs`, `python/tests/test_explain.py` and
   `python/tests/test_differential.py`; fixed the example `permission` JSON to
   match `PermissionRecord`'s `scope` field.
+- 2026-12-05: section 7's runner check for a `window N` series asks for a
+  `revision` maximum above `N` (was `max >= N`), since a maximum of `N`
+  stopped the series at its first request past the window (D120).

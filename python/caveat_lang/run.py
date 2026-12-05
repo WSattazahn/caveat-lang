@@ -27,7 +27,7 @@ from ._box_policy import (
 )
 from ._explain import explain as compute_explain
 from ._host import Host, ScopedHost, open_host, source_digest
-from ._json import format_payload
+from ._json import format_payload, js_show
 from ._store import Store, StoreInput, random_key, resolve_store
 
 RUNNER_STATE_SCHEMA = "caveat-runner-state/0.1"
@@ -262,10 +262,24 @@ def _validate_revision_param(event_info: JsonObject, series: JsonObject, role: s
     pmin = param.get("min")
     pmax = param.get("max")
     limit = series["limit"]
-    if not (isinstance(pmin, (int, float)) and isinstance(pmax, (int, float)) and pmin <= 1 and pmax >= limit):
+    numeric = isinstance(pmin, (int, float)) and isinstance(pmax, (int, float))
+    # A window series numbers its requests without end, so the maximum is the
+    # most requests it can ever answer; one no higher than the window stops the
+    # series the first time its window would turn over (D120).
+    if series.get("window") is True:
+        if not (numeric and pmin <= 1 and pmax > limit):
+            raise RunnerError(
+                "config",
+                f"{role} event {event_info['name']}'s revision parameter ({js_show(pmin)}..{js_show(pmax)}) "
+                f"must allow 1..{limit + 1} or more for window series {series['name']}: "
+                "a window series numbers its requests without end, so this maximum is the most "
+                "requests it can ever answer (declare a high one, such as 1000000000000)",
+            )
+        return
+    if not (numeric and pmin <= 1 and pmax >= limit):
         raise RunnerError(
             "config",
-            f"{role} event {event_info['name']}'s revision parameter ({pmin}..{pmax}) "
+            f"{role} event {event_info['name']}'s revision parameter ({js_show(pmin)}..{js_show(pmax)}) "
             f"must allow 1..{limit} for series {series['name']}",
         )
 
