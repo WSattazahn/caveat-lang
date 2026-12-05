@@ -1003,19 +1003,33 @@ export function createJcoBox({
           });
         });
 
+        // A try that fails inside the box (a trap, a throw, a second memory, an
+        // exit) rejects with the worker's message, so the runner can record why
+        // (D122). A try the runner ended through its signal ends quietly: the
+        // runner already knows why.
+        let failure = null;
         try {
           await new Promise(resolve => {
             let done = false;
+            let ended = false; // the worker said how the try ended
             const finish = () => {
               if (done) return;
               done = true;
               resolve();
             };
-            worker.once('message', () => {
+            worker.once('message', message => {
+              ended = true;
+              if (typeof message?.error === 'string') failure = new Error(message.error);
               worker.terminate().catch(() => {}).finally(finish);
             });
-            worker.once('error', () => finish());
-            worker.once('exit', () => finish());
+            worker.once('error', error => {
+              if (!ended) failure ??= error instanceof Error ? error : new Error(String(error));
+              finish();
+            });
+            worker.once('exit', code => {
+              if (!ended && !terminated) failure ??= new Error(`the box worker stopped (exit code ${code}) before the try ended`);
+              finish();
+            });
           });
         } finally {
           terminated = true;
@@ -1031,6 +1045,7 @@ export function createJcoBox({
           openFiles.clear();
           try { await worker.terminate(); } catch { /* ignore */ }
         }
+        if (failure && !hooks.signal?.aborted) throw failure;
       }
 
       return Object.freeze({

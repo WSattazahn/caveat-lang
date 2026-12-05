@@ -13,6 +13,12 @@ const HEX_SHA256 = /^[a-f0-9]{64}$/;
 const DEFAULT_ATTEMPTS = 1;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_FLUSH_RETRY_MS = 10;
+// Why a try or lookup ended without an answer (D122): it threw, it ran past the
+// task's timeout, or it returned without an accepted answer.
+const FAILURE_REASONS = new Set(['error', 'timed_out', 'no_answer']);
+const TRY_RETURNED = Symbol('returned');
+const TRY_TIMED_OUT = Symbol('timed out');
+const TRY_CLOSED = Symbol('closed');
 
 export class RunnerError extends Error {
   constructor(kind, message) {
@@ -23,6 +29,7 @@ export class RunnerError extends Error {
 }
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const frozenFailures = entry => Object.freeze((entry?.failures ?? []).map(failure => Object.freeze({ ...failure })));
 
 function deepFreeze(value) {
   if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return value;
@@ -133,6 +140,21 @@ function parseRunnerState(text, expectedDigest) {
             message: rec.rejection.message,
           },
         };
+      });
+    }
+    if (entry.failures !== undefined) {
+      if (!Array.isArray(entry.failures)) {
+        throw new RunnerError('store', `the stored runner state failures for ${id} is malformed`);
+      }
+      item.failures = entry.failures.map(rec => {
+        if (!isObject(rec) || !FAILURE_REASONS.has(rec.reason)
+          || !(rec.step === 'lookup' ? rec.attempt === undefined
+            : rec.step === 'perform' && Number.isSafeInteger(rec.attempt) && rec.attempt >= 1)) {
+          throw new RunnerError('store', `a stored failure for ${id} is malformed`);
+        }
+        return rec.step === 'perform'
+          ? { step: 'perform', attempt: rec.attempt, reason: rec.reason }
+          : { step: 'lookup', reason: rec.reason };
       });
     }
     normalized[id] = item;
@@ -393,12 +415,14 @@ export async function openRunner({
   flushRetryDelay = DEFAULT_FLUSH_RETRY_MS,
   box = undefined,
   protectedPaths = undefined,
+  onError = undefined,
 } = {}) {
   if (!runtime || typeof runtime.open !== 'function' || typeof runtime.interface !== 'function') {
     throw new TypeError('runtime must be a loaded Caveat runtime');
   }
   if (!store) throw new TypeError('store is required');
   if (typeof generateKey !== 'function') throw new TypeError('generateKey must be a function');
+  if (onError !== undefined && typeof onError !== 'function') throw new TypeError('onError must be a function');
   if (typeof flushRetryDelay !== 'number' || !Number.isFinite(flushRetryDelay) || flushRetryDelay < 0) {
     throw new TypeError('flushRetryDelay must be a non-negative finite number');
   }
@@ -679,6 +703,7 @@ export async function openRunner({
           stateObj.alreadyResolved = true;
         } else {
           stateObj.reportRefused = true;
+          stateObj.refusals = (stateObj.refusals ?? 0) + 1;
           try {
             await mutateRunnerState(draft => {
               const entry = ensureEntry(draft, id);
@@ -712,12 +737,12 @@ export async function openRunner({
       timer = setTimeout(() => {
         closeReport();
         if (!controller.signal.aborted) controller.abort(new Error(`task ${task.agent} timed out after ${task.timeout}ms`));
-        resolve({ timedOut: true });
+        resolve(TRY_TIMED_OUT);
       }, task.timeout);
       onCloseAbort = () => {
         closeReport();
         if (!controller.signal.aborted) controller.abort(new Error('runner closed'));
-        resolve({ closed: true });
+        resolve(TRY_CLOSED);
       };
       if (closeController.signal.aborted) onCloseAbort();
       else closeController.signal.addEventListener('abort', onCloseAbort, { once: true });
@@ -752,15 +777,19 @@ export async function openRunner({
     // Prevent unhandled rejection if work settles after a timeout.
     workPromise.catch(() => {});
 
+    let result = { outcome: 'returned' };
     try {
-      const winner = await Promise.race([workPromise, timeoutPromise]);
+      const winner = await Promise.race([workPromise.then(() => TRY_RETURNED), timeoutPromise]);
+      if (winner === TRY_TIMED_OUT) result = { outcome: 'timed_out' };
+      else if (winner === TRY_CLOSED) result = { outcome: 'closed' };
       // For boxed tasks, wait briefly for worker.terminate() cleanup after an
       // abort so no worker outlives its try or runner.close().
-      if (task.kind === 'component' && (winner?.timedOut || winner?.closed)) {
+      if (task.kind === 'component' && (winner === TRY_TIMED_OUT || winner === TRY_CLOSED)) {
         await Promise.race([workPromise.catch(() => {}), sleep(2000)]);
       }
-    } catch {
+    } catch (error) {
       // A task that throws reports nothing; retries or lookup/stop follow.
+      result = { outcome: 'error', error };
     } finally {
       clearTimeout(timer);
       if (onCloseAbort) closeController.signal.removeEventListener('abort', onCloseAbort);
@@ -768,6 +797,35 @@ export async function openRunner({
       set.delete(controller);
       if (set.size === 0) runningControllers.delete(id);
     }
+    return result;
+  }
+
+  function reportError(info) {
+    if (!onError) return;
+    try {
+      const pending = onError(Object.freeze(info));
+      if (pending && typeof pending.then === 'function') pending.then(undefined, () => {});
+    } catch { /* an onError that throws changes nothing */ }
+  }
+
+  // Record why a try or lookup ended without an answer, in runner.json and
+  // through onError (D122). Nothing is recorded when the runner closed the try,
+  // when a perform try's request is no longer waiting, or when the program
+  // refused one of the try's reports (refused_reports already says why).
+  async function noteFailure(task, id, revision, step, attempt, result, refusalsBefore, tracker) {
+    if (result.outcome === 'closed' || closing || closed || host.state !== 'open') return;
+    if ((tracker.refusals ?? 0) > refusalsBefore) return;
+    if (step === 'perform' && !isRequestWaiting(task.answers, id)) return;
+    const reason = result.outcome === 'error' ? 'error' : result.outcome === 'timed_out' ? 'timed_out' : 'no_answer';
+    const failure = step === 'perform' ? { step, attempt, reason } : { step, reason };
+    try {
+      await mutateRunnerState(draft => {
+        const item = ensureEntry(draft, id);
+        item.failures ??= [];
+        item.failures.push({ ...failure });
+      });
+    } catch { /* runner state write failed; the failure is still reported below */ }
+    reportError({ ...failure, id, series: task.answers, revision, error: result.error });
   }
 
   async function runRequestWorker(task, id, revision, key) {
@@ -796,8 +854,10 @@ export async function openRunner({
       if (closing || closed || host.state !== 'open') return true;
       if (hasAnswer()) return true;
       if (!isRequestWaiting(task.answers, id)) break;
-      await invokeWithTimeout(task, id, revision, key, task.kind === 'component' ? 'perform' : task.perform, tracker, true);
+      const refusalsBefore = tracker.refusals ?? 0;
+      const tried = await invokeWithTimeout(task, id, revision, key, task.kind === 'component' ? 'perform' : task.perform, tracker, true);
       if (hasAnswer()) return true;
+      await noteFailure(task, id, revision, 'perform', attemptsSoFar + 1, tried, refusalsBefore, tracker);
       if (tracker.reportRefused) break;
     }
 
@@ -819,8 +879,10 @@ export async function openRunner({
       }
       if (closing || closed || host.state !== 'open') return true;
       if (hasAnswer()) return true;
-      await invokeWithTimeout(task, id, revision, key, task.kind === 'component' ? 'lookup' : task.lookup, tracker);
+      const refusalsBefore = tracker.refusals ?? 0;
+      const looked = await invokeWithTimeout(task, id, revision, key, task.kind === 'component' ? 'lookup' : task.lookup, tracker);
       if (hasAnswer()) return true;
+      await noteFailure(task, id, revision, 'lookup', undefined, looked, refusalsBefore, tracker);
     }
 
     if (closing || closed || host.state !== 'open') return true;
@@ -890,7 +952,15 @@ export async function openRunner({
 
       const revision = parseRevisionOrdinal(waitingId, task.answers);
       if (revision === null) continue;
-      const key = String(generateKey({ series: task.answers, revision, id: waitingId }));
+      let key;
+      try {
+        key = String(generateKey({ series: task.answers, revision, id: waitingId }));
+      } catch (error) {
+        // A key generator that throws skips this request, not the pass; the
+        // next accepted send, flush or finished try tries again (D122).
+        reportError({ step: 'key', id: waitingId, series: task.answers, revision, error });
+        continue;
+      }
       const startResult = await host.send(task.start, { revision, key }, { agent });
       if (!startResult.handled) continue;
       if (!startResult.accepted) {
@@ -920,9 +990,9 @@ export async function openRunner({
           await schedulePass();
         }
       } catch {
-        // As in the Python runner, a pass that throws (a caller's generateKey,
-        // say) ends that pass, not the process. The request stays waiting, and
-        // the next accepted send, flush or finished try schedules again (D122).
+        // As in the Python runner, a pass that throws ends that pass, not the
+        // process; the next accepted send, flush or finished try schedules
+        // again (D122).
       } finally {
         schedulePromise = null;
       }
@@ -962,6 +1032,7 @@ export async function openRunner({
             key: startedRequests.get(id) ?? null,
             waiting,
             refusedReports: Object.freeze(structuredClone(entry?.refused_reports ?? [])),
+            failures: frozenFailures(entry),
           }));
         } else if (entry?.refused_stop) {
           list.push(Object.freeze({
@@ -973,6 +1044,7 @@ export async function openRunner({
             waiting,
             refusedStop: Object.freeze({ ...entry.refused_stop }),
             refusedReports: Object.freeze(structuredClone(entry.refused_reports ?? [])),
+            failures: frozenFailures(entry),
           }));
         } else if (entry?.refused_start && waiting) {
           list.push(Object.freeze({
@@ -984,6 +1056,7 @@ export async function openRunner({
             waiting: true,
             refusedStart: Object.freeze({ ...entry.refused_start }),
             refusedReports: Object.freeze([]),
+            failures: frozenFailures(entry),
           }));
         }
       }
