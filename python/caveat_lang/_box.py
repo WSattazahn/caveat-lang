@@ -1382,6 +1382,25 @@ class _WasmtimeBox:
         # 1. Inspect component header, imports and exports BEFORE calling wasmtime.
         inspection = validate_task_component(raw_bytes, max_component_bytes=self._max_component_bytes)
 
+        # 1b. Wasmtime itself is given only Caveat's host interface (D117). A
+        # component that imports a WASI interface would pass startup and then
+        # fail every try, so it is refused here. An engine adapter that
+        # supplies run_component provides its own host and is not limited.
+        if not callable(getattr(self._wasmtime_module, "run_component", None)):
+            wasi_imports = [
+                imp.name for imp in inspection.imports if imp.kind == "instance" and imp.name != HOST_INTERFACE
+            ]
+            if wasi_imports:
+                named = ", ".join(wasi_imports[:3])
+                if len(wasi_imports) > 3:
+                    named += f" and {len(wasi_imports) - 3} more"
+                raise RunnerError(
+                    "config",
+                    f"task {agent} component imports {named}; the Python box gives a component "
+                    f"only {HOST_INTERFACE}, not WASI files, clocks, random numbers or web calls, "
+                    "so run this task with the Node runner (caveat run)",
+                )
+
         # 2. Validate grant shape, origins and protected-path exclusions.
         normalized_grant = normalize_grant(grant)
         merged_protected = dict(protected_paths or {})

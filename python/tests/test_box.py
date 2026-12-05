@@ -1106,6 +1106,90 @@ def run_component(_bytes, mode, _req, bridge, _grant):
         self.assertEqual(recorded["waiting_val"], True)
         self.assertEqual(recorded["report_val"], {"tag": "accepted"})
 
+    def test_D117_wasmtime_engine_refuses_components_that_import_wasi_at_startup(self) -> None:
+        class StubConfig:
+            epoch_interruption = False
+            wasm_component_model = False
+
+        class StubEngine:
+            def __init__(self, _cfg: Any) -> None:
+                pass
+
+        class StubStore:
+            pass
+
+        class StubComponent:
+            def __init__(self, _eng: Any, data: bytes) -> None:
+                self.data = data
+
+        class StubLinker:
+            pass
+
+        class StubComponentNS:
+            Component = StubComponent
+            Linker = StubLinker
+
+        class StubWasmtime:
+            __name__ = "_stub_wasmtime_d117"
+            Config = StubConfig
+            Engine = StubEngine
+            Store = StubStore
+            component = StubComponentNS
+
+        wasmtime_box = caveat.create_wasmtime_box(StubWasmtime)
+        host_only = build_component_binary()
+        wasi = build_component_binary(
+            imports=(HOST_INTERFACE, "wasi:cli/environment@0.2.2", "wasi:filesystem/preopens@0.2.2")
+        )
+
+        # A component that uses only Caveat's host interface still prepares.
+        prepared = wasmtime_box.prepare_task(agent="payments", answers="refund", component=host_only)
+        prepared.dispose()
+
+        # One that imports WASI is refused at startup, naming what it asked for.
+        with self.assertRaises(caveat.RunnerError) as caught:
+            wasmtime_box.prepare_task(agent="payments", answers="refund", component=wasi)
+        self.assertEqual(caught.exception.kind, "config")
+        message = str(caught.exception)
+        self.assertIn("wasi:cli/environment@0.2.2", message)
+        self.assertIn("wasi:filesystem/preopens@0.2.2", message)
+        self.assertIn("Node runner", message)
+
+        # So open_runner fails before it touches the store.
+        with tempfile.TemporaryDirectory(prefix="caveat-py-box-d117-") as tmp:
+            store_dir = pathlib.Path(tmp) / "store"
+            with self.assertRaises(caveat.RunnerError) as opened:
+                caveat.open_runner(
+                    REFUND_PROGRAM,
+                    caveat.file_store(store_dir),
+                    agent="runner",
+                    box=wasmtime_box,
+                    tasks=[
+                        {
+                            "agent": "payments",
+                            "answers": "refund",
+                            "start": "refund_started",
+                            "stop": "refund_stopped",
+                            "attempts": 1,
+                            "timeout": 5.0,
+                            "component": wasi,
+                        }
+                    ],
+                )
+            self.assertEqual(opened.exception.kind, "config")
+            self.assertFalse((store_dir / "events.jsonl").exists())
+
+        # An engine adapter that supplies run_component provides its own host.
+        class AdapterEngine:
+            __name__ = "_stub_adapter_d117"
+
+            @staticmethod
+            def run_component(*_args: Any) -> None:
+                return None
+
+        adapter_box = caveat.create_wasmtime_box(AdapterEngine)
+        adapter_box.prepare_task(agent="payments", answers="refund", component=wasi).dispose()
+
     # ------------------------------------------------------------------ 11. CLI `python -m caveat_lang run` boxed tasks
 
     def test_cli_boxed_component_missing_wasmtime_and_tasks_with_box(self) -> None:

@@ -595,6 +595,42 @@ test('windowed decision series runs requests past its window size with monotonic
   }
 });
 
+test('D122: a generateKey that throws ends that scheduling pass, not the process, and a later pass starts the request', async () => {
+  let failing = true;
+  const keys = [];
+  const runner = await openRunner({
+    runtime: real,
+    source: REFUND_PROGRAM,
+    store: memoryStore(),
+    agent: 'runner',
+    generateKey: () => {
+      if (failing) throw new Error('key service down');
+      return 'rk_d122';
+    },
+    tasks: [baseTask({
+      async perform(request, report) {
+        keys.push(request.key);
+        await report('refunded', { receipt: 're_d122' });
+      },
+    })],
+  });
+  try {
+    assert.equal((await runner.send('request_refund', { order: 'D122', amount: 5 }, { agent: 'support' })).accepted, true);
+    assert.equal((await runner.send('approve', { order: 'D122' }, { agent: 'manager' })).accepted, true);
+    await runner.idle();
+    assert.equal(runner.waitingRequest('refund'), 'refund@1');
+    assert.deepEqual(keys, []);
+
+    failing = false;
+    await runner.flush();
+    await runner.idle();
+    assert.deepEqual(keys, ['rk_d122']);
+    assert.equal(runner.waitingRequest('refund'), null);
+  } finally {
+    await runner.close();
+  }
+});
+
 // ------------------------------------------------------------------ Wall Rule 6: retries, idempotency, timeout, lookup, stop, ops
 
 test('Wall Rule 6: retries reuse the same key, timeout closes try report, and external service executes once', async () => {

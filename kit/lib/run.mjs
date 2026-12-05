@@ -907,6 +907,10 @@ export async function openRunner({
           schedulePending = false;
           await schedulePass();
         }
+      } catch {
+        // As in the Python runner, a pass that throws (a caller's generateKey,
+        // say) ends that pass, not the process. The request stays waiting, and
+        // the next accepted send, flush or finished try schedules again (D122).
       } finally {
         schedulePromise = null;
       }
