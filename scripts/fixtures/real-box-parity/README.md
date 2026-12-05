@@ -14,6 +14,12 @@ the new outcome with its own evidence. The four Rust/C × Jco/Wasmtime runs must
 produce byte-identical `events.jsonl` and `runner.json`, and matching views
 and explanations. The components themselves must have different hashes.
 
+On a pull request that triggers the Python workflow, open **Checks → Boxed
+refund parity (Jco + Wasmtime)**. The report lists the component SHA-256 for
+each verified guest, the commit that CI checked out, and a link to the engine
+job. A missing receipt or an unsuccessful comparison step leaves the check
+red. The report preserves any individual comparisons that completed.
+
 From the repository root, build the native Python package and the JS runtime
 as in the Python workflow. Install Jco 1.43.0 and Wasmtime 51.0.0 into the test
 environment, not the package. With the repository's pinned Rust compiler and
