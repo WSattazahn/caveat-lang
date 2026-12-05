@@ -38,7 +38,7 @@ def main():
             for order, amount in orders:
                 assert runner.send("request_refund", {"order": order, "amount": amount}, agent="support")["accepted"]
                 assert runner.send("approve", {"order": order}, agent="manager")["accepted"]
-                runner.idle(25)
+                assert runner.idle(25), "the runner did not settle within 25 seconds"
                 assert runner.view()["bindings"]["refund"]["status"] == expected, runner.explain()
             result = {"view": runner.view(), "explain": runner.explain()}
         for filename in ("events.jsonl", "runner.json"):

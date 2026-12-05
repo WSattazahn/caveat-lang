@@ -1598,19 +1598,24 @@ class Runner:
                     )
         return tuple(items)
 
-    def idle(self, timeout: Optional[float] = None) -> None:
-        """Wait until all triggered starts, tries, lookups and stops have settled."""
+    def idle(self, timeout: Optional[float] = None) -> bool:
+        """Wait until all triggered starts, tries, lookups and stops have settled.
+
+        Returns ``True`` once they have (or the runner is closing). ``timeout``
+        bounds the whole wait in seconds: ``False`` means it passed first and
+        work is still running (D124).
+        """
         if not self._closed and not self._closing and not self._started:
             self.start()
         with self._cond:
-            while not self._closing and not self._closed and (
-                self._schedule_running or self._schedule_pending or bool(self._active_workers)
-            ):
-                if timeout is not None:
-                    if not self._cond.wait(timeout=timeout):
-                        break
-                else:
-                    self._cond.wait()
+            return self._cond.wait_for(
+                lambda: bool(
+                    self._closing
+                    or self._closed
+                    or not (self._schedule_running or self._schedule_pending or self._active_workers)
+                ),
+                timeout,
+            )
 
     def close(self) -> None:
         """Abort active tries, wait for workers to unwind, and release ``store.lock``."""
