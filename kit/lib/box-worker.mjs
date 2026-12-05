@@ -53,16 +53,18 @@ function encodeU32Leb(value) {
 
 // Enforces grant.memoryMb at the WebAssembly linear-memory instruction level by
 // clamping every declared memory in core section 5 to maxPages so Wasm
-// `memory.grow` fails cleanly once the cap is reached.
+// `memory.grow` fails cleanly once the cap is reached. Also returns how many
+// memories the module defines, since a try may create only one (D119).
 function clampCoreMemoryLimits(bytes, maxPages) {
   const src = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   if (src.length < 8 || src[0] !== 0x00 || src[1] !== 0x61 || src[2] !== 0x73 || src[3] !== 0x6d) {
-    return { bytes: src, initialPages: 0 };
+    return { bytes: src, initialPages: 0, memories: 0 };
   }
   const chunks = [src.subarray(0, 8)];
   const state = { offset: 8 };
   let modified = false;
   let initialPages = 0;
+  let memories = 0;
 
   while (state.offset < src.length) {
     const sectionStart = state.offset;
@@ -75,6 +77,7 @@ function clampCoreMemoryLimits(bytes, maxPages) {
     if (sectionId === 5) {
       const pState = { offset: payloadStart };
       const count = readU32Leb(src, pState);
+      memories += count;
       const patched = [...encodeU32Leb(count)];
       for (let i = 0; i < count; i++) {
         if (pState.offset >= payloadEnd) throw new RangeError('truncated core Wasm memory section');
@@ -102,7 +105,7 @@ function clampCoreMemoryLimits(bytes, maxPages) {
     state.offset = payloadEnd;
   }
 
-  if (!modified) return { bytes: src, initialPages };
+  if (!modified) return { bytes: src, initialPages, memories };
   const total = chunks.reduce((sum, part) => sum + part.length, 0);
   const out = new Uint8Array(total);
   let pos = 0;
@@ -110,7 +113,7 @@ function clampCoreMemoryLimits(bytes, maxPages) {
     out.set(part, pos);
     pos += part.length;
   }
-  return { bytes: out, initialPages };
+  return { bytes: out, initialPages, memories };
 }
 
 // ------------------------------------------------------------------ SharedArrayBuffer synchronous bridge
@@ -930,7 +933,10 @@ async function runWorker(data) {
     }
 
     const coreMap = new Map(Object.entries(coreModules));
-    let totalInitialPages = 0;
+    // grant.memoryMb holds for the whole try (D119): every memory a module
+    // defines is clamped to the grant, and a try may create only one memory,
+    // so a module instantiated twice cannot get the grant twice.
+    const definedMemories = new WeakMap();
     const getCoreModule = relPath => {
       let bytes = coreMap.get(relPath);
       if (!bytes) {
@@ -938,27 +944,22 @@ async function runWorker(data) {
         bytes = coreMap.get(clean) ?? coreMap.get(clean.split('/').at(-1));
       }
       if (!bytes) throw new Error(`missing core Wasm module ${relPath}`);
-      const remainingPages = Math.max(0, maxPages - totalInitialPages);
-      const { bytes: clamped, initialPages } = clampCoreMemoryLimits(bytes, remainingPages);
-      totalInitialPages += initialPages;
-      if (totalInitialPages > maxPages) {
-        throw new RangeError(`component total linear memory (${totalInitialPages} pages) exceeds grant.memoryMb limit (${maxPages} pages)`);
-      }
-      return new WebAssembly.Module(clamped);
+      const { bytes: clamped, memories } = clampCoreMemoryLimits(bytes, maxPages);
+      const coreModule = new WebAssembly.Module(clamped);
+      definedMemories.set(coreModule, memories);
+      return coreModule;
     };
 
-    const seenMemories = new Set();
+    let createdMemories = 0;
     const instantiateCore = (coreModule, coreImports) => {
-      const instance = new WebAssembly.Instance(coreModule, coreImports);
-      for (const value of Object.values(instance.exports)) {
-        if (value instanceof WebAssembly.Memory) seenMemories.add(value);
+      if (!definedMemories.has(coreModule)) {
+        throw new TypeError('the component glue gave instantiateCore a module the box did not load');
       }
-      let totalMemoryBytes = 0;
-      for (const memory of seenMemories) totalMemoryBytes += memory.buffer.byteLength;
-      if (totalMemoryBytes > maxBytes) {
-        throw new RangeError(`component linear memory (${totalMemoryBytes} bytes) exceeds grant.memoryMb (${grant.memoryMb} MiB)`);
+      createdMemories += definedMemories.get(coreModule);
+      if (createdMemories > 1) {
+        throw new RangeError('component creates a second linear memory; a boxed task gets one, so that grant.memoryMb holds for the whole try');
       }
-      return instance;
+      return new WebAssembly.Instance(coreModule, coreImports);
     };
 
     const instance = await transpiled.instantiate(getCoreModule, imports, instantiateCore);

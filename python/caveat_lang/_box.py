@@ -724,10 +724,12 @@ def _run_wasmtime_in_child(
     engine = engine_mod.Engine(config)
     store = engine_mod.Store(engine)
     if hasattr(store, "set_limits"):
+        # Wasmtime limits each memory's size, so the try gets one memory:
+        # memory_mb then holds for the whole try (D119).
         store.set_limits(
             memory_size=int(grant.get("memory_mb", DEFAULT_MEMORY_MB)) * 1024 * 1024,
             instances=64,
-            memories=16,
+            memories=1,
             tables=16,
         )
     if hasattr(store, "set_epoch_deadline"):

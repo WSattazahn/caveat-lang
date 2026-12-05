@@ -640,3 +640,5 @@
 {"event":"find","payload":{"number":123}}
 {"event":"find","payload":{"number":124}}
 {"event":"find","payload":{"number":125}}
+{"event":"ci_run","payload":{"green":1}}
+{"event":"approve","payload":{"item":545}}

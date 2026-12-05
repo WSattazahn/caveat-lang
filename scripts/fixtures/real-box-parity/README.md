@@ -1,6 +1,9 @@
 # Real-engine refund parity fixtures
 
 The baseline runs the same handwritten WAT component in both Jco and Wasmtime.
+It then runs a copy that instantiates its memory's module a second time: both
+engines must refuse that second memory, so every try fails and the request
+needs a person, with the same records (D119).
 The expanded test builds independent Rust and C implementations from the
 repository's `caveat-task-0.1.0.wit`. Neither guest transfers money or has WASI
 imports. The host recognizes the request record type alias emitted by the

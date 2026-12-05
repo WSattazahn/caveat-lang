@@ -14,8 +14,11 @@ def main():
         wat = pathlib.Path(source).read_text(encoding="utf-8")
         pathlib.Path(target).write_bytes(wasmtime.wat2wasm(wat))
         return
-    if mode != "run":
+    if mode not in ("run", "stopped"):
         raise ValueError(f"unknown test mode: {mode}")
+    # "stopped" runs one order whose every try must fail (D119's second memory).
+    orders = [("T-1", 500), ("T-1-corrected", 450)] if mode == "run" else [("T-1", 500)]
+    expected = "paid or failed" if mode == "run" else "needs a person"
 
     with tempfile.TemporaryDirectory(prefix="caveat-real-engine-py-") as directory:
         with caveat.open_runner(
@@ -30,11 +33,11 @@ def main():
                 "component": target, "grant": {},
             }],
         ) as runner:
-            for order, amount in [("T-1", 500), ("T-1-corrected", 450)]:
+            for order, amount in orders:
                 assert runner.send("request_refund", {"order": order, "amount": amount}, agent="support")["accepted"]
                 assert runner.send("approve", {"order": order}, agent="manager")["accepted"]
                 runner.idle(25)
-                assert runner.view()["bindings"]["refund"]["status"] == "paid or failed", runner.explain()
+                assert runner.view()["bindings"]["refund"]["status"] == expected, runner.explain()
             result = {"view": runner.view(), "explain": runner.explain()}
         for filename in ("events.jsonl", "runner.json"):
             result[filename] = (pathlib.Path(directory) / filename).read_bytes().hex()

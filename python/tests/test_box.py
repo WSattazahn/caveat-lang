@@ -1106,6 +1106,80 @@ def run_component(_bytes, mode, _req, bridge, _grant):
         self.assertEqual(recorded["waiting_val"], True)
         self.assertEqual(recorded["report_val"], {"tag": "accepted"})
 
+    def test_D119_component_that_defines_more_than_one_memory_is_refused_at_startup(self) -> None:
+        def core_module_defining_memories(count: int) -> bytes:
+            payload = _u32_leb(count) + b"\x00\x01" * count
+            return b"\x00asm\x01\x00\x00\x00" + _section(5, payload)
+
+        def core_name(text: str) -> bytes:
+            raw = text.encode("utf-8")
+            return _u32_leb(len(raw)) + raw
+
+        importing = b"\x00asm\x01\x00\x00\x00" + _section(
+            2, b"\x01" + core_name("env") + core_name("memory") + b"\x02\x00\x01"
+        )
+        base = build_component_binary()
+        one_memory = _section(1, core_module_defining_memories(1))
+
+        self.assertEqual(caveat.validate_task_component(base + one_memory).world, COMPONENT_WORLD)
+        self.assertEqual(
+            caveat.validate_task_component(base + one_memory + _section(1, importing)).world, COMPONENT_WORLD
+        )
+        with self.assertRaisesRegex(
+            caveat.RunnerError,
+            "component defines 2 linear memories; a boxed task may define only one, "
+            "so that its memory limit holds for the whole try",
+        ):
+            caveat.validate_task_component(base + one_memory + one_memory)
+        nested = _section(4, b"\x00asm\x0d\x00\x01\x00" + one_memory)
+        with self.assertRaisesRegex(caveat.RunnerError, "component defines 2 linear memories"):
+            caveat.validate_task_component(base + one_memory + nested)
+        with self.assertRaisesRegex(caveat.RunnerError, "component defines 2 linear memories"):
+            caveat.validate_task_component(base + _section(1, core_module_defining_memories(2)))
+        with self.assertRaisesRegex(caveat.RunnerError, "core module without the WebAssembly header"):
+            caveat.validate_task_component(base + _section(1, b"\x01\x02\x03\x04\x01\x00\x00\x00"))
+
+    def test_D119_wasmtime_store_gives_a_try_one_memory_capped_at_memory_mb(self) -> None:
+        recorded: Dict[str, Any] = {}
+
+        class Stop(Exception):
+            pass
+
+        class StubConfig:
+            epoch_interruption = False
+
+        class StubEngine:
+            def __init__(self, _cfg: Any) -> None:
+                pass
+
+        class StubStore:
+            def __init__(self, _engine: Any) -> None:
+                pass
+
+            def set_limits(self, **kwargs: Any) -> None:
+                recorded.update(kwargs)
+                raise Stop()
+
+        class StubWasmtime:
+            __name__ = "_stub_wasmtime_d119"
+            Config = StubConfig
+            Engine = StubEngine
+            Store = StubStore
+
+        with self.assertRaises(Stop):
+            _run_wasmtime_in_child(
+                StubWasmtime,
+                build_component_binary(),
+                "perform",
+                {"id": "refund@1", "revision": 1, "key": "rk_1", "value": 42.0, "grounds": []},
+                None,  # type: ignore[arg-type]
+                {"memory_mb": 8},
+                5.0,
+            )
+        # Wasmtime caps each memory's size, so a try may create only one memory.
+        self.assertEqual(recorded["memories"], 1)
+        self.assertEqual(recorded["memory_size"], 8 * 1024 * 1024)
+
     def test_D117_wasmtime_engine_refuses_components_that_import_wasi_at_startup(self) -> None:
         class StubConfig:
             epoch_interruption = False
