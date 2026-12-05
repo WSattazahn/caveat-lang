@@ -302,8 +302,13 @@ Exports of `caveat_lang.run` (also re-exported from `caveat_lang`):
   wraps a caller-supplied `wasmtime` module (`caveat-lang` remains strictly
   zero-dependency) and executes each boxed try inside a fresh spawned child
   process (`python -m caveat_lang._box`) with `epoch_interruption`,
-  `Store.set_limits`, parent-enforced HTTP allowlists and confined directories,
-  and forced `terminate()`/`kill()` on timeout, cancellation or `close()`.
+  `Store.set_limits`, and forced `terminate()`/`kill()` on timeout,
+  cancellation or `close()`. The child gives a component only
+  `caveat:task/host@0.1.0`: no WASI files, clocks, random numbers or web
+  calls. A component that imports a WASI interface is refused when the runner
+  opens, with `RunnerError` kind `config`, unless the engine module supplies
+  its own host (`run_component`); its grant has nothing to open. Boxed tasks
+  that need WASI run under the Node runner.
 - `open_runner(source, store, *, agent, tasks=None, generate_key=None, module_bindings=None, flush_retry_delay=0.01, box=None, protected_paths=None) -> Runner`
   - Pass `tasks=[...]` to validate and begin scheduling immediately (supporting
     Step 2 `perform`/`lookup` callables and Step 3 `component`/`grant` tasks),
@@ -429,3 +434,13 @@ event-log entries (wall rule 5), and the store already retains the archive.
   `runner.component_task(...)`, and `python -m caveat_lang run --component` /
   `--grant-*` flags) and proved byte-for-byte parity with Node's boxed runner on
   `tests/fixtures/runner-parity/refund.fixture.json`.
+- 2026-12-05: the Python boxed runner refuses at startup a component that
+  imports a WASI interface (D117), since its child links only
+  `caveat:task/host@0.1.0`; before, such a component passed startup and every
+  try failed. The Node runner's WASI shim answers `metadata-hash`,
+  `metadata-hash-at`, `is-same-object` and `future-trailers`, examines a path
+  without following its last link when asked, and answers `unsupported` for
+  the file calls it does not provide (D118). A JavaScript scheduling pass
+  that throws (a caller's `generateKey`, say) ends that pass, as in Python,
+  instead of the process; the next accepted send, flush or finished try
+  schedules again (D122).

@@ -1269,6 +1269,146 @@ test('grant.dirs confines reads and writes, enforces ro vs rw, and refuses trave
   });
 });
 
+test('D118: the WASI shim answers the file and web-call calls standard guests make', async () => {
+  await withTempDir(async dir => {
+    const storeDir = path.join(dir, 'store');
+    const outsideDir = path.join(dir, 'outside');
+    const roDir = path.join(dir, 'ro-data');
+    await mkdir(outsideDir, { recursive: true });
+    await mkdir(roDir, { recursive: true });
+    await writeFile(path.join(outsideDir, 'secret.txt'), 'TOP_SECRET');
+    await writeFile(path.join(roDir, 'hello.txt'), 'hello');
+    await writeFile(path.join(roDir, 'other.txt'), 'other');
+
+    let symlinkCreated = false;
+    try {
+      await symlink(path.join(outsideDir, 'secret.txt'), path.join(roDir, 'escape-link.txt'));
+      symlinkCreated = true;
+    } catch {
+      symlinkCreated = false;
+    }
+
+    const glue = `
+      export async function instantiate(_getCoreModule, imports) {
+        const host = imports['caveat:task/host@0.1.0'];
+        const preopens = imports['wasi:filesystem/preopens@0.2.2'];
+        const types = imports['wasi:filesystem/types@0.2.2'];
+        const http = imports['wasi:http/types@0.2.2'];
+        const same = (a, b) => typeof a.lower === 'bigint' && typeof a.upper === 'bigint'
+          && a.lower === b.lower && a.upper === b.upper;
+        const code = fn => { try { fn(); return 'ok'; } catch (e) { return e; } };
+        return {
+          perform() {
+            const [[root]] = preopens.getDirectories();
+
+            // wasi-libc opens a preopen's own folder as '.', hashes it, lists
+            // it, and hashes every entry without following links.
+            const self = root.openAt({ symlinkFollow: true }, '.', { directory: true }, { read: true });
+            if (!same(self.metadataHash(), root.metadataHash())) throw new Error('. hashes differently');
+            if (!self.isSameObject(root)) throw new Error('. is not its preopen');
+            const names = [];
+            const stream = self.readDirectory();
+            for (let entry = stream.readDirectoryEntry(); entry; entry = stream.readDirectoryEntry()) {
+              self.metadataHashAt({ symlinkFollow: false }, entry.name);
+              names.push(entry.name);
+            }
+            const expected = ${JSON.stringify(symlinkCreated)}
+              ? 'escape-link.txt,hello.txt,other.txt' : 'hello.txt,other.txt';
+            if (names.sort().join(',') !== expected) throw new Error('listed ' + names.join(','));
+
+            // The same path gives the same hash; another file another hash.
+            const file = self.openAt({ symlinkFollow: true }, 'hello.txt', {}, { read: true });
+            if (!same(file.metadataHash(), root.metadataHashAt({ symlinkFollow: true }, 'hello.txt'))) {
+              throw new Error('hello.txt hashes differently through . and its preopen');
+            }
+            if (same(file.metadataHash(), root.metadataHashAt({ symlinkFollow: true }, 'other.txt'))) {
+              throw new Error('two files share a hash');
+            }
+            if (file.isSameObject(root)) throw new Error('a file is its folder');
+
+            // Refusals keep their codes.
+            const missing = code(() => root.metadataHashAt({ symlinkFollow: true }, 'absent.txt'));
+            if (missing !== 'no-entry') throw new Error('absent file: ' + missing);
+            const parent = code(() => root.metadataHashAt({ symlinkFollow: false }, '../outside/secret.txt'));
+            if (parent !== 'not-permitted') throw new Error('parent path: ' + parent);
+            if (${JSON.stringify(symlinkCreated)}) {
+              const link = root.statAt({ symlinkFollow: false }, 'escape-link.txt');
+              if (link.type !== 'symbolic-link' || link.size !== 0n) throw new Error('link stat ' + link.type);
+              const followed = code(() => root.statAt({ symlinkFollow: true }, 'escape-link.txt'));
+              if (followed !== 'not-permitted') throw new Error('followed link: ' + followed);
+              const opened = code(() => root.openAt({ symlinkFollow: true }, 'escape-link.txt', {}, { read: true }));
+              if (opened !== 'not-permitted') throw new Error('opened link: ' + opened);
+            }
+
+            // Every descriptor call WASI 0.2 names exists; the ones the shim
+            // does not provide answer unsupported instead of trapping.
+            for (const name of ['readViaStream', 'writeViaStream', 'appendViaStream', 'advise', 'syncData',
+              'getFlags', 'getType', 'setSize', 'setTimes', 'read', 'write', 'readDirectory', 'sync',
+              'createDirectoryAt', 'stat', 'statAt', 'setTimesAt', 'linkAt', 'openAt', 'readlinkAt',
+              'removeDirectoryAt', 'renameAt', 'symlinkAt', 'unlinkFileAt', 'isSameObject', 'metadataHash',
+              'metadataHashAt']) {
+              if (typeof types.Descriptor.prototype[name] !== 'function') throw new Error('Descriptor lacks ' + name);
+            }
+            for (const call of [() => file.sync(), () => file.syncData(), () => root.renameAt('hello.txt', root, 'moved.txt')]) {
+              const answer = code(call);
+              if (answer !== 'unsupported') throw new Error('unprovided call answered ' + answer);
+            }
+            file.close();
+
+            // A finished web-call body hands back future trailers, holding none.
+            if (typeof http.FutureTrailers !== 'function') throw new Error('no FutureTrailers');
+            const trailers = http.IncomingBody.finish(undefined);
+            if (!(trailers instanceof http.FutureTrailers)) throw new Error('finish gave no FutureTrailers');
+            trailers.subscribe().block();
+            const first = trailers.get();
+            if (first?.tag !== 'ok' || first.val?.tag !== 'ok' || first.val.val !== undefined) {
+              throw new Error('trailers: ' + JSON.stringify(first));
+            }
+            if (trailers.get()?.tag !== 'err') throw new Error('trailers taken twice');
+
+            host.report('refunded', JSON.stringify({ receipt: 'shim-ok' }));
+          },
+          lookup() {},
+        };
+      }
+    `;
+
+    const componentBytes = buildComponentBinary({
+      imports: [HOST_INTERFACE, 'wasi:filesystem/preopens@0.2.2', 'wasi:filesystem/types@0.2.2', 'wasi:http/types@0.2.2'],
+      tag: 'shim-calls',
+    });
+
+    const runner = await openRunner({
+      runtime: real,
+      source: REFUND_PROGRAM,
+      store: await fileStore(storeDir),
+      agent: 'runner',
+      box: createJcoBox({ jco: makeTestJco({ 'shim-calls': { glue } }) }),
+      tasks: [{
+        agent: 'payments',
+        answers: 'refund',
+        start: 'refund_started',
+        stop: 'refund_stopped',
+        attempts: 1,
+        timeout: 5000,
+        component: componentBytes,
+        grant: { dirs: [{ path: roDir, guest: '/ro', mode: 'ro' }] },
+      }],
+    });
+    try {
+      await runner.send('request_refund', { order: 'SHIM-1', amount: 12 }, { agent: 'support' });
+      await runner.send('approve', { order: 'SHIM-1' }, { agent: 'manager' });
+      await runner.idle();
+
+      assert.equal(runner.view().bindings.refund.status, 'paid or failed');
+      const lines = (await readFile(path.join(storeDir, 'events.jsonl'), 'utf8')).trim().split('\n').map(l => JSON.parse(l));
+      assert.deepEqual(lines.filter(l => l.event === 'refunded').map(l => l.payload.receipt), ['shim-ok']);
+    } finally {
+      await runner.close();
+    }
+  });
+});
+
 // ------------------------------------------------------------------ 9. CLI `caveat run` boxed component support
 
 test('caveat run CLI reports actionable exit 2 when @bytecodealliance/jco is absent and runs boxed tasks exported with box', async () => {

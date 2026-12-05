@@ -44,7 +44,7 @@ and `caveat serve --http` maps the same lifecycle over local HTTP:
 | Is a decision currently in force? | `host.permits(decision)` | `host.permits(decision)` | `{"op":"view"}` (read `commitments` / `decision_series`) |
 | Is a revision waiting for an outcome? | `host.waitingRequest(series)` | `host.waiting_request(series)` | `{"op":"view"}` |
 | What does a decision rest on? | `host.assessment(decision)`, `host.history(decision)` | `host.assessment(decision)`, `host.history(decision)` | `{"op":"explain"}` |
-| What rests on this evidence or caveat? | `host.dependents(name)` | `host.dependents(name)` | `{"op":"dependents","subject":name}` |
+| What rests on this evidence or caveat? | `host.dependents(name)` | `host.dependents(name)` | `{"op":"dependents","of":name}` |
 
 **`permits` vs. `waitingRequest` / `waiting_request`:** in Caveat, resolving a
 decision (`resolve`) records its outcome without reopening it

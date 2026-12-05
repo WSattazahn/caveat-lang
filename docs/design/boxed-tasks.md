@@ -86,7 +86,7 @@ bypassed via raw sockets.
 | Runner | Component engine | Isolation boundary per try | WASI host implementation |
 | --- | --- | --- | --- |
 | **JavaScript (Node 20+)** | `@bytecodealliance/jco` transpilation to ES/Wasm modules, instantiated inside a Node `worker_threads.Worker` | Fresh worker (or clean per-try worker termination) killed via `worker.terminate()` on timeout or `close()` | Caveat's own deny-by-default WASI 0.2 host shim inside the worker, with `waiting()`, `report()` and allowlisted HTTP bridged to the runner/host policy |
-| **Python (CPython 3.9+, 64-bit)** | `wasmtime` (`wasmtime.component`) with `epoch_interruption` enabled, executed inside an isolated spawned child process | Child process killed via `terminate()` / `kill()` on timeout, cancellation or `close()` (with epoch ticks as defense-in-depth for CPU loops) | Caveat's own deny-by-default WASI 0.2 host bindings on `wasmtime.component.Linker`, including Caveat's host-enforced `wasi:http/outgoing-handler` |
+| **Python (CPython 3.9+, 64-bit)** | `wasmtime` (`wasmtime.component`) with `epoch_interruption` enabled, executed inside an isolated spawned child process | Child process killed via `terminate()` / `kill()` on timeout, cancellation or `close()` (with epoch ticks as defense-in-depth for CPU loops) | Caveat's host interface (`caveat:task/host@0.1.0`) on `wasmtime.component.Linker`. In 1.7 the Python runner has no WASI host yet: it refuses at startup a component that imports any WASI interface (D117), so files, clocks, random numbers and web calls run only under Node |
 
 Why this split:
 
@@ -106,8 +106,11 @@ Why this split:
    exposes host filesystem/env/network unless explicitly stripped, and its
    network toggle is coarse on/off; `wasmtime-py`'s prebuilt bindings do not
    provide host-allowlisted `wasi:http/outgoing-handler` (`docs/design/general-layer.md: L836-847`).
-   Both runners therefore bind **Caveat's own deny-by-default WASI 0.2 host
-   layer** so the exact same grant rules apply in JavaScript and Python.
+   The Node runner therefore binds **Caveat's own deny-by-default WASI 0.2
+   host layer**. The Python runner's WASI layer is not built yet: in 1.7 it
+   gives a component only `caveat:task/host@0.1.0` and refuses at startup a
+   component that imports any WASI interface (D117), so no grant is open to a
+   Python boxed task.
 4. **Synchronous `report` / `waiting` across the isolation boundary.**
    - In Node, the `Worker` communicates `waiting()` and `report(event, payloadJson)`
      back to the runner thread synchronously via `MessagePort` +
@@ -359,7 +362,8 @@ tasks: [{
 
 Python uses the matching snake_case keys (`memory_mb`, `max_http_bytes`,
 `allow_loopback_http`) and also accepts `component` + `grant` in task dicts or
-`@runner.component_task(...)`.
+`@runner.component_task(...)`. In 1.7 it validates a grant the same way, but
+its components cannot import the WASI interfaces a grant opens (D117).
 
 ### Startup validation rules on `grant`
 

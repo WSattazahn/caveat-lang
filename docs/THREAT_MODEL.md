@@ -179,7 +179,8 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
     inert stubs (empty env/args, no directories, no HTTP, no raw sockets, zeroed
     clock/seed, denied cryptographic randomness), and any import outside
     `caveat:task/host@0.1.0` and allowed WASI `0.2.x` interfaces fails startup
-    before calling the engine or touching the store.
+    before calling the engine or touching the store. The Python runner has no
+    WASI host in 1.7, so it refuses every WASI import at startup (D117).
   - *No store or host-code grants:* startup resolves symlinks (`realpath`) and
     refuses any `grant.dirs` entry that equals, contains or lies inside the
     store directory, any `.wasm` component or `--tasks` module path, the `.cav`
@@ -197,9 +198,10 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
     terminated via `worker.terminate()`, with all filesystem and HTTP calls
     executed and aborted in `kit/lib/box-node.mjs`) and in Python inside a fresh
     spawned child process (`python -m caveat_lang._box`, with clean environment,
-    `wasmtime` `epoch_interruption` and `Store.set_limits`, parent-side HTTP and
-    directory enforcement, and forced `terminate()`/`kill()` on `timeout`,
-    cancellation or `close()`). Core linear memory limits are capped by
+    `wasmtime` `epoch_interruption` and `Store.set_limits`, only Caveat's
+    host interface linked (in 1.7 a component that imports any WASI interface
+    is refused at startup, D117), and forced `terminate()`/`kill()` on
+    `timeout`, cancellation or `close()`). Core linear memory limits are capped by
     `grant.memoryMb` / `memory_mb`, `maxComponentBytes` / `max_component_bytes`
     and `prepareTimeout` / `prepare_timeout` bound startup loading and
     compilation/transpilation, and `maxHttpBytes` / `maxReportBytes` /
