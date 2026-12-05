@@ -575,6 +575,12 @@ Only small ledgers gain from it.
 
 ### The runner
 
+The sketches below illustrate the runner API. The runnable
+[JavaScript and Python refund modules](../../examples/tasks/refund-agent/README.md#check-a-receipt-against-the-provider-record)
+also read the provider record by the runner-owned key and verify the frozen
+order, reported amount, receipt and status before reporting completion. Use
+those modules for the complete provider-record checks and recovery examples.
+
 The runner is the one place tasks run. It is built on the starter host with
 the event log on, so it persists and restarts as the starter does
 ([starter guide](../../kit/docs/STARTER.md)). A sketch of the JavaScript form,

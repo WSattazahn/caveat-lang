@@ -31,6 +31,22 @@ receipt comparison is extended with a separate reported amount, checked
 against the exact approved revision, and a corrected report after refusal.
 Human review, authoring time and the broader Step 4 scenarios remain open.
 
+The trial's result gate requires the two stale-report cases to pass their
+source checkers and actually execute. A static rejection in either case fails
+the trial. The amount case must show the exact policy refusal, unchanged
+records and successful correction on the same ledger; the receipt case must
+show the accepted wrong identifier and the independent comparison detecting
+it. Mutation checks exercise these requirements against each run's real
+observations.
+
+The runnable [JavaScript and Python refund adapters](../../examples/tasks/refund-agent/README.md#check-a-receipt-against-the-provider-record)
+also reconcile proposed reports with a provider record read by the runner's
+idempotency key. They bind it to the frozen order and check its amount, receipt
+and status before reporting. This is a trusted host integration using a
+synthetic provider. The three-language trial continues to measure direct
+reporting, and ability-bearing tasks still need the input and grant review
+described above.
+
 ## Second experiment: changed document
 
 The existing claim checker expects a number, not an ID. A bounded conditional

@@ -267,6 +267,7 @@ jobs:
             --jco-root "$RUNNER_TEMP/caveat-box-engine" \
             --wasm-tools "$RUNNER_TEMP/caveat-guest-tools/wasm-tools-1.264.0-x86_64-linux/wasm-tools" \
             --control-component "$build/refund/task.wasm" --target-dir "$build/target" > "$build/cavtask-trial.json"
+          node "$trial/test-results.mjs" "$build/cavtask-trial.json" "$build/python-trial.json" "$build/typescript-trial.json"
           node "$trial/summarize.mjs" "$build/cavtask-trial.json" "$build/python-trial.json" "$build/typescript-trial.json"
       - name: The example agent runs
         run: /tmp/test/bin/python python/examples/claim_checker.py

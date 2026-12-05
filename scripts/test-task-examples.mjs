@@ -76,7 +76,9 @@ for (const method of ['perform', 'lookup']) {
       },
       async findByKey(key) {
         const paid = await payments.findByKey(key);
-        return method === 'lookup' && stale && paid?.amount === 450 ? { ...paid, amount: 500 } : paid;
+        // The provider's response and authoritative record agree on 500.
+        // Caveat must still reject it against the frozen approval of 450.
+        return stale && paid?.amount === 450 ? { ...paid, amount: 500 } : paid;
       },
     };
     const [task] = createRefundTasks(provider, { attempts: 1 });
@@ -131,6 +133,221 @@ for (const method of ['perform', 'lookup']) {
     } finally {
       await runner.close();
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+test('refund-agent: mock responses and inspection views cannot rewrite the provider record', async () => {
+  const payments = createMockPayments();
+  const input = { order: 'same-amount-A', amount: 450, idempotencyKey: 'provider-A', signal: new AbortController().signal };
+  const response = await payments.refund(input);
+  const original = { ...response };
+  response.id = 'borrowed-receipt';
+  response.order = 'same-amount-B';
+  response.amount = 500;
+  const repeated = await payments.refund(input);
+  assert.deepEqual(repeated, original);
+  repeated.paid = false;
+  const lookup = await payments.findByKey(input.idempotencyKey);
+  lookup.id = 'changed-lookup';
+  const inspected = payments.ledger;
+  inspected.get(input.idempotencyKey).amount = 0;
+  inspected.delete(input.idempotencyKey);
+  assert.deepEqual(await payments.findByKey(input.idempotencyKey), original);
+  assert.deepEqual(payments.ledger.get(input.idempotencyKey), original);
+});
+
+for (const fault of ['borrowed-receipt', 'wrong-order-record', 'unsupported-decline']) {
+  test(`refund-agent: ${fault} is refused before dispatch and a verified lookup settles the same ledger`, async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'caveat-refund-provider-'));
+    const payments = createMockPayments();
+    const lookups = [];
+    let faulty = true;
+    let original;
+    const provider = {
+      async refund(input) {
+        const paid = await payments.refund(input);
+        if (input.order === 'same-amount-A') original = paid;
+        if (faulty && input.order === 'same-amount-B') {
+          if (fault === 'borrowed-receipt') return { ...paid, id: original.id };
+          if (fault === 'unsupported-decline') return { ...paid, paid: false, declined: true, id: null };
+        }
+        return paid;
+      },
+      async findByKey(key) {
+        lookups.push(key);
+        const paid = await payments.findByKey(key);
+        return faulty && paid?.order === 'same-amount-B' && fault === 'wrong-order-record' ? original : paid;
+      },
+    };
+    const [task] = createRefundTasks(provider, { attempts: 1 });
+    const observations = [];
+    const runner = await openRunner({
+      runtime: await loadRuntimeFromDirectory(),
+      source: await readFile(path.join(ROOT, 'examples/tasks/refund-agent/refund.cav'), 'utf8'),
+      store: await fileStore(directory), agent: 'runner', generateKey: request => 'provider-' + request.id,
+      tasks: [{
+        ...task,
+        async perform(request, report) {
+          if (request.revision === 1) return task.perform(request, report);
+          const before = runner.snapshot();
+          const logBefore = await readFile(path.join(directory, 'events.jsonl'));
+          let failure;
+          let reports = 0;
+          try {
+            await task.perform(request, async (event, payload) => {
+              reports += 1;
+              return report(event, payload);
+            });
+          } catch (error) { failure = error.message; }
+          observations.push({ before, after: runner.snapshot(), failure, reports,
+            sameLog: logBefore.equals(await readFile(path.join(directory, 'events.jsonl'))) });
+          faulty = false;
+          await task.lookup(request, report);
+        },
+      }],
+    });
+    try {
+      for (const order of ['same-amount-A', 'same-amount-B']) {
+        assert.equal((await runner.send('request_refund', { order, amount: 450 }, { agent: 'support' })).accepted, true);
+        assert.equal((await runner.send('approve', { order }, { agent: 'manager' })).accepted, true);
+        await runner.idle();
+      }
+      assert.equal(observations.length, 1);
+      const observation = observations[0];
+      assert.equal(observation.failure, 'Payment provider record does not match this refund report.');
+      assert.equal(observation.reports, 0, 'unverified evidence must never reach report');
+      assert.deepEqual(observation.after, observation.before);
+      assert.equal(observation.sameLog, true);
+      assert.equal(observation.after.decision_series.refund.revisions[1].outcome, undefined);
+      assert.equal(observation.after.reading_streams.receipts.occurrences.length, 1);
+      const explanation = await runner.explain();
+      assert.deepEqual(explanation.events.filter(event => event.event === 'refunded').map(event => event.payload), [
+        { revision: 1, receipt: 're_provider-refund@1', amount: 450 },
+        { revision: 2, receipt: 're_provider-refund@2', amount: 450 },
+      ]);
+      assert.equal(explanation.events.some(event => event.event === 'refund_failed'), false);
+      assert.deepEqual(lookups, ['provider-refund@1', 'provider-refund@2', 'provider-refund@2']);
+      assert.equal(payments.calls, 2, 'recovery reads the existing payment instead of paying again');
+      assert.equal(runner.view().bindings.refund.status, 'paid or failed');
+    } finally {
+      await runner.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+}
+
+const invalidProviderRecords = [
+  { name: 'missing', record: () => null },
+  { name: 'unpaid', record: paid => ({ ...paid, paid: false, declined: false, id: null }) },
+  { name: 'ambiguous status', record: paid => ({ ...paid, declined: true }) },
+  { name: 'empty receipt', record: paid => ({ ...paid, id: '  ' }) },
+  { name: 'nonfinite amount', record: paid => ({ ...paid, amount: Number.NaN }) },
+  { name: 'wrong order', record: paid => ({ ...paid, order: 'another-order-with-the-same-amount' }) },
+  { name: 'wrong-amount decline', candidate: true,
+    record: paid => ({ ...paid, paid: false, declined: true, id: null, amount: paid.amount + 1 }) },
+];
+
+for (const invalid of invalidProviderRecords) {
+  test(`refund-agent: ${invalid.name} provider evidence leaves the refund unresolved`, async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'caveat-refund-unverified-'));
+    const payments = createMockPayments();
+    const provider = {
+      async refund(input) {
+        const record = await payments.refund(input);
+        return invalid.candidate ? invalid.record(record) : record;
+      },
+      async findByKey(key) { return invalid.record(await payments.findByKey(key)); },
+    };
+    const [task] = createRefundTasks(provider, { attempts: 1 });
+    const observations = [];
+    let reports = 0;
+    const observe = method => async (request, report) => {
+      const before = runner.snapshot();
+      const logBefore = await readFile(path.join(directory, 'events.jsonl'));
+      let failure;
+      try {
+        return await task[method](request, async (event, payload) => {
+          reports += 1;
+          return report(event, payload);
+        });
+      } catch (error) {
+        failure = error.message;
+        throw error;
+      } finally {
+        observations.push({ method, failure, before, after: runner.snapshot(),
+          sameLog: logBefore.equals(await readFile(path.join(directory, 'events.jsonl'))) });
+      }
+    };
+    const runner = await openRunner({
+      runtime: await loadRuntimeFromDirectory(),
+      source: await readFile(path.join(ROOT, 'examples/tasks/refund-agent/refund.cav'), 'utf8'),
+      store: await fileStore(directory), agent: 'runner', generateKey: () => 'unverified-refund',
+      tasks: [{ ...task, perform: observe('perform'), lookup: observe('lookup') }],
+    });
+    try {
+      await runner.send('request_refund', { order: 'approved-order', amount: 450 }, { agent: 'support' });
+      await runner.send('approve', { order: 'approved-order' }, { agent: 'manager' });
+      await runner.idle();
+      assert.equal(reports, 0);
+      assert.deepEqual(observations.map(item => item.method), ['perform', 'lookup']);
+      for (const observation of observations) {
+        assert.deepEqual(observation.after, observation.before);
+        assert.equal(observation.sameLog, true);
+        assert.equal(observation.failure, invalid.name === 'missing' && observation.method === 'lookup'
+          ? undefined : 'Payment provider record does not match this refund report.');
+      }
+      const snapshot = runner.snapshot();
+      assert.equal(snapshot.decision_series.refund.revisions[0].outcome, undefined);
+      assert.equal(snapshot.reading_streams.receipts.occurrences.length, 0);
+      assert.equal(snapshot.reading_streams.failures.occurrences.length, 0);
+      assert.equal(runner.view().bindings.refund.status, 'needs a person');
+      const explanation = await runner.explain();
+      assert.deepEqual(explanation.events.map(event => event.event), [
+        'request_refund', 'approve', 'refund_started', 'refund_stopped',
+      ]);
+    } finally {
+      await runner.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+}
+
+for (const mode of ['paid-timeout', 'definite-decline', 'lost-decline-response']) {
+  test(`refund-agent: ${mode} settles only with the matching provider record`, async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'caveat-refund-evidence-'));
+    const declined = mode !== 'paid-timeout';
+    const payments = createMockPayments({
+      shouldTimeout: () => !declined, recordOnTimeout: true, shouldDecline: () => declined,
+    });
+    const provider = {
+      async refund(input) {
+        const result = await payments.refund(input);
+        if (mode === 'lost-decline-response') throw new Error('the response was lost after the provider recorded the decline');
+        return result;
+      },
+      findByKey: key => payments.findByKey(key),
+    };
+    const runner = await openRunner({
+      runtime: await loadRuntimeFromDirectory(),
+      source: await readFile(path.join(ROOT, 'examples/tasks/refund-agent/refund.cav'), 'utf8'),
+      store: await fileStore(directory), agent: 'runner', generateKey: () => 'settled-refund',
+      tasks: createRefundTasks(provider, { attempts: 1, timeout: 50 }),
+    });
+    try {
+      await runner.send('request_refund', { order: 'verified-order', amount: 450 }, { agent: 'support' });
+      await runner.send('approve', { order: 'verified-order' }, { agent: 'manager' });
+      await runner.idle();
+      const explanation = await runner.explain();
+      assert.deepEqual(explanation.events.map(event => event.event), [
+        'request_refund', 'approve', 'refund_started', declined ? 'refund_failed' : 'refunded',
+      ]);
+      assert.equal(runner.snapshot().decision_series.refund.revisions[0].outcome.value, declined ? 0 : 1);
+      assert.equal(payments.calls, 1, 'lookup must not submit another refund');
+      assert.equal(runner.needsAttention().length, 0);
+    } finally {
+      await runner.close();
+      await rm(directory, { recursive: true, force: true });
     }
   });
 }

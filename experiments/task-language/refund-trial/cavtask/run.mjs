@@ -156,15 +156,14 @@ try {
     await writeFile(task, input, 'utf8');
     const result = command(process.execPath, [checker, 'check', task, program]);
     const row = {id, taskSha256: sha(input)};
-    if (result.status !== 0) {
-      assert.notEqual(id, 'correct', 'the clean control failed its actual checker: ' + result.stderr);
-      assert.equal(result.status, 1, result.stderr);
+    if (error) {
+      assert.equal(result.status, 1, id + ' must be rejected by the checker: ' + result.stderr);
       assert.match(result.stderr, /^task line \d+: /, 'an infrastructure failure is not a source diagnostic');
-      if (error) assert.match(result.stderr, error);
+      assert.match(result.stderr, error);
       results.push({...row, static: 'rejected', diagnostic: result.stderr.trim(), runtime: 'not-run', recorded: []});
       continue;
     }
-    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.status, 0, id + ' must reach the runtime: ' + result.stderr);
     assert.equal(JSON.parse(result.stdout).status, 'checked');
     const build = join(dir, id);
     let component = id === 'correct' && values['control-component'];
@@ -201,6 +200,7 @@ try {
       assert.deepEqual(reports.map(report => report.amount), [500, 450]);
     }
     if (id === 'stale-receipt') {
+      assert.equal(observations.refusal, undefined, 'the stale receipt must reach the independent comparison');
       assert.deepEqual(receipts, [expected[0], {revision: 2, receipt: 'synthetic-500'}]);
       assert.deepEqual(reports.map(report => report.amount), [500, 450]);
     }

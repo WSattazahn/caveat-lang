@@ -77,6 +77,45 @@ not independently verify a payment provider's records.
 stale provider amounts through both task entry points and verify that the
 valid 450 report is accepted after the stale report is refused.
 
+## Check a receipt against the provider record
+
+The runnable JavaScript and Python task modules also check the payment
+provider's record before reporting completion. After `refund` returns, the
+adapter retrieves the record with the runner-owned `request.key`, using
+`findByKey` or `find_by_key`. It checks the proposed result against that record:
+the order must match the request's frozen ticket ground, the amount and
+receipt must agree, and the status must be an unambiguous payment or decline.
+A paid record must have a nonempty receipt ID. The adapter compares IDs as
+opaque strings, including when two refunds have the same amount.
+
+A missing, malformed or inconsistent record raises an adapter error before
+`report` is called. An unavailable provider read follows the same retry path.
+The snapshot and accepted-event log stay unchanged at that verification
+boundary. The runner may subsequently recover through `lookup`, retry, or
+record its stop and request human attention. A corrected provider record can
+settle the original revision on the same ledger.
+
+`lookup` reads by the same recorded key and applies the same order, status and
+receipt checks. No record gives no answer. An explicit decline can be reported
+as `refund_failed` only when its amount matches the frozen request value;
+ambiguous or mismatched evidence leaves the request unresolved. Paid records
+continue through the program's amount guard, which compares the supplied
+amount with the approval for that revision.
+
+The mock provider returns detached records from payment, lookup and inspection
+calls. Changing a proposed receipt therefore cannot change the independent
+record used to check it. The integration tests cover a stale receipt with a
+correct amount, another order with the same amount, absent or invalid records,
+lost responses, and recovery on the same ledger. They also mutate returned
+records to check that the provider's stored data remains intact.
+
+This is verification by the host adapter before dispatch. The trusted input
+is the provider's by-key read; this in-memory provider is a synthetic example.
+The direct-session and boxed [three-language trial](../../../experiments/task-language/refund-trial/README.md)
+measures the program's own checks and its independent receipt comparison.
+Real provider authentication and payment confirmation require a real provider
+integration at this boundary.
+
 ## What the language made the author work around
 
 1. **One waiting request at a time per series (Limit 1).** Because only the

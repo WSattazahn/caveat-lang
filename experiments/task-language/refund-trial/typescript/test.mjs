@@ -156,8 +156,8 @@ try {
     const compilation = tsc('--strict', '--noEmitOnError', '--module', 'nodenext', '--target', 'es2022',
       '--lib', 'ES2022,ESNext.Disposable,DOM', '--pretty', 'false', entry);
     const diagnostic = compilation.stdout + compilation.stderr;
-    if (compilation.status !== 0) {
-      assert.ok(example.from, 'the unmodified TypeScript example must compile:\n' + diagnostic);
+    if (['missing-field', 'wrong-agent'].includes(example.id)) {
+      assert.notEqual(compilation.status, 0, example.id + ' must be rejected by TypeScript');
       const editedLine = author.slice(0, author.indexOf(example.from)).split('\n').length;
       const errors = diagnostic.split(/\r?\n/).filter(line => /\berror TS\d+:/.test(line));
       assert.ok(errors.length, 'compiler process failed without a TypeScript diagnostic:\n' + diagnostic);
@@ -174,6 +174,7 @@ try {
       results.push({ id: example.id, static: 'rejected', diagnostic: messages, runtime: 'not-run', recorded: [] });
       continue;
     }
+    assert.equal(compilation.status, 0, example.id + ' must reach the runtime:\n' + diagnostic);
     const js = pathToFileURL(join(scratch, example.id + '.mjs')).href;
     const reportRefund = (await import(js)).reportRefund;
     if (example.id === 'correct') correction = reportRefund;
@@ -186,7 +187,8 @@ try {
       assert.equal(run.runtime, 'rejected');
       assert.equal(run.recovery.matchesExpected, true);
     }
-    if (example.id === 'stale-receipt' && run.runtime === 'accepted') {
+    if (example.id === 'stale-receipt') {
+      assert.equal(run.runtime, 'accepted', 'the stale receipt must reach the independent comparison');
       assert.deepEqual(run.recorded, [expected[0], { revision: 2, receipt: 'synthetic-500' }]);
       assert.deepEqual(run.reportedAmounts, [500, 450]);
     }

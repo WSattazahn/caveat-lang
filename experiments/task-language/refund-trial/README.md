@@ -62,6 +62,21 @@ actual checker results and execute every statically accepted case against the
 real ledger. A checker or environment failure outside the seeded source is a
 failed trial, not a detected mistake.
 
+The result gate also requires the expected detection stage for every case.
+Both stale-report edits must pass their checker and run: an unexpected static
+rejection fails the trial even when its diagnostic names the edited line. The
+amount case must include the exact policy refusal, complete refusal-boundary
+immutability observations and successful correction; the stale-receipt case
+must show the accepted wrong identifier. `test-results.mjs` mutates copies of
+the actual three results to verify that lost execution, missing recovery and
+incorrect observations make the gate fail.
+
+The runnable [JS and Python payment adapters](../../../examples/tasks/refund-agent/README.md#check-a-receipt-against-the-provider-record)
+separately check provider records by the runner-owned request key before
+reporting. The direct sessions and boxed guests measured here use the
+pass-through reporting boundary described below, so the table continues to
+show the program's own checks and the independent receipt comparison.
+
 ## Historical baseline before the amount guard
 
 At `bd83356d3f8bae30f1a2332ff01c08b4ab5aca69`, the refund event contained
@@ -133,5 +148,6 @@ python "$trial/python/trial.py" --repo . > python-trial.json
 node "$trial/typescript/test.mjs" > typescript-trial.json
 node "$trial/cavtask/run.mjs" --repo . --python "$(command -v python)" \
   --jco-root /path/to/jco-install --wasm-tools /path/to/wasm-tools > cavtask-trial.json
+node "$trial/test-results.mjs" cavtask-trial.json python-trial.json typescript-trial.json
 node "$trial/summarize.mjs" cavtask-trial.json python-trial.json typescript-trial.json
 ```

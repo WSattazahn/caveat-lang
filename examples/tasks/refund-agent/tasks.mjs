@@ -16,12 +16,12 @@ export function createMockPayments({
 
   return {
     get calls() { return calls; },
-    get ledger() { return new Map(byKey); },
+    get ledger() { return new Map([...byKey].map(([key, record]) => [key, { ...record }])); },
 
     async refund({ order, amount, idempotencyKey, signal }) {
       calls += 1;
       if (byKey.has(idempotencyKey)) {
-        return byKey.get(idempotencyKey);
+        return { ...byKey.get(idempotencyKey) };
       }
       const attempt = calls;
       if (shouldTimeout({ order, amount, idempotencyKey, attempt })) {
@@ -46,13 +46,47 @@ export function createMockPayments({
         ? { paid: false, declined: true, id: null, order, amount }
         : { paid: true, declined: false, id: `re_${idempotencyKey}`, order, amount };
       byKey.set(idempotencyKey, result);
-      return result;
+      return { ...result };
     },
 
     async findByKey(idempotencyKey) {
-      return byKey.get(idempotencyKey) ?? null;
+      const record = byKey.get(idempotencyKey);
+      return record ? { ...record } : null;
     },
   };
+}
+
+const recordMismatch = 'Payment provider record does not match this refund report.';
+
+function frozenOrder(request) {
+  const tickets = request.grounds.filter(ground => ground.name.startsWith('tickets@'));
+  if (tickets.length !== 1 || typeof tickets[0].note !== 'string' || !tickets[0].note.trim()) {
+    throw new Error(recordMismatch);
+  }
+  return tickets[0].note;
+}
+
+function checkedRecord(value, order) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(recordMismatch);
+  // Keep the candidate separate while awaiting the independent by-key lookup.
+  // Every checked field in this example is a primitive value.
+  const record = { ...value };
+  const paid = record.paid === true && record.declined === false &&
+    typeof record.id === 'string' && record.id.trim().length > 0;
+  const declined = record.paid === false && record.declined === true && record.id === null;
+  if ((!paid && !declined) || record.order !== order ||
+      typeof record.amount !== 'number' || !Number.isFinite(record.amount)) {
+    throw new Error(recordMismatch);
+  }
+  return record;
+}
+
+function reportRecord(record, approvedAmount, report) {
+  // refund_failed has no amount field for Caveat to check at dispatch.
+  if (record.declined && record.amount !== approvedAmount) throw new Error(recordMismatch);
+  return record.declined
+    ? report('refund_failed', {})
+    : report('refunded', { receipt: record.id, amount: record.amount });
 }
 
 export function createRefundTasks(payments, { attempts = 2, timeout = 5000 } = {}) {
@@ -65,25 +99,27 @@ export function createRefundTasks(payments, { attempts = 2, timeout = 5000 } = {
     timeout,
     async perform(request, report) {
       if (!request.waiting()) return;
-      const ticketGround = request.grounds.find(g => g.name.startsWith('tickets@'));
-      const order = ticketGround?.note ?? `rev-${request.revision}`;
-      const result = await payments.refund({
+      const order = frozenOrder(request);
+      const result = checkedRecord(await payments.refund({
         order,
         amount: request.value,
         idempotencyKey: request.key,
         signal: request.signal,
-      });
-      if (result.declined) {
-        await report('refund_failed', {});
-        return;
+      }), order);
+      // findByKey is the trusted provider read. The task's response alone does
+      // not establish which receipt belongs to this runner-owned request key.
+      const recorded = checkedRecord(await payments.findByKey(request.key), order);
+      for (const field of ['paid', 'declined', 'id', 'amount']) {
+        if (result[field] !== recorded[field]) throw new Error(recordMismatch);
       }
-      await report('refunded', { receipt: result.id, amount: result.amount });
+      // Caveat separately checks this reported amount against the frozen
+      // approval. Matching provider records are not proof of an actual payment.
+      await reportRecord(result, request.value, report);
     },
     async lookup(request, report) {
       const found = await payments.findByKey(request.key);
-      if (found?.paid) {
-        await report('refunded', { receipt: found.id, amount: found.amount });
-      }
+      if (found === null || found === undefined) return;
+      await reportRecord(checkedRecord(found, frozenOrder(request)), request.value, report);
     },
   }];
 }

@@ -156,8 +156,9 @@ def run(repo):
                                   "--no-error-summary", "--no-pretty", path.name], work)
                 errors = [line for line in checked.stdout.splitlines() if ": error:" in line]
                 row = {"id": case, "typecheckExit": checked.returncode}
-                if checked.returncode == 1:
-                    assert edit is not None, ("The clean control failed type checking.", checked.stdout, checked.stderr)
+                if case in ("missing-field", "wrong-agent"):
+                    assert checked.returncode == 1, (case, "Expected a static rejection.", checked.stdout, checked.stderr)
+                    assert edit is not None
                     line_no = author[:author.index(edit[0])].count("\n") + 1
                     prefix = f"{path.name}:{line_no}: "
                     assert errors and all(line.startswith(prefix) for line in errors), (case, checked.stdout, checked.stderr)
@@ -182,7 +183,8 @@ def run(repo):
                         assert row["reportedAmounts"] == [500, 450], row
                     if case == "stale-amount":
                         assert row["runtime"] == "rejected" and row["recovery"]["matchesExpected"], row
-                    if case == "stale-receipt" and runtime["runtime"] == "accepted":
+                    if case == "stale-receipt":
+                        assert runtime["runtime"] == "accepted", row
                         assert runtime["recorded"] == [EXPECTED[0], {"revision": 2, "receipt": "synthetic-500"}], row
                         assert row["reportedAmounts"] == [500, 450], row
                 rows.append(row)
