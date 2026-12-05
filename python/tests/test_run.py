@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -644,6 +645,49 @@ class TestWallRulesAndLifecycle(unittest.TestCase):
             self.assertEqual(attention[0]["reason"], "start_refused")
             self.assertEqual(attention[0]["refused_start"]["origin"], "input")
             self.assertEqual(attention[0]["refused_start"]["code"], "bound_exceeded")
+
+    def test_D124_idle_timeout_bounds_the_whole_wait_and_says_whether_work_settled(self) -> None:
+        release = threading.Event()
+
+        def perform(req: Any, report: Callable[..., Any]) -> None:
+            release.wait(10.0)
+            report("refunded", {"receipt": "re_d124"})
+
+        with caveat.open_runner(
+            REFUND_PROGRAM, caveat.memory_store(), agent="runner", tasks=[_base_task(perform=perform, attempts=1)]
+        ) as runner:
+            self.assertTrue(runner.send("request_refund", {"order": "D124", "amount": 5}, agent="support")["accepted"])
+            self.assertTrue(runner.send("approve", {"order": "D124"}, agent="manager")["accepted"])
+
+            # Flushes every 20 ms wake the waiting thread while the try is still
+            # running; each wake used to restart the timeout, so idle(0.3) waited
+            # until they stopped (2 s here) and returned None.
+            stop_flushing = threading.Event()
+
+            def flusher() -> None:
+                end = time.monotonic() + 2.0
+                while not stop_flushing.is_set() and time.monotonic() < end:
+                    runner.flush()
+                    time.sleep(0.02)
+
+            thread = threading.Thread(target=flusher, daemon=True)
+            thread.start()
+            try:
+                began = time.monotonic()
+                settled = runner.idle(0.3)
+                waited = time.monotonic() - began
+            finally:
+                stop_flushing.set()
+                thread.join(5.0)
+            self.assertIs(settled, False)
+            self.assertLess(waited, 1.5)
+            self.assertEqual(runner.waiting_request("refund"), "refund@1")
+
+            release.set()
+            self.assertIs(runner.idle(10.0), True)
+            self.assertIsNone(runner.waiting_request("refund"))
+            self.assertIs(runner.idle(0), True)
+            self.assertIs(runner.idle(), True)
 
     def test_wall_rule_6_retries_timeout_lookup_stop_ops_and_already_resolved(self) -> None:
         # 1. Retries reuse same key, timeout closes try report, provider charges once.

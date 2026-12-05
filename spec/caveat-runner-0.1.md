@@ -335,7 +335,10 @@ Exports of `caveat_lang.run` (also re-exported from `caveat_lang`):
 `resync`, `assessment`, `permits`, `history`, `dependents`, `archive`,
 `explain`, `idle`, `start`, `close`) and produces byte-for-byte identical
 `events.jsonl`, `runner.json`, snapshots, views and explanations to the
-JavaScript runner on shared inputs.
+JavaScript runner on shared inputs. Python's `idle(timeout=None)` also takes
+an optional limit in seconds on the whole wait. It returns `True` once the
+work has settled (or the runner is closing) and `False` if the limit passed
+first, with work still running.
 
 ## 7. `caveat run` and `python -m caveat_lang run` CLIs (`caveat-run/0.1`)
 
@@ -507,3 +510,8 @@ event-log entries (wall rule 5), and the store already retains the archive.
   Section 2 now says a window series' revision maximum is the most requests
   it can ever answer. Python's startup messages print revision bounds as
   JavaScript does (`1..8`, not `1.0..8.0`).
+- 2026-12-05: Python's `Runner.idle(timeout)` holds to its limit for the
+  whole wait and returns whether the work settled. Before, each wake of the
+  waiting thread (a finished try or scheduling pass) started the limit again,
+  so it could wait far longer than asked, and it returned `None` either way
+  (D124).
