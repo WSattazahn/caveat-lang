@@ -5,19 +5,19 @@
 //! program uses no form that came after that release, and no function body
 //! that a release from that one on refused.
 //!
-//! What the loaded program keeps is looked at: its declarations, rules,
-//! procedures as they loaded, bindings, defines and state initial values,
-//! and every function body (`reactive_expr::validate_functions_reading`).
-//! A template no call specializes is not, nor a nested `for` block or an
-//! across-members form, which leave nothing once expanded, nor an expansion
-//! larger than a release allowed; the same places finding D089 lists for
-//! `may_load_before_rc12`.
+//! What the loaded program keeps and what the loader records before
+//! discarding it are both looked at: declarations, rules, procedures and
+//! procedure templates (specialized or not), bindings, defines, state initial
+//! values, every function body (`reactive_expr::validate_functions_reading`),
+//! source-expanded nested `for` blocks and across-members forms
+//! (`repeat::expand_with_release`), and pre-D034 expansion size
+//! (`Expr::exceeds_pre_d034_expansion`; findings D088, D089).
 
 use super::{
     BindingExpression, DecisionChange, Effect, EvidenceSelector, ModuleBindings, ReactiveSession,
     Release,
 };
-use crate::link::{self, Reading};
+use crate::link::{self, Linked, Reading};
 use crate::reactive_expr::Expr;
 use std::cell::RefCell;
 use std::ops::RangeInclusive;
@@ -29,21 +29,21 @@ use std::ops::RangeInclusive;
 /// save says such a release wrote it (finding D091).
 pub(super) struct Readings<'a> {
     source: &'a str,
-    now: Result<String, String>,
-    v1_4: Result<String, String>,
-    v1_3: Result<String, String>,
+    now: Result<Linked, String>,
+    v1_4: Result<Linked, String>,
+    v1_3: Result<Linked, String>,
     /// 1.3.x corrected: as 1.3.x linked it, with a module's `hold` and
     /// `release` its own.
-    v1_3_scoped: Result<String, String>,
-    v1_2: Result<String, String>,
-    v1_1: Result<String, String>,
-    v1_0: Result<String, String>,
+    v1_3_scoped: Result<Linked, String>,
+    v1_2: Result<Linked, String>,
+    v1_1: Result<Linked, String>,
+    v1_0: Result<Linked, String>,
     /// 1.1.0 and the releases before it, with the program's `hold` and
     /// `release` as from 1.2.0: no release read a bundle so. Compared with
     /// their readings, they say whether the program's `hold` and `release`
     /// would change how those releases read it.
-    v1_1_captured: Result<String, String>,
-    v1_0_captured: Result<String, String>,
+    v1_1_captured: Result<Linked, String>,
+    v1_0_captured: Result<Linked, String>,
     /// Whether a module's `hold` or `release` reads differently where the
     /// program declares the name, so that a save says which reading wrote
     /// it.
@@ -61,7 +61,7 @@ impl<'a> Readings<'a> {
         // position (`changed`, `resolve`, `materialized`, `strict`, `every`,
         // `once`), whose names are then in the linked text, or `irreversible`
         // or `forecloses`, which these refuse.
-        let older = now.as_ref().map_or(true, |text| {
+        let older = now.as_ref().map_or(true, |linked| {
             [
                 "only_if",
                 "changed",
@@ -72,7 +72,7 @@ impl<'a> Readings<'a> {
                 "once",
             ]
             .iter()
-            .any(|word| text.contains(word))
+            .any(|word| linked.source.contains(word))
         });
         let (v1_3, v1_3_scoped, v1_2, v1_1, v1_0, v1_1_captured, v1_0_captured) = if older {
             (
@@ -139,7 +139,7 @@ impl<'a> Readings<'a> {
     /// 1.1.0's for a bundle 1.2.0 could load; else as 1.1.0 or the releases
     /// before it read it, where they could load it; else as this runtime
     /// reads it.
-    pub(super) fn scoped_reading(&self) -> &Result<String, String> {
+    pub(super) fn scoped_reading(&self) -> &Result<Linked, String> {
         if self.by_1_4() && self.program(&self.now).is_ok() {
             &self.now
         } else if self.by_1_3() && self.program(&self.v1_3_scoped).is_ok() {
@@ -160,7 +160,7 @@ impl<'a> Readings<'a> {
     /// 1.2.0 could load it, none read it so: it is read as they read it
     /// where the program's `hold` and `release` would change nothing, and
     /// is `None` where they would.
-    pub(super) fn legacy_reading(&self) -> Option<&Result<String, String>> {
+    pub(super) fn legacy_reading(&self) -> Option<&Result<Linked, String>> {
         if self.by_1_4() {
             Some(&self.v1_4)
         } else if self.by_1_3() {
@@ -212,7 +212,7 @@ impl<'a> Readings<'a> {
 
     /// Whether `linked` loads as a program a release from `first` to `last`
     /// could have loaded.
-    fn could_load(&self, linked: &Result<String, String>, first: Release, last: Release) -> bool {
+    fn could_load(&self, linked: &Result<Linked, String>, first: Release, last: Release) -> bool {
         self.program(linked).is_ok_and(|session| {
             let (from, to) = session.release_bounds();
             from.max(first) <= to.min(last)
@@ -220,16 +220,22 @@ impl<'a> Readings<'a> {
     }
 
     /// The program `linked` loads.
-    fn program(&self, linked: &Result<String, String>) -> Result<ReactiveSession, String> {
+    fn program(&self, linked: &Result<Linked, String>) -> Result<ReactiveSession, String> {
         let linked = linked.as_ref().map_err(String::clone)?;
-        if let Some((_, program)) = self.loaded.borrow().iter().find(|(text, _)| text == linked) {
+        if let Some((_, program)) = self
+            .loaded
+            .borrow()
+            .iter()
+            .find(|(text, _)| text == &linked.source)
+        {
             return program.clone();
         }
-        let program = crate::parser::parse(linked)
-            .and_then(|program| ReactiveSession::load_program(self.source, program, None));
+        let program = crate::parser::parse(&linked.source).and_then(|program| {
+            ReactiveSession::load_program(self.source, program, None, linked.first_release)
+        });
         self.loaded
             .borrow_mut()
-            .push((linked.clone(), program.clone()));
+            .push((linked.source.clone(), program.clone()));
         program
     }
 }
@@ -237,7 +243,7 @@ impl<'a> Readings<'a> {
 /// The first release that reads an effect: its form, and the expressions
 /// it holds. The match is exhaustive, so a new effect must say which release
 /// first read it.
-fn effect_first_release(effect: &Effect) -> Release {
+pub(super) fn effect_first_release(effect: &Effect) -> Release {
     let all = |expressions: &[Expr]| {
         expressions
             .iter()
@@ -521,6 +527,101 @@ mod tests {
         assert_eq!(
             ReactiveSession::restore_with_options(&source, &saved, &legacy).unwrap_err(),
             "cannot restore save: legacy-hold-capture is no reading of this source; only releases before 1.2.0 could load it, and they read its modules' hold and release as their own"
+        );
+    }
+
+    /// Finding D089: nested `for` blocks (1.2.0) and unspecialized procedure
+    /// templates with 1.2.0 effects (`hold`) rule out releases before 1.2.0,
+    /// so an unmarked save of an affected bundle restores as
+    /// `LegacyHoldCapture` without asking for a choice. Across-members forms
+    /// and pre-D034 > 4,096-node expansions (1.5.0) rule out every release
+    /// through 1.4.1.
+    #[test]
+    fn d089_blind_spots_classify_bundle_release_bounds() {
+        use super::super::Release;
+
+        // Nested `for` block: first release is 1.2.0, so an affected bundle
+        // could only have been written by 1.2.0–1.4.1 (legacy-hold-capture),
+        // never by 1.0–1.1 (scoped).
+        let nested_module = "module m;\nplace p kind room;\nentity a kind beast at p;\nfor beast as $x {\n    for beast as $y {\n        state u_$x_$y = 0;\n    };\n};\nstate hold = 0;\nstate t = 0 min 0 max 10;\nevent tap;\non tap set t = max(1, hold ) because nothing;\n";
+        let nested_source = bundle(nested_module, &format!("{ROOT}state hold = 5;\n"));
+        let nested_session = ReactiveSession::from_source(&nested_source).unwrap();
+        assert_eq!(
+            nested_session.release_bounds(),
+            (Release::V1_2, Release::Later)
+        );
+        let (legacy_session, saved) = unmarked(&nested_source, ModuleBindings::LegacyHoldCapture);
+        let restored = ReactiveSession::restore(&nested_source, &saved).unwrap();
+        assert_eq!(restored.snapshot(), legacy_session.snapshot());
+        assert_eq!(
+            restored.save().unwrap().module_bindings,
+            Some(ModuleBindings::LegacyHoldCapture)
+        );
+
+        // Nested `for` block beside a module declaring `irreversible` (which
+        // only 1.0–1.1 allowed): neither 1.0–1.1 nor 1.2+ could load both, so
+        // it must not fall back to 1.1's linking.
+        let nested_irrev = bundle(
+            "module m;\nplace p kind room;\nentity a kind beast at p;\nfor beast as $x {\n    for beast as $y {\n        state u_$x_$y = 0;\n    };\n};\nstate irreversible = 0;\n",
+            ROOT,
+        );
+        assert!(ReactiveSession::from_source(&nested_irrev).is_err());
+
+        // Unspecialized template with `hold` (1.2.0): same 1.2.0–1.4.1 bound.
+        let tpl_module = "module m;\ndecisions d limit 3;\nproc unused(ev evidence) { hold d because ev; };\nstate hold = 0;\nstate t = 0 min 0 max 10;\nevent tap;\non tap set t = max(1, hold ) because nothing;\n";
+        let tpl_source = bundle(tpl_module, &format!("{ROOT}state hold = 5;\n"));
+        let tpl_session = ReactiveSession::from_source(&tpl_source).unwrap();
+        assert_eq!(
+            tpl_session.release_bounds(),
+            (Release::V1_2, Release::Later)
+        );
+        let (tpl_legacy, tpl_saved) = unmarked(&tpl_source, ModuleBindings::LegacyHoldCapture);
+        let tpl_restored = ReactiveSession::restore(&tpl_source, &tpl_saved).unwrap();
+        assert_eq!(tpl_restored.snapshot(), tpl_legacy.snapshot());
+        assert_eq!(
+            tpl_restored.save().unwrap().module_bindings,
+            Some(ModuleBindings::LegacyHoldCapture)
+        );
+
+        // Across-members form (1.5.0) and pre-D034 > 4,096-node expansion
+        // (1.5.0) both classify as `Release::Later` (so 1.0–1.4.1 cannot load
+        // them, and a module declaring `irreversible` beside them cannot fall
+        // back to 1.1).
+        let across_source = bundle(
+            "module m;\nplace p kind room;\nentity a kind beast at p;\nstate t = sum(for beast as $x: 1);\n",
+            ROOT,
+        );
+        assert_eq!(
+            ReactiveSession::from_source(&across_source)
+                .unwrap()
+                .release_bounds(),
+            (Release::Later, Release::Later)
+        );
+        let across_irrev = bundle(
+            "module m;\nplace p kind room;\nentity a kind beast at p;\nstate t = sum(for beast as $x: 1);\nstate irreversible = 0;\n",
+            ROOT,
+        );
+        assert!(ReactiveSession::from_source(&across_irrev).is_err());
+
+        let d034_later = bundle(
+            "module m;\nstate a = 1;\nstate t = min(a, min(a, min(a, min(a, min(a, min(a, min(a, a)))))));\n",
+            ROOT,
+        );
+        assert_eq!(
+            ReactiveSession::from_source(&d034_later)
+                .unwrap()
+                .release_bounds(),
+            (Release::Later, Release::Later)
+        );
+        let d034_older = bundle(
+            "module m;\nstate a = 1;\nstate t = min(a, min(a, min(a, min(a, min(a, min(a, a))))));\n",
+            ROOT,
+        );
+        assert_eq!(
+            ReactiveSession::from_source(&d034_older)
+                .unwrap()
+                .release_bounds(),
+            (Release::Before1_1, Release::Later)
         );
     }
 }

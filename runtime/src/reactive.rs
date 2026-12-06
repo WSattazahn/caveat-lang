@@ -2842,11 +2842,17 @@ pub struct ReactiveSession {
     flat_only_if: bool,
     /// The releases that could have loaded this program as it loaded here,
     /// as far as what the session does not keep shows it: the first release
-    /// that reads every form its function bodies and state initial values
-    /// use, and the last before one that refused a function body this
-    /// runtime reads again (`reactive_expr::validate_functions_reading`).
-    /// `release_bounds` adds what the session keeps (finding D088).
+    /// that reads every form its function bodies, state initial values,
+    /// procedure templates and source-expanded forms use, and the last before
+    /// one that refused a function body this runtime reads again
+    /// (`reactive_expr::validate_functions_reading`). `release_bounds` adds
+    /// what the session keeps (findings D088, D089).
     loaded_releases: (Release, Release),
+    /// Whether anything the session does not keep (state initial values,
+    /// uncalled functions, unspecialized procedure templates, nested `for`
+    /// blocks, across-members forms or an expansion past the pre-D034 limit)
+    /// holds a construct no release before rc.12 loads (finding D089).
+    loaded_after_rc11: bool,
 }
 
 /// How many loaded programs `from_source_cached` keeps.
@@ -2915,10 +2921,12 @@ impl ReactiveSession {
         if source.starts_with(crate::link::BUNDLE_MARKER) {
             return Readings::new(source).load(bindings);
         }
+        let linked = crate::link::link_reading(source, crate::link::Reading::NOW)?;
         Self::load_program(
             source,
-            crate::parser::parse(&crate::link::link(source)?)?,
+            crate::parser::parse(&linked.source)?,
             None,
+            linked.first_release,
         )
     }
 
@@ -3032,6 +3040,7 @@ impl ReactiveSession {
         source: &str,
         program: Program,
         module_bindings: Option<ModuleBindings>,
+        expanded_first: Release,
     ) -> Result<Self, String> {
         // Draft 0.5: a bundle links to one program, but its identity stays the
         // bundle bytes the author shipped, so saves and byte-pinned receipts
@@ -3281,7 +3290,11 @@ impl ReactiveSession {
             last_agent: None,
             reach: Arc::default(),
             flat_only_if,
-            loaded_releases: (functions_reading.first, functions_reading.last),
+            loaded_releases: (
+                functions_reading.first.max(expanded_first),
+                functions_reading.last,
+            ),
+            loaded_after_rc11: functions_reading.first.max(expanded_first) > Release::Before1_1,
         };
         // Reopening triggers: declared streams and claims, by series in name
         // order, each with its reopening condition.
@@ -3612,6 +3625,9 @@ impl ReactiveSession {
                     check_range(name, number, min.value(), max.value())?;
                     session.loaded_releases.0 =
                         session.loaded_releases.0.max(initial.first_release());
+                    if initial.has_form_after_rc11(!session.flat_only_if) {
+                        session.loaded_after_rc11 = true;
+                    }
                     let grounds = session
                         .evaluate_grounds(initial, &Parameters::default())?
                         .provenance;
@@ -3914,7 +3930,20 @@ impl ReactiveSession {
         if templates.is_empty() {
             return Ok(());
         }
+        let only_if = !self.flat_only_if;
         for template in templates.values() {
+            for step in &template.body {
+                self.loaded_releases.0 = self
+                    .loaded_releases
+                    .0
+                    .max(step.condition.first_release())
+                    .max(releases::effect_first_release(&step.effect));
+                if step.condition.has_form_after_rc11(only_if)
+                    || reach::effect_after_rc11(&step.effect, only_if)
+                {
+                    self.loaded_after_rc11 = true;
+                }
+            }
             let mut names = HashSet::default();
             for parameter in &template.symbol_parameters {
                 if !names.insert(&parameter.name) || template.parameters.contains(&parameter.name) {

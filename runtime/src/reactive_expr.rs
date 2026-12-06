@@ -2004,20 +2004,102 @@ impl Expr {
         (nodes, bytes)
     }
 
+    /// Whether this expanded expression would have exceeded the
+    /// `MAX_EXPANDED_NODES` (4,096) expansion limit on releases before 1.5.0
+    /// (finding D034, finding D089), when each parameter reference inside a
+    /// source function's body copied the expanded argument instead of reading
+    /// it by position (`Node::Argument`).
+    pub(crate) fn exceeds_pre_d034_expansion(&self) -> bool {
+        self.pre_d034_nodes(None) > MAX_EXPANDED_NODES
+    }
+
+    /// Exact node count that `Expander::walk` built before D034, capped at
+    /// `MAX_EXPANDED_NODES + 1` so exponential nesting cannot overflow.
+    fn pre_d034_nodes(&self, frame: Option<&[usize]>) -> usize {
+        const CAP: usize = MAX_EXPANDED_NODES + 1;
+        let add = |a: usize, b: usize| a.saturating_add(b).min(CAP);
+        match &self.node {
+            Node::Argument(index) => frame
+                .and_then(|arguments| arguments.get(*index))
+                .copied()
+                .unwrap_or(1)
+                .min(CAP),
+            Node::ExpandedCall(arguments, body) => {
+                let mut arg_sizes = Vec::with_capacity(arguments.len());
+                let mut total = 1usize;
+                for argument in arguments {
+                    let size = argument.pre_d034_nodes(frame);
+                    arg_sizes.push(size);
+                    total = add(total, size);
+                }
+                add(total, body.pre_d034_nodes(Some(&arg_sizes)))
+            }
+            Node::Number(_)
+            | Node::Threshold(..)
+            | Node::Elapsed
+            | Node::Bool(_)
+            | Node::Text(_)
+            | Node::Variable(_)
+            | Node::Predicate(..)
+            | Node::Latest(_)
+            | Node::GroundsOf(_)
+            | Node::HistoryCount(_) => 1,
+            Node::Unary(_, child)
+            | Node::HistoryAt(_, child)
+            | Node::AtOccurrence(_, _, child)
+            | Node::Qualified(child, _, _)
+            | Node::Fold(_, child, _) => add(1, child.pre_d034_nodes(frame)),
+            Node::Outcome(_, index) => match index {
+                Some(child) => add(1, child.pre_d034_nodes(frame)),
+                None => 1,
+            },
+            Node::Binary(_, left, right)
+            | Node::Require(left, right)
+            | Node::OnlyIf(left, right)
+            | Node::Lowest(left, right)
+            | Node::Highest(left, right)
+            | Node::ExpandedFold(_, left, right) => add(
+                add(1, left.pre_d034_nodes(frame)),
+                right.pre_d034_nodes(frame),
+            ),
+            Node::If(condition, yes, no) | Node::Choose(condition, yes, no) => add(
+                add(
+                    add(1, condition.pre_d034_nodes(frame)),
+                    yes.pre_d034_nodes(frame),
+                ),
+                no.pre_d034_nodes(frame),
+            ),
+            Node::Function(_, arguments)
+            | Node::UserCall(_, arguments)
+            | Node::InBasis(_, arguments) => {
+                let mut total = 1usize;
+                for argument in arguments {
+                    total = add(total, argument.pre_d034_nodes(frame));
+                }
+                total
+            }
+        }
+    }
+
     /// Whether this expression, as the program loaded it, holds a form that
-    /// no release before rc.12 reads (finding D083): `in_basis`,
-    /// `grounds_of`, `outcome`, `resolved`, `on_hold`, `is_set`, a
-    /// threshold's value, `carries_any`, `carries` asked of `latest(…)`,
-    /// `occurrence(…)`, `reading(…)` or `revision(…)`, and `only_if` when
-    /// `only_if` is true. Ask it only after `expand_with`, which turns a call
-    /// of a function the program names like one of these into that
-    /// function's body. The match is exhaustive, so a new kind of node must
-    /// say whether those releases read it.
+    /// no release before rc.12 reads (finding D083), or an expansion larger
+    /// than releases before 1.5.0 allowed (finding D034, finding D089):
+    /// `in_basis`, `grounds_of`, `outcome`, `resolved`, `on_hold`, `is_set`,
+    /// a threshold's value, `choose`, `lowest`, `highest`, `carries_any`,
+    /// `carries` asked of `latest(…)`, `occurrence(…)`, `reading(…)` or
+    /// `revision(…)`, and `only_if` when `only_if` is true. Ask it only after
+    /// `expand_with`, which turns a call of a function the program names like
+    /// one of these into that function's body. The match is exhaustive, so a
+    /// new kind of node must say whether those releases read it.
     pub(crate) fn has_form_after_rc11(&self, only_if: bool) -> bool {
+        self.exceeds_pre_d034_expansion() || self.has_form_after_rc11_inner(only_if)
+    }
+
+    fn has_form_after_rc11_inner(&self, only_if: bool) -> bool {
         let any = |children: &[Self]| {
             children
                 .iter()
-                .any(|child| child.has_form_after_rc11(only_if))
+                .any(|child| child.has_form_after_rc11_inner(only_if))
         };
         match &self.node {
             Node::Threshold(..)
@@ -2039,8 +2121,8 @@ impl Expr {
             }
             Node::OnlyIf(condition, value) => {
                 only_if
-                    || condition.has_form_after_rc11(only_if)
-                    || value.has_form_after_rc11(only_if)
+                    || condition.has_form_after_rc11_inner(only_if)
+                    || value.has_form_after_rc11_inner(only_if)
             }
             Node::Number(_)
             | Node::Elapsed
@@ -2051,41 +2133,51 @@ impl Expr {
             | Node::Latest(_)
             | Node::HistoryCount(_) => false,
             Node::Unary(_, child) | Node::HistoryAt(_, child) | Node::Fold(_, child, _) => {
-                child.has_form_after_rc11(only_if)
+                child.has_form_after_rc11_inner(only_if)
             }
-            Node::Qualified(value, _, _) => value.has_form_after_rc11(only_if),
+            Node::Qualified(value, _, _) => value.has_form_after_rc11_inner(only_if),
             Node::Binary(_, left, right) | Node::Require(left, right) => {
-                left.has_form_after_rc11(only_if) || right.has_form_after_rc11(only_if)
+                left.has_form_after_rc11_inner(only_if) || right.has_form_after_rc11_inner(only_if)
             }
             Node::If(condition, yes, no) => {
-                condition.has_form_after_rc11(only_if)
-                    || yes.has_form_after_rc11(only_if)
-                    || no.has_form_after_rc11(only_if)
+                condition.has_form_after_rc11_inner(only_if)
+                    || yes.has_form_after_rc11_inner(only_if)
+                    || no.has_form_after_rc11_inner(only_if)
             }
             Node::Function(_, arguments) | Node::UserCall(_, arguments) => any(arguments),
             Node::ExpandedCall(arguments, body) => {
-                any(arguments) || body.has_form_after_rc11(only_if)
+                any(arguments) || body.has_form_after_rc11_inner(only_if)
             }
             Node::ExpandedFold(_, initial, body) => {
-                initial.has_form_after_rc11(only_if) || body.has_form_after_rc11(only_if)
+                initial.has_form_after_rc11_inner(only_if)
+                    || body.has_form_after_rc11_inner(only_if)
             }
         }
     }
 
     /// The first release that reads every form this expression, as the
-    /// program loaded it, holds (finding D088): `occurrence(…)`,
+    /// program loaded it, holds (finding D088), and whose expansion limit
+    /// accepts it (finding D034, finding D089): `occurrence(…)`,
     /// `reading(…)`, `revision(…)` and `latest(…)` as targets and
     /// `in_basis` from 1.1.0, `on_hold` from 1.2.0, `resolved` and `outcome`
     /// from 1.3.0, `only_if` and `carries_any` from 1.4.0, and a threshold's
-    /// value, `grounds_of` and `is_set` only after 1.4.1. Ask it only after
-    /// `expand_with`, which turns a call of a function the program names like
-    /// one of these into that function's body. The match is exhaustive, so a
-    /// new kind of node must say which release first read it.
+    /// value, `grounds_of`, `is_set`, `choose`, `lowest`, `highest` and
+    /// expansions larger than 4,096 pre-D034 nodes only after 1.4.1. Ask it
+    /// only after `expand_with`, which turns a call of a function the program
+    /// names like one of these into that function's body. The match is
+    /// exhaustive, so a new kind of node must say which release first read it.
     pub(crate) fn first_release(&self) -> Release {
+        if self.exceeds_pre_d034_expansion() {
+            return Release::Later;
+        }
+        self.first_release_inner()
+    }
+
+    fn first_release_inner(&self) -> Release {
         let all = |children: &[Self]| {
             children
                 .iter()
-                .map(Self::first_release)
+                .map(Self::first_release_inner)
                 .max()
                 .unwrap_or(Release::Before1_1)
         };
@@ -2103,11 +2195,11 @@ impl Expr {
                 } else {
                     Release::V1_1
                 };
-                form.max(index.first_release())
+                form.max(index.first_release_inner())
             }
             Node::InBasis(_, children) => Release::V1_1.max(all(children)),
             Node::Outcome(_, index) => index.as_deref().map_or(Release::V1_3, |index| {
-                Release::V1_3.max(index.first_release())
+                Release::V1_3.max(index.first_release_inner())
             }),
             Node::Predicate(kind, _) => {
                 if kind == IS_SET {
@@ -2125,8 +2217,8 @@ impl Expr {
                 }
             }
             Node::OnlyIf(condition, value) => Release::V1_4
-                .max(condition.first_release())
-                .max(value.first_release()),
+                .max(condition.first_release_inner())
+                .max(value.first_release_inner()),
             Node::Number(_)
             | Node::Elapsed
             | Node::Bool(_)
@@ -2136,21 +2228,21 @@ impl Expr {
             | Node::Latest(_)
             | Node::HistoryCount(_) => Release::Before1_1,
             Node::Unary(_, child) | Node::HistoryAt(_, child) | Node::Fold(_, child, _) => {
-                child.first_release()
+                child.first_release_inner()
             }
-            Node::Qualified(value, _, _) => value.first_release(),
+            Node::Qualified(value, _, _) => value.first_release_inner(),
             Node::Binary(_, left, right) | Node::Require(left, right) => {
-                left.first_release().max(right.first_release())
+                left.first_release_inner().max(right.first_release_inner())
             }
             Node::If(condition, yes, no) => condition
-                .first_release()
-                .max(yes.first_release())
-                .max(no.first_release()),
+                .first_release_inner()
+                .max(yes.first_release_inner())
+                .max(no.first_release_inner()),
             Node::Function(_, arguments) | Node::UserCall(_, arguments) => all(arguments),
-            Node::ExpandedCall(arguments, body) => all(arguments).max(body.first_release()),
-            Node::ExpandedFold(_, initial, body) => {
-                initial.first_release().max(body.first_release())
-            }
+            Node::ExpandedCall(arguments, body) => all(arguments).max(body.first_release_inner()),
+            Node::ExpandedFold(_, initial, body) => initial
+                .first_release_inner()
+                .max(body.first_release_inner()),
         }
     }
 
@@ -8108,5 +8200,68 @@ mod tests {
             assert_eq!(std::mem::size_of::<Node>(), 64);
             assert_eq!(std::mem::size_of::<Expr>(), 72);
         }
+    }
+
+    #[test]
+    fn pre_d034_nodes_counts_exact_argument_duplication_and_4096_boundary() {
+        // `fn outer(a) = inner(a + 1); fn inner(b) = b + b;` called as `outer(1 + 2)`:
+        // outer arg `1 + 2` = 3; inner arg `a + 1` = 1 + 3 + 1 = 5;
+        // inner body `b + b` = 1 + 5 + 5 = 11; inner ExpandedCall = 1 + 5 + 11 = 17;
+        // outer ExpandedCall = 1 + 3 + 17 = 21.
+        let nested = definitions(&[
+            ("outer", &["a"], "inner(a + 1)"),
+            ("inner", &["b"], "b + b"),
+        ]);
+        let expanded = expand(&parse_unresolved("outer(1 + 2)").unwrap(), &nested).unwrap();
+        assert_eq!(expanded.pre_d034_nodes(None), 21);
+        assert!(!expanded.exceeds_pre_d034_expansion());
+
+        // Right-nested prelude `min`: 7 values = 2,913 nodes (loaded before D034);
+        // 8 values = 8,745 nodes (capped at 4,097, refused before D034).
+        let seven = parse("min(a, min(b, min(c, min(d, min(e, min(f, g))))))").unwrap();
+        assert_eq!(seven.pre_d034_nodes(None), 2913);
+        assert!(!seven.exceeds_pre_d034_expansion());
+        assert_eq!(seven.first_release(), Release::Before1_1);
+        assert!(!seven.has_form_after_rc11(true));
+
+        let eight = parse("min(a, min(b, min(c, min(d, min(e, min(f, min(g, h)))))))").unwrap();
+        assert_eq!(eight.pre_d034_nodes(None), MAX_EXPANDED_NODES + 1);
+        assert!(eight.exceeds_pre_d034_expansion());
+        assert_eq!(eight.first_release(), Release::Later);
+        assert!(eight.has_form_after_rc11(true));
+
+        // Exact 4,096 vs 4,097 node boundary using `fn dbl(x) = x + x;`
+        // (each nesting maps n -> 3n + 2: 1 -> 5 -> 17 -> 53 -> 161 -> 485 -> 1457).
+        let dbl = definitions(&[("dbl", &["x"], "x + x")]);
+        let d1 = "dbl(a)";
+        let d2 = format!("dbl({d1})");
+        let d3 = format!("dbl({d2})");
+        let d4 = format!("dbl({d3})");
+        let d5 = format!("dbl({d4})");
+        let d6 = format!("dbl({d5})");
+        let sum_4095 = format!("{d6} + {d6} + {d5} + {d5} + {d4} + {d2} + {d2} + {d1} + a + a");
+        let exact_4096 =
+            expand(&parse_unresolved(&format!("-({sum_4095})")).unwrap(), &dbl).unwrap();
+        let exact_4097 = expand(
+            &parse_unresolved(&format!("-(-({sum_4095}))")).unwrap(),
+            &dbl,
+        )
+        .unwrap();
+        assert_eq!(exact_4096.pre_d034_nodes(None), MAX_EXPANDED_NODES);
+        assert!(!exact_4096.exceeds_pre_d034_expansion());
+        assert_eq!(exact_4096.first_release(), Release::Before1_1);
+        assert_eq!(exact_4097.pre_d034_nodes(None), MAX_EXPANDED_NODES + 1);
+        assert!(exact_4097.exceeds_pre_d034_expansion());
+        assert_eq!(exact_4097.first_release(), Release::Later);
+
+        // Deep 4^20 nesting saturates cleanly without overflowing usize.
+        let spread = definitions(&[("spread", &["x"], "x + x + x + x")]);
+        let mut deep = String::from("a");
+        for _ in 0..20 {
+            deep = format!("spread({deep})");
+        }
+        let deep_expanded = expand(&parse_unresolved(&deep).unwrap(), &spread).unwrap();
+        assert_eq!(deep_expanded.pre_d034_nodes(None), MAX_EXPANDED_NODES + 1);
+        assert!(deep_expanded.exceeds_pre_d034_expansion());
     }
 }
