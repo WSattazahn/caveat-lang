@@ -95,7 +95,7 @@ async function testGuest(dir, component, label, expectedReceipts) {
   assert.equal(second.outcome.value, 1);
   assert.deepEqual(
     result.explain.events.filter(event => event.event === 'refunded').map(event => event.payload),
-    expectedReceipts.map((receipt, index) => ({ revision: index + 1, receipt })),
+    expectedReceipts.map((receipt, index) => ({ revision: index + 1, receipt, amount: [500, 450][index] })),
   );
   console.log(label + ': Jco and Wasmtime agree; component SHA-256 ' + sha256);
   if (process.env.GITHUB_OUTPUT) {

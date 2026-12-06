@@ -48,7 +48,7 @@ def run_demo(*, quiet: bool = False) -> None:
 
         def slow_pay(request: caveat.TaskRequest, report: Any) -> None:
             assert request.signal.wait(timeout=2.0), "timed-out try did not signal abort"
-            stale_reply.append(report("refunded", {"receipt": "re_stale_try"}))
+            stale_reply.append(report("refunded", {"receipt": "re_stale_try", "amount": request.value}))
             try_done.set()
 
         with caveat.open_runner(
@@ -78,7 +78,7 @@ def run_demo(*, quiet: bool = False) -> None:
             assert len(runner.needs_attention()) == 1
             assert runner.needs_attention()[0]["reason"] == "stopped"
 
-            settled = runner.send("refunded", {"revision": 1, "receipt": "re_late_ops"}, agent="ops")
+            settled = runner.send("refunded", {"revision": 1, "receipt": "re_late_ops", "amount": 500}, agent="ops")
             assert settled["accepted"] is True
             assert runner.view()["bindings"]["refund"]["status"] == "paid or failed"
             assert runner.needs_attention() == ()
@@ -141,7 +141,7 @@ def run_demo(*, quiet: bool = False) -> None:
             )
             def pay(request: caveat.TaskRequest, report: Any) -> None:
                 before = (store_path / "events.jsonl").read_bytes()
-                reply = report("refunded", {"revision": request.revision + 1, "receipt": "re_wrong"})
+                reply = report("refunded", {"revision": request.revision + 1, "receipt": "re_wrong", "amount": request.value})
                 after = (store_path / "events.jsonl").read_bytes()
                 assert reply["accepted"] is False
                 assert reply["rejection"]["origin"] == "input"
@@ -151,7 +151,7 @@ def run_demo(*, quiet: bool = False) -> None:
                 ticket = next((g for g in request.grounds if g.name.startswith("tickets@")), None)
                 order = ticket.note if ticket and ticket.note is not None else f"rev-{request.revision}"
                 paid = payments.refund(order=order, amount=request.value, idempotency_key=request.key, signal=request.signal)
-                report("refunded", {"receipt": paid["id"]})
+                report("refunded", {"receipt": paid["id"], "amount": paid["amount"]})
 
             runner.start()
             runner.send("request_refund", {"order": "A-18", "amount": 15}, agent="support")
