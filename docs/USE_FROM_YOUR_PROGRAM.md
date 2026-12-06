@@ -234,7 +234,7 @@ Regenerate the file whenever the `.cav` program changes.
 Use MCP when an AI agent or IDE tool host needs Caveat without custom host
 glue ([MCP setup and limits](../kit/docs/MCP.md)):
 
-- **Local stdio:** `npx -y caveat-lang@1.6.0 mcp` (or
+- **Local stdio:** `npx -y caveat-lang@1.7.0 mcp` (or
   `node /path/to/node_modules/caveat-lang/bin/caveat.mjs mcp`), speaking MCP
   `2026-07-28` and `2025-11-25`.
 - **Hosted Streamable HTTP:** `https://caveat-mcp.waltersattazahn.workers.dev/mcp`

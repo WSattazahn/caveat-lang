@@ -1,0 +1,117 @@
+{
+  "schema": "caveat-mcp-install-verification/0.1",
+  "status": "verified",
+  "verifiedAt": "2026-12-06T04:31:00Z",
+  "name": "caveat-lang",
+  "version": "1.7.0",
+  "tag": "v1.7.0",
+  "revision": "5fbdd7288fe8d2a5ffe6006cd9cf2618580ef220",
+  "command": "npx -y caveat-lang@1.7.0 mcp",
+  "launch": {
+    "platform": "linux",
+    "cwd": "New empty directory",
+    "npmCache": "New empty npm cache",
+    "registry": "https://registry.npmjs.org",
+    "thirdPartyLifecycleScripts": false
+  },
+  "package": {
+    "resolved": "https://registry.npmjs.org/caveat-lang/-/caveat-lang-1.7.0.tgz",
+    "integrity": "sha512-zJtozP4WNDUmQ07fXLBsZVbTj7AS9T+vFGVHsqvwXlJs4EPj4q/RSNcprcToDEn3IAGXbyz+f4PsQMO/hgaWLA==",
+    "buildRevision": "5fbdd7288fe8d2a5ffe6006cd9cf2618580ef220",
+    "freshInstallFromRegistry": true
+  },
+  "sdkClient": {
+    "client": "@modelcontextprotocol/sdk@1.32.1",
+    "server": {
+      "name": "caveat-lang",
+      "title": "CAVEAT Language",
+      "version": "1.7.0"
+    },
+    "catalog": {
+      "count": 7,
+      "sha256": "f14e437e051756720ecc4174f0bcf4f4f398e89681dc7b8a3933ad0ec10465a2"
+    },
+    "calls": [
+      {
+        "name": "caveat_validate",
+        "schema": "caveat-validate/0.1",
+        "exitCode": 0
+      },
+      {
+        "name": "caveat_check",
+        "schema": "caveat-check/0.1",
+        "exitCode": 0
+      },
+      {
+        "name": "caveat_test",
+        "schema": "caveat-scenario-report/0.1",
+        "exitCode": 0
+      },
+      {
+        "name": "caveat_explain",
+        "schema": "caveat-explain/0.1",
+        "exitCode": 0
+      },
+      {
+        "name": "caveat_dependents",
+        "schema": "caveat-dependents/0.1",
+        "exitCode": 0
+      },
+      {
+        "name": "caveat_dispatch",
+        "schema": "caveat-dispatch-step/0.1",
+        "exitCode": 0
+      },
+      {
+        "name": "caveat_find",
+        "schema": "caveat-find/0.1",
+        "exitCode": 0
+      }
+    ],
+    "invalidSource": true,
+    "virtualPathRefused": true,
+    "retry": true,
+    "stderr": 0,
+    "note": "scripts/test-mcp-client.mjs (at v1.7.0) checkMcpClient against the published package installed with a fresh cache: the catalog equals kit/lib/mcp.mjs at the tag, all seven tools succeed on the umbrella template, invalid source returns exitCode 2, a path outside inline.cav is refused, and a retry succeeds. stderr is its length in characters."
+  },
+  "stateless": {
+    "protocolVersion": "2026-07-28",
+    "server": {
+      "name": "caveat-lang",
+      "version": "1.7.0",
+      "title": "CAVEAT Language"
+    },
+    "catalog": {
+      "count": 7,
+      "sha256": "59f149e0eb8d53e7cbd7ee6df41770f9c6bd1df53cb1c78688aff7eae8d6f8a1"
+    },
+    "discover": true,
+    "toolsCall": "validate",
+    "unsupportedVersion": -32022,
+    "note": "scripts/test-mcp-client.mjs checkMcpStatelessProbe (2026-07-28 server/discover path) against the same installed package."
+  },
+  "npx": {
+    "command": "npx -y caveat-lang@1.7.0 mcp",
+    "protocolVersion": "2025-11-25",
+    "serverInfo": {
+      "name": "caveat-lang",
+      "version": "1.7.0",
+      "title": "CAVEAT Language"
+    },
+    "toolNames": [
+      "caveat_validate",
+      "caveat_check",
+      "caveat_test",
+      "caveat_explain",
+      "caveat_dependents",
+      "caveat_dispatch",
+      "caveat_find"
+    ],
+    "catalogSha256": "59f149e0eb8d53e7cbd7ee6df41770f9c6bd1df53cb1c78688aff7eae8d6f8a1"
+  },
+  "limits": [
+    "This checks the published package from a Linux x86_64 cloud session (Node v22.23.5), not Glama rebuilding or rescoring, nor installation in a graphical MCP client.",
+    "The SDK catalog hash covers the SDK-parsed tool objects; the raw catalog hash covers tools/list as sent.",
+    "Catalog hashes equal 1.6.0's: 1.7.0 changes no MCP tool (kit/lib/mcp.mjs is unchanged since v1.6.0)."
+  ]
+}
