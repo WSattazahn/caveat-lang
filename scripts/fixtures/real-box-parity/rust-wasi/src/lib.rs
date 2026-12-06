@@ -365,9 +365,10 @@ fn steps() -> Vec<String> {
 }
 
 impl Guest for Probe {
-    fn perform(_req: Request) -> Result<(), String> {
+    fn perform(req: Request) -> Result<(), String> {
+        let amount = req.value.unwrap_or(0.0) as u64;
         let receipt = steps().join("-");
-        let payload = format!(r#"{{"receipt":"{receipt}"}}"#);
+        let payload = format!(r#"{{"amount":{amount},"receipt":"{receipt}"}}"#);
         match caveat::task::host::report("refunded", &payload) {
             caveat::task::host::Reply::Accepted => Ok(()),
             caveat::task::host::Reply::Refused(reason) => Err(reason.message),

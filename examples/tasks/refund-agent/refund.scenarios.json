@@ -11,12 +11,12 @@
         { "send": "approve", "agent": "manager", "payload": { "order": "A-1" } },
         { "expect": { "/bindings/refund/status": "asked" } },
         { "send": "refund_started", "agent": "payments", "payload": { "revision": 1, "key": "k-1" }, "rejected": { "origin": "input", "code": "wrong_agent" } },
-        { "send": "refunded", "agent": "support", "payload": { "revision": 1, "receipt": "re_bad" }, "rejected": { "origin": "input", "code": "wrong_agent" } },
-        { "send": "refunded", "agent": "payments", "payload": { "revision": 2, "receipt": "re_missing" }, "rejected": { "origin": "evaluation", "code": "not_committed" } },
+        { "send": "refunded", "agent": "support", "payload": { "revision": 1, "amount": 250, "receipt": "re_bad" }, "rejected": { "origin": "input", "code": "wrong_agent" } },
+        { "send": "refunded", "agent": "payments", "payload": { "revision": 2, "amount": 250, "receipt": "re_missing" }, "rejected": { "origin": "evaluation", "code": "not_committed" } },
         { "send": "refund_started", "agent": "runner", "payload": { "revision": 1, "key": "k-1" } },
-        { "send": "refunded", "agent": "payments", "payload": { "revision": 1, "receipt": "re_1" } },
+        { "send": "refunded", "agent": "payments", "payload": { "revision": 1, "amount": 250, "receipt": "re_1" } },
         { "expect": { "/bindings/refund/status": "paid or failed" } },
-        { "send": "refunded", "agent": "payments", "payload": { "revision": 1, "receipt": "re_dup" }, "rejected": { "origin": "evaluation", "code": "already_resolved" } },
+        { "send": "refunded", "agent": "payments", "payload": { "revision": 1, "amount": 250, "receipt": "re_dup" }, "rejected": { "origin": "evaluation", "code": "already_resolved" } },
         { "send": "approve", "agent": "manager", "payload": { "order": "A-1" }, "rejected": "There is no new ticket to approve." }
       ]
     },
@@ -39,13 +39,13 @@
         { "send": "approve", "agent": "manager", "payload": { "order": "S-1" } },
         { "send": "refund_started", "agent": "runner", "payload": { "revision": 1, "key": "k-s1" } },
         { "send": "refund_started", "agent": "runner", "payload": { "revision": 1, "key": "k-s1-dup" }, "rejected": "This refund has already started." },
-        { "send": "refunded", "agent": "payments", "payload": { "revision": 1, "receipt": "re_s1" } },
+        { "send": "refunded", "agent": "payments", "payload": { "revision": 1, "amount": 100, "receipt": "re_s1" } },
         { "send": "request_refund", "agent": "support", "payload": { "order": "S-2", "amount": 200 } },
         { "send": "approve", "agent": "manager", "payload": { "order": "S-2" } },
         { "send": "refund_started", "agent": "runner", "payload": { "revision": 1, "key": "k-old" }, "rejected": "This is not the current refund." },
         { "send": "refund_started", "agent": "runner", "payload": { "revision": 3, "key": "k-future" }, "rejected": "This is not the current refund." },
         { "send": "refund_started", "agent": "runner", "payload": { "revision": 2, "key": "k-s2" } },
-        { "send": "refunded", "agent": "payments", "payload": { "revision": 2, "receipt": "re_s2" } },
+        { "send": "refunded", "agent": "payments", "payload": { "revision": 2, "amount": 200, "receipt": "re_s2" } },
         { "expect": { "/bindings/refund/status": "paid or failed" } }
       ]
     },
@@ -60,7 +60,7 @@
         { "send": "flag_fraud", "agent": "fraud", "payload": { "order": "B-2" } },
         { "expect": { "/bindings/refund/status": "reopened" } },
         { "send": "refund_started", "agent": "runner", "payload": { "revision": 1, "key": "k-8" }, "rejected": "No refund is waiting to be paid." },
-        { "send": "refunded", "agent": "payments", "payload": { "revision": 1, "receipt": "re_10" } },
+        { "send": "refunded", "agent": "payments", "payload": { "revision": 1, "amount": 900, "receipt": "re_10" } },
         {
           "expect": {
             "/bindings/refund/status": "reopened",
@@ -81,7 +81,7 @@
         { "send": "refund_stopped", "agent": "runner", "payload": { "revision": 1 } },
         { "expect": { "/bindings/refund/status": "needs a person" } },
         { "send": "request_refund", "agent": "support", "payload": { "order": "T-2", "amount": 600 }, "rejected": "A refund is still waiting for its answer." },
-        { "send": "refunded", "agent": "ops", "payload": { "revision": 1, "receipt": "re_late_ops" } },
+        { "send": "refunded", "agent": "ops", "payload": { "revision": 1, "amount": 500, "receipt": "re_late_ops" } },
         { "expect": { "/bindings/refund/status": "paid or failed" } },
         { "send": "refund_stopped", "agent": "runner", "payload": { "revision": 1 }, "rejected": "This refund is already answered." },
         { "send": "request_refund", "agent": "support", "payload": { "order": "T-2", "amount": 600 } },
@@ -102,8 +102,8 @@
         { "send": "refund_started", "agent": "runner", "payload": { "revision": 1, "key": "k-restart-2" }, "rejected": "No refund is waiting to be paid." },
         { "send": "refund_stopped", "agent": "runner", "payload": { "revision": 1 } },
         { "expect": { "/bindings/refund/status": "reopened" } },
-        { "send": "refunded", "agent": "ops", "payload": { "revision": 1, "receipt": "re_reconciled" } },
-        { "send": "refunded", "agent": "ops", "payload": { "revision": 1, "receipt": "re_second" }, "rejected": { "origin": "evaluation", "code": "already_resolved" } }
+        { "send": "refunded", "agent": "ops", "payload": { "revision": 1, "amount": 440, "receipt": "re_reconciled" } },
+        { "send": "refunded", "agent": "ops", "payload": { "revision": 1, "amount": 440, "receipt": "re_second" }, "rejected": { "origin": "evaluation", "code": "already_resolved" } }
       ]
     },
     {
@@ -138,6 +138,65 @@
         { "send": "request_refund", "agent": "support", "payload": { "order": "P-3", "amount": 120 } },
         { "send": "approve", "agent": "manager", "payload": { "order": "P-3" } },
         { "expect": { "/bindings/refund/status": "asked" } }
+      ]
+    },
+    {
+      "id": "R09",
+      "title": "A stale amount is refused without changing the ledger, and a corrected report resolves the same revision after restore",
+      "steps": [
+        { "send": "request_refund", "agent": "support", "payload": { "order": "AM-1", "amount": 500 } },
+        { "send": "approve", "agent": "manager", "payload": { "order": "AM-1" } },
+        { "send": "refunded", "agent": "payments", "payload": { "revision": 1, "amount": 500, "receipt": "opaque-first" } },
+        { "send": "request_refund", "agent": "support", "payload": { "order": "AM-2", "amount": 450 } },
+        { "send": "approve", "agent": "manager", "payload": { "order": "AM-2" } },
+        { "send": "refund_started", "agent": "runner", "payload": { "revision": 2, "key": "k-amount" } },
+        { "checkpoint": "waiting" },
+        { "send": "refunded", "agent": "payments", "payload": { "revision": 2, "amount": 500, "receipt": "opaque-stale" }, "rejected": "The reported amount does not match this refund's approval." },
+        { "same_as": "waiting", "paths": [""] },
+        { "expect": { "/bindings/refund/status": "asked", "/decision_series/refund/revisions/1/outcome": { "$absent": true }, "/reading_streams/receipts/occurrences": [{ "value": 1, "note": "opaque-first" }] } },
+        { "resume": true },
+        { "send": "refunded", "agent": "payments", "payload": { "revision": 2, "amount": 500, "receipt": "opaque-stale" }, "rejected": "The reported amount does not match this refund's approval." },
+        { "same_as": "waiting", "paths": [""] },
+        { "send": "refunded", "agent": "payments", "payload": { "revision": 2, "amount": 450, "receipt": "opaque-corrected" } },
+        { "expect": { "/bindings/refund/status": "paid or failed", "/decision_series/refund/revisions/1/outcome/value": 1, "/reading_streams/receipts/occurrences": [{ "value": 1, "note": "opaque-first" }, { "value": 2, "note": "opaque-corrected" }] } }
+      ]
+    },
+    {
+      "id": "R10",
+      "title": "A late report is compared with its own approval even when a newer revision has a different amount",
+      "steps": [
+        { "send": "request_refund", "agent": "support", "payload": { "order": "LATE-1", "amount": 500 } },
+        { "send": "approve", "agent": "manager", "payload": { "order": "LATE-1" } },
+        { "send": "refund_started", "agent": "runner", "payload": { "revision": 1, "key": "k-old-amount" } },
+        { "send": "flag_fraud", "agent": "fraud", "payload": { "order": "LATE-1" } },
+        { "send": "request_refund", "agent": "support", "payload": { "order": "LATE-2", "amount": 450 } },
+        { "send": "approve", "agent": "manager", "payload": { "order": "LATE-2" } },
+        { "resume": true },
+        { "checkpoint": "both_waiting" },
+        { "send": "refunded", "agent": "ops", "payload": { "revision": 1, "amount": 450, "receipt": "opaque-old" }, "rejected": "The reported amount does not match this refund's approval." },
+        { "same_as": "both_waiting", "paths": [""] },
+        { "send": "refunded", "agent": "ops", "payload": { "revision": 1, "amount": 500, "receipt": "opaque-old" } },
+        { "expect": { "/bindings/refund/status": "asked", "/decision_series/refund/revisions/0/outcome/value": 1, "/decision_series/refund/revisions/1/outcome": { "$absent": true } } },
+        { "send": "refunded", "agent": "payments", "payload": { "revision": 2, "amount": 450, "receipt": "opaque-new" } },
+        { "expect": { "/bindings/refund/status": "paid or failed", "/decision_series/refund/revisions/1/outcome/value": 1 } }
+      ]
+    },
+    {
+      "id": "R11",
+      "title": "Amount checks support zero and fractional approvals, require the field, and retain invalid-revision refusals",
+      "steps": [
+        { "send": "request_refund", "agent": "support", "payload": { "order": "ZERO-1", "amount": 0 } },
+        { "send": "approve", "agent": "manager", "payload": { "order": "ZERO-1" } },
+        { "send": "refunded", "agent": "payments", "payload": { "revision": 1, "receipt": "opaque-zero" }, "rejected": { "origin": "input", "code": "payload_invalid" } },
+        { "send": "refunded", "agent": "payments", "payload": { "revision": 1.5, "amount": 0, "receipt": "opaque-zero" }, "rejected": { "origin": "evaluation", "code": "not_committed" } },
+        { "send": "refunded", "agent": "payments", "payload": { "revision": 1, "amount": 0, "receipt": "opaque-zero" } },
+        { "send": "request_refund", "agent": "support", "payload": { "order": "DECIMAL-2", "amount": 25.5 } },
+        { "send": "approve", "agent": "manager", "payload": { "order": "DECIMAL-2" } },
+        { "checkpoint": "fractional" },
+        { "send": "refunded", "agent": "payments", "payload": { "revision": 2, "amount": 25, "receipt": "opaque-decimal" }, "rejected": "The reported amount does not match this refund's approval." },
+        { "same_as": "fractional", "paths": [""] },
+        { "send": "refunded", "agent": "payments", "payload": { "revision": 2, "amount": 25.5, "receipt": "opaque-decimal" } },
+        { "expect": { "/bindings/refund/status": "paid or failed" } }
       ]
     }
   ]

@@ -17,9 +17,10 @@ bool exports_task_perform(task_request_t *req, task_string_t *err) {
     if (!caveat_task_host_waiting())
         return fail(err, "request is no longer waiting");
 
-    /* The prefix is constant and the bounded whole amount adds at most 5 digits. */
-    char payload[sizeof "{\"receipt\":\"synthetic-10000\"}"];
-    const char prefix[] = "{\"receipt\":\"synthetic-";
+    /* Both receipt and numeric amount use the same bounded decimal digits. */
+    char payload[sizeof "{\"amount\":10000,\"receipt\":\"synthetic-10000\"}"];
+    const char prefix[] = "{\"amount\":";
+    const char middle[] = ",\"receipt\":\"synthetic-";
     unsigned amount = (unsigned)value;
     size_t i = 0;
     for (; i < sizeof prefix - 1; ++i)
@@ -28,6 +29,11 @@ bool exports_task_perform(task_request_t *req, task_string_t *err) {
         if (amount >= place || i > sizeof prefix - 1 || place == 1)
             payload[i++] = (char)('0' + amount / place % 10);
     }
+    size_t digits = i - (sizeof prefix - 1);
+    for (size_t j = 0; j < sizeof middle - 1; ++j)
+        payload[i++] = middle[j];
+    for (size_t j = 0; j < digits; ++j)
+        payload[i++] = payload[sizeof prefix - 1 + j];
     payload[i++] = '"';
     payload[i++] = '}';
     payload[i] = '\0';

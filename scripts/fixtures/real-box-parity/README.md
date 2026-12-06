@@ -10,8 +10,10 @@ imports. The host recognizes the request record type alias emitted by the
 component toolchain, without granting any additional capabilities.
 
 The test approves a synthetic refund for $500, then approves a corrected
-ticket for $450. Each guest reads the approved amount and reports an amount-
-specific receipt (`synthetic-500` or `synthetic-450`). Both engines must
+ticket for $450. Each guest reads the approved amount and reports it as the
+numeric `amount` field. The Rust and C guests also use amount-specific receipt
+IDs (`synthetic-500` or `synthetic-450`); the WAT baseline uses the opaque ID
+`real-engine-fixture`. Both engines must
 preserve the original decision, reopen it on the second approval, and record
 the new outcome with its own evidence. The four Rust/C × Jco/Wasmtime runs must
 produce byte-identical `events.jsonl` and `runner.json`, and matching views
