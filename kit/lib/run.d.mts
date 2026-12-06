@@ -110,6 +110,31 @@ export interface RefusedReportRecord {
   readonly rejection: RejectionSummary;
 }
 
+/** Why a try or lookup ended without an answer: it threw, ran past its timeout, or returned. */
+export type FailureReason = 'error' | 'timed_out' | 'no_answer';
+
+/** One try or lookup that ended without an answer, as `runner.json` records it. */
+export type TryFailure =
+  | { readonly step: 'perform'; readonly attempt: number; readonly reason: FailureReason }
+  | { readonly step: 'lookup'; readonly reason: FailureReason };
+
+/** What `onError` receives: a failed try or lookup, or a `generateKey` that threw (`step: 'key'`). */
+export type RunnerFailureReport =
+  | (TryFailure & {
+    readonly id: string;
+    readonly series: string;
+    readonly revision: number;
+    /** What the try threw; undefined when it timed out or returned. */
+    readonly error?: unknown;
+  })
+  | {
+    readonly step: 'key';
+    readonly id: string;
+    readonly series: string;
+    readonly revision: number;
+    readonly error: unknown;
+  };
+
 export interface AttentionRequest {
   readonly id: string;
   readonly series: string;
@@ -120,6 +145,7 @@ export interface AttentionRequest {
   readonly refusedStart?: RejectionSummary;
   readonly refusedStop?: RejectionSummary;
   readonly refusedReports: readonly RefusedReportRecord[];
+  readonly failures: readonly TryFailure[];
 }
 
 export interface KeyGeneratorContext {
@@ -139,6 +165,8 @@ export interface OpenRunnerOptions {
   flushRetryDelay?: number;
   box?: TaskBox;
   protectedPaths?: ProtectedPaths;
+  /** Called for each failed try or lookup and each `generateKey` that throws; its result is ignored. */
+  onError?: (report: RunnerFailureReport) => unknown;
 }
 
 export interface CaveatRunner {

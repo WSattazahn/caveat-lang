@@ -43,13 +43,18 @@ class ObservedBox:
 
 
 def main():
-    mode, source, target = sys.argv[1:]
+    mode, source, target, *rest = sys.argv[1:]
     if mode == "compile":
         wat = pathlib.Path(source).read_text(encoding="utf-8")
         pathlib.Path(target).write_bytes(wasmtime.wat2wasm(wat))
         return
-    if mode not in ("run", "checked-run", "checked-refund-trial"):
+    if mode not in ("run", "checked-run", "checked-refund-trial", "stopped", "wasi"):
         raise ValueError(f"unknown test mode: {mode}")
+    # "stopped" runs one order whose every try must fail (D119's second memory).
+    # "wasi" runs one order of the WASI guest under the grant given as JSON.
+    orders = [("T-1", 500)] if mode in ("stopped", "wasi") else [("T-1", 500), ("T-1-corrected", 450)]
+    expected = "needs a person" if mode == "stopped" else "paid or failed"
+    grant = json.loads(rest[0]) if mode == "wasi" else {}
 
     trial = mode == "checked-refund-trial"
     if mode in ("checked-run", "checked-refund-trial"):
@@ -99,15 +104,15 @@ def main():
             tasks=[{
                 "agent": "payments", "answers": "refund", "start": "refund_started",
                 "stop": "refund_stopped", "attempts": 1, "timeout": 15000,
-                "component": target, "grant": {},
+                "component": target, "grant": grant,
             }],
         ) as runner:
-            for order, amount in [("T-1", 500), ("T-1-corrected", 450)]:
+            for order, amount in orders:
                 assert runner.send("request_refund", {"order": order, "amount": amount}, agent="support")["accepted"]
                 assert runner.send("approve", {"order": order}, agent="manager")["accepted"]
-                runner.idle(25)
+                assert runner.idle(25), "the runner did not settle within 25 seconds"
                 if not (trial and observations):
-                    assert runner.view()["bindings"]["refund"]["status"] == "paid or failed", runner.explain()
+                    assert runner.view()["bindings"]["refund"]["status"] == expected, runner.explain()
             if trial and observations:
                 assert all(observations["unchangedOnRefusal"].values()), observations
                 assert observations["unresolvedRevision"] == 2, observations

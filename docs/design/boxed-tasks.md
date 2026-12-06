@@ -65,13 +65,18 @@ Why:
 inspects a component before touching the store (runner step 2), it accepts only:
 
 - `caveat:task/host@0.1.0`, and
-- standard WASI `0.2.x` interfaces (`wasi:io/*`, `wasi:cli/*`,
-  `wasi:clocks/*`, `wasi:random/*`, `wasi:filesystem/*`, `wasi:sockets/*`,
-  `wasi:http/*`).
+- the standard WASI `0.2.x` interfaces the box provides: `wasi:io/error`,
+  `poll` and `streams`; `wasi:cli/environment`, `exit`, `stdin`, `stdout`,
+  `stderr` and the five `terminal-*` interfaces; `wasi:clocks/wall-clock` and
+  `monotonic-clock`; `wasi:random/random`, `insecure` and `insecure-seed`;
+  `wasi:filesystem/types` and `preopens`; `wasi:http/types` and
+  `outgoing-handler`; and the seven `wasi:sockets/*` interfaces, which always
+  deny.
 
-Any import outside this set causes startup to fail closed with
+Any import outside this set, such as `wasi:cli/run`, `wasi:clocks/timezone` or
+`wasi:http/incoming-handler`, causes startup to fail closed with
 `RunnerError('config', ...)` naming the unrecognised import, before any start
-event is recorded. Every allowed WASI interface that is **not** explicitly
+event is recorded (D131; before, those passed startup and failed each try). Every allowed WASI interface that is **not** explicitly
 enabled by the task's `grant` is linked with an inert stub returning a clean
 denial/empty result (empty env, empty args, no preopened directories, denied
 HTTP, denied raw sockets). **`wasi:sockets/*` is never granted in Step 3** —
@@ -86,7 +91,7 @@ bypassed via raw sockets.
 | Runner | Component engine | Isolation boundary per try | WASI host implementation |
 | --- | --- | --- | --- |
 | **JavaScript (Node 20+)** | `@bytecodealliance/jco` transpilation to ES/Wasm modules, instantiated inside a Node `worker_threads.Worker` | Fresh worker (or clean per-try worker termination) killed via `worker.terminate()` on timeout or `close()` | Caveat's own deny-by-default WASI 0.2 host shim inside the worker, with `waiting()`, `report()` and allowlisted HTTP bridged to the runner/host policy |
-| **Python (CPython 3.9+, 64-bit)** | `wasmtime` (`wasmtime.component`) with `epoch_interruption` enabled, executed inside an isolated spawned child process | Child process killed via `terminate()` / `kill()` on timeout, cancellation or `close()` (with epoch ticks as defense-in-depth for CPU loops) | Caveat's own deny-by-default WASI 0.2 host bindings on `wasmtime.component.Linker`, including Caveat's host-enforced `wasi:http/outgoing-handler` |
+| **Python (CPython 3.9+, 64-bit)** | `wasmtime` (`wasmtime.component`) with `epoch_interruption` enabled, executed inside an isolated spawned child process | Child process killed via `terminate()` / `kill()` on timeout, cancellation or `close()` (with epoch ticks as defense-in-depth for CPU loops) | Caveat's own deny-by-default WASI 0.2 host (`caveat_lang/_box_wasi.py`) and host interface on `wasmtime.component.Linker` inside the child, giving the same answers as the Node shim; every file and web call crosses to the parent runner, which confines it to the grant. With a `wasmtime` too old to define host resources (51.0.0 is tested), a component that imports a WASI interface is refused at startup (D117) |
 
 Why this split:
 
@@ -107,7 +112,13 @@ Why this split:
    network toggle is coarse on/off; `wasmtime-py`'s prebuilt bindings do not
    provide host-allowlisted `wasi:http/outgoing-handler` (`docs/design/general-layer.md: L836-847`).
    Both runners therefore bind **Caveat's own deny-by-default WASI 0.2 host
-   layer** so the exact same grant rules apply in JavaScript and Python.
+   layer**: the Node shim in the worker, and `caveat_lang/_box_wasi.py` in the
+   Python child, which imports nothing that reaches outside and never
+   configures Wasmtime's own WASI. Its clocks, random numbers, files and web
+   calls come from the child's bridge, and files and web calls cross to the
+   parent, which applies the grant. A guest makes the same calls and gets the
+   same answers on both, as a Rust program built for `wasm32-wasip2` shows in
+   CI (`scripts/fixtures/real-box-parity/rust-wasi/`).
 4. **Synchronous `report` / `waiting` across the isolation boundary.**
    - In Node, the `Worker` communicates `waiting()` and `report(event, payloadJson)`
      back to the runner thread synchronously via `MessagePort` +
@@ -139,8 +150,10 @@ uses (`kit/lib/starter.mjs: L265`, `docs/PACKAGE_SECURITY.md: L45-46`, `L135-137
     their own project and passes the imported module (or passes `box` into
     `openRunner({ runtime, source, store, agent, box, tasks })`).
   - On the CLI (`caveat run`), when a task declares `component`, the CLI loads
-    `@bytecodealliance/jco` from the caller's environment on demand and fails
-    with exit status `2` and an actionable message if it is not installed.
+    `@bytecodealliance/jco` on demand, looking from the folder it runs in
+    first (so a project's own copy works under `npx` or a global install),
+    then beside the package, and fails with exit status `2` and an actionable
+    message if it is not installed there (D125).
   - All `worker_threads`, `fs` (component loading & `realpath` checks), and
     outbound `http`/`https` capabilities live solely in `kit/lib/box-node.mjs`
     (declared in `scripts/kit-capabilities.mjs` and `docs/PACKAGE_SECURITY.md`
@@ -205,7 +218,8 @@ with these exact guarantees and explicit non-guarantees:
    blocked by default even if an allowed hostname resolves to one.
 5. **Bounded execution and failure containment.** Every try runs off the
    runner's thread with a linear-memory ceiling (`grant.memoryMb`, clamped on
-   core WebAssembly memory limits before compilation), startup component and
+   core WebAssembly memory limits before compilation; a try may create only
+   one linear memory, so the ceiling covers the whole try, D119), startup component and
    transpile caps (`maxComponentBytes`, `prepareTimeout`), bounded HTTP/report
    payload sizes and handle counts, and forced termination (`worker.terminate()`
    / child process kill) on `timeout` or `close()`. A guest trap, infinite loop
@@ -359,7 +373,8 @@ tasks: [{
 
 Python uses the matching snake_case keys (`memory_mb`, `max_http_bytes`,
 `allow_loopback_http`) and also accepts `component` + `grant` in task dicts or
-`@runner.component_task(...)`.
+`@runner.component_task(...)`. It validates a grant the same way and opens
+the same WASI interfaces under it.
 
 ### Startup validation rules on `grant`
 
@@ -374,7 +389,8 @@ opening or writing to the store) and raises `RunnerError('config', ...)`:
 3. **Component import check:** The `.wasm` bytes must parse as a WebAssembly
    Component implementing `caveat:task@0.1.0` (`perform` and `lookup` exports)
    and importing only `caveat:task/host@0.1.0` plus allowed WASI `0.2.x`
-   interfaces.
+   interfaces. Its core modules, at any nesting depth, may define at most one
+   linear memory between them (D119), so `memoryMb` holds for the whole try.
 4. **Protected-path exclusion on `grant.dirs`:**
    - Every granted host `path` must exist as a directory and is canonicalised
      with `realpath`.
@@ -394,6 +410,13 @@ opening or writing to the store) and raises `RunnerError('config', ...)`:
      - **No `'rw'` grant** may equal or be an ancestor of the `.cav` program
        path or any directory on the process's module/import search path that
        the runner itself loaded code from.
+     - **In Python, no `'rw'` grant** may equal, contain or lie inside a folder
+       each try's box child loads code from: the folder holding `caveat_lang`,
+       the engine module's folder, the standard library and the Python
+       installation (`sys.prefix`, `sys.exec_prefix` and their bases). The
+       child runs in the folder holding `caveat_lang`, with `-s` (and `-P` on
+       Python 3.11 and later), so the runner's working folder and the user's
+       site folder are not on its module path (D121).
    - Inside a granted directory, every guest file operation is confined to the
      preopened directory descriptor and refuses symlinks whose resolved target
      escapes the granted root.
@@ -405,6 +428,20 @@ opening or writing to the store) and raises `RunnerError('config', ...)`:
      `allow_loopback_http` is `true` **and** the host is strictly `127.0.0.1`
      or `[::1]` with an explicit port (intended for local integration tests and
      loopback sidecars).
+   - When the task builds a request, its path, authority, method and scheme,
+     and each field, are checked by the rules of WASI's reference host
+     (Wasmtime's `wasi-http`, through the `http` crate), with the same answers
+     on both runners: a field with a malformed or forbidden name, or a value
+     with a control character, is refused when set; a request's and a
+     response's own headers cannot be changed; and a body, its stream and a
+     response's body are each taken once, a second take answering an error
+     rather than trapping (D132, D133, D134, D136).
+   - The request goes out with its path as the task set it, without its
+     fragment and with each byte outside printable ASCII percent-encoded, and
+     header values cross as bytes both ways (D132, D133). Only `http` and
+     `https` are sent; any other scheme is `HTTP-protocol-error`. A try holds
+     at most 32 responses it can still read; one it drops or reads to its end
+     no longer counts (D135).
    - At request time:
      - Check scheme + host + effective port against the normalised allowlist.
      - Resolve DNS once in the host, reject any resolved IP in loopback,

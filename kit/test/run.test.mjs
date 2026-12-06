@@ -292,7 +292,8 @@ test('startup checks runner/task declarations, revision bounds, store capabiliti
   const narrowTaskRev = REFUND_PROGRAM.replace('event refunded revision min 1 max 16, receipt id;', 'event refunded revision min 1 max 8, receipt id;');
   await assert.rejects(
     openRunner({ runtime: real, source: narrowTaskRev, store: memoryStore(), agent: 'runner', tasks: [baseTask()] }),
-    err => err instanceof RunnerError && err.kind === 'config' && /allow 1\.\.16/.test(err.message),
+    err => err instanceof RunnerError && err.kind === 'config'
+      && err.message === "task payments event refunded's revision parameter (1..8) must allow 1..16 for series refund",
   );
   const narrowStartRev = REFUND_PROGRAM.replace('event refund_started revision min 1 max 16, key id;', 'event refund_started revision min 2 max 16, key id;');
   await assert.rejects(
@@ -595,6 +596,245 @@ test('windowed decision series runs requests past its window size with monotonic
   }
 });
 
+test('D120: a window series needs a revision maximum past its window, and its maximum is the most requests it answers', async () => {
+  const answered = [];
+  const windowTask = () => ({
+    agent: 'payments',
+    answers: 'refund',
+    start: 'refund_started',
+    stop: 'refund_stopped',
+    attempts: 1,
+    timeout: 5_000,
+    async perform(request, report) {
+      answered.push(request.revision);
+      await report('refunded', { receipt: `re_${request.revision}` });
+    },
+  });
+  const START = 'event refund_started revision min 1 max 1000000, key id;';
+  const STOP = 'event refund_stopped revision min 1 max 1000000;';
+  const ANSWER = 'event refunded revision min 1 max 1000000, receipt id;';
+
+  // `window 2` with a maximum of 2 would stop at the third request: refused at
+  // startup on the start, stop or answer event, as is a minimum above 1, before
+  // the store is touched.
+  for (const [from, to, who] of [
+    [START, 'event refund_started revision min 1 max 2, key id;', 'start event refund_started\'s revision parameter (1..2)'],
+    [STOP, 'event refund_stopped revision min 1 max 2;', 'stop event refund_stopped\'s revision parameter (1..2)'],
+    [ANSWER, 'event refunded revision min 1 max 2, receipt id;', 'task payments event refunded\'s revision parameter (1..2)'],
+    [START, 'event refund_started revision min 2 max 1000000, key id;', 'start event refund_started\'s revision parameter (2..1000000)'],
+  ]) {
+    const store = memoryStore();
+    await assert.rejects(
+      openRunner({ runtime: real, source: WINDOWED_REFUND_PROGRAM.replace(from, to), store, agent: 'runner', tasks: [windowTask()] }),
+      err => err instanceof RunnerError && err.kind === 'config'
+        && err.message === `${who} must allow 1..3 or more for window series refund: a window series numbers its requests without end, so this maximum is the most requests it can ever answer (declare a high one, such as 1000000000000)`,
+      to,
+    );
+    assert.deepEqual(await store.readLog(), []);
+    assert.equal(await store.readCheckpoint(), null);
+    assert.equal(await store.readRunnerState(), null);
+  }
+
+  // A maximum of 3 opens and answers three requests; the fourth is refused at
+  // its start (input/bound_exceeded) and waits for a person.
+  const narrow = WINDOWED_REFUND_PROGRAM
+    .replace(START, 'event refund_started revision min 1 max 3, key id;')
+    .replace(STOP, 'event refund_stopped revision min 1 max 3;')
+    .replace(ANSWER, 'event refunded revision min 1 max 3, receipt id;');
+  const runner = await openRunner({ runtime: real, source: narrow, store: memoryStore(), agent: 'runner', tasks: [windowTask()] });
+  try {
+    for (let i = 1; i <= 4; i++) {
+      assert.equal((await runner.send('request_refund', { order: `D120-${i}`, amount: i }, { agent: 'support' })).accepted, true);
+      assert.equal((await runner.send('approve', { order: `D120-${i}` }, { agent: 'manager' })).accepted, true);
+      await runner.idle();
+    }
+    assert.deepEqual(answered, [1, 2, 3]);
+    const attention = runner.needsAttention();
+    assert.equal(attention.length, 1);
+    assert.equal(attention[0].id, 'refund@4');
+    assert.equal(attention[0].reason, 'start_refused');
+    assert.equal(attention[0].refusedStart.origin, 'input');
+    assert.equal(attention[0].refusedStart.code, 'bound_exceeded');
+  } finally {
+    await runner.close();
+  }
+});
+
+test('D122: a generateKey that throws skips only its own request, says so through onError, and a later pass starts it', async () => {
+  const pipeline = await readFile(new URL('../../examples/tasks/selective-pipeline/pipeline.cav', import.meta.url), 'utf8');
+  let failing = true;
+  const started = [];
+  const reports = [];
+  const cleaner = (agent, series, answer) => ({
+    agent,
+    answers: series,
+    start: `${series}_started`,
+    stop: `${series}_stopped`,
+    attempts: 1,
+    timeout: 5_000,
+    async perform(request, report) {
+      started.push(`${request.id} ${request.key}`);
+      await report(answer, { normalized: 7, tag: 'clean' });
+    },
+  });
+  const runner = await openRunner({
+    runtime: real,
+    source: pipeline,
+    store: memoryStore(),
+    agent: 'runner',
+    generateKey: ({ series, revision }) => {
+      if (failing && series === 'clean_prices') throw new Error('key service down');
+      return `rk_${series}_${revision}`;
+    },
+    onError: report => {
+      reports.push(report);
+      throw new Error('an onError that throws changes nothing');
+    },
+    tasks: [
+      cleaner('price_cleaner', 'clean_prices', 'prices_cleaned'),
+      cleaner('rate_cleaner', 'clean_rates', 'rates_cleaned'),
+    ],
+  });
+  try {
+    assert.equal((await runner.send('ingest_prices', { batch: 'P1', raw_cents: 100 }, { agent: 'feeds' })).accepted, true);
+    assert.equal((await runner.send('ingest_rates', { batch: 'R1', raw_bps: 200 }, { agent: 'feeds' })).accepted, true);
+    await runner.idle();
+    // The price task comes first in every pass and its key always failed; the
+    // rate request still started. A failed key used to end the whole pass.
+    assert.deepEqual(started, ['clean_rates@1 rk_clean_rates_1']);
+    assert.equal(runner.waitingRequest('clean_prices'), 'clean_prices@1');
+    assert.equal(runner.waitingRequest('clean_rates'), null);
+    assert.ok(reports.length >= 2, 'each pass that reached the price request said why it did not start it');
+    for (const report of reports) {
+      assert.ok(Object.isFrozen(report));
+      assert.equal(report.error.message, 'key service down');
+      assert.deepEqual({ ...report, error: null }, { step: 'key', id: 'clean_prices@1', series: 'clean_prices', revision: 1, error: null });
+    }
+    assert.deepEqual(runner.needsAttention(), [], 'a request that never started has no failed try to list');
+
+    failing = false;
+    await runner.flush();
+    await runner.idle();
+    assert.deepEqual(started, ['clean_rates@1 rk_clean_rates_1', 'clean_prices@1 rk_clean_prices_1']);
+    assert.equal(runner.waitingRequest('clean_prices'), null);
+  } finally {
+    await runner.close();
+  }
+  await assert.rejects(
+    openRunner({ runtime: real, source: pipeline, store: memoryStore(), agent: 'runner', tasks: [], onError: 'log' }),
+    { name: 'TypeError', message: 'onError must be a function' },
+  );
+});
+
+test('D122: each failed try and lookup says why in runner.json, needsAttention and onError, and a restart keeps it', async t => {
+  const storeDir = await tempDir(t);
+  const reports = [];
+  let tries = 0;
+  let lookups = 0;
+  const open = async () => openRunner({
+    runtime: real,
+    source: REFUND_PROGRAM,
+    store: await fileStore(storeDir),
+    agent: 'runner',
+    onError: report => { reports.push(report); },
+    tasks: [baseTask({
+      attempts: 3,
+      timeout: 250,
+      async perform(request) {
+        tries += 1;
+        if (tries === 1) throw new Error('provider said 502');
+        if (tries === 2) await new Promise(resolve => request.signal.addEventListener('abort', resolve, { once: true }));
+        // The third try returns without reporting an answer.
+      },
+      async lookup() { lookups += 1; },
+    })],
+  });
+  const failures = [
+    { step: 'perform', attempt: 1, reason: 'error' },
+    { step: 'perform', attempt: 2, reason: 'timed_out' },
+    { step: 'perform', attempt: 3, reason: 'no_answer' },
+    { step: 'lookup', reason: 'no_answer' },
+  ];
+
+  const runner1 = await open();
+  try {
+    await runner1.send('request_refund', { order: 'F-1', amount: 120 }, { agent: 'support' });
+    await runner1.send('approve', { order: 'F-1' }, { agent: 'manager' });
+    await runner1.idle();
+    assert.deepEqual([tries, lookups], [3, 1]);
+    const attention = runner1.needsAttention();
+    assert.equal(attention.length, 1);
+    assert.equal(attention[0].reason, 'stopped');
+    assert.deepEqual(attention[0].failures, failures);
+    assert.ok(Object.isFrozen(attention[0].failures) && attention[0].failures.every(Object.isFrozen));
+    assert.deepEqual(reports.map(({ error, ...rest }) => rest),
+      failures.map(failure => ({ ...failure, id: 'refund@1', series: 'refund', revision: 1 })));
+    assert.equal(reports[0].error.message, 'provider said 502');
+    assert.deepEqual(reports.slice(1).map(report => report.error), [undefined, undefined, undefined]);
+    const stored = JSON.parse(await readFile(path.join(storeDir, 'runner.json'), 'utf8'));
+    assert.deepEqual(stored.requests['refund@1'].failures, failures, 'runner.json keeps only the step, try and reason');
+  } finally {
+    await runner1.close();
+  }
+
+  const runner2 = await open();
+  try {
+    await runner2.idle();
+    assert.deepEqual([tries, lookups], [3, 1], 'a restart runs no try or lookup again');
+    assert.deepEqual(runner2.needsAttention()[0].failures, failures);
+    assert.equal(reports.length, 4);
+  } finally {
+    await runner2.close();
+  }
+});
+
+test('D122: caveat run writes one line to stderr for each failed try and lookup', async t => {
+  const dir = await tempDir(t);
+  const programPath = path.join(dir, 'refund.cav');
+  const tasksPath = path.join(dir, 'tasks.mjs');
+  await writeFile(programPath, REFUND_PROGRAM, 'utf8');
+  await writeFile(tasksPath, `
+    let tries = 0;
+    export const agent = 'runner';
+    export const tasks = [{
+      agent: 'payments',
+      answers: 'refund',
+      start: 'refund_started',
+      stop: 'refund_stopped',
+      attempts: 2,
+      timeout: 5000,
+      async perform() {
+        tries += 1;
+        if (tries === 1) throw new Error('provider said 502');
+      },
+      async lookup() {},
+    }];
+  `, 'utf8');
+  const input = [
+    JSON.stringify({ id: 1, op: 'dispatch', event: 'request_refund', agent: 'support', payload: { order: 'E-1', amount: 70 } }),
+    JSON.stringify({ id: 2, op: 'dispatch', event: 'approve', agent: 'manager', payload: { order: 'E-1' } }),
+    JSON.stringify({ id: 3, op: 'idle' }),
+    JSON.stringify({ id: 4, op: 'needsAttention' }),
+    JSON.stringify({ id: 5, op: 'close' }),
+  ].join('\n') + '\n';
+  const res = spawnSync(process.execPath, [cli, 'run', '--tasks', tasksPath, '--store', path.join(dir, 'store'), programPath], {
+    input,
+    encoding: 'utf8',
+  });
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stderr, [
+    'caveat run: refund@1 perform try 1 error: provider said 502',
+    'caveat run: refund@1 perform try 2 no_answer',
+    'caveat run: refund@1 lookup no_answer',
+  ].join('\n') + '\n');
+  const lines = res.stdout.trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(lines.find(line => line.id === 4).requests[0].failures, [
+    { step: 'perform', attempt: 1, reason: 'error' },
+    { step: 'perform', attempt: 2, reason: 'no_answer' },
+    { step: 'lookup', reason: 'no_answer' },
+  ]);
+});
+
 // ------------------------------------------------------------------ Wall Rule 6: retries, idempotency, timeout, lookup, stop, ops
 
 test('Wall Rule 6: retries reuse the same key, timeout closes try report, and external service executes once', async () => {
@@ -812,6 +1052,8 @@ test('Wall Rule 6: policy-refused task report halts retries, records refused_rep
     const attention = runner1.needsAttention();
     assert.equal(attention.length, 1);
     assert.equal(attention[0].reason, 'stopped');
+    // D122: refusedReports already says why the try failed, so only the lookup is listed.
+    assert.deepEqual(attention[0].failures, [{ step: 'lookup', reason: 'no_answer' }]);
     assert.deepEqual(attention[0].refusedReports, [{
       event: 'refund_failed',
       payload: { revision: 1 },

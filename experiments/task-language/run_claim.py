@@ -44,7 +44,7 @@ def main():
             views = []
             for step in steps:
                 assert runner.send(step["event"], step["payload"], agent="host")["accepted"]
-                runner.idle(25)
+                assert runner.idle(25), "the runner did not settle within 25 seconds"
                 view = runner.view()
                 assert view["bindings"]["check"]["status"] == step["status"], runner.explain()
                 assert view["bindings"]["approval"]["verdict"] == step["verdict"]

@@ -53,16 +53,18 @@ function encodeU32Leb(value) {
 
 // Enforces grant.memoryMb at the WebAssembly linear-memory instruction level by
 // clamping every declared memory in core section 5 to maxPages so Wasm
-// `memory.grow` fails cleanly once the cap is reached.
+// `memory.grow` fails cleanly once the cap is reached. Also returns how many
+// memories the module defines, since a try may create only one (D119).
 function clampCoreMemoryLimits(bytes, maxPages) {
   const src = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   if (src.length < 8 || src[0] !== 0x00 || src[1] !== 0x61 || src[2] !== 0x73 || src[3] !== 0x6d) {
-    return { bytes: src, initialPages: 0 };
+    return { bytes: src, initialPages: 0, memories: 0 };
   }
   const chunks = [src.subarray(0, 8)];
   const state = { offset: 8 };
   let modified = false;
   let initialPages = 0;
+  let memories = 0;
 
   while (state.offset < src.length) {
     const sectionStart = state.offset;
@@ -75,6 +77,7 @@ function clampCoreMemoryLimits(bytes, maxPages) {
     if (sectionId === 5) {
       const pState = { offset: payloadStart };
       const count = readU32Leb(src, pState);
+      memories += count;
       const patched = [...encodeU32Leb(count)];
       for (let i = 0; i < count; i++) {
         if (pState.offset >= payloadEnd) throw new RangeError('truncated core Wasm memory section');
@@ -102,7 +105,7 @@ function clampCoreMemoryLimits(bytes, maxPages) {
     state.offset = payloadEnd;
   }
 
-  if (!modified) return { bytes: src, initialPages };
+  if (!modified) return { bytes: src, initialPages, memories };
   const total = chunks.reduce((sum, part) => sum + part.length, 0);
   const out = new Uint8Array(total);
   let pos = 0;
@@ -110,7 +113,7 @@ function clampCoreMemoryLimits(bytes, maxPages) {
     out.set(part, pos);
     pos += part.length;
   }
-  return { bytes: out, initialPages };
+  return { bytes: out, initialPages, memories };
 }
 
 // ------------------------------------------------------------------ SharedArrayBuffer synchronous bridge
@@ -144,12 +147,146 @@ function createBridge(port, sab) {
 // ------------------------------------------------------------------ Deny-by-default WASI 0.2 host shim
 
 class WasiError {
-  constructor(message) {
+  constructor(message, code = undefined) {
     this._message = String(message ?? 'io error');
+    // The filesystem error code `filesystem-error-code` gives back, if any.
+    this._code = typeof code === 'string' ? code : undefined;
   }
   toDebugString() {
     return this._message;
   }
+}
+
+// jco calls this when the guest drops its last handle to a resource.
+const DISPOSE = Symbol.dispose || Symbol.for('dispose');
+
+// Answers `err` for a WASI `result` whose error carries nothing: jco takes a
+// thrown value's `payload` as the error, where a thrown Error is a trap.
+const refuse = () => { throw { payload: undefined }; };
+
+// A request's parts are checked by the rules of WASI's reference host
+// (Wasmtime's wasi-http, through the http crate), so a task gets the same
+// refusals on both boxes and on Wasmtime's own host (D132, D136).
+const AUTHORITY = /^[A-Za-z0-9!$&'()*+,\-.:;=@[\]_~%]+$/;
+const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+// The http crate takes any scheme of up to 64 of these; only http and https are sent.
+const SCHEME = /^[A-Za-z0-9+.~-]{0,64}$/;
+// Headers WASI's reference host does not let a guest set.
+const FORBIDDEN_HEADERS = new Set([
+  'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'proxy-connection',
+  'transfer-encoding', 'upgrade', 'host', 'http2-settings',
+]);
+
+// The header-error WASI's reference host gives for a field, before it checks
+// mutability (D136).
+function headerError(name, values = []) {
+  if (typeof name !== 'string' || !TOKEN.test(name)) return 'invalid-syntax';
+  if (FORBIDDEN_HEADERS.has(name.toLowerCase())) return 'forbidden';
+  for (const value of values) {
+    for (const byte of value) {
+      if ((byte < 0x20 && byte !== 0x09) || byte === 0x7f) return 'invalid-syntax';
+    }
+  }
+  return null;
+}
+
+// The http crate's rule for an authority, as Wasmtime applies it (D132).
+function validAuthority(text) {
+  if (!AUTHORITY.test(text)) return false;
+  let colons = 0;
+  let opened = false;
+  let closed = false;
+  let percent = false;
+  let at = -1;
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (char === ':') {
+      if (colons >= 8) return false;
+      colons += 1;
+    } else if (char === '[') {
+      if (percent || opened) return false;
+      opened = true;
+    } else if (char === ']') {
+      if (!opened || closed) return false;
+      closed = true;
+      colons = 0;
+      percent = false;
+    } else if (char === '@') {
+      // What came before was the user part, whose colons and escapes are allowed.
+      at = index;
+      colons = 0;
+      percent = false;
+    } else if (char === '%') {
+      percent = true;
+    }
+  }
+  return opened === closed && colons <= 1 && at !== text.length - 1 && !percent;
+}
+
+// The http crate's rule for a request's path and query, as Wasmtime applies it (D132).
+function validPathWithQuery(text) {
+  let inQuery = false;
+  for (const char of text) {
+    const code = char.codePointAt(0);
+    if (code === 0x23) return true; // '#' begins the fragment, which is not sent
+    if (code >= 0x7f) continue; // DEL and every non-ASCII character
+    if (!inQuery && code === 0x3f) {
+      inQuery = true;
+      continue;
+    }
+    const allowed = inQuery
+      ? code === 0x21 || (code >= 0x24 && code <= 0x3b) || code === 0x3d || (code >= 0x3f && code <= 0x7e)
+      : code === 0x21 || code === 0x22 || code === 0x3d || (code >= 0x24 && code <= 0x3b)
+        || (code >= 0x40 && code <= 0x5f) || (code >= 0x61 && code <= 0x7e);
+    if (!allowed) return false;
+  }
+  return true;
+}
+
+// The request line's target: the path as the task set it, without its
+// fragment, with each byte outside printable ASCII percent-encoded (D132).
+function requestTarget(pathWithQuery) {
+  let path = String(pathWithQuery ?? '');
+  const hash = path.indexOf('#');
+  if (hash >= 0) path = path.slice(0, hash);
+  if (!path.startsWith('/')) path = `/${path}`;
+  let target = '';
+  for (const byte of UTF8_ENCODER.encode(path)) {
+    target += byte >= 0x21 && byte <= 0x7e
+      ? String.fromCharCode(byte)
+      : `%${byte.toString(16).toUpperCase().padStart(2, '0')}`;
+  }
+  return target;
+}
+
+// Header values cross to the parent as one character per byte, so the guest's
+// bytes are the bytes sent and received (D133).
+function bytesToLatin1(bytes) {
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 8192) {
+    text += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+  }
+  return text;
+}
+
+function latin1ToBytes(text) {
+  const out = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code > 0xff) return UTF8_ENCODER.encode(text);
+    out[i] = code;
+  }
+  return out;
+}
+
+// A read or write that fails with a filesystem error code is the stream's
+// `last-operation-failed`, which the guest can ask the code of; thrown as a
+// bare code it would trap the guest (D128).
+function streamFailure(error) {
+  if (typeof error === 'string') {
+    return { tag: 'last-operation-failed', val: new WasiError(error, error) };
+  }
+  return error;
 }
 
 class Pollable {
@@ -176,7 +313,12 @@ class InputStream {
   blockingRead(len) {
     if (this._closed) throw { tag: 'closed' };
     const want = Number(len > 196608n ? 196608n : (len < 0n ? 0n : len));
-    const result = this._readChunk(want);
+    let result;
+    try {
+      result = this._readChunk(want);
+    } catch (error) {
+      throw streamFailure(error);
+    }
     if (result === null) {
       this._closed = true;
       throw { tag: 'closed' };
@@ -211,7 +353,11 @@ class OutputStream {
       throw { tag: 'last-operation-failed', val: new WasiError('output stream size limit exceeded') };
     }
     this._written += bytes.length;
-    this._writeChunk(bytes);
+    try {
+      this._writeChunk(bytes);
+    } catch (error) {
+      throw streamFailure(error);
+    }
   }
   blockingWriteAndFlush(contents) {
     this.write(contents);
@@ -368,6 +514,33 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
   };
 
   // 6. wasi:filesystem/* — confined strictly to grant.dirs via host bridge
+
+  // The shim has no inode numbers. A descriptor's metadata hash is a fixed
+  // 128-bit digest of its preopen and its path inside the grant (two 64-bit
+  // FNV-1a passes), so the same path always gives the same hash (D118).
+  // wasi-libc reads it for st_ino and d_ino, so Rust's std::fs calls it on
+  // every stat and directory listing.
+  const FNV_PRIME_64 = 0x100000001b3n;
+  const MASK_64 = 0xffffffffffffffffn;
+  function fnv1a64(bytes, basis) {
+    let hash = basis;
+    for (const byte of bytes) {
+      hash ^= BigInt(byte);
+      hash = (hash * FNV_PRIME_64) & MASK_64;
+    }
+    return hash;
+  }
+  function normalizeGuestPath(relPath) {
+    return String(relPath ?? '').split('/').filter(part => part && part !== '.').join('/');
+  }
+  function metadataHashOf(dirIndex, relPath) {
+    const bytes = UTF8_ENCODER.encode(`${dirIndex}\0${normalizeGuestPath(relPath)}`);
+    return { lower: fnv1a64(bytes, 0xcbf29ce484222325n), upper: fnv1a64(bytes, 0x84222325cbf29ce4n) };
+  }
+  // Descriptor calls the shim does not provide answer `unsupported` instead
+  // of trapping the guest.
+  const unsupported = () => { throw 'unsupported'; };
+
   class DirectoryEntryStream {
     constructor(entries) {
       this._entries = entries;
@@ -388,10 +561,10 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
       this._isDir = isDir;
     }
 
+    // `.` segments are dropped: wasi-libc opens a preopen's own folder as
+    // `.`, and the host refuses `.` and `..` segments (D118).
     _join(subPath) {
-      if (!this._relPath) return subPath;
-      if (!subPath) return this._relPath;
-      return `${this._relPath}/${subPath}`;
+      return normalizeGuestPath(`${this._relPath}/${subPath ?? ''}`);
     }
 
     getType() {
@@ -422,9 +595,13 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
       };
     }
 
-    statAt(_pathFlags, relPath) {
+    statAt(pathFlags, relPath) {
       const target = this._join(relPath);
-      const { meta } = bridge.rpc('fsStat', { dirIndex: this._dirIndex, relPath: target });
+      const { meta } = bridge.rpc('fsStat', {
+        dirIndex: this._dirIndex,
+        relPath: target,
+        noFollow: !pathFlags?.symlinkFollow,
+      });
       if (!meta.ok) throw meta.errorCode;
       return {
         type: meta.type,
@@ -512,11 +689,51 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
       if (!meta.ok) throw meta.errorCode;
     }
 
+    metadataHash() {
+      return metadataHashOf(this._dirIndex, this._relPath);
+    }
+
+    metadataHashAt(pathFlags, relPath) {
+      const target = this._join(relPath);
+      const { meta } = bridge.rpc('fsStat', {
+        dirIndex: this._dirIndex,
+        relPath: target,
+        noFollow: !pathFlags?.symlinkFollow,
+      });
+      if (!meta.ok) throw meta.errorCode;
+      return metadataHashOf(this._dirIndex, target);
+    }
+
+    isSameObject(other) {
+      return other instanceof Descriptor
+        && other._dirIndex === this._dirIndex
+        && normalizeGuestPath(other._relPath) === normalizeGuestPath(this._relPath);
+    }
+
+    appendViaStream() { unsupported(); }
+    advise() { unsupported(); }
+    syncData() { unsupported(); }
+    sync() { unsupported(); }
+    setSize() { unsupported(); }
+    setTimes() { unsupported(); }
+    setTimesAt() { unsupported(); }
+    linkAt() { unsupported(); }
+    readlinkAt() { unsupported(); }
+    removeDirectoryAt() { unsupported(); }
+    renameAt() { unsupported(); }
+    symlinkAt() { unsupported(); }
+
     close() {
       if (this._fd !== null) {
         bridge.rpc('fsClose', { fd: this._fd });
         this._fd = null;
       }
+    }
+
+    // Dropping a file's last handle closes it in the parent, so that the
+    // try's open-file limit counts files the guest still holds (D126).
+    [DISPOSE]() {
+      this.close();
     }
   }
 
@@ -524,7 +741,7 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
     Descriptor,
     DirectoryEntryStream,
     filesystemErrorCode(err) {
-      return typeof err === 'string' ? err : undefined;
+      return err instanceof WasiError ? err._code : undefined;
     },
   };
   const filesystemPreopens = {
@@ -537,38 +754,52 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
   };
 
   // 7. wasi:http/* — routed exclusively through host-enforced allowlist bridge
+  // header-error results answer `err` with the error's case (D136).
+  const headerRefusal = problem => { throw { tag: problem }; };
+
   class Fields {
-    constructor(entries = []) {
+    // A text value is a header the parent read, one character per byte (D133).
+    // A request's or a response's own headers cannot be changed (D136).
+    constructor(entries = [], immutable = false) {
       this._entries = entries.map(([k, v]) => [
-        String(k),
-        v instanceof Uint8Array ? new Uint8Array(v) : UTF8_ENCODER.encode(String(v)),
+        String(k).toLowerCase(),
+        v instanceof Uint8Array ? new Uint8Array(v) : latin1ToBytes(String(v)),
       ]);
+      this._immutable = immutable;
     }
     static fromList(entries) {
+      for (const [name, value] of entries) {
+        const problem = headerError(name, [value]);
+        if (problem) headerRefusal(problem);
+      }
       return new Fields(entries);
     }
     get(name) {
       const lower = String(name).toLowerCase();
-      return this._entries.filter(([k]) => k.toLowerCase() === lower).map(([, v]) => new Uint8Array(v));
+      return this._entries.filter(([k]) => k === lower).map(([, v]) => new Uint8Array(v));
     }
     has(name) {
       const lower = String(name).toLowerCase();
-      return this._entries.some(([k]) => k.toLowerCase() === lower);
+      return this._entries.some(([k]) => k === lower);
+    }
+    _check(name, values = []) {
+      const problem = headerError(name, values) ?? (this._immutable ? 'immutable' : null);
+      if (problem) headerRefusal(problem);
     }
     set(name, values) {
-      const lower = String(name).toLowerCase();
-      this._entries = this._entries.filter(([k]) => k.toLowerCase() !== lower);
-      for (const value of values) this.append(name, value);
+      this._check(name, values);
+      const lower = name.toLowerCase();
+      this._entries = this._entries.filter(([k]) => k !== lower);
+      for (const value of values) this._entries.push([lower, new Uint8Array(value)]);
     }
     delete(name) {
-      const lower = String(name).toLowerCase();
-      this._entries = this._entries.filter(([k]) => k.toLowerCase() === lower ? false : true);
+      this._check(name);
+      const lower = name.toLowerCase();
+      this._entries = this._entries.filter(([k]) => k !== lower);
     }
     append(name, value) {
-      this._entries.push([
-        String(name),
-        value instanceof Uint8Array ? new Uint8Array(value) : UTF8_ENCODER.encode(String(value)),
-      ]);
+      this._check(name, [value]);
+      this._entries.push([name.toLowerCase(), new Uint8Array(value)]);
     }
     entries() {
       return this._entries.map(([k, v]) => [k, new Uint8Array(v)]);
@@ -584,8 +815,10 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
       this._maxBytes = maxBytes;
       this._streamTaken = false;
     }
+    // A body's stream, and a response's body, may each be taken once; a second
+    // call answers `err`, as WASI says, not a trap (D134).
     write() {
-      if (this._streamTaken) throw new Error('outgoing body stream already taken');
+      if (this._streamTaken) refuse();
       this._streamTaken = true;
       return new OutputStream(chunk => {
         this._chunks.push(new Uint8Array(chunk));
@@ -612,17 +845,37 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
       this._authority = undefined;
       this._pathWithQuery = '/';
       this._body = new OutgoingBody(grant.maxHttpBytes);
+      this._bodyTaken = false;
     }
-    body() { return this._body; }
+    // A request's body may be taken once (D136).
+    body() {
+      if (this._bodyTaken) refuse();
+      this._bodyTaken = true;
+      return this._body;
+    }
     method() { return this._method; }
-    setMethod(method) { this._method = method; }
+    // The setters refuse what WASI's reference host refuses (D132, D136).
+    setMethod(method) {
+      if (method?.tag === 'other' && !TOKEN.test(String(method.val ?? ''))) refuse();
+      this._method = method;
+    }
     pathWithQuery() { return this._pathWithQuery; }
-    setPathWithQuery(p) { this._pathWithQuery = p ?? '/'; }
+    setPathWithQuery(p) {
+      if (p !== undefined && p !== null && !validPathWithQuery(String(p))) refuse();
+      this._pathWithQuery = p ?? '/';
+    }
     scheme() { return this._scheme; }
-    setScheme(s) { this._scheme = s; }
+    setScheme(s) {
+      if (s?.tag === 'other' && !SCHEME.test(String(s.val ?? ''))) refuse();
+      this._scheme = s;
+    }
     authority() { return this._authority; }
-    setAuthority(a) { this._authority = a; }
-    headers() { return this._headers; }
+    setAuthority(a) {
+      if (a !== undefined && a !== null && !validAuthority(String(a))) refuse();
+      this._authority = a;
+    }
+    // A request's headers cannot be changed once it is made (D136).
+    headers() { return new Fields(this._headers._entries, true); }
   }
 
   class RequestOptions {
@@ -645,7 +898,7 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
       this._streamTaken = false;
     }
     stream() {
-      if (this._streamTaken) throw new Error('incoming body stream already consumed');
+      if (this._streamTaken) refuse();
       this._streamTaken = true;
       let eofReached = false;
       return new InputStream(want => {
@@ -657,11 +910,29 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
         return bin;
       });
     }
-    static finish(_body) {
-      return {
-        subscribe() { return new Pollable(() => true, () => {}); },
-        get() { return { tag: 'ok', val: { tag: 'ok', val: undefined } }; },
-      };
+    static finish(body) {
+      dropResponseBody(body?._responseId);
+      return new FutureTrailers();
+    }
+    // A response body the guest can no longer read no longer counts toward
+    // the responses a try may hold (D135).
+    [DISPOSE]() {
+      dropResponseBody(this._responseId);
+    }
+  }
+
+  // The bridge reads no trailers, so a finished body has none (D118).
+  class FutureTrailers {
+    constructor() {
+      this._taken = false;
+    }
+    subscribe() {
+      return new Pollable(() => true, () => {});
+    }
+    get() {
+      if (this._taken) return { tag: 'err', val: undefined };
+      this._taken = true;
+      return { tag: 'ok', val: { tag: 'ok', val: undefined } };
     }
   }
 
@@ -673,11 +944,15 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
       this._consumed = false;
     }
     status() { return this._status; }
-    headers() { return this._headers; }
+    // A response's headers cannot be changed (D136).
+    headers() { return new Fields(this._headers._entries, true); }
     consume() {
-      if (this._consumed) throw new Error('incoming response body already consumed');
+      if (this._consumed) refuse();
       this._consumed = true;
       return new IncomingBody(this._responseId);
+    }
+    [DISPOSE]() {
+      if (!this._consumed) dropResponseBody(this._responseId);
     }
   }
 
@@ -690,10 +965,17 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
       return new Pollable(() => true, () => {});
     }
     get() {
-      if (this._taken) return undefined;
+      if (this._taken) return { tag: 'err', val: undefined };
       this._taken = true;
       return { tag: 'ok', val: this._outcome };
     }
+    [DISPOSE]() {
+      if (!this._taken && this._outcome?.tag === 'ok') dropResponseBody(this._outcome.val?._responseId);
+    }
+  }
+
+  function dropResponseBody(responseId) {
+    if (responseId !== undefined) bridge.rpc('httpDropBody', { responseId });
   }
 
   function decodeMethod(method) {
@@ -721,9 +1003,13 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
     RequestOptions,
     IncomingResponse,
     IncomingBody,
+    FutureTrailers,
     FutureIncomingResponse,
-    httpErrorCode(err) {
-      return err && typeof err === 'object' ? err : undefined;
+    // option<error-code>: the box's stream errors carry no web-call error
+    // code, so this is none; the error itself is not an error-code, and
+    // answering it would trap the guest (D130).
+    httpErrorCode(_err) {
+      return undefined;
     },
   };
 
@@ -732,21 +1018,31 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
       if (!grant.http.length) {
         return new FutureIncomingResponse({ tag: 'err', val: { tag: 'HTTP-request-denied' } });
       }
+      // Only http and https are sent; WASI's reference host answers any other
+      // scheme with HTTP-protocol-error (D132).
+      if (request.scheme()?.tag === 'other') {
+        return new FutureIncomingResponse({ tag: 'err', val: { tag: 'HTTP-protocol-error' } });
+      }
       const scheme = decodeScheme(request.scheme());
       const authority = request.authority();
       if (!authority) {
         return new FutureIncomingResponse({ tag: 'err', val: { tag: 'HTTP-request-URI-invalid' } });
       }
-      const pathWithQuery = request.pathWithQuery() || '/';
-      const url = `${scheme}//${authority}${pathWithQuery.startsWith('/') ? pathWithQuery : `/${pathWithQuery}`}`;
+      // The origin travels as a URL and the request target beside it, as the
+      // task set it, so neither box rewrites the path (D132).
+      const url = `${scheme}//${authority}/`;
+      const path = requestTarget(request.pathWithQuery());
       const method = decodeMethod(request.method());
-      const headers = request.headers().entries().map(([k, v]) => [k, UTF8_DECODER.decode(v)]);
-      const body = request.body()._collect();
-      const { meta } = bridge.rpc('httpRequest', { method, url, headers, body });
+      const headers = request._headers.entries().map(([k, v]) => [k, bytesToLatin1(v)]);
+      const body = request._body._collect();
+      const { meta } = bridge.rpc('httpRequest', { method, url, path, headers, body });
       if (!meta.ok) {
+        const tag = meta.errorTag ?? 'HTTP-request-denied';
+        // DNS-error carries a record; without one the guest would trap (D127).
+        const val = tag === 'DNS-error' ? { rcode: undefined, infoCode: undefined } : meta.detail;
         return new FutureIncomingResponse({
           tag: 'err',
-          val: { tag: meta.errorTag ?? 'HTTP-request-denied', ...(meta.detail !== undefined ? { val: meta.detail } : {}) },
+          val: { tag, ...(val !== undefined ? { val } : {}) },
         });
       }
       return new FutureIncomingResponse({
@@ -852,7 +1148,10 @@ async function runWorker(data) {
     }
 
     const coreMap = new Map(Object.entries(coreModules));
-    let totalInitialPages = 0;
+    // grant.memoryMb holds for the whole try (D119): every memory a module
+    // defines is clamped to the grant, and a try may create only one memory,
+    // so a module instantiated twice cannot get the grant twice.
+    const definedMemories = new WeakMap();
     const getCoreModule = relPath => {
       let bytes = coreMap.get(relPath);
       if (!bytes) {
@@ -860,27 +1159,22 @@ async function runWorker(data) {
         bytes = coreMap.get(clean) ?? coreMap.get(clean.split('/').at(-1));
       }
       if (!bytes) throw new Error(`missing core Wasm module ${relPath}`);
-      const remainingPages = Math.max(0, maxPages - totalInitialPages);
-      const { bytes: clamped, initialPages } = clampCoreMemoryLimits(bytes, remainingPages);
-      totalInitialPages += initialPages;
-      if (totalInitialPages > maxPages) {
-        throw new RangeError(`component total linear memory (${totalInitialPages} pages) exceeds grant.memoryMb limit (${maxPages} pages)`);
-      }
-      return new WebAssembly.Module(clamped);
+      const { bytes: clamped, memories } = clampCoreMemoryLimits(bytes, maxPages);
+      const coreModule = new WebAssembly.Module(clamped);
+      definedMemories.set(coreModule, memories);
+      return coreModule;
     };
 
-    const seenMemories = new Set();
+    let createdMemories = 0;
     const instantiateCore = (coreModule, coreImports) => {
-      const instance = new WebAssembly.Instance(coreModule, coreImports);
-      for (const value of Object.values(instance.exports)) {
-        if (value instanceof WebAssembly.Memory) seenMemories.add(value);
+      if (!definedMemories.has(coreModule)) {
+        throw new TypeError('the component glue gave instantiateCore a module the box did not load');
       }
-      let totalMemoryBytes = 0;
-      for (const memory of seenMemories) totalMemoryBytes += memory.buffer.byteLength;
-      if (totalMemoryBytes > maxBytes) {
-        throw new RangeError(`component linear memory (${totalMemoryBytes} bytes) exceeds grant.memoryMb (${grant.memoryMb} MiB)`);
+      createdMemories += definedMemories.get(coreModule);
+      if (createdMemories > 1) {
+        throw new RangeError('component creates a second linear memory; a boxed task gets one, so that grant.memoryMb holds for the whole try');
       }
-      return instance;
+      return new WebAssembly.Instance(coreModule, coreImports);
     };
 
     const instance = await transpiled.instantiate(getCoreModule, imports, instantiateCore);

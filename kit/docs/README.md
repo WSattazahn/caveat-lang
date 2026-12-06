@@ -143,8 +143,8 @@ Features added alongside the profiles:
   named thresholds, `work skips other routes;`, and `state … unset` / `is_set`.
 - [Choices 0.1](../../spec/caveat-choices-0.1.md) (from 1.6.0): `choose`,
   `lowest` and `highest`, whose comparison enters lineage, not grounds.
-- [Decision Series Windows 0.1](../../spec/caveat-decision-windows-0.1.md) (1.7
-  draft): `decisions NAME window N`, letting superseded revisions retire and
+- [Decision Series Windows 0.1](../../spec/caveat-decision-windows-0.1.md) (from
+  1.7.0): `decisions NAME window N`, letting superseded revisions retire and
   depart into the host archive.
 - [Standard functions](../../runtime/prelude.cav): the prelude every
   program can call.
@@ -195,7 +195,7 @@ Background:
   rejected and fatal outcomes, and rejection origins and codes.
 - [Serve 0.1](../../spec/caveat-serve-0.1.md): `caveat serve`, one session
   driven by another program through JSON lines or loopback HTTP (`--http PORT`, from 1.6.0).
-- [Runner 0.1](../../spec/caveat-runner-0.1.md) (1.7 draft): `caveat-lang/run`
+- [Runner 0.1](../../spec/caveat-runner-0.1.md) (from 1.7.0): `caveat-lang/run`
   and `caveat run`, running caller-supplied tasks for waiting decision requests
   over the log-backed starter host with retries, idempotency keys, `lookup` and
   human handoff.

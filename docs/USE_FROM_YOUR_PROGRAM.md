@@ -25,6 +25,7 @@ senders, sign saves or authorize external actions ([Limits](LIMITS.md),
 | **Python** (3.9+) | **Persisting host** (`caveat_lang.open_host` + `file_store`) or **session library** (`caveat_lang.open`, `restore`) from `pip install caveat-lang` | Add `caveat types --python` for `mypy`/`pyright` checking; use `caveat serve` over stdio ([agent-evidence example](../kit/examples/agent-evidence/README.md)) if you want WebAssembly process isolation instead of the in-process native module |
 | **Go, Java, C#, Rust, Ruby, shell, or any other language** | **`caveat serve --http PORT`** (loopback HTTP with a bearer token and optional `--state FILE`) | Use **`caveat serve`** over stdin/stdout JSON lines when your program spawns the child process directly and wants zero open sockets |
 | **MCP host / coding agent** (Claude, Codex, Cursor, goose, etc.) | **MCP server** (`caveat-lang mcp` over stdio, or the [hosted Streamable HTTP server](../hosted-mcp/README.md)) | Switch to the library, host or `caveat serve` when your application needs durable local stores, single-writer locking or high event rates |
+| **Running the work a decision asks for** (from 1.7.0) | **Task runner** (`caveat-lang/run` in JavaScript, `caveat_lang.run` in Python, or `caveat run` / `python -m caveat_lang run` for any language over stdio or loopback HTTP) | Put untrusted task code in a **box** (`caveat-lang/box`, `caveat_lang.create_wasmtime_box`): a WebAssembly component that reaches only the files, clock, randomness and web origins it is granted ([examples](../examples/tasks/README.md)) |
 | **CI checks, scripts and human inspection** | **CLI** (`caveat-lang validate`, `check`, `test`, `explain`, `dependents`, `review`, `find`, `types`) | — |
 
 The JavaScript WebAssembly package (`caveat-lang` on npm) and the Python
@@ -44,7 +45,7 @@ and `caveat serve --http` maps the same lifecycle over local HTTP:
 | Is a decision currently in force? | `host.permits(decision)` | `host.permits(decision)` | `{"op":"view"}` (read `commitments` / `decision_series`) |
 | Is a revision waiting for an outcome? | `host.waitingRequest(series)` | `host.waiting_request(series)` | `{"op":"view"}` |
 | What does a decision rest on? | `host.assessment(decision)`, `host.history(decision)` | `host.assessment(decision)`, `host.history(decision)` | `{"op":"explain"}` |
-| What rests on this evidence or caveat? | `host.dependents(name)` | `host.dependents(name)` | `{"op":"dependents","subject":name}` |
+| What rests on this evidence or caveat? | `host.dependents(name)` | `host.dependents(name)` | `{"op":"dependents","of":name}` |
 
 **`permits` vs. `waitingRequest` / `waiting_request`:** in Caveat, resolving a
 decision (`resolve`) records its outcome without reopening it
@@ -239,7 +240,7 @@ Regenerate the file whenever the `.cav` program changes.
 Use MCP when an AI agent or IDE tool host needs Caveat without custom host
 glue ([MCP setup and limits](../kit/docs/MCP.md)):
 
-- **Local stdio:** `npx -y caveat-lang@1.6.0 mcp` (or
+- **Local stdio:** `npx -y caveat-lang@1.7.0 mcp` (or
   `node /path/to/node_modules/caveat-lang/bin/caveat.mjs mcp`), speaking MCP
   `2026-07-28` and `2025-11-25`.
 - **Hosted Streamable HTTP:** `https://caveat-mcp.waltersattazahn.workers.dev/mcp`
@@ -279,7 +280,7 @@ for an external side effect ([Threat model](THREAT_MODEL.md)).
 Check which version you have installed (`caveat-lang --version` or
 `python -c "from importlib.metadata import version; print(version('caveat-lang'))"`)
 against the [compatibility commitment](COMPATIBILITY.md) and the latest
-release record ([1.6.0](releases/v1.6.0.md)):
+release record ([1.7.0](releases/v1.7.0.md)):
 
 - **1.5.1** ships the npm CLI, JS/TS session and starter libraries, `caveat
   serve` (stdio and `--state`), `caveat types` (TypeScript), all seven MCP
@@ -290,6 +291,10 @@ release record ([1.6.0](releases/v1.6.0.md)):
   `open_host` / `file_store` / `memory_store` / `scope_session` / `replay_onto`,
   optional `agent` on MCP events, and Choices 0.1 (`choose`, `lowest`,
   `highest`).
+- **1.7.0** adds the task runner (`caveat-lang/run`, `caveat run`,
+  `caveat_lang.run`, `python -m caveat_lang run`), capability-boxed
+  WebAssembly tasks (`caveat-lang/box`, `caveat_lang.create_wasmtime_box`),
+  and Decision Series Windows 0.1 (`decisions NAME window N`).
 
 ## Further reading
 
@@ -305,7 +310,7 @@ release record ([1.6.0](releases/v1.6.0.md)):
 - [Serve 0.1](../spec/caveat-serve-0.1.md) — stdio and local HTTP wire
   protocol
 - [Runner 0.1](../spec/caveat-runner-0.1.md) and
-  [Task runner worked examples](../examples/tasks/README.md) — 1.7 draft task
-  runner (`caveat-lang/run`, `caveat_lang.run`, `caveat run`,
+  [Task runner worked examples](../examples/tasks/README.md) — the task
+  runner from 1.7.0 (`caveat-lang/run`, `caveat_lang.run`, `caveat run`,
   `python -m caveat_lang run`)
 - [MCP setup and limits](../kit/docs/MCP.md) — local and hosted MCP clients

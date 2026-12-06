@@ -1,4 +1,4 @@
-"""Task runner for Caveat programs (spec/caveat-runner-0.1.md, 1.7 draft).
+"""Task runner for Caveat programs (spec/caveat-runner-0.1.md, from 1.7.0).
 
 Built on the persisting host with ``log=True`` and the single-writer lock on.
 Pure: performs no direct filesystem, network, subprocess or environment I/O;
@@ -27,10 +27,13 @@ from ._box_policy import (
 )
 from ._explain import explain as compute_explain
 from ._host import Host, ScopedHost, open_host, source_digest
-from ._json import format_payload
+from ._json import format_payload, js_show
 from ._store import Store, StoreInput, random_key, resolve_store
 
 RUNNER_STATE_SCHEMA = "caveat-runner-state/0.1"
+# Why a try or lookup ended without an answer (D122): it raised, it ran past the
+# task's timeout, or it returned without an accepted answer.
+_FAILURE_REASONS = frozenset(("error", "timed_out", "no_answer"))
 RUN_SCHEMA = "caveat-run/0.1"
 
 _HEX_SHA256 = re.compile(r"^[a-f0-9]{64}$")
@@ -43,6 +46,7 @@ JsonObject = Dict[str, Any]
 ReportFn = Callable[[str, Optional[Mapping[str, object]]], JsonObject]
 TaskFn = Callable[["TaskRequest", ReportFn], Any]
 KeyGenerator = Callable[[Mapping[str, Any]], str]
+ErrorHandler = Callable[[Mapping[str, Any]], Any]
 
 
 class _FrozenMapping(Mapping[str, Any]):
@@ -243,6 +247,29 @@ def _parse_runner_state(text: str, expected_digest: str) -> JsonObject:
                     }
                 )
             item["refused_reports"] = parsed_reports
+        if "failures" in entry:
+            raw_failures = entry["failures"]
+            if not isinstance(raw_failures, list):
+                raise RunnerError("store", f"the stored runner state failures for {req_id} is malformed")
+            parsed_failures: List[JsonObject] = []
+            for rec in raw_failures:
+                step = rec.get("step") if isinstance(rec, dict) else None
+                if (
+                    not isinstance(rec, dict)
+                    or rec.get("reason") not in _FAILURE_REASONS
+                    or not (
+                        "attempt" not in rec
+                        if step == "lookup"
+                        else step == "perform" and _is_int(rec.get("attempt")) and rec["attempt"] >= 1
+                    )
+                ):
+                    raise RunnerError("store", f"a stored failure for {req_id} is malformed")
+                parsed_failures.append(
+                    {"step": "perform", "attempt": rec["attempt"], "reason": rec["reason"]}
+                    if step == "perform"
+                    else {"step": "lookup", "reason": rec["reason"]}
+                )
+            item["failures"] = parsed_failures
         normalized[req_id] = item
     return {"schema": RUNNER_STATE_SCHEMA, "source_sha256": expected_digest, "requests": normalized}
 
@@ -262,10 +289,24 @@ def _validate_revision_param(event_info: JsonObject, series: JsonObject, role: s
     pmin = param.get("min")
     pmax = param.get("max")
     limit = series["limit"]
-    if not (isinstance(pmin, (int, float)) and isinstance(pmax, (int, float)) and pmin <= 1 and pmax >= limit):
+    numeric = isinstance(pmin, (int, float)) and isinstance(pmax, (int, float))
+    # A window series numbers its requests without end, so the maximum is the
+    # most requests it can ever answer; one no higher than the window stops the
+    # series the first time its window would turn over (D120).
+    if series.get("window") is True:
+        if not (numeric and pmin <= 1 and pmax > limit):
+            raise RunnerError(
+                "config",
+                f"{role} event {event_info['name']}'s revision parameter ({js_show(pmin)}..{js_show(pmax)}) "
+                f"must allow 1..{limit + 1} or more for window series {series['name']}: "
+                "a window series numbers its requests without end, so this maximum is the most "
+                "requests it can ever answer (declare a high one, such as 1000000000000)",
+            )
+        return
+    if not (numeric and pmin <= 1 and pmax >= limit):
         raise RunnerError(
             "config",
-            f"{role} event {event_info['name']}'s revision parameter ({pmin}..{pmax}) "
+            f"{role} event {event_info['name']}'s revision parameter ({js_show(pmin)}..{js_show(pmax)}) "
             f"must allow 1..{limit} for series {series['name']}",
         )
 
@@ -556,8 +597,10 @@ class Runner:
         autostart: bool,
         box: Any = None,
         protected_paths: Optional[Dict[str, Any]] = None,
+        on_error: Optional[ErrorHandler] = None,
     ) -> None:
         self._source = source
+        self._on_error = on_error
         self._store = store
         self._agent = agent
         self._digest = source_digest(source)
@@ -883,7 +926,7 @@ class Runner:
         )
 
     def _make_try_report(
-        self, task: _ValidatedTask, req_id: str, revision: int, tracker: Dict[str, bool]
+        self, task: _ValidatedTask, req_id: str, revision: int, tracker: Dict[str, int]
     ) -> Tuple[ReportFn, Callable[[], None]]:
         from . import CaveatError, PayloadError
 
@@ -986,6 +1029,7 @@ class Runner:
                     tracker["already_resolved"] = True
                 else:
                     tracker["report_refused"] = True
+                    tracker["refusals"] = tracker.get("refusals", 0) + 1
                     try:
                         parsed_payload = json.loads(serialized_payload)
 
@@ -1018,18 +1062,27 @@ class Runner:
         revision: int,
         key: str,
         fn_or_mode: Any,
-        tracker: Dict[str, bool],
+        tracker: Dict[str, int],
         *,
         require_waiting: bool = False,
-    ) -> None:
+    ) -> Tuple[str, Optional[BaseException]]:
+        """Run one try or lookup; say how it ended: returned, error, timed_out or closed."""
         signal = threading.Event()
         with self._cond:
             self._running_signals.setdefault(req_id, set()).add(signal)
+        ended: List[Tuple[str, Optional[BaseException]]] = []
+        ended_lock = threading.Lock()
+
+        def settle(outcome: str, error: Optional[BaseException] = None) -> None:
+            # The first way the try ends wins, as in the JavaScript runner's race.
+            with ended_lock:
+                if not ended:
+                    ended.append((outcome, error))
 
         try:
             if require_waiting and not self._is_request_waiting(task.answers, req_id):
                 signal.set()
-                return
+                return ("returned", None)
             report, close_report = self._make_try_report(task, req_id, revision, tracker)
             with self._cond:
                 self._open_report_closers.add(close_report)
@@ -1037,7 +1090,7 @@ class Runner:
                 if require_waiting and not self._is_request_waiting(task.answers, req_id):
                     close_report()
                     signal.set()
-                    return
+                    return ("returned", None)
                 done = threading.Event()
 
                 if task.kind == "component":
@@ -1064,8 +1117,9 @@ class Runner:
                                 task.prepared.run_lookup(box_request, hooks)
                             else:
                                 task.prepared.run_perform(box_request, hooks)
-                        except BaseException:  # noqa: BLE001
-                            pass
+                            settle("returned")
+                        except BaseException as error:  # noqa: BLE001
+                            settle("error", error)
                         finally:
                             close_report()
                             done.set()
@@ -1075,9 +1129,10 @@ class Runner:
                     def run_try() -> None:
                         try:
                             fn_or_mode(request, report)
-                        except BaseException:  # noqa: BLE001
+                            settle("returned")
+                        except BaseException as error:  # noqa: BLE001
                             # A task that raises reports nothing; retries or lookup/stop follow.
-                            pass
+                            settle("error", error)
                         finally:
                             close_report()
                             done.set()
@@ -1087,6 +1142,7 @@ class Runner:
                 )
                 try_thread.start()
                 if self._close_event.is_set():
+                    settle("closed")
                     close_report()
                     signal.set()
                 else:
@@ -1095,10 +1151,12 @@ class Runner:
                     def on_close_watcher() -> None:
                         if self._close_event.wait(timeout=task.timeout):
                             if not done.is_set():
+                                settle("closed")
                                 close_report()
                                 signal.set()
                                 done.set()
                         elif not stop_timer.is_set() and not done.is_set():
+                            settle("timed_out")
                             close_report()
                             signal.set()
                             done.set()
@@ -1122,12 +1180,64 @@ class Runner:
                     sig_set.discard(signal)
                     if not sig_set:
                         self._running_signals.pop(req_id, None)
+        with ended_lock:
+            return ended[0] if ended else ("returned", None)
+
+    def _report_error(self, info: JsonObject) -> None:
+        if self._on_error is None:
+            return
+        try:
+            self._on_error(info)
+        except BaseException:  # noqa: BLE001
+            pass  # an on_error that raises changes nothing
+
+    def _note_failure(
+        self,
+        task: _ValidatedTask,
+        req_id: str,
+        revision: int,
+        step: str,
+        attempt: Optional[int],
+        tried: Tuple[str, Optional[BaseException]],
+        refusals_before: int,
+        tracker: Dict[str, int],
+    ) -> None:
+        """Record why a try or lookup ended without an answer, in runner.json and through on_error (D122).
+
+        Nothing is recorded when the runner closed the try, when a perform try's
+        request is no longer waiting, or when the program refused one of the
+        try's reports (refused_reports already says why).
+        """
+        outcome, error = tried
+        if outcome == "closed" or self._closing or self._closed:
+            return
+        if self._actor.call(lambda host: host.state) != "open":
+            return
+        if tracker.get("refusals", 0) > refusals_before:
+            return
+        if step == "perform" and not self._is_request_waiting(task.answers, req_id):
+            return
+        reason = "error" if outcome == "error" else "timed_out" if outcome == "timed_out" else "no_answer"
+        failure: JsonObject = (
+            {"step": step, "attempt": attempt, "reason": reason}
+            if step == "perform"
+            else {"step": step, "reason": reason}
+        )
+        try:
+            def record_failure(draft: JsonObject) -> None:
+                item = _ensure_entry(draft, req_id)
+                item.setdefault("failures", []).append(dict(failure))
+
+            self._mutate_runner_state(record_failure)
+        except BaseException:  # noqa: BLE001
+            pass  # runner state write failed; the failure is still reported below
+        self._report_error({**failure, "id": req_id, "series": task.answers, "revision": revision, "error": error})
 
     def _run_request_worker(self, task: _ValidatedTask, req_id: str, revision: int, key: str) -> bool:
-        tracker = {"accepted_answer": False, "already_resolved": False, "report_refused": False}
+        tracker: Dict[str, int] = {"accepted_answer": False, "already_resolved": False, "report_refused": False}
 
         def has_answer() -> bool:
-            return (
+            return bool(
                 tracker["accepted_answer"]
                 or tracker["already_resolved"]
                 or self._is_request_resolved(task.answers, req_id)
@@ -1168,11 +1278,13 @@ class Runner:
                 return True
             if not self._is_request_waiting(task.answers, req_id):
                 break
-            self._invoke_with_timeout(
+            refusals_before = tracker.get("refusals", 0)
+            tried = self._invoke_with_timeout(
                 task, req_id, revision, key, "perform" if task.kind == "component" else task.perform, tracker, require_waiting=True
             )
             if has_answer():
                 return True
+            self._note_failure(task, req_id, revision, "perform", attempts_so_far + 1, tried, refusals_before, tracker)
             if tracker["report_refused"]:
                 break
 
@@ -1199,11 +1311,13 @@ class Runner:
                 return True
             if has_answer():
                 return True
-            self._invoke_with_timeout(
+            refusals_before = tracker.get("refusals", 0)
+            looked = self._invoke_with_timeout(
                 task, req_id, revision, key, "lookup" if task.kind == "component" else task.lookup, tracker
             )
             if has_answer():
                 return True
+            self._note_failure(task, req_id, revision, "lookup", None, looked, refusals_before, tracker)
 
         if self._closing or self._closed or self._actor.call(lambda host: host.state) != "open":
             return True
@@ -1313,7 +1427,15 @@ class Runner:
             revision = _parse_revision_ordinal(waiting_id, task.answers)
             if revision is None:
                 continue
-            key = str(self._generate_key({"series": task.answers, "revision": revision, "id": waiting_id}))
+            try:
+                key = str(self._generate_key({"series": task.answers, "revision": revision, "id": waiting_id}))
+            except Exception as error:  # noqa: BLE001
+                # A key generator that raises skips this request, not the pass; the
+                # next accepted send, flush or finished try tries again (D122).
+                self._report_error(
+                    {"step": "key", "id": waiting_id, "series": task.answers, "revision": revision, "error": error}
+                )
+                continue
             start_result: JsonObject = self._actor.call(
                 lambda host, ev=task.start, rev=revision, k=key: host.send(
                     ev, {"revision": rev, "key": k}, agent=self._agent
@@ -1554,6 +1676,7 @@ class Runner:
                             "key": self._started_requests.get(req_id),
                             "waiting": waiting,
                             "refused_reports": _deep_clone(entry.get("refused_reports", [])) if entry else [],
+                            "failures": _deep_clone(entry.get("failures", [])) if entry else [],
                         }
                     )
                 elif entry is not None and entry.get("refused_stop"):
@@ -1567,6 +1690,7 @@ class Runner:
                             "waiting": waiting,
                             "refused_stop": dict(entry["refused_stop"]),
                             "refused_reports": _deep_clone(entry.get("refused_reports", [])),
+                            "failures": _deep_clone(entry.get("failures", [])),
                         }
                     )
                 elif entry is not None and entry.get("refused_start") and waiting:
@@ -1580,23 +1704,29 @@ class Runner:
                             "waiting": True,
                             "refused_start": dict(entry["refused_start"]),
                             "refused_reports": [],
+                            "failures": _deep_clone(entry.get("failures", [])),
                         }
                     )
         return tuple(items)
 
-    def idle(self, timeout: Optional[float] = None) -> None:
-        """Wait until all triggered starts, tries, lookups and stops have settled."""
+    def idle(self, timeout: Optional[float] = None) -> bool:
+        """Wait until all triggered starts, tries, lookups and stops have settled.
+
+        Returns ``True`` once they have (or the runner is closing). ``timeout``
+        bounds the whole wait in seconds: ``False`` means it passed first and
+        work is still running (D124).
+        """
         if not self._closed and not self._closing and not self._started:
             self.start()
         with self._cond:
-            while not self._closing and not self._closed and (
-                self._schedule_running or self._schedule_pending or bool(self._active_workers)
-            ):
-                if timeout is not None:
-                    if not self._cond.wait(timeout=timeout):
-                        break
-                else:
-                    self._cond.wait()
+            return self._cond.wait_for(
+                lambda: bool(
+                    self._closing
+                    or self._closed
+                    or not (self._schedule_running or self._schedule_pending or self._active_workers)
+                ),
+                timeout,
+            )
 
     def close(self) -> None:
         """Abort active tries, wait for workers to unwind, and release ``store.lock``."""
@@ -1645,6 +1775,7 @@ def open_runner(
     flush_retry_delay: float = _DEFAULT_FLUSH_RETRY_S,
     box: Any = None,
     protected_paths: Optional[Mapping[str, Any]] = None,
+    on_error: Optional[ErrorHandler] = None,
 ) -> Runner:
     """Open a Caveat task runner on ``store`` with the event log and single-writer lock.
 
@@ -1659,6 +1790,8 @@ def open_runner(
         raise TypeError("store is required")
     if generate_key is not None and not callable(generate_key):
         raise TypeError("generate_key must be callable")
+    if on_error is not None and not callable(on_error):
+        raise TypeError("on_error must be callable")
     if (
         not isinstance(flush_retry_delay, (int, float))
         or isinstance(flush_retry_delay, bool)
@@ -1761,6 +1894,7 @@ def open_runner(
             autostart=tasks is not None,
             box=box,
             protected_paths=merged_protected,
+            on_error=on_error,
         )
     except BaseException:
         _dispose_prepared()
@@ -1829,6 +1963,7 @@ def _wire_attention(item: JsonObject) -> JsonObject:
     if "refused_stop" in item:
         out["refusedStop"] = item["refused_stop"]
     out["refusedReports"] = item["refused_reports"]
+    out["failures"] = item["failures"]
     return out
 
 

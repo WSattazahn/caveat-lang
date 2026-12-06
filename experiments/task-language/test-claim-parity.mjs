@@ -74,10 +74,16 @@ try {
   const parseRunner = hex => JSON.parse(Buffer.from(hex, 'hex').toString('utf8'));
   const referenceState = parseRunner(referenceBytes);
   const boxedState = parseRunner(boxedBytes);
-  // The box always offers a lookup export; the reference task does not.
+  // The box always offers a lookup export (failing with "no lookup", which
+  // D122 records as a lookup error); the reference task has no lookup.
   assert.equal(boxedState.requests['check@3'].lookup_called, true);
   assert.equal(referenceState.requests['check@3'].lookup_called, false);
+  assert.deepEqual(boxedState.requests['check@3'].failures, [
+    { step: 'perform', attempt: 1, reason: 'error' },
+    { step: 'lookup', reason: 'error' },
+  ]);
   boxedState.requests['check@3'].lookup_called = false;
+  boxedState.requests['check@3'].failures = boxedState.requests['check@3'].failures.filter(f => f.step !== 'lookup');
   assert.deepEqual(boxedState, referenceState, 'only the explicitly absent offline lookup may differ');
   assert.deepEqual(await readFile(component), bytes);
   console.log('Claim parity: all three runs agree on event bytes, views and explanations. Boxed runner state agrees exactly; the offline reference has no lookup.');

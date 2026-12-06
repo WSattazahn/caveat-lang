@@ -145,7 +145,10 @@ integration at this boundary.
    ([Decision Series Windows 0.1](../../../spec/caveat-decision-windows-0.1.md))
    removes the 16-refund cap, but requires adding a `state` revision counter
    (since `history_count(refund)` caps at 16 and there is no
-   `current_revision(refund)` expression yet). The amount guard also needs a
+   `current_revision(refund)` expression yet) and raising the `revision`
+   parameters' maximum above 16 (the runner refuses a window series whose
+   maximum is not past its window, and the maximum is the most refunds the
+   ledger can ever pay, so declare a high one). The amount guard also needs a
    redesign: `history_at(refund, revision - 1)` is valid here because the
    fixed history never prunes earlier revisions. A windowed variant would
    need retained approved amounts keyed by absolute revision, or a mapping

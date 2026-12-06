@@ -20,7 +20,23 @@ export const DEFAULT_MAX_REPORT_BYTES = 1024 * 1024;
 export const DEFAULT_MAX_COMPONENT_BYTES = 16 * 1024 * 1024;
 export const DEFAULT_PREPARE_TIMEOUT_MS = 30_000;
 
-const WASI_02_IMPORT = /^wasi:(?:io|cli|clocks|random|filesystem|sockets|http)\/[a-z][a-z0-9-]*@0\.2\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
+// The WASI 0.2 interfaces both boxes provide (box-worker.mjs and
+// python/caveat_lang/_box_wasi.py). A component importing any other WASI
+// interface would pass startup and then fail every try, so startup refuses it
+// (D131).
+const PROVIDED_WASI_INTERFACES = new Set([
+  'wasi:io/error', 'wasi:io/poll', 'wasi:io/streams',
+  'wasi:cli/environment', 'wasi:cli/exit', 'wasi:cli/stdin', 'wasi:cli/stdout', 'wasi:cli/stderr',
+  'wasi:cli/terminal-input', 'wasi:cli/terminal-output',
+  'wasi:cli/terminal-stdin', 'wasi:cli/terminal-stdout', 'wasi:cli/terminal-stderr',
+  'wasi:clocks/wall-clock', 'wasi:clocks/monotonic-clock',
+  'wasi:random/random', 'wasi:random/insecure', 'wasi:random/insecure-seed',
+  'wasi:filesystem/types', 'wasi:filesystem/preopens',
+  'wasi:http/types', 'wasi:http/outgoing-handler',
+  'wasi:sockets/instance-network', 'wasi:sockets/network', 'wasi:sockets/ip-name-lookup',
+  'wasi:sockets/tcp', 'wasi:sockets/tcp-create-socket', 'wasi:sockets/udp', 'wasi:sockets/udp-create-socket',
+]);
+const WASI_02_VERSION = /^0\.2\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 const VALID_GRANT_KEY = /^(?:http|dirs|clock|random|memoryMb|maxHttpBytes|allowLoopbackHttp)$/;
 const VALID_DIR_KEY = /^(?:path|guest|mode)$/;
 const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true });
@@ -270,13 +286,71 @@ export function inspectComponent(input, { maxComponentBytes = DEFAULT_MAX_COMPON
   });
 }
 
+// Counts the linear memories a core module's own memory section defines.
+// Imported memories are not counted: only a memory section creates one.
+function countCoreModuleMemories(bytes, start, end) {
+  if (end - start < 8 || bytes[start] !== 0x00 || bytes[start + 1] !== 0x61
+      || bytes[start + 2] !== 0x73 || bytes[start + 3] !== 0x6d) {
+    throw new RunnerError('config', 'component binary contains a core module without the WebAssembly header');
+  }
+  const reader = new BinaryReader(bytes);
+  reader.offset = start + 8;
+  let count = 0;
+  while (reader.offset < end) {
+    const sectionId = reader.readByte(end);
+    const sectionSize = reader.readU32(end);
+    const sectionEnd = reader.offset + sectionSize;
+    if (sectionEnd > end) {
+      throw new RunnerError('config', 'component binary contains a core module section that extends past its module');
+    }
+    if (sectionId === 5) count += reader.readU32(sectionEnd);
+    reader.offset = sectionEnd;
+  }
+  return count;
+}
+
+// Counts the linear memories the core modules inside a component define, at
+// any nesting depth (D119). A boxed task may define only one, so that its
+// memory limit holds for the whole try. A module instantiated more than once
+// is caught when the try instantiates it.
+function countComponentMemories(bytes) {
+  let total = 0;
+  const bodies = [{ start: 8, end: bytes.length }];
+  while (bodies.length > 0) {
+    const { start, end } = bodies.pop();
+    const reader = new BinaryReader(bytes);
+    reader.offset = start;
+    while (reader.offset < end) {
+      const sectionId = reader.readByte(end);
+      const sectionSize = reader.readU32(end);
+      const sectionEnd = reader.offset + sectionSize;
+      if (sectionEnd > end) {
+        throw new RunnerError('config', `component section ${sectionId} extends past end of binary`);
+      }
+      if (sectionId === 1) {
+        total += countCoreModuleMemories(bytes, reader.offset, sectionEnd);
+      } else if (sectionId === 4) {
+        if (sectionSize < 8 || bytes[reader.offset] !== 0x00 || bytes[reader.offset + 1] !== 0x61
+            || bytes[reader.offset + 2] !== 0x73 || bytes[reader.offset + 3] !== 0x6d) {
+          throw new RunnerError('config', 'component binary contains a nested component without the WebAssembly header');
+        }
+        bodies.push({ start: reader.offset + 8, end: sectionEnd });
+      }
+      reader.offset = sectionEnd;
+    }
+  }
+  return total;
+}
+
 /**
- * True iff `name` is `caveat:task/host@0.1.0` or a standard WASI 0.2.x interface
- * permitted by Step 3.
+ * True iff `name` is `caveat:task/host@0.1.0` or, at a 0.2.x version, one of
+ * the WASI interfaces the box provides (D131).
  */
 export function isAllowedComponentImport(name) {
   if (typeof name !== 'string' || !name) return false;
-  return name === HOST_INTERFACE || WASI_02_IMPORT.test(name);
+  if (name === HOST_INTERFACE) return true;
+  const at = name.indexOf('@');
+  return at > 0 && PROVIDED_WASI_INTERFACES.has(name.slice(0, at)) && WASI_02_VERSION.test(name.slice(at + 1));
 }
 
 /**
@@ -299,7 +373,7 @@ export function validateTaskComponent(bytes, options = {}) {
     if (imp.kind !== 'instance' || !isAllowedComponentImport(imp.name)) {
       throw new RunnerError(
         'config',
-        `component imports disallowed interface ${imp.name}; only ${HOST_INTERFACE} and standard WASI 0.2.x interfaces are allowed`,
+        `component imports disallowed interface ${imp.name}; only ${HOST_INTERFACE} and the WASI 0.2.x interfaces the box provides are allowed`,
       );
     }
     if (imp.name === HOST_INTERFACE) seenHost = true;
@@ -312,6 +386,13 @@ export function validateTaskComponent(bytes, options = {}) {
         `component does not export required ${COMPONENT_WORLD} function ${required}`,
       );
     }
+  }
+  const memories = countComponentMemories(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+  if (memories > 1) {
+    throw new RunnerError(
+      'config',
+      `component defines ${memories} linear memories; a boxed task may define only one, so that its memory limit holds for the whole try`,
+    );
   }
   return info;
 }

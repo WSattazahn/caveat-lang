@@ -17,21 +17,28 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import caveat_lang as caveat
 from caveat_lang._box import (
+    ResolvedDirGrant,
+    _handle_parent_rpc,
+    _prevalidate_with_wasmtime,
     _run_wasmtime_in_child,
+    child_code_dirs,
     execute_granted_http,
     validate_protected_dirs,
 )
 from caveat_lang._box_policy import (
     COMPONENT_WORLD,
     HOST_INTERFACE,
+    PROVIDED_WASI_INTERFACES,
     is_loopback_ip,
     normalize_grant,
     normalize_http_origin,
 )
+from caveat_lang._box_wasi import WasiHost
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 PKG_DIR = pathlib.Path(caveat.__file__).resolve().parent
@@ -485,14 +492,14 @@ class TestPythonBoxedRunner(unittest.TestCase):
             grant,
             lookup_fn=lambda _h: [("169.254.169.254", 2)],
         )
-        self.assertEqual(meta, {"ok": False, "error_tag": "destination-ip-prohibited"})
+        self.assertEqual(meta, {"ok": False, "error_tag": "destination-IP-prohibited"})
 
         mixed = execute_granted_http(
             {"method": "GET", "url": "https://api.payments.example/charge"},
             grant,
             lookup_fn=lambda _h: [("93.184.216.34", 2), ("10.0.0.5", 2)],
         )
-        self.assertEqual(mixed, {"ok": False, "error_tag": "destination-ip-prohibited"})
+        self.assertEqual(mixed, {"ok": False, "error_tag": "destination-IP-prohibited"})
 
     # ------------------------------------------------------------------ 5. Boxed HTTP allowlist, 302 redirect & zero env
 
@@ -793,11 +800,13 @@ def run_component(_bytes, mode, _req, bridge, _grant):
     assert reply["tag"] == "accepted", reply
 """,
             )
+            reports: List[Any] = []
             with caveat.open_runner(
                 REFUND_PROGRAM,
                 tmp_path / "store",
                 agent="runner",
                 box=caveat.create_wasmtime_box(eng, max_report_bytes=256),
+                on_error=reports.append,
                 tasks=[
                     {
                         "agent": "payments",
@@ -814,6 +823,58 @@ def run_component(_bytes, mode, _req, bridge, _grant):
                 runner.send("approve", {"order": "C-1"}, agent="manager")
                 runner.idle()
                 self.assertEqual(runner.view()["bindings"]["refund"]["status"], "paid or failed")
+                # D122: the crashed try is recorded as an error, with why.
+                stored = json.loads((tmp_path / "store" / "runner.json").read_text(encoding="utf-8"))
+                self.assertEqual(
+                    stored["requests"]["refund@1"]["failures"], [{"step": "perform", "attempt": 1, "reason": "error"}]
+                )
+                self.assertEqual(
+                    [str(report["error"]) for report in reports], ["the box process stopped before the try ended"]
+                )
+
+    def test_D122_a_boxed_try_or_lookup_that_raises_is_an_error_and_on_error_gets_its_message(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="caveat-py-box-d122-") as tmp:
+            tmp_path = pathlib.Path(tmp)
+            eng = write_test_engine_module(
+                tmp_path,
+                "_d122_eng",
+                """
+def run_component(_bytes, mode, _req, _bridge, _grant):
+    raise RuntimeError("provider said 502 in " + mode)
+""",
+            )
+            reports: List[Any] = []
+            with caveat.open_runner(
+                REFUND_PROGRAM,
+                tmp_path / "store",
+                agent="runner",
+                box=caveat.create_wasmtime_box(eng),
+                on_error=reports.append,
+                tasks=[
+                    {
+                        "agent": "payments",
+                        "answers": "refund",
+                        "start": "refund_started",
+                        "stop": "refund_stopped",
+                        "attempts": 1,
+                        "timeout": 5.0,
+                        "component": build_component_binary(),
+                    }
+                ],
+            ) as runner:
+                runner.send("request_refund", {"order": "D122-1", "amount": 20}, agent="support")
+                runner.send("approve", {"order": "D122-1"}, agent="manager")
+                runner.idle()
+                # The box used to end such a try as if it had returned, so the
+                # runner could not tell a crash from a task with nothing to report.
+                failures = [{"step": "perform", "attempt": 1, "reason": "error"}, {"step": "lookup", "reason": "error"}]
+                self.assertEqual(runner.needs_attention()[0]["failures"], failures)
+                stored = json.loads((tmp_path / "store" / "runner.json").read_text(encoding="utf-8"))
+                self.assertEqual(stored["requests"]["refund@1"]["failures"], failures)
+                self.assertEqual(
+                    [(report["step"], str(report["error"])) for report in reports],
+                    [("perform", "provider said 502 in perform"), ("lookup", "provider said 502 in lookup")],
+                )
 
     # ------------------------------------------------------------------ 8. Wall Rules 1, 2, 5 & 6 + component_task()
 
@@ -895,8 +956,12 @@ def run_component(_bytes, mode, req, bridge, _grant):
             except OSError:
                 symlink_ok = False
 
+            # The engine lives in a folder of its own: a read-write grant may
+            # not overlap a folder the box child loads code from (D121).
+            engine_dir = root / "engine"
+            engine_dir.mkdir()
             eng = write_test_engine_module(
-                root,
+                engine_dir,
                 "_fs_eng",
                 f"""
 import json
@@ -1100,11 +1165,344 @@ def run_component(_bytes, mode, _req, bridge, _grant):
         self.assertTrue(recorded["config"].epoch_interruption)
         self.assertEqual(recorded["store"].limits["memory_size"], 32 * 1024 * 1024)
         self.assertEqual(recorded["store"].deadline, 1)
-        self.assertEqual(recorded["wasi"].argv, [])
-        self.assertEqual(recorded["wasi"].env, [])
+        # WASI comes from Caveat's own host (_box_wasi.py), whose files and
+        # web calls cross to the parent; Wasmtime's own WASI, which would
+        # reach them itself, is never configured.
+        self.assertNotIn("wasi", recorded)
+        self.assertIsNone(recorded["store"].wasi)
         self.assertEqual(recorded["called_mode"], "perform")
         self.assertEqual(recorded["waiting_val"], True)
         self.assertEqual(recorded["report_val"], {"tag": "accepted"})
+
+    def test_D119_component_that_defines_more_than_one_memory_is_refused_at_startup(self) -> None:
+        def core_module_defining_memories(count: int) -> bytes:
+            payload = _u32_leb(count) + b"\x00\x01" * count
+            return b"\x00asm\x01\x00\x00\x00" + _section(5, payload)
+
+        def core_name(text: str) -> bytes:
+            raw = text.encode("utf-8")
+            return _u32_leb(len(raw)) + raw
+
+        importing = b"\x00asm\x01\x00\x00\x00" + _section(
+            2, b"\x01" + core_name("env") + core_name("memory") + b"\x02\x00\x01"
+        )
+        base = build_component_binary()
+        one_memory = _section(1, core_module_defining_memories(1))
+
+        self.assertEqual(caveat.validate_task_component(base + one_memory).world, COMPONENT_WORLD)
+        self.assertEqual(
+            caveat.validate_task_component(base + one_memory + _section(1, importing)).world, COMPONENT_WORLD
+        )
+        with self.assertRaisesRegex(
+            caveat.RunnerError,
+            "component defines 2 linear memories; a boxed task may define only one, "
+            "so that its memory limit holds for the whole try",
+        ):
+            caveat.validate_task_component(base + one_memory + one_memory)
+        nested = _section(4, b"\x00asm\x0d\x00\x01\x00" + one_memory)
+        with self.assertRaisesRegex(caveat.RunnerError, "component defines 2 linear memories"):
+            caveat.validate_task_component(base + one_memory + nested)
+        with self.assertRaisesRegex(caveat.RunnerError, "component defines 2 linear memories"):
+            caveat.validate_task_component(base + _section(1, core_module_defining_memories(2)))
+        with self.assertRaisesRegex(caveat.RunnerError, "core module without the WebAssembly header"):
+            caveat.validate_task_component(base + _section(1, b"\x01\x02\x03\x04\x01\x00\x00\x00"))
+
+    def test_D119_wasmtime_store_gives_a_try_one_memory_capped_at_memory_mb(self) -> None:
+        recorded: Dict[str, Any] = {}
+
+        class Stop(Exception):
+            pass
+
+        class StubConfig:
+            epoch_interruption = False
+
+        class StubEngine:
+            def __init__(self, _cfg: Any) -> None:
+                pass
+
+        class StubStore:
+            def __init__(self, _engine: Any) -> None:
+                pass
+
+            def set_limits(self, **kwargs: Any) -> None:
+                recorded.update(kwargs)
+                raise Stop()
+
+        class StubWasmtime:
+            __name__ = "_stub_wasmtime_d119"
+            Config = StubConfig
+            Engine = StubEngine
+            Store = StubStore
+
+        with self.assertRaises(Stop):
+            _run_wasmtime_in_child(
+                StubWasmtime,
+                build_component_binary(),
+                "perform",
+                {"id": "refund@1", "revision": 1, "key": "rk_1", "value": 42.0, "grounds": []},
+                None,  # type: ignore[arg-type]
+                {"memory_mb": 8},
+                5.0,
+            )
+        # Wasmtime caps each memory's size, so a try may create only one memory.
+        self.assertEqual(recorded["memories"], 1)
+        self.assertEqual(recorded["memory_size"], 8 * 1024 * 1024)
+
+    def test_D117_wasmtime_engine_refuses_components_that_import_wasi_at_startup(self) -> None:
+        class StubConfig:
+            epoch_interruption = False
+            wasm_component_model = False
+
+        class StubEngine:
+            def __init__(self, _cfg: Any) -> None:
+                pass
+
+        class StubStore:
+            pass
+
+        class StubComponent:
+            def __init__(self, _eng: Any, data: bytes) -> None:
+                self.data = data
+
+        class StubLinker:
+            pass
+
+        class StubComponentNS:
+            Component = StubComponent
+            Linker = StubLinker
+
+        class StubWasmtime:
+            __name__ = "_stub_wasmtime_d117"
+            Config = StubConfig
+            Engine = StubEngine
+            Store = StubStore
+            component = StubComponentNS
+
+        wasmtime_box = caveat.create_wasmtime_box(StubWasmtime)
+        host_only = build_component_binary()
+        wasi = build_component_binary(
+            imports=(HOST_INTERFACE, "wasi:cli/environment@0.2.2", "wasi:filesystem/preopens@0.2.2")
+        )
+
+        # A component that uses only Caveat's host interface still prepares.
+        prepared = wasmtime_box.prepare_task(agent="payments", answers="refund", component=host_only)
+        prepared.dispose()
+
+        # One that imports WASI is refused at startup, naming what it asked for.
+        with self.assertRaises(caveat.RunnerError) as caught:
+            wasmtime_box.prepare_task(agent="payments", answers="refund", component=wasi)
+        self.assertEqual(caught.exception.kind, "config")
+        message = str(caught.exception)
+        self.assertIn("wasi:cli/environment@0.2.2", message)
+        self.assertIn("wasi:filesystem/preopens@0.2.2", message)
+        self.assertIn("pip install --upgrade wasmtime", message)
+        self.assertIn("Node runner", message)
+
+        # So open_runner fails before it touches the store.
+        with tempfile.TemporaryDirectory(prefix="caveat-py-box-d117-") as tmp:
+            store_dir = pathlib.Path(tmp) / "store"
+            with self.assertRaises(caveat.RunnerError) as opened:
+                caveat.open_runner(
+                    REFUND_PROGRAM,
+                    caveat.file_store(store_dir),
+                    agent="runner",
+                    box=wasmtime_box,
+                    tasks=[
+                        {
+                            "agent": "payments",
+                            "answers": "refund",
+                            "start": "refund_started",
+                            "stop": "refund_stopped",
+                            "attempts": 1,
+                            "timeout": 5.0,
+                            "component": wasi,
+                        }
+                    ],
+                )
+            self.assertEqual(opened.exception.kind, "config")
+            self.assertFalse((store_dir / "events.jsonl").exists())
+
+        # An engine adapter that supplies run_component provides its own host.
+        class AdapterEngine:
+            __name__ = "_stub_adapter_d117"
+
+            @staticmethod
+            def run_component(*_args: Any) -> None:
+                return None
+
+        adapter_box = caveat.create_wasmtime_box(AdapterEngine)
+        adapter_box.prepare_task(agent="payments", answers="refund", component=wasi).dispose()
+
+        # An engine whose component API can define host resources gets WASI
+        # from Caveat's own host (_box_wasi.py), so the component prepares.
+        # Startup links that host as each try will (D138).
+        class ResourceComponentType:
+            @staticmethod
+            def imports(_engine: Any) -> Dict[str, Any]:
+                return {
+                    HOST_INTERFACE: None,
+                    "wasi:cli/environment@0.2.2": None,
+                    "wasi:filesystem/preopens@0.2.2": None,
+                }
+
+        class ResourceComponent(StubComponent):
+            type = ResourceComponentType()
+
+        class ResourceLinker:
+            def __init__(self, _engine: Any) -> None:
+                self._root = _FakeLinkerRoot()
+
+            def root(self) -> _FakeLinkerRoot:
+                return self._root
+
+            def define_unknown_imports_as_traps(self, _component: Any) -> None:
+                return None
+
+        class StubResourceType:
+            @staticmethod
+            def host(type_id: int) -> int:
+                return type_id
+
+        class StubResourceHost:
+            @staticmethod
+            def own(rep: int, type_id: int) -> Tuple[int, int]:
+                return (rep, type_id)
+
+        class ResourceComponentNS(StubComponentNS):
+            Component = ResourceComponent
+            Linker = ResourceLinker
+            ResourceType = StubResourceType
+            ResourceHost = StubResourceHost
+            Variant = object
+            Record = object
+
+        class ResourceWasmtime(StubWasmtime):
+            __name__ = "_stub_resource_wasmtime_d117"
+            component = ResourceComponentNS
+
+        resource_box = caveat.create_wasmtime_box(ResourceWasmtime)
+        resource_box.prepare_task(agent="payments", answers="refund", component=wasi).dispose()
+
+    # ------------------------------------------------------------------ D121. Where the box child loads its code
+
+    def test_D121_box_child_runs_in_the_caveat_folder_and_not_the_runners(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="caveat-py-box-d121-") as tmp:
+            root = pathlib.Path(tmp)
+            runner_dir = root / "runner-cwd"
+            engine_dir = root / "engine"
+            runner_dir.mkdir()
+            engine_dir.mkdir()
+            # A module in the runner's working folder, where a task's earlier
+            # writes or a shared checkout could have left one.
+            (runner_dir / "planted_d121.py").write_text("PLANTED = True\n", encoding="utf-8")
+            eng = write_test_engine_module(
+                engine_dir,
+                "_d121_eng",
+                f"""
+import importlib.util, json, os, sys
+
+def run_component(_bytes, mode, _req, bridge, _grant):
+    if mode != "perform":
+        return
+    assert os.path.realpath(os.getcwd()) == os.path.realpath({str(PKG_DIR.parent)!r}), os.getcwd()
+    assert importlib.util.find_spec("planted_d121") is None, "the runner's folder is on the child's path"
+    assert sys.flags.no_user_site == 1, "the child loads the user's site folder"
+    if sys.version_info >= (3, 11):
+        assert sys.flags.safe_path, "the child puts its working folder on its path"
+    reply = bridge.report("refunded", json.dumps({{"receipt": "re_d121"}}))
+    assert reply["tag"] == "accepted", reply
+""",
+            )
+            previous_cwd = os.getcwd()
+            os.chdir(runner_dir)
+            try:
+                with caveat.open_runner(
+                    REFUND_PROGRAM,
+                    root / "store",
+                    agent="runner",
+                    box=caveat.create_wasmtime_box(eng),
+                    tasks=[
+                        {
+                            "agent": "payments",
+                            "answers": "refund",
+                            "start": "refund_started",
+                            "stop": "refund_stopped",
+                            "attempts": 1,
+                            "timeout": 5.0,
+                            "component": build_component_binary(),
+                        }
+                    ],
+                ) as runner:
+                    runner.send("request_refund", {"order": "D121-1", "amount": 5}, agent="support")
+                    runner.send("approve", {"order": "D121-1"}, agent="manager")
+                    runner.idle()
+                    events = runner.explain()["events"]
+                    self.assertEqual(len(events), 4, events)
+                    self.assertEqual(events[3]["payload"].get("receipt"), "re_d121", events[3])
+            finally:
+                os.chdir(previous_cwd)
+
+    def test_D121_read_write_grants_may_not_overlap_where_the_box_child_loads_code(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="caveat-py-box-d121-rw-") as tmp:
+            root = pathlib.Path(tmp)
+            engine_dir = root / "engine"
+            engine_sub = engine_dir / "pkg"
+            data_dir = root / "data"
+            engine_sub.mkdir(parents=True)
+            data_dir.mkdir()
+            eng = write_test_engine_module(engine_dir, "_d121_rw_eng", "def run_component(*_a): pass\n")
+            box = caveat.create_wasmtime_box(eng)
+            comp = build_component_binary(tag="noop")
+
+            code_dirs = child_code_dirs([str(engine_dir)])
+            self.assertIn(("the folder Python loads the engine from", os.path.realpath(engine_dir)), code_dirs)
+            self.assertIn(("the folder Python loads Caveat from", os.path.realpath(PKG_DIR.parent)), code_dirs)
+            paths = [path for _label, path in code_dirs]
+            self.assertEqual(len(paths), len(set(paths)))
+            self.assertTrue(all(os.path.dirname(path) != path for path in paths))
+
+            def open_with(target: pathlib.Path, mode: str) -> caveat.Runner:
+                return caveat.open_runner(
+                    REFUND_PROGRAM,
+                    root / "store",
+                    agent="runner",
+                    box=box,
+                    tasks=[
+                        {
+                            "agent": "payments",
+                            "answers": "refund",
+                            "start": "refund_started",
+                            "stop": "refund_stopped",
+                            "component": comp,
+                            "grant": {"dirs": [{"path": str(target), "guest": "/mnt", "mode": mode}]},
+                        }
+                    ],
+                )
+
+            # The engine's folder and a folder inside it: each try's child
+            # imports from there, so a task may not write there.
+            for target in (engine_dir, engine_sub):
+                with self.assertRaises(caveat.RunnerError, msg=str(target)) as refused:
+                    open_with(target, "rw")
+                self.assertEqual(refused.exception.kind, "config")
+                message = str(refused.exception)
+                self.assertIn("is read-write and overlaps the folder Python loads the engine from", message)
+                self.assertIn("where each try's box process loads its code", message)
+
+            # Reading there is allowed, and so is writing a folder of its own.
+            with open_with(engine_dir, "ro"):
+                pass
+            with open_with(data_dir, "rw"):
+                pass
+
+            # The same rule holds for the Python installation's folders.
+            install = [path for label, path in code_dirs if label == "the Python installation"]
+            if install:
+                with self.assertRaises(caveat.RunnerError):
+                    validate_protected_dirs(
+                        normalize_grant({"dirs": [{"path": install[0], "guest": "/py", "mode": "rw"}]}).dirs,
+                        read_write_protected=code_dirs,
+                    )
 
     # ------------------------------------------------------------------ 11. CLI `python -m caveat_lang run` boxed tasks
 
@@ -1222,8 +1620,11 @@ tasks = [{{
                 state_dir.mkdir()
                 (state_dir / "script.json").write_text(json.dumps(case["script"]), encoding="utf-8")
 
+                # A folder of its own, outside the read-write grant (D121).
+                engine_dir = root / "engine"
+                engine_dir.mkdir()
                 eng = write_test_engine_module(
-                    root,
+                    engine_dir,
                     "_parity_eng",
                     """
 import json
@@ -1510,6 +1911,560 @@ process.stdout.write(JSON.stringify(out));
                 self.assertEqual(py_boxed["snapshot"], js_boxed["snapshot"], f"{case['id']} snapshot Python vs Node boxed")
                 self.assertEqual(py_boxed["view"], js_boxed["view"], f"{case['id']} view Python vs Node boxed")
                 self.assertEqual(py_boxed["explain"], js_boxed["explain"], f"{case['id']} explain Python vs Node boxed")
+
+
+# ------------------------------------------------------------------ Caveat's WASI host on a stand-in engine
+
+
+class _FakeVariant:
+    def __init__(self, tag: str, payload: Any = None) -> None:
+        self.tag = tag
+        self.payload = payload
+
+
+class _FakeRecord:
+    pass
+
+
+class _FakeHandle:
+    """A resource handle as wasmtime-py's ResourceHost: ``to_host`` gives its rep and type."""
+
+    def __init__(self, rep: int, type_id: int) -> None:
+        self.rep = rep
+        self.type = type_id
+
+    def to_host(self, _store: Any) -> _FakeHandle:
+        return self
+
+
+class _FakeResourceType:
+    @staticmethod
+    def host(type_id: int) -> int:
+        return type_id
+
+
+class _FakeResourceHost:
+    @staticmethod
+    def own(rep: int, type_id: int) -> _FakeHandle:
+        return _FakeHandle(rep, type_id)
+
+
+class _FakeComponentNamespace:
+    Variant = _FakeVariant
+    Record = _FakeRecord
+    ResourceType = _FakeResourceType
+    ResourceHost = _FakeResourceHost
+
+
+class _FakeLinkerInstance:
+    def __init__(self, name: str, defined: Dict[str, Any]) -> None:
+        self._name = name
+        self._defined = defined
+
+    def __enter__(self) -> _FakeLinkerInstance:
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        return None
+
+    def add_func(self, name: str, fn: Any) -> None:
+        self._defined[f"{self._name}#{name}"] = fn
+
+    def add_resource(self, name: str, _type_id: Any, dtor: Any) -> None:
+        self._defined[f"{self._name}#{name}"] = dtor
+
+
+class _FakeLinkerRoot:
+    def __init__(self) -> None:
+        self.defined: Dict[str, Any] = {}
+
+    def __enter__(self) -> _FakeLinkerRoot:
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        return None
+
+    def add_instance(self, name: str) -> _FakeLinkerInstance:
+        return _FakeLinkerInstance(name, self.defined)
+
+    def call(self, interface: str, func: str, *args: Any) -> Any:
+        return self.defined[f"{interface}#{func}"](None, *args)
+
+    def drop(self, interface: str, resource: str, handle: _FakeHandle) -> None:
+        self.defined[f"{interface}#{resource}"](None, handle.rep)
+
+
+class _FakeWasiBridge:
+    """The child bridge calls the WASI host makes, with the parent's 64 open files per try."""
+
+    def __init__(self, http_reply: Optional[Dict[str, Any]] = None) -> None:
+        self.open_fds: List[int] = []
+        self.closed: List[int] = []
+        self.next_fd = 1
+        self.http_reply = http_reply or {"ok": False, "error_tag": "HTTP-request-denied"}
+        self.http_calls = 0
+
+    def wasi_fs_preopens(self) -> List[Tuple[int, str, str]]:
+        return [(0, "/data", "ro")]
+
+    def wasi_fs_open(self, _dir_index: int, rel_path: str, **_flags: Any) -> Dict[str, Any]:
+        if rel_path == "folder":
+            return {"ok": True, "is_dir": True, "fd": None}
+        if len(self.open_fds) >= 64:
+            return {"ok": False, "error_code": "too-many-links"}
+        fd = self.next_fd
+        self.next_fd += 1
+        self.open_fds.append(fd)
+        return {"ok": True, "is_dir": False, "fd": fd}
+
+    def wasi_fs_close(self, fd: int) -> Dict[str, Any]:
+        self.closed.append(fd)
+        self.open_fds.remove(fd)
+        return {"ok": True}
+
+    def wasi_fs_read(self, _fd: int, _offset: int, _length: int) -> Dict[str, Any]:
+        return {"ok": False, "error_code": "io"}
+
+    def wasi_http_request(
+        self, _method: str, url: str, headers: Any, _body: bytes, path: Optional[str] = None
+    ) -> Dict[str, Any]:
+        self.http_calls += 1
+        self.last_request = {"url": url, "path": path, "headers": list(headers)}
+        return dict(self.http_reply)
+
+
+_FS_TYPES = "wasi:filesystem/types@0.2.2"
+_FS_PREOPENS = "wasi:filesystem/preopens@0.2.2"
+_IO_STREAMS = "wasi:io/streams@0.2.2"
+_IO_ERROR = "wasi:io/error@0.2.2"
+_HTTP_TYPES = "wasi:http/types@0.2.2"
+_HTTP_HANDLER = "wasi:http/outgoing-handler@0.2.2"
+
+
+class TestPythonWasiHost(unittest.TestCase):
+    """Caveat's WASI 0.2 host for the Python box, called as Wasmtime would call it."""
+
+    def host(self, bridge: _FakeWasiBridge, grant: Optional[Dict[str, Any]] = None) -> _FakeLinkerRoot:
+        wasi_host = WasiHost(_FakeComponentNamespace, bridge, grant or {})
+        root = _FakeLinkerRoot()
+        wasi_host.define(
+            root, [HOST_INTERFACE, _IO_ERROR, _IO_STREAMS, _FS_TYPES, _FS_PREOPENS, _HTTP_TYPES, _HTTP_HANDLER]
+        )
+        return root
+
+    def test_the_host_defines_only_wasi_0_2_interfaces_it_provides(self) -> None:
+        wasi_host = WasiHost(_FakeComponentNamespace, _FakeWasiBridge(), {})
+        root = _FakeLinkerRoot()
+        wasi_host.define(root, [HOST_INTERFACE, "wasi:cli/environment@0.2.0", "wasi:clocks/wall-clock@0.2.9"])
+        self.assertEqual(root.call("wasi:cli/environment@0.2.0", "get-environment"), [])
+        self.assertNotIn(f"{HOST_INTERFACE}#report", root.defined)
+        for name in ("wasi:keyvalue/store@0.2.0", "wasi:io/streams@0.3.0", "wasi:cli/run@0.2.0"):
+            with self.assertRaises(RuntimeError, msg=name) as refused:
+                wasi_host.define(_FakeLinkerRoot(), [name])
+            self.assertIn(f"disallowed component import {name}", str(refused.exception))
+
+    def test_D126_the_python_wasi_host_closes_a_file_when_the_guest_drops_it(self) -> None:
+        bridge = _FakeWasiBridge()
+        root = self.host(bridge)
+        [(folder, guest)] = root.call(_FS_PREOPENS, "get-directories")
+        self.assertEqual(guest, "/data")
+
+        opened = root.call(_FS_TYPES, "[method]descriptor.open-at", folder, set(), "hello.txt", set(), {"read"})
+        self.assertIsInstance(opened, _FakeHandle)
+        self.assertEqual(bridge.open_fds, [1])
+        root.drop(_FS_TYPES, "descriptor", opened)
+        self.assertEqual(bridge.closed, [1])
+        self.assertEqual(bridge.open_fds, [])
+        # A second drop of the same handle, or dropping the folder, closes nothing more.
+        root.drop(_FS_TYPES, "descriptor", opened)
+        root.drop(_FS_TYPES, "descriptor", folder)
+        self.assertEqual(bridge.closed, [1])
+
+        # A guest that opens and drops a file 70 times stays under the 64-file limit.
+        [(folder, _guest)] = root.call(_FS_PREOPENS, "get-directories")
+        for _ in range(70):
+            handle = root.call(_FS_TYPES, "[method]descriptor.open-at", folder, set(), "hello.txt", set(), {"read"})
+            self.assertIsInstance(handle, _FakeHandle)
+            root.drop(_FS_TYPES, "descriptor", handle)
+        self.assertEqual(len(bridge.closed), 71)
+        self.assertEqual(bridge.open_fds, [])
+
+        # Without the drops, the 65th open is refused, as before.
+        held = [
+            root.call(_FS_TYPES, "[method]descriptor.open-at", folder, set(), "hello.txt", set(), {"read"})
+            for _ in range(65)
+        ]
+        self.assertTrue(all(isinstance(handle, _FakeHandle) for handle in held[:64]))
+        self.assertEqual(held[64], "too-many-links")
+
+    def test_D128_a_failed_stream_read_or_write_is_last_operation_failed_not_a_trap(self) -> None:
+        bridge = _FakeWasiBridge()
+        root = self.host(bridge)
+        [(folder, _guest)] = root.call(_FS_PREOPENS, "get-directories")
+
+        # Reading a folder as a file, as Rust's fs::read_to_string does.
+        opened = root.call(_FS_TYPES, "[method]descriptor.open-at", folder, set(), "folder", set(), {"read"})
+        stream = root.call(_FS_TYPES, "[method]descriptor.read-via-stream", opened, 0)
+        failed = root.call(_IO_STREAMS, "[method]input-stream.blocking-read", stream, 1024)
+        self.assertIsInstance(failed, _FakeHandle)
+        self.assertEqual(root.call(_FS_TYPES, "filesystem-error-code", failed), "bad-descriptor")
+        self.assertEqual(root.call(_IO_ERROR, "[method]error.to-debug-string", failed), "bad-descriptor")
+
+        # A read the parent refuses.
+        opened = root.call(_FS_TYPES, "[method]descriptor.open-at", folder, set(), "hello.txt", set(), {"read"})
+        stream = root.call(_FS_TYPES, "[method]descriptor.read-via-stream", opened, 0)
+        failed = root.call(_IO_STREAMS, "[method]input-stream.read", stream, 16)
+        self.assertEqual(root.call(_FS_TYPES, "filesystem-error-code", failed), "io")
+
+        # A write to a read-only folder's file: result<_, stream-error> is tagged.
+        out = root.call(_FS_TYPES, "[method]descriptor.write-via-stream", opened, 0)
+        written = root.call(_IO_STREAMS, "[method]output-stream.blocking-write-and-flush", out, b"x")
+        self.assertEqual(written.tag, "err")
+        self.assertEqual(root.call(_FS_TYPES, "filesystem-error-code", written.payload), "read-only")
+
+    def send(self, root: _FakeLinkerRoot, authority: str = "127.0.0.1:9") -> Any:
+        headers = root.call(_HTTP_TYPES, "[constructor]fields")
+        request = root.call(_HTTP_TYPES, "[constructor]outgoing-request", headers)
+        root.call(_HTTP_TYPES, "[method]outgoing-request.set-scheme", request, _FakeVariant("HTTP"))
+        root.call(_HTTP_TYPES, "[method]outgoing-request.set-authority", request, authority)
+        future = root.call(_HTTP_HANDLER, "handle", request, None)
+        outcome = root.call(_HTTP_TYPES, "[method]future-incoming-response.get", future)
+        self.assertEqual(outcome.tag, "some")
+        return outcome.payload
+
+    def test_D127_web_call_refusals_carry_the_payload_their_case_declares(self) -> None:
+        grant = {"http": ["http://127.0.0.1:9"], "max_http_bytes": 4096}
+        dns = self.send(self.host(_FakeWasiBridge({"ok": False, "error_tag": "DNS-error"}), grant))
+        self.assertEqual(dns.tag, "DNS-error")
+        self.assertIsInstance(dns.payload, _FakeRecord)
+        self.assertIsNone(dns.payload.rcode)
+        self.assertIsNone(getattr(dns.payload, "info-code"))
+
+        blocked = self.send(self.host(_FakeWasiBridge({"ok": False, "error_tag": "destination-IP-prohibited"}), grant))
+        self.assertEqual((blocked.tag, blocked.payload), ("destination-IP-prohibited", None))
+
+        # With no grant.http the request never reaches the parent.
+        bridge = _FakeWasiBridge({"ok": True, "status": 200, "headers": [], "body": b""})
+        denied = self.send(self.host(bridge, {}))
+        self.assertEqual((denied.tag, denied.payload, bridge.http_calls), ("HTTP-request-denied", None, 0))
+
+    def test_a_try_holds_at_most_32_unread_web_responses_as_the_node_box_does(self) -> None:
+        bridge = _FakeWasiBridge({"ok": True, "status": 200, "headers": [["x-reply", "ok"]], "body": b"hello"})
+        root = self.host(bridge, {"http": ["http://127.0.0.1:9"], "max_http_bytes": 4096})
+        responses = [self.send(root) for _ in range(32)]
+        self.assertTrue(all(isinstance(response, _FakeHandle) for response in responses))
+        refused = self.send(root)
+        self.assertEqual(refused.tag, "HTTP-request-denied")
+        self.assertEqual(bridge.http_calls, 32)
+
+        # Reading one body to its end frees a place.
+        first = responses[0]
+        self.assertEqual(root.call(_HTTP_TYPES, "[method]incoming-response.status", first), 200)
+        headers = root.call(_HTTP_TYPES, "[method]incoming-response.headers", first)
+        self.assertEqual(root.call(_HTTP_TYPES, "[method]fields.get", headers, "X-Reply"), [b"ok"])
+        body = root.call(_HTTP_TYPES, "[method]incoming-response.consume", first)
+        stream = root.call(_HTTP_TYPES, "[method]incoming-body.stream", body)
+        self.assertEqual(root.call(_IO_STREAMS, "[method]input-stream.blocking-read", stream, 3), b"hel")
+        self.assertEqual(root.call(_IO_STREAMS, "[method]input-stream.blocking-read", stream, 64), b"lo")
+        self.assertIsNone(root.call(_IO_STREAMS, "[method]input-stream.blocking-read", stream, 64))
+        self.assertIsInstance(self.send(root), _FakeHandle)
+        self.assertEqual(bridge.http_calls, 33)
+
+
+    # ------------------------------------------------------------ the fresh review (D131 to D138)
+
+    def test_D131_startup_refuses_wasi_interfaces_the_box_does_not_provide(self) -> None:
+        # Every WASI 0.2.4 interface; the box provides all but three.
+        known = set(PROVIDED_WASI_INTERFACES) | {"wasi:cli/run", "wasi:clocks/timezone", "wasi:http/incoming-handler"}
+        self.assertEqual(len(known), 32)
+        for name in sorted(known):
+            self.assertEqual(
+                caveat.is_allowed_component_import(f"{name}@0.2.4"), name in PROVIDED_WASI_INTERFACES, msg=name
+            )
+        self.assertFalse(caveat.is_allowed_component_import("wasi:io/made-up@0.2.0"))
+        for name in ("wasi:clocks/timezone@0.2.4", "wasi:cli/run@0.2.0", "wasi:http/incoming-handler@0.2.0"):
+            with self.subTest(name=name), self.assertRaisesRegex(caveat.RunnerError, "disallowed interface"):
+                caveat.validate_task_component(build_component_binary(imports=(HOST_INTERFACE, name)))
+        # What startup allows is what the host defines.
+        defined = WasiHost(_FakeComponentNamespace, _FakeWasiBridge(), {})._definers
+        self.assertEqual(set(defined), set(PROVIDED_WASI_INTERFACES))
+
+    def request(self, root: _FakeLinkerRoot, headers: Any = None) -> Any:
+        if headers is None:
+            headers = root.call(_HTTP_TYPES, "[constructor]fields")
+        request = root.call(_HTTP_TYPES, "[constructor]outgoing-request", headers)
+        root.call(_HTTP_TYPES, "[method]outgoing-request.set-scheme", request, _FakeVariant("HTTP"))
+        root.call(_HTTP_TYPES, "[method]outgoing-request.set-authority", request, "127.0.0.1:9")
+        return request
+
+    def test_D132_request_parts_follow_wasi_rules_and_the_path_goes_out_as_set(self) -> None:
+        bridge = _FakeWasiBridge({"ok": True, "status": 200, "headers": [], "body": b""})
+        root = self.host(bridge, {"http": ["http://127.0.0.1:9"], "max_http_bytes": 4096})
+        request = self.request(root)
+        setter = "[method]outgoing-request.set-path-with-query"
+        for refused in ("/a b", "/a<b", "/a`b", "/q?x=\"y\"", "/tab\there"):
+            self.assertEqual(root.call(_HTTP_TYPES, setter, request, refused).tag, "err", msg=refused)
+        for accepted in ("/a/../b/./c", "/a\\b", '/{"k"}', "/q^?x='y'`", "/caf\u00e9?q=\u00fc#frag", "rel"):
+            self.assertEqual(root.call(_HTTP_TYPES, setter, request, accepted).tag, "ok", msg=accepted)
+        set_authority = "[method]outgoing-request.set-authority"
+        for authority, tag in (
+            ("127.0.0.1:9/x", "err"),
+            ("bad host", "err"),
+            ("", "err"),
+            ("a:1:2", "err"),
+            ("[::1", "err"),
+            ("::1]", "err"),
+            ("user@", "err"),
+            ("a%20b", "err"),
+            ("[::1]:80", "ok"),
+            ("u:p%20w@host:80", "ok"),
+            ("user@127.0.0.1:9", "ok"),
+        ):
+            self.assertEqual(root.call(_HTTP_TYPES, set_authority, request, authority).tag, tag, msg=authority)
+        set_method = "[method]outgoing-request.set-method"
+        self.assertEqual(root.call(_HTTP_TYPES, set_method, request, _FakeVariant("other", "GE T")).tag, "err")
+        self.assertEqual(root.call(_HTTP_TYPES, set_method, request, _FakeVariant("other", "PURGE")).tag, "ok")
+        set_scheme = "[method]outgoing-request.set-scheme"
+        for scheme, tag in (("ht:tp", "err"), ("a b", "err"), ("x" * 65, "err"), ("1http", "ok"), ("", "ok"), ("~", "ok")):
+            self.assertEqual(root.call(_HTTP_TYPES, set_scheme, request, _FakeVariant("other", scheme)).tag, tag)
+
+        # Only http and https are sent: any other scheme is HTTP-protocol-error.
+        request = self.request(root)
+        root.call(_HTTP_TYPES, set_scheme, request, _FakeVariant("other", "http"))
+        calls = bridge.http_calls
+        future = root.call(_HTTP_HANDLER, "handle", request, None)
+        outcome = root.call(_HTTP_TYPES, "[method]future-incoming-response.get", future)
+        refusal = (outcome.payload.tag, outcome.payload.payload, bridge.http_calls)
+        self.assertEqual(refusal, ("HTTP-protocol-error", None, calls))
+
+        # The origin goes as a URL, the target beside it as set, minus its
+        # fragment, with bytes outside printable ASCII percent-encoded.
+        for path, target in (
+            ("/caf\u00e9/../x?q='1'#frag", "/caf%C3%A9/../x?q='1'"),
+            ("/a\\b", "/a\\b"),
+            ("rel", "/rel"),
+            (None, "/"),
+        ):
+            request = self.request(root)
+            root.call(_HTTP_TYPES, setter, request, path)
+            root.call(_HTTP_HANDLER, "handle", request, None)
+            self.assertEqual(bridge.last_request["url"], "http://127.0.0.1:9/")
+            self.assertEqual(bridge.last_request["path"], target)
+
+    def test_D132_the_parent_sends_the_target_it_is_given_and_refuses_one_that_is_not_printable(self) -> None:
+        seen: List[str] = []
+
+        def handle(req: http.server.BaseHTTPRequestHandler) -> None:
+            seen.append(req.path)
+            req.send_response(200)
+            req.send_header("content-length", "0")
+            req.end_headers()
+
+        port, origin, close = start_http_server(handle)
+        try:
+            grant = normalize_grant({"http": [origin], "allow_loopback_http": True})
+            for target in ("/a/../b?x='y'", "/a\\b", "/caf%C3%A9"):
+                reply = execute_granted_http({"url": f"{origin}/", "path": target}, grant, timeout=5)
+                self.assertTrue(reply["ok"], reply)
+            self.assertEqual(seen, ["/a/../b?x='y'", "/a\\b", "/caf%C3%A9"])
+            for target in ("/a b", "/caf\u00e9", "no-slash"):
+                refused = execute_granted_http({"url": f"{origin}/", "path": target}, grant, timeout=5)
+                self.assertEqual(refused, {"ok": False, "error_tag": "HTTP-request-URI-invalid"}, msg=target)
+            self.assertEqual(len(seen), 3)
+        finally:
+            close()
+        self.assertNotEqual(port, 0)
+
+    def test_D133_header_bytes_reach_the_server_and_the_guest_unchanged(self) -> None:
+        bridge = _FakeWasiBridge({"ok": True, "status": 200, "headers": [["X-Bytes", "\u00e9z"]], "body": b""})
+        root = self.host(bridge, {"http": ["http://127.0.0.1:9"], "max_http_bytes": 4096})
+        headers = root.call(_HTTP_TYPES, "[constructor]fields")
+        self.assertIsNone(root.call(_HTTP_TYPES, "[method]fields.append", headers, "x-probe", b"caf\xc3\xa9"))
+        self.assertIsNone(root.call(_HTTP_TYPES, "[method]fields.append", headers, "x-latin", b"a\xe9"))
+        for value in (b"a\x01b", b"a\x7f", b"a\r\nx-evil: 1"):
+            refused = root.call(_HTTP_TYPES, "[method]fields.append", headers, "x-probe", value)
+            self.assertEqual(refused.tag, "invalid-syntax", msg=value)
+        self.assertIsNone(root.call(_HTTP_TYPES, "[method]fields.append", headers, "x-tab", b"a\tb"))
+        request = self.request(root, headers)
+        future = root.call(_HTTP_HANDLER, "handle", request, None)
+        # Values cross to the parent one character per byte, which it sends as bytes.
+        self.assertEqual(
+            bridge.last_request["headers"],
+            [("x-probe", "caf\u00c3\u00a9"), ("x-latin", "a\u00e9"), ("x-tab", "a\tb")],
+        )
+        response = root.call(_HTTP_TYPES, "[method]future-incoming-response.get", future).payload
+        received = root.call(_HTTP_TYPES, "[method]incoming-response.headers", response)
+        self.assertEqual(root.call(_HTTP_TYPES, "[method]fields.entries", received), [("x-bytes", b"\xe9z")])
+
+    def test_D133_the_parent_sends_header_bytes_as_given(self) -> None:
+        seen: List[bytes] = []
+
+        def handle(req: http.server.BaseHTTPRequestHandler) -> None:
+            seen.append(str(req.headers.get("x-probe")).encode("latin-1"))
+            req.send_response(200)
+            req.send_header("x-bytes", "\u00e9z")
+            req.send_header("content-length", "0")
+            req.end_headers()
+
+        _port, origin, close = start_http_server(handle)
+        try:
+            grant = normalize_grant({"http": [origin], "allow_loopback_http": True})
+            reply = execute_granted_http(
+                {"url": f"{origin}/", "path": "/h", "headers": [["x-probe", "caf\u00c3\u00a9"]]}, grant, timeout=5
+            )
+        finally:
+            close()
+        self.assertTrue(reply["ok"], reply)
+        self.assertEqual(seen, [b"caf\xc3\xa9"])
+        self.assertIn(("x-bytes", "\u00e9z"), [(k.lower(), v) for k, v in reply["headers"]])
+
+    def test_D134_a_second_take_of_a_body_or_stream_answers_err_not_a_trap(self) -> None:
+        bridge = _FakeWasiBridge({"ok": True, "status": 200, "headers": [], "body": b"hi"})
+        root = self.host(bridge, {"http": ["http://127.0.0.1:9"], "max_http_bytes": 4096})
+        response = self.send(root)
+        body = root.call(_HTTP_TYPES, "[method]incoming-response.consume", response)
+        self.assertIsInstance(body, _FakeHandle)
+        self.assertIsNone(root.call(_HTTP_TYPES, "[method]incoming-response.consume", response))
+        stream = root.call(_HTTP_TYPES, "[method]incoming-body.stream", body)
+        self.assertIsInstance(stream, _FakeHandle)
+        self.assertIsNone(root.call(_HTTP_TYPES, "[method]incoming-body.stream", body))
+
+        request = self.request(root)
+        outgoing = root.call(_HTTP_TYPES, "[method]outgoing-request.body", request)
+        self.assertIsInstance(root.call(_HTTP_TYPES, "[method]outgoing-body.write", outgoing), _FakeHandle)
+        self.assertIsNone(root.call(_HTTP_TYPES, "[method]outgoing-body.write", outgoing))
+
+    def test_D135_a_dropped_response_no_longer_counts_toward_the_32_a_try_may_hold(self) -> None:
+        bridge = _FakeWasiBridge({"ok": True, "status": 200, "headers": [], "body": b"hello"})
+        root = self.host(bridge, {"http": ["http://127.0.0.1:9"], "max_http_bytes": 4096})
+        # Read for its status, then dropped: 40 calls in a row all succeed.
+        for _ in range(40):
+            response = self.send(root)
+            self.assertIsInstance(response, _FakeHandle)
+            root.drop(_HTTP_TYPES, "incoming-response", response)
+        # A body taken and dropped unread, and a future dropped before its get, free theirs too.
+        response = self.send(root)
+        body = root.call(_HTTP_TYPES, "[method]incoming-response.consume", response)
+        root.drop(_HTTP_TYPES, "incoming-response", response)
+        held = [self.send(root) for _ in range(31)]
+        self.assertEqual(self.send(root).tag, "HTTP-request-denied")
+        root.drop(_HTTP_TYPES, "incoming-body", body)
+        future = root.call(_HTTP_HANDLER, "handle", self.request(root), None)
+        self.assertEqual(self.send(root).tag, "HTTP-request-denied")
+        root.drop(_HTTP_TYPES, "future-incoming-response", future)
+        self.assertIsInstance(self.send(root), _FakeHandle)
+        self.assertEqual(len(held), 31)
+
+    def test_D136_request_objects_follow_wasi_take_once_and_immutable_rules(self) -> None:
+        bridge = _FakeWasiBridge({"ok": True, "status": 200, "headers": [["x-reply", "ok"]], "body": b""})
+        root = self.host(bridge, {"http": ["http://127.0.0.1:9"], "max_http_bytes": 4096})
+        request = self.request(root)
+        self.assertIsInstance(root.call(_HTTP_TYPES, "[method]outgoing-request.body", request), _FakeHandle)
+        self.assertIsNone(root.call(_HTTP_TYPES, "[method]outgoing-request.body", request))
+
+        own_headers = root.call(_HTTP_TYPES, "[method]outgoing-request.headers", request)
+        for call, args in (("append", ("x-late", b"1")), ("set", ("x-late", [b"1"])), ("delete", ("x-late",))):
+            refused = root.call(_HTTP_TYPES, f"[method]fields.{call}", own_headers, *args)
+            self.assertEqual(refused.tag, "immutable", msg=call)
+        response = self.send(root)
+        received = root.call(_HTTP_TYPES, "[method]incoming-response.headers", response)
+        self.assertEqual(root.call(_HTTP_TYPES, "[method]fields.append", received, "x-late", b"1").tag, "immutable")
+        copy = root.call(_HTTP_TYPES, "[method]fields.clone", received)
+        self.assertIsNone(root.call(_HTTP_TYPES, "[method]fields.append", copy, "x-late", b"1"))
+
+        from_list = "[static]fields.from-list"
+        self.assertEqual(root.call(_HTTP_TYPES, from_list, [("bad name", b"1")]).tag, "invalid-syntax")
+        self.assertEqual(root.call(_HTTP_TYPES, from_list, [("x-a", b"a\n")]).tag, "invalid-syntax")
+        for forbidden in ("host", "Connection", "transfer-encoding", "upgrade", "proxy-authorization"):
+            self.assertEqual(root.call(_HTTP_TYPES, from_list, [(forbidden, b"1")]).tag, "forbidden", msg=forbidden)
+        made = root.call(_HTTP_TYPES, from_list, [("X-Probe", b"up")])
+        self.assertEqual(root.call(_HTTP_TYPES, "[method]fields.entries", made), [("x-probe", b"up")])
+
+    def test_D137_a_folder_opened_to_read_is_a_folder_descriptor_without_opening_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp, "sub")
+            folder.mkdir()
+            real = os.path.realpath(tmp)
+            dirs = (ResolvedDirGrant(path=tmp, real_path=real, guest="/data", mode="ro"),)
+            grant = normalize_grant({})
+            real_open = os.open
+
+            def windows_open(path: Any, flags: int, *args: Any) -> int:
+                # Windows cannot os.open a folder.
+                if os.path.isdir(path):
+                    raise PermissionError(13, "Permission denied", str(path))
+                return real_open(path, flags, *args)
+
+            open_fds: Dict[int, Tuple[int, str]] = {}
+            with unittest.mock.patch("caveat_lang._box.os.open", windows_open):
+                reply = _handle_parent_rpc(
+                    {"op": "fs_open", "dir_index": 0, "rel_path": "sub"},
+                    hooks={},
+                    grant=grant,
+                    resolved_dirs=dirs,
+                    open_fds=open_fds,
+                    next_fd_box=[1],
+                    try_cancel=threading.Event(),
+                    lookup_fn=None,
+                    http_timeout=5,
+                )
+            self.assertEqual(reply, {"ok": True, "is_dir": True, "fd": None})
+            self.assertEqual(open_fds, {})
+
+    def test_D138_startup_refuses_a_wasmtime_whose_component_api_cannot_link_the_host(self) -> None:
+        class Config:
+            epoch_interruption = False
+            wasm_component_model = False
+
+        class Engine:
+            def __init__(self, _config: Any) -> None:
+                return None
+
+        class ComponentType:
+            def imports(self, _engine: Any) -> Dict[str, Any]:
+                return {HOST_INTERFACE: None, "wasi:io/error@0.2.4": None}
+
+        class Component:
+            def __init__(self, _engine: Any, _bytes: bytes) -> None:
+                self.type = ComponentType()
+
+        class NewerInstance(_FakeLinkerInstance):
+            def add_resource(self, name: str, _type_id: Any, dtor: Any) -> None:
+                raise TypeError("add_resource() takes 3 positional arguments but 4 were given")
+
+        def namespace(instance_cls: Any) -> Any:
+            class Root(_FakeLinkerRoot):
+                def add_instance(self, name: str) -> Any:
+                    return instance_cls(name, self.defined)
+
+            class Linker:
+                def __init__(self, _engine: Any) -> None:
+                    return None
+
+                def root(self) -> Root:
+                    return Root()
+
+                def define_unknown_imports_as_traps(self, _component: Any) -> None:
+                    return None
+
+            class Module:
+                pass
+
+            class Namespace(_FakeComponentNamespace):
+                pass
+
+            Namespace.Component = Component  # type: ignore[attr-defined]
+            Namespace.Linker = Linker  # type: ignore[attr-defined]
+            Module.Config = Config  # type: ignore[attr-defined]
+            Module.Engine = Engine  # type: ignore[attr-defined]
+            Module.component = Namespace  # type: ignore[attr-defined]
+            return Module
+
+        _prevalidate_with_wasmtime(namespace(_FakeLinkerInstance), b"\0asm", 5.0)
+        with self.assertRaises(caveat.RunnerError) as refused:
+            _prevalidate_with_wasmtime(namespace(NewerInstance), b"\0asm", 5.0)
+        self.assertEqual(refused.exception.kind, "config")
+        self.assertIn("cannot link Caveat's host", str(refused.exception))
 
 
 if __name__ == "__main__":

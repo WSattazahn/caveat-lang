@@ -106,7 +106,8 @@ about to upload, before it asks for the owner's approval
   informational warning blocks, and there is no ignore list.
 - **Declared capabilities.** Apart from the five files listed in
   `PYTHON_FILE_IMPORTS` (`scripts/pypi-publish.mjs`), the Python files in each
-  wheel — including `caveat_lang/run.py` and `caveat_lang/_box_policy.py` —
+  wheel — including `caveat_lang/run.py`, `caveat_lang/_box_policy.py` and
+  `caveat_lang/_box_wasi.py`, the box child's WASI host —
   declare no filesystem, subprocess, environment, dynamic-import or network
   capability: they may import only `__future__`, `collections.abc`,
   `dataclasses`, `hashlib`, `html`, `json`, `math`, `operator`, `re`,
@@ -125,8 +126,8 @@ about to upload, before it asks for the owner's approval
     and `sys` for `python -m caveat_lang run` (the sole Python module permitted
     to load caller-supplied `--tasks` modules).
   - `caveat_lang/_box.py`: `base64`, `errno`, `http.client`, `importlib`, `os`,
-    `pathlib`, `secrets`, `socket`, `ssl`, `subprocess`, `sys`, `time` and
-    `urllib.parse` for Step 3 capability-boxed WebAssembly tasks
+    `pathlib`, `secrets`, `socket`, `ssl`, `stat`, `subprocess`, `sys`, `time`
+    and `urllib.parse` for Step 3 capability-boxed WebAssembly tasks
     (`create_wasmtime_box`, isolated child process `python -m caveat_lang._box`,
     `realpath` protected-path and confined-directory checks, DNS-pinned
     allowlisted HTTP/HTTPS, and on-demand loading of the caller-installed

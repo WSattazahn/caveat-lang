@@ -1,0 +1,288 @@
+{
+  "schema": "caveat-release-lineage/0.1",
+  "version": "1.7.0",
+  "state": "npm-pypi-and-mcp-distribution-verified",
+  "published": true,
+  "releaseTag": "v1.7.0",
+  "preserveCommitAncestry": true,
+  "integrationReview": "https://github.com/WSattazahn/caveat-lang/pull/553",
+  "integrationBranch": "claude/project-thread-ic1xlb",
+  "maintenanceBranch": null,
+  "integrationIdentity": "PR #553 merged the reviewed 1.7.0 candidate into main without squashing. The annotated tag v1.7.0 (object 56f34f53654bff0ff1453401e4844400a0ac378c) peels to the exact tested main revision 5fbdd7288fe8d2a5ffe6006cd9cf2618580ef220. v1.6.0 still peels to 1c0106e2536506e9015eb870110e4a96367cd33f, an ancestor of the 1.7.0 revision, and every PR merged to main between the two releases is in 1.7.0 (#531 to #552; draft #543 is not merged). Both npm and PyPI published 1.7.0 from the same release tag v1.7.0.",
+  "scope": "Verification of the exact CI-tested 1.7.0 npm and PyPI packages, the seventh minor release of 1.x cut from main at the merge of PR #553. It promotes Decision Series Windows 0.1 (decisions NAME window N) and Runner 0.1 (the task runner caveat-lang/run, caveat run, caveat_lang.run, python -m caveat_lang run, and boxed WebAssembly tasks caveat-lang/box and create_wasmtime_box) to stable, completing Steps 2 and 3 of general work around a checked record, with the review fixes D117–D138. This record does not establish a later GitHub release or directory listing.",
+  "publicationGate": "../CONSOLIDATION_PLAN.md#npm-publication-from-rc11-on",
+  "integratedRevision": "5fbdd7288fe8d2a5ffe6006cd9cf2618580ef220",
+  "publicationRecord": "v1.7.0-npm-publication.json",
+  "pypiPublicationRecord": "v1.7.0-pypi-publication.json",
+  "distribution": {
+    "verifiedAt": "2026-12-06T04:28:25.289Z",
+    "record": "v1.7.0-distribution.json",
+    "channels": [
+      "npm-latest",
+      "npm-next",
+      "registry",
+      "pypi"
+    ],
+    "version": "1.7.0",
+    "installPathRecord": "v1.7.0-mcp-install.json"
+  },
+  "publicationVerifiedAt": "2026-12-06T04:00:29.134Z",
+  "publicationRun": "https://github.com/WSattazahn/caveat-lang/actions/runs/47604697989",
+  "publicationAttempt": 2,
+  "publicationArtifact": {
+    "id": 15969037456,
+    "name": "npm-publication-verification",
+    "digest": "sha256:6d7f7a65f0d6b9f9d20a7044aae010dec4102f41e786f9e4fd768cae94e1b336"
+  },
+  "pypiPublicationVerifiedAt": "2026-12-06T04:27:24.166Z",
+  "pypiPublicationRun": "https://github.com/WSattazahn/caveat-lang/actions/runs/47608098808",
+  "pypiPublicationAttempt": 1,
+  "pypiPublicationArtifact": {
+    "id": 15970166997,
+    "name": "pypi-publication-verification",
+    "digest": "sha256:86e47df58a08d06454004d962d4e60afa65b7e182fb7dcc88be7dceafb1a4dd8"
+  },
+  "runtimeRun": "https://github.com/WSattazahn/caveat-lang/actions/runs/47602840057",
+  "runtimeRunAttempt": 1,
+  "runtimeRunNote": "Attempt 1 passed every job on the push of the 1.7.0 merge (PR #553) to main; round-1 carry and Legacy Door 3D QA were skipped as usual. The candidate artifact is attempt 1's and is the one published.",
+  "runtimeArtifact": {
+    "id": 15967718714,
+    "name": "kit-package-candidate",
+    "url": "https://github.com/WSattazahn/caveat-lang/actions/runs/47602840057/artifacts/15967718714"
+  },
+  "pythonRun": "https://github.com/WSattazahn/caveat-lang/actions/runs/47602840131",
+  "pythonRunAttempt": 1,
+  "testedTarball": {
+    "url": "https://registry.npmjs.org/caveat-lang/-/caveat-lang-1.7.0.tgz",
+    "bytes": 2085672,
+    "sha256": "fe3e85ee9983a18327108325f159f66b1a845eba2564aaf1c0e3ab8e648bb0ec",
+    "sha512": "cc9b68ccfe16343526434edf5cb06c6556d38fb012f53faf146547b2abf05e526ce043e3e2afd148d729adc4e80c49f72001976f2cfe7f83ec40c3bf8606962c",
+    "integrity": "sha512-zJtozP4WNDUmQ07fXLBsZVbTj7AS9T+vFGVHsqvwXlJs4EPj4q/RSNcprcToDEn3IAGXbyz+f4PsQMO/hgaWLA=="
+  },
+  "stages": [
+    {
+      "id": "published-1.0.0",
+      "version": "1.0.0",
+      "revision": "e2a1350024352ca707e74491d9405507b166ca23",
+      "tag": "v1.0.0",
+      "published": true,
+      "record": "v1.0.0-npm-publication.json"
+    },
+    {
+      "id": "published-1.0.3",
+      "version": "1.0.3",
+      "revision": "f7131edaf03a8c0d34a34ced47c8ee51f4a555ff",
+      "tag": "v1.0.3",
+      "published": true,
+      "record": "v1.0.3-npm-publication.json",
+      "branch": "release/1.0.x",
+      "ancestorOfRelease": false
+    },
+    {
+      "id": "published-1.1.0",
+      "version": "1.1.0",
+      "revision": "8e25b301c67ab946b2071cdaee14d83b7ce2250a",
+      "tag": "v1.1.0",
+      "published": true,
+      "record": "v1.1.0-npm-publication.json"
+    },
+    {
+      "id": "published-1.2.0",
+      "version": "1.2.0",
+      "revision": "75dbaf5519de5b0dac5bd0c810fdb0bbbbc07966",
+      "tag": "v1.2.0",
+      "published": true,
+      "record": "v1.2.0-npm-publication.json"
+    },
+    {
+      "id": "published-1.3.0",
+      "version": "1.3.0",
+      "revision": "753c8e700b0cf9d6661c185e9ec0faa0ee5ae020",
+      "tag": "v1.3.0",
+      "published": true,
+      "record": "v1.3.0-npm-publication.json"
+    },
+    {
+      "id": "published-1.4.0",
+      "version": "1.4.0",
+      "revision": "1c3d80e41fd2f1788ca41e9855b8d0bdb4f3b48a",
+      "tag": "v1.4.0",
+      "published": true,
+      "record": "v1.4.0-npm-publication.json"
+    },
+    {
+      "id": "published-1.4.1",
+      "version": "1.4.1",
+      "revision": "5e31e83beb097499212965a142207cc800ff46b5",
+      "tag": "v1.4.1",
+      "published": true,
+      "record": "v1.4.1-npm-publication.json"
+    },
+    {
+      "id": "published-1.5.0",
+      "version": "1.5.0",
+      "revision": "50005f721bac6fd43fcb83cc824327b09cc8d72a",
+      "tag": "v1.5.0",
+      "published": true,
+      "record": "v1.5.0-npm-publication.json"
+    },
+    {
+      "id": "published-1.5.1",
+      "version": "1.5.1",
+      "revision": "db40dfca498cb7dceebfcf1b42e1586111f1ef48",
+      "tag": "v1.5.1",
+      "published": true,
+      "record": "v1.5.1-npm-publication.json",
+      "pypiRecord": "v1.5.1-pypi-publication.json",
+      "branch": "release/1.5.x",
+      "ancestorOfRelease": false
+    },
+    {
+      "id": "published-1.6.0",
+      "version": "1.6.0",
+      "revision": "1c0106e2536506e9015eb870110e4a96367cd33f",
+      "parents": [
+        "d4de040d592d5b924a347895aee1a7c8acc2130f",
+        "b1cb49b6454d23459b7ef25007603d4cabe240e1"
+      ],
+      "tag": "v1.6.0",
+      "published": true,
+      "record": "v1.6.0-npm-publication.json",
+      "pypiRecord": "v1.6.0-pypi-publication.json"
+    },
+    {
+      "id": "record-the-1-6-0-npm-pypi-and-mcp-publication",
+      "revision": "3e391863339648bdc14e357e9c8714ca3dff0cf7",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/531",
+      "mergedAs": "3f55957"
+    },
+    {
+      "id": "clear-dev-dependency-advisories-in-hosted-mcp-and-editors-vscode",
+      "revision": "6ed505a913d4185fa6b914b2ef777d9b65bb6301",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/532",
+      "mergedAs": "ab1ce35"
+    },
+    {
+      "id": "specify-decision-series-windows-0-1-and-expand-ledger-release-limits",
+      "revision": "93abb2beed85d9e513a132db14b7603d9eb0cc1a",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/533"
+    },
+    {
+      "id": "implement-decision-series-windows-0-1-decisions-name-window-n-as-a-1-7-draft",
+      "revision": "9605e0268c0f83f653d9b06680af4f945a5f8e5c",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/534"
+    },
+    {
+      "id": "add-javascript-task-runner-caveat-lang-run-and-caveat-run-1-7-draft",
+      "revision": "1fe40f1f3e54e392c15c0a22fe390ce1b3105800",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/535"
+    },
+    {
+      "id": "add-python-task-runner-and-fix-runner-cancellation-race",
+      "revision": "355cb31b4d95009db58af50f7566040dcdf4ab82",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/536"
+    },
+    {
+      "id": "add-step-2-task-runner-worked-examples-refund-agent-selective-pipeline-claim-checker",
+      "revision": "6eb307e7ac2b6e654cda53b5ec971dd3c161f3d5",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/537"
+    },
+    {
+      "id": "add-step-3-design-note-for-capability-boxed-webassembly-tasks",
+      "revision": "ec56c23cd40faeab49b2db89f004a91e136bd65c",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/538"
+    },
+    {
+      "id": "add-javascript-capability-boxed-webassembly-task-runner-caveat-lang-box-step-3-pr-14",
+      "revision": "487a0dd9f66703ab77ba48b55eb931b27f3960c7",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/539"
+    },
+    {
+      "id": "add-python-capability-boxed-webassembly-task-runner-step-3-pr-15",
+      "revision": "0ad7b259bfd6af8e63ec4b662928956a21183d46",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/540"
+    },
+    {
+      "id": "verify-boxed-refunds-with-real-jco-and-wasmtime",
+      "revision": "28ab910b57110ecfb494127b1d893d852adcc4b7",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/541"
+    },
+    {
+      "id": "verify-two-compiled-refund-guests-across-real-boxed-runners",
+      "revision": "6bc92b506171c93c0ae7eb1acdcdca3023470e70",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/542"
+    },
+    {
+      "id": "show-boxed-refund-parity-in-pr-checks",
+      "revision": "1668773ffc68a4fdfa362c8e9b67b07e3d62cf4c",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/544",
+      "mergedAs": "d0dd42c"
+    },
+    {
+      "id": "fix-1-7-boxed-task-gaps-found-in-review-d117-d118-d122",
+      "revision": "627fb6bc79b277dd80feaf7ad32b972a6ba3442b",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/545",
+      "mergedAs": "cb2f230"
+    },
+    {
+      "id": "hold-the-boxed-memory-limit-for-the-whole-try-d119",
+      "revision": "676b7f89bd91867bd8a42411ee8533d6fe4e86d4",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/546",
+      "mergedAs": "9ff305d"
+    },
+    {
+      "id": "give-the-python-box-files-clocks-random-numbers-and-web-calls-d117-d121-d126-d130",
+      "revision": "e4d78ee33a06799b8708b21620b871a36e3028cf",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/547",
+      "mergedAs": "acb39d8"
+    },
+    {
+      "id": "box-review-fixes-wasi-web-calls-and-startup-follow-wasmtime-s-rules-on-both-runners-d131-d",
+      "revision": "36c7e9c2772303fbebedfd785697c4ae3e22b398",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/548",
+      "mergedAs": "dc13db3"
+    },
+    {
+      "id": "runner-fix-d120-a-window-series-needs-a-revision-maximum-past-its-window",
+      "revision": "b1685e22ce2fe3db228b50f8bb0edfdc62c358dd",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/549",
+      "mergedAs": "4ad279a"
+    },
+    {
+      "id": "runner-fix-d124-python-idle-timeout-bounds-the-whole-wait-and-says-whether-work-settled",
+      "revision": "7084f1469ff2d440859a2d6be3f16caf70a08d83",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/550",
+      "mergedAs": "1d508f6"
+    },
+    {
+      "id": "runner-fix-d125-caveat-run-finds-the-project-s-jco-under-npx-or-a-global-install",
+      "revision": "6053a18b06cb8e98b4d2c6a3374b4b3e7d5d159e",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/551",
+      "mergedAs": "b1831cc"
+    },
+    {
+      "id": "runner-fix-d122-say-why-a-failed-try-failed-and-skip-only-the-request-whose-key-fails",
+      "revision": "476da61142eae3f921afe15a11679defa6c5f3a8",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/552",
+      "mergedAs": "c006bfc"
+    },
+    {
+      "id": "reviewed-1.7.0-candidate",
+      "revision": "50560656d92f79ff26e1e40aa046b6b99fa69ff3",
+      "review": "https://github.com/WSattazahn/caveat-lang/pull/553"
+    },
+    {
+      "id": "published-1.7.0",
+      "version": "1.7.0",
+      "revision": "5fbdd7288fe8d2a5ffe6006cd9cf2618580ef220",
+      "parents": [
+        "c006bfc0dfc588d0dfa0c1fc89d86e94ee71e1e2",
+        "50560656d92f79ff26e1e40aa046b6b99fa69ff3"
+      ],
+      "tag": "v1.7.0",
+      "published": true,
+      "record": "v1.7.0-npm-publication.json",
+      "pypiRecord": "v1.7.0-pypi-publication.json"
+    }
+  ]
+}

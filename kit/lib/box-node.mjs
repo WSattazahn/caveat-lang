@@ -77,6 +77,8 @@ const MAX_CORE_MODULES = 64;
 const MAX_WRITE_CHUNK_BYTES = 1024 * 1024;
 const HTTP_METHOD_TOKEN = /^[A-Z][A-Z0-9_-]{0,15}$/;
 const HEADER_NAME_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+// A request target the box sends: a path of printable ASCII (D132).
+const REQUEST_TARGET = /^\/[\x21-\x7e]*$/;
 const UNVERSIONED_ALLOWED_IMPORT = /^(?:caveat:task\/host|wasi:(?:io|cli|clocks|random|filesystem|sockets|http)\/[a-z][a-z0-9-]*)$/;
 const FORBIDDEN_GLUE_PATTERN = /\bfrom\s*['"](?:node:|file:)|\bimport\s*\(|\brequire\s*\(/;
 const UTF8_ENCODER = new TextEncoder();
@@ -230,6 +232,24 @@ async function resolveConfinedPath(rootReal, relPath, { allowMissingLeaf = false
   return { ok: true, hostPath: current, exists: true };
 }
 
+// The path `fsStat` examines. Without `noFollow` every segment is followed
+// and must stay inside rootReal. With it, the last segment is examined itself:
+// its parent must resolve inside rootReal, and a symbolic link there is
+// reported as a link, whatever it points at (D118). wasi-libc reads every
+// directory entry this way.
+async function resolveStatTarget(rootReal, relPath, noFollow) {
+  if (!noFollow) {
+    const resolved = await resolveConfinedPath(rootReal, relPath);
+    return resolved.ok ? { ok: true, hostPath: resolved.hostPath, noFollow: false } : resolved;
+  }
+  const parts = splitCleanRelativePath(relPath);
+  if (parts === null) return { ok: false, errorCode: 'not-permitted' };
+  if (parts.length === 0) return { ok: true, hostPath: rootReal, noFollow: false };
+  const parent = await resolveConfinedPath(rootReal, parts.slice(0, -1).join('/'));
+  if (!parent.ok) return parent;
+  return { ok: true, hostPath: path.join(parent.hostPath, parts.at(-1)), noFollow: true };
+}
+
 // ------------------------------------------------------------------ Host-side allowlisted HTTP
 
 function sanitizeHeaders(rawHeaders, hostHeader) {
@@ -319,7 +339,7 @@ export async function executeGrantedHttp(request, grant, { signal = undefined, l
   let pinnedFamily;
   if (allowed.loopbackHttp) {
     if (!grant.allowLoopbackHttp || !isLoopbackIp(allowed.hostname)) {
-      return { ok: false, errorTag: 'destination-ip-prohibited' };
+      return { ok: false, errorTag: 'destination-IP-prohibited' };
     }
     pinnedIp = allowed.hostname;
     pinnedFamily = allowed.hostname.includes(':') ? 6 : 4;
@@ -327,7 +347,7 @@ export async function executeGrantedHttp(request, grant, { signal = undefined, l
     const literalFamily = net.isIP(allowed.hostname);
     if (literalFamily !== 0) {
       if (isBlockedIp(allowed.hostname) && !(grant.allowLoopbackHttp && isLoopbackIp(allowed.hostname))) {
-        return { ok: false, errorTag: 'destination-ip-prohibited' };
+        return { ok: false, errorTag: 'destination-IP-prohibited' };
       }
       pinnedIp = allowed.hostname;
       pinnedFamily = literalFamily;
@@ -343,7 +363,7 @@ export async function executeGrantedHttp(request, grant, { signal = undefined, l
       }
       for (const entry of addresses) {
         if (!entry?.address || isBlockedIp(entry.address)) {
-          return { ok: false, errorTag: 'destination-ip-prohibited' };
+          return { ok: false, errorTag: 'destination-IP-prohibited' };
         }
       }
       pinnedIp = addresses[0].address;
@@ -355,13 +375,21 @@ export async function executeGrantedHttp(request, grant, { signal = undefined, l
     return { ok: false, errorTag: 'connection-terminated' };
   }
 
+  // The box sends the request target as the task set it (D132); without one,
+  // the URL's own path and query are used.
+  let target = `${parsed.pathname}${parsed.search}`;
+  if (request?.path !== undefined && request?.path !== null) {
+    target = String(request.path);
+    if (!REQUEST_TARGET.test(target)) return { ok: false, errorTag: 'HTTP-request-URI-invalid' };
+  }
+
   const transport = protocol === 'https:' ? https : http;
   const reqOptions = {
     host: pinnedIp,
     family: pinnedFamily,
     port: allowed.port,
     method,
-    path: `${parsed.pathname}${parsed.search}`,
+    path: target,
     headers: sanitized.headers,
     ...(protocol === 'https:' ? { servername: allowed.hostname } : {}),
   };
@@ -754,7 +782,7 @@ export function createJcoBox({
               return;
             }
             const outcome = await executeGrantedHttp(
-              { method: msg.method, url: msg.url, headers: msg.headers, body: msg.body },
+              { method: msg.method, url: msg.url, path: msg.path, headers: msg.headers, body: msg.body },
               normalizedGrant,
               { signal: tryAbort.signal, lookupFn },
             );
@@ -771,6 +799,13 @@ export function createJcoBox({
               status: outcome.status,
               headers: outcome.headers,
             });
+            return;
+          }
+
+          // The guest dropped a response it had not read to the end (D135).
+          if (op === 'httpDropBody') {
+            httpResponses.delete(msg.responseId);
+            writeSabReply(ctrl, data, { ok: true });
             return;
           }
 
@@ -799,14 +834,15 @@ export function createJcoBox({
           if (op === 'fsStat') {
             const dir = resolvedDirs[msg.dirIndex];
             if (!dir) { writeSabReply(ctrl, data, { ok: false, errorCode: 'bad-descriptor' }); return; }
-            const resolved = await resolveConfinedPath(dir.realPath, msg.relPath ?? '');
+            const resolved = await resolveStatTarget(dir.realPath, msg.relPath ?? '', msg.noFollow === true);
             if (!resolved.ok) { writeSabReply(ctrl, data, { ok: false, errorCode: resolved.errorCode }); return; }
             try {
-              const info = await stat(resolved.hostPath);
+              const info = resolved.noFollow ? await lstat(resolved.hostPath) : await stat(resolved.hostPath);
+              const link = info.isSymbolicLink();
               writeSabReply(ctrl, data, {
                 ok: true,
-                type: info.isDirectory() ? 'directory' : 'regular-file',
-                size: info.size,
+                type: link ? 'symbolic-link' : (info.isDirectory() ? 'directory' : 'regular-file'),
+                size: link ? 0 : info.size,
               });
             } catch (error) {
               writeSabReply(ctrl, data, { ok: false, errorCode: mapFsError(error) });
@@ -821,6 +857,9 @@ export function createJcoBox({
             if (!resolved.ok) { writeSabReply(ctrl, data, { ok: false, errorCode: resolved.errorCode }); return; }
             try {
               const list = await readdir(resolved.hostPath, { withFileTypes: true });
+              // Name order (by UTF-8 bytes), as in the Python box, so a guest
+              // lists a folder the same way on both engines (D129).
+              list.sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
               const entries = list.map(ent => ({
                 name: ent.name,
                 type: ent.isDirectory() ? 'directory' : (ent.isSymbolicLink() ? 'symbolic-link' : 'regular-file'),
@@ -964,19 +1003,33 @@ export function createJcoBox({
           });
         });
 
+        // A try that fails inside the box (a trap, a throw, a second memory, an
+        // exit) rejects with the worker's message, so the runner can record why
+        // (D122). A try the runner ended through its signal ends quietly: the
+        // runner already knows why.
+        let failure = null;
         try {
           await new Promise(resolve => {
             let done = false;
+            let ended = false; // the worker said how the try ended
             const finish = () => {
               if (done) return;
               done = true;
               resolve();
             };
-            worker.once('message', () => {
+            worker.once('message', message => {
+              ended = true;
+              if (typeof message?.error === 'string') failure = new Error(message.error);
               worker.terminate().catch(() => {}).finally(finish);
             });
-            worker.once('error', () => finish());
-            worker.once('exit', () => finish());
+            worker.once('error', error => {
+              if (!ended) failure ??= error instanceof Error ? error : new Error(String(error));
+              finish();
+            });
+            worker.once('exit', code => {
+              if (!ended && !terminated) failure ??= new Error(`the box worker stopped (exit code ${code}) before the try ended`);
+              finish();
+            });
           });
         } finally {
           terminated = true;
@@ -992,6 +1045,7 @@ export function createJcoBox({
           openFiles.clear();
           try { await worker.terminate(); } catch { /* ignore */ }
         }
+        if (failure && !hooks.signal?.aborted) throw failure;
       }
 
       return Object.freeze({

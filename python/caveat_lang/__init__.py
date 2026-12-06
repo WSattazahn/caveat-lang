@@ -124,7 +124,7 @@ __all__ = [
     "validate_task_component",
 ]
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 
 DISPATCH_SCHEMA = "caveat-dispatch/0.1"
 

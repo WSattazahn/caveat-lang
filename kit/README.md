@@ -1,7 +1,7 @@
 # CAVEAT Language (`caveat-lang`)
 
 <!-- caveat-package:identity -->
-Package: **`caveat-lang@1.6.0`**.
+Package: **`caveat-lang@1.7.0`**.
 <!-- /caveat-package:identity -->
 
 ![Mr. Caveat holding a fortune ticket whose fine print runs off the card](https://raw.githubusercontent.com/WSattazahn/caveat-lang/main/caveatism/character/mr-caveat-hero.png)
@@ -24,7 +24,7 @@ In an empty directory with Node 20 or later, install the package:
 <!-- caveat-package:install -->
 ```sh
 npm init -y
-npm install caveat-lang@1.6.0
+npm install caveat-lang@1.7.0
 ```
 <!-- /caveat-package:install -->
 
@@ -50,8 +50,8 @@ on ci_was_wrong reveal rerun opposes safe_to_ship;
 on ci_was_wrong withdraw latest(tests) because rerun;
 on ci_was_wrong reopen ship because rerun;
 CAV
-printf '%s\n' '{"event":"ci_passed"}' '{"event":"ci_was_wrong"}' > events.jsonl
-npx --no-install caveat-lang explain hello.cav events.jsonl
+printf '%s\n' '{"event":"ci_passed"}' '{"event":"ci_was_wrong"}' > hello.events.jsonl
+npx --no-install caveat-lang explain hello.cav hello.events.jsonl
 ```
 
 Part of what it prints:
@@ -109,7 +109,7 @@ installation check, agent demo and starter:
 <!-- caveat-package:starter -->
 ```sh
 npm init -y
-npm install caveat-lang@1.6.0
+npm install caveat-lang@1.7.0
 npx --no-install caveat-lang --version
 npx --no-install caveat-lang doctor
 npx --no-install caveat-lang demo agent
@@ -555,6 +555,25 @@ and reports each that no longer applies. The
 [handoff example](https://github.com/WSattazahn/caveat-lang/blob/main/kit/examples/handoff/README.md)
 runs a main agent and two sub-agents.
 
+## Do the work a decision asks for
+
+From 1.7.0, a program can ask for work (a refund, a rerun, a check) and the
+task runner does it: `openRunner` from `caveat-lang/run` (or `caveat run` on
+the command line, or `caveat_lang.run` in Python) starts your own task code
+for each decision waiting on work and retries it with the same key each
+time, so a payment service that checks the key is not charged twice. When
+retries run out, it records a stop so your program can hand the request
+to a person. The
+answer comes back as an ordinary event, so it is checked and recorded like
+any other. Task code you do not trust can run in a box (`caveat-lang/box`): a
+WebAssembly component that reaches only the files, clock, randomness and web
+origins it is granted. The
+[task runner examples](https://github.com/WSattazahn/caveat-lang/blob/main/examples/tasks/README.md)
+run a refund agent, a pipeline that reruns only what a correction touched,
+and a claim checker, and
+[Runner 0.1](https://github.com/WSattazahn/caveat-lang/blob/main/spec/caveat-runner-0.1.md)
+is the contract.
+
 ## Carry a save onto a changed program
 
 A save restores only with the exact source that wrote it, so a patched
@@ -599,11 +618,15 @@ checkpoints every accepted event with the source's SHA-256 and keeps drained
 items until its store has written them. Its guide states what happens when a
 write fails and when the process restarts.
 
-The task runner (`caveat-lang/run` and `caveat run`, 1.7 draft,
+The task runner (`caveat-lang/run` and `caveat run`, from 1.7.0,
 [Runner 0.1](https://github.com/WSattazahn/caveat-lang/blob/main/spec/caveat-runner-0.1.md))
 builds on the log-backed starter host to run caller-supplied tasks for waiting
 decision requests, with startup interface checks, request-bound `report`,
 idempotency keys, retries, `lookup` and `needsAttention()` handoff.
+Boxed WebAssembly tasks (`caveat run --component`) also need
+`@bytecodealliance/jco`, which this package does not install: add it to your
+project (`npm install @bytecodealliance/jco`) and run `caveat run` from that
+folder, which also works through `npx`.
 
 ## TypeScript and bundlers
 

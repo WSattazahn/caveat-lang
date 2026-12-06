@@ -1,4 +1,4 @@
-"""Python capability-boxed WebAssembly task engine (Step 3, 1.7 draft).
+"""Python capability-boxed WebAssembly task engine (Step 3, from 1.7.0).
 
 This is the sole Python box module permitted filesystem, subprocess, outbound
 HTTP/HTTPS and on-demand ``wasmtime`` engine imports (declared per file in
@@ -29,6 +29,7 @@ import re
 import secrets
 import socket
 import ssl
+import stat as stat_module
 import subprocess
 import sys
 import threading
@@ -36,7 +37,7 @@ import time
 import urllib.parse
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union, cast
 
 from . import RunnerError
 from ._box_policy import (
@@ -56,6 +57,7 @@ from ._box_policy import (
     paths_overlap,
     validate_task_component,
 )
+from ._box_wasi import WasiHost, engine_supports_wasi
 
 _CASE_INSENSITIVE_FS = sys.platform in ("win32", "darwin")
 _MAX_OPEN_FILES_PER_TRY = 64
@@ -65,6 +67,8 @@ _HTTP_METHOD_RE = re.compile(r"^[A-Z][A-Z0-9_-]{0,15}$")
 _HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 _DRIVE_PREFIX_RE = re.compile(r"^[a-zA-Z]:")
 _CRLF_OR_NUL_RE = re.compile(r"[\r\n\x00]")
+# A request target the box sends: a path of printable ASCII (D132).
+_REQUEST_TARGET_RE = re.compile(r"/[\x21-\x7e]*")
 
 
 @dataclass(frozen=True)
@@ -95,12 +99,48 @@ def _canonical_path(raw_path: Union[str, os.PathLike[str]]) -> str:
             return os.path.join(real_parent, *reversed(tail))
 
 
+def child_code_dirs(extra_sys_path: Sequence[str] = ()) -> Tuple[Tuple[str, str], ...]:
+    """The folders the box's child process loads Python code from, with labels.
+
+    Each try starts a fresh child, which imports Caveat, the engine and the
+    standard library again, and reads the installation's ``.pth`` files. A task
+    that could write in one of these folders could change the code the next
+    try runs, so read-write grants may not overlap them (D121).
+    """
+    candidates: List[Tuple[str, str]] = [
+        ("the folder Python loads Caveat from", str(pathlib.Path(__file__).resolve().parent.parent))
+    ]
+    for item in extra_sys_path:
+        if item:
+            candidates.append(("the folder Python loads the engine from", item))
+    candidates.append(("the Python standard library", os.path.dirname(os.__file__)))
+    for prefix in (sys.prefix, sys.exec_prefix, sys.base_prefix, sys.base_exec_prefix):
+        if prefix:
+            candidates.append(("the Python installation", prefix))
+    found: List[Tuple[str, str]] = []
+    seen: List[str] = []
+    for label, raw in candidates:
+        canonical = _canonical_path(raw)
+        # A filesystem root would refuse every folder; Caveat's own folder,
+        # protected for every grant, already refuses a grant of the root.
+        if os.path.dirname(canonical) == canonical or canonical in seen:
+            continue
+        seen.append(canonical)
+        found.append((label, canonical))
+    return tuple(found)
+
+
 def validate_protected_dirs(
     dirs: Sequence[NormalizedDirGrant],
     protected_paths: Optional[Mapping[str, Any]] = None,
+    *,
+    read_write_protected: Sequence[Tuple[str, str]] = (),
 ) -> Tuple[ResolvedDirGrant, ...]:
     """Resolve ``realpath`` on every ``grant.dirs`` entry and refuse any overlap
     with the store, program, tasks module, components, or the Caveat package.
+
+    A read-write entry may also not overlap ``read_write_protected``, labelled
+    canonical paths such as ``child_code_dirs()``.
     """
     pkg_root = _canonical_path(pathlib.Path(__file__).resolve().parent)
     protected: List[Tuple[str, str]] = [("the Caveat package directory", pkg_root)]
@@ -136,6 +176,14 @@ def validate_protected_dirs(
                     "config",
                     f"grant.dirs path {entry.path} ({real_dir}) overlaps {label} ({prot_path}) and is refused",
                 )
+        if entry.mode == "rw":
+            for label, prot_path in read_write_protected:
+                if paths_overlap(real_dir, prot_path, case_insensitive=_CASE_INSENSITIVE_FS):
+                    raise RunnerError(
+                        "config",
+                        f"grant.dirs path {entry.path} ({real_dir}) is read-write and overlaps {label} "
+                        f"({prot_path}), where each try's box process loads its code, and is refused",
+                    )
         resolved_dirs.append(
             ResolvedDirGrant(path=entry.path, real_path=real_dir, guest=entry.guest, mode=entry.mode)
         )
@@ -206,6 +254,29 @@ def _resolve_confined_path(
             return False, "not-permitted", False
         current = resolved
     return True, current, True
+
+
+def _resolve_stat_target(root_real: str, rel_path: Any, no_follow: bool) -> Tuple[bool, str, bool]:
+    """The path ``fs_stat`` examines, as Node's ``resolveStatTarget``.
+
+    Without ``no_follow`` every segment is followed and must stay inside
+    ``root_real``. With it, the last segment is examined itself: its parent
+    must resolve inside ``root_real``, and a symbolic link there is reported
+    as a link, whatever it points at (D118). wasi-libc reads every directory
+    entry this way. The third value says whether to examine without following.
+    """
+    if not no_follow:
+        ok, target, _ = _resolve_confined_path(root_real, rel_path)
+        return ok, target, False
+    parts = _split_clean_relative(rel_path)
+    if parts is None:
+        return False, "not-permitted", False
+    if not parts:
+        return True, root_real, False
+    ok, parent, _ = _resolve_confined_path(root_real, "/".join(parts[:-1]))
+    if not ok:
+        return False, parent, False
+    return True, os.path.join(parent, parts[-1]), True
 
 
 # ------------------------------------------------------------------ Parent-side allowlisted HTTP
@@ -361,7 +432,7 @@ def execute_granted_http(
     # Resolve DNS once and verify EVERY returned IP before connecting.
     if allowed.loopback_http:
         if not grant.allow_loopback_http or not is_loopback_ip(allowed.hostname):
-            return {"ok": False, "error_tag": "destination-ip-prohibited"}
+            return {"ok": False, "error_tag": "destination-IP-prohibited"}
         pinned_ip = allowed.hostname
         pinned_family = int(socket.AF_INET6 if ":" in pinned_ip else socket.AF_INET)
     else:
@@ -370,7 +441,7 @@ def execute_granted_http(
             if is_blocked_ip(allowed.hostname) and not (
                 grant.allow_loopback_http and is_loopback_ip(allowed.hostname)
             ):
-                return {"ok": False, "error_tag": "destination-ip-prohibited"}
+                return {"ok": False, "error_tag": "destination-IP-prohibited"}
             pinned_ip = allowed.hostname
             pinned_family = literal_family
         else:
@@ -395,16 +466,22 @@ def execute_granted_http(
                     addr = str(item)
                     fam = int(socket.AF_INET6 if ":" in addr else socket.AF_INET)
                 if not addr or is_blocked_ip(addr):
-                    return {"ok": False, "error_tag": "destination-ip-prohibited"}
+                    return {"ok": False, "error_tag": "destination-IP-prohibited"}
                 normalized_addrs.append((addr, fam))
             pinned_ip, pinned_family = normalized_addrs[0]
 
     if cancel_event is not None and cancel_event.is_set():
         return {"ok": False, "error_tag": "connection-terminated"}
 
+    # The box sends the request target as the task set it (D132); without
+    # one, the URL's own path and query are used.
     path_with_query = parsed.path or "/"
     if parsed.query:
         path_with_query = f"{path_with_query}?{parsed.query}"
+    if request.get("path") is not None:
+        path_with_query = str(request.get("path"))
+        if not _REQUEST_TARGET_RE.fullmatch(path_with_query):
+            return {"ok": False, "error_tag": "HTTP-request-URI-invalid"}
 
     conn_timeout = max(0.05, float(timeout))
     if protocol == "https:":
@@ -543,8 +620,9 @@ class _ChildHostBridge:
     def wasi_wall_clock_now(self) -> Tuple[int, int]:
         if not self._grant.get("clock"):
             return (0, 0)
-        ns = time.time_ns()
-        return (ns // 1_000_000_000, ns % 1_000_000_000)
+        # Millisecond precision, as the Node box's Date.now().
+        ms = time.time_ns() // 1_000_000
+        return (ms // 1000, (ms % 1000) * 1_000_000)
 
     def wasi_monotonic_clock_now(self) -> int:
         return time.monotonic_ns() if self._grant.get("clock") else 0
@@ -570,20 +648,21 @@ class _ChildHostBridge:
         url: str,
         headers: Sequence[Tuple[str, str]] = (),
         body: bytes = b"",
+        path: Optional[str] = None,
     ) -> Dict[str, Any]:
         if not self._grant.get("http"):
             return {"ok": False, "error_tag": "HTTP-request-denied"}
         if len(body) > int(self._grant.get("max_http_bytes", DEFAULT_MAX_HTTP_BYTES)):
             return {"ok": False, "error_tag": "HTTP-request-body-size"}
-        reply = self._rpc(
-            "http_request",
-            {
-                "method": method,
-                "url": url,
-                "headers": [[str(k), str(v)] for k, v in headers],
-                "body_b64": base64.b64encode(body).decode("ascii"),
-            },
-        )
+        message: Dict[str, Any] = {
+            "method": method,
+            "url": url,
+            "headers": [[str(k), str(v)] for k, v in headers],
+            "body_b64": base64.b64encode(body).decode("ascii"),
+        }
+        if path is not None:
+            message["path"] = path
+        reply = self._rpc("http_request", message)
         if reply.get("ok"):
             reply["body"] = base64.b64decode(reply.pop("body_b64", ""))
         return reply
@@ -591,8 +670,8 @@ class _ChildHostBridge:
     def wasi_fs_preopens(self) -> List[Tuple[int, str, str]]:
         return [(idx, str(d["guest"]), str(d["mode"])) for idx, d in enumerate(self._grant.get("dirs") or ())]
 
-    def wasi_fs_stat(self, dir_index: int, rel_path: str = "") -> Dict[str, Any]:
-        return self._rpc("fs_stat", {"dir_index": dir_index, "rel_path": rel_path})
+    def wasi_fs_stat(self, dir_index: int, rel_path: str = "", *, no_follow: bool = False) -> Dict[str, Any]:
+        return self._rpc("fs_stat", {"dir_index": dir_index, "rel_path": rel_path, "no_follow": no_follow})
 
     def wasi_fs_readdir(self, dir_index: int, rel_path: str = "") -> Dict[str, Any]:
         return self._rpc("fs_readdir", {"dir_index": dir_index, "rel_path": rel_path})
@@ -643,8 +722,19 @@ class _ChildHostBridge:
         return self._rpc("fs_unlink", {"dir_index": dir_index, "rel_path": rel_path})
 
 
-def _link_wasmtime_host(linker: Any, bridge: _ChildHostBridge, record_cls: Any = None) -> None:
-    """Bind ``caveat:task/host@0.1.0`` onto a ``wasmtime.component.Linker``."""
+def _link_wasmtime_host(
+    linker: Any,
+    bridge: _ChildHostBridge,
+    record_cls: Any = None,
+    *,
+    wasi: Any = None,
+    import_names: Sequence[str] = (),
+) -> None:
+    """Bind ``caveat:task/host@0.1.0`` onto a ``wasmtime.component.Linker``.
+
+    With ``wasi`` (a ``_box_wasi.WasiHost``), also defines each WASI 0.2
+    interface named in ``import_names``.
+    """
 
     def _report(_store: Any, event: str, payload_json: str) -> Any:
         reply = bridge.report(event, payload_json)
@@ -665,6 +755,8 @@ def _link_wasmtime_host(linker: Any, bridge: _ChildHostBridge, record_cls: Any =
         with root.add_instance(HOST_INTERFACE) as host_inst:
             host_inst.add_func("waiting", lambda _store: bridge.waiting())
             host_inst.add_func("report", _report)
+        if wasi is not None:
+            wasi.define(root, import_names)
 
 
 def _build_wasmtime_request(request: Mapping[str, Any], record_cls: Any) -> Any:
@@ -724,27 +816,34 @@ def _run_wasmtime_in_child(
     engine = engine_mod.Engine(config)
     store = engine_mod.Store(engine)
     if hasattr(store, "set_limits"):
+        # Wasmtime limits each memory's size, so the try gets one memory:
+        # memory_mb then holds for the whole try (D119).
         store.set_limits(
             memory_size=int(grant.get("memory_mb", DEFAULT_MEMORY_MB)) * 1024 * 1024,
             instances=64,
-            memories=16,
+            memories=1,
             tables=16,
         )
     if hasattr(store, "set_epoch_deadline"):
         store.set_epoch_deadline(1)
 
-    if hasattr(engine_mod, "WasiConfig") and hasattr(store, "set_wasi"):
-        wasi = engine_mod.WasiConfig()
-        # Deny by default: empty argv, empty env, zero preopened host directories.
-        wasi.argv = []
-        wasi.env = []
-        store.set_wasi(wasi)
-
     comp_ns = engine_mod.component
     record_cls = getattr(comp_ns, "Record", None)
-    linker = comp_ns.Linker(engine)
-    _link_wasmtime_host(linker, bridge, record_cls=record_cls)
     component = comp_ns.Component(engine, component_bytes)
+    linker = comp_ns.Linker(engine)
+    # WASI comes from Caveat's own host (_box_wasi.py), never from Wasmtime's
+    # WASI implementation: every file and web call crosses to the parent,
+    # which confines it to the grant.
+    wasi_host = None
+    import_names: List[str] = []
+    if engine_supports_wasi(comp_ns):
+        wasi_host = WasiHost(comp_ns, bridge, grant)
+        import_names = list(component.type.imports(engine).keys())
+    _link_wasmtime_host(linker, bridge, record_cls=record_cls, wasi=wasi_host, import_names=import_names)
+    if wasi_host is not None:
+        # A WASI call the host does not provide traps when called, as a call
+        # the Node shim lacks does.
+        linker.define_unknown_imports_as_traps(component)
 
     stop_ticker = threading.Event()
 
@@ -849,6 +948,27 @@ def _clean_child_env(extra_pythonpath: Sequence[str] = ()) -> Dict[str, str]:
     return env
 
 
+def _child_working_dir() -> str:
+    """The folder holding the caveat_lang package, already first on the child's PYTHONPATH."""
+    return str(pathlib.Path(__file__).resolve().parent.parent)
+
+
+def _child_command() -> List[str]:
+    """The box child's command line.
+
+    ``-m`` puts the working folder first on the module path, so the child runs
+    in the folder that holds caveat_lang rather than the runner's (D121).
+    ``-P`` (Python 3.11 and later) leaves even that out, and ``-s`` leaves out
+    the user's site folder, so the child loads code only from its PYTHONPATH
+    and the Python installation, which ``child_code_dirs`` protects.
+    """
+    command = [sys.executable, "-s"]
+    if sys.version_info >= (3, 11):
+        command.append("-P")
+    command.extend(["-m", "caveat_lang._box"])
+    return command
+
+
 def _kill_process(proc: subprocess.Popen[bytes]) -> None:
     if proc.poll() is not None:
         return
@@ -939,6 +1059,7 @@ def _handle_parent_rpc(
             {
                 "method": msg.get("method"),
                 "url": msg.get("url"),
+                "path": msg.get("path"),
                 "headers": msg.get("headers") or (),
                 "body": body_bytes,
             },
@@ -960,15 +1081,19 @@ def _handle_parent_rpc(
         idx = msg.get("dir_index")
         if not isinstance(idx, int) or idx < 0 or idx >= len(resolved_dirs):
             return {"ok": False, "error_code": "bad-descriptor"}
-        ok, target, _ = _resolve_confined_path(resolved_dirs[idx].real_path, msg.get("rel_path", ""))
+        ok, target, no_follow = _resolve_stat_target(
+            resolved_dirs[idx].real_path, msg.get("rel_path", ""), msg.get("no_follow") is True
+        )
         if not ok:
             return {"ok": False, "error_code": target}
         try:
-            st = os.stat(target)
-            is_dir = os.path.isdir(target)
-            return {"ok": True, "type": "directory" if is_dir else "regular-file", "size": int(st.st_size)}
+            st = os.lstat(target) if no_follow else os.stat(target)
         except OSError as error:
             return {"ok": False, "error_code": _map_fs_error(error)}
+        if stat_module.S_ISLNK(st.st_mode):
+            return {"ok": True, "type": "symbolic-link", "size": 0}
+        kind = "directory" if stat_module.S_ISDIR(st.st_mode) else "regular-file"
+        return {"ok": True, "type": kind, "size": int(st.st_size)}
 
     if op == "fs_readdir":
         idx = msg.get("dir_index")
@@ -1014,6 +1139,15 @@ def _handle_parent_rpc(
             return {"ok": True, "is_dir": True, "fd": None}
         if len(open_fds) >= _MAX_OPEN_FILES_PER_TRY:
             return {"ok": False, "error_code": "too-many-links"}
+        # A folder opened to read without the directory flag is a folder
+        # descriptor, as in the Node box. Windows cannot os.open a folder, so
+        # it is recognized before opening (D137).
+        if not wants_write:
+            try:
+                if stat_module.S_ISDIR(os.lstat(target).st_mode):
+                    return {"ok": True, "is_dir": True, "fd": None}
+            except OSError:
+                pass
         flags = os.O_RDWR if wants_write else os.O_RDONLY
         if msg.get("create"):
             flags |= os.O_CREAT
@@ -1029,6 +1163,16 @@ def _handle_parent_rpc(
             raw_fd = os.open(target, flags, 0o600)
         except OSError as error:
             return {"ok": False, "error_code": _map_fs_error(error)}
+        # A folder opened without the directory flag is a folder descriptor,
+        # as in the Node box: it holds no open file.
+        try:
+            opened_dir = stat_module.S_ISDIR(os.fstat(raw_fd).st_mode)
+        except OSError as error:
+            os.close(raw_fd)
+            return {"ok": False, "error_code": _map_fs_error(error)}
+        if opened_dir:
+            os.close(raw_fd)
+            return {"ok": True, "is_dir": True, "fd": None}
         handle_id = next_fd_box[0]
         next_fd_box[0] += 1
         open_fds[handle_id] = (raw_fd, d.mode)
@@ -1153,11 +1297,12 @@ class _PreparedPythonBoxTask:
         next_fd_box = [1]
 
         proc = subprocess.Popen(
-            [sys.executable, "-m", "caveat_lang._box"],
+            _child_command(),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             env=_clean_child_env(self._extra_sys_path),
+            cwd=_child_working_dir(),
         )
 
         finished = threading.Event()
@@ -1172,6 +1317,11 @@ class _PreparedPythonBoxTask:
         watcher = threading.Thread(target=watch_abort, name=f"caveat-box-abort-{self.agent}", daemon=True)
         watcher.start()
 
+        # A try that fails inside the box (a trap, a raise, a second memory, an
+        # exit) raises with the child's message, so the runner can record why
+        # (D122). A try the runner ended through its signal ends quietly: the
+        # runner already knows why.
+        failure: Optional[str] = None
         try:
             assert proc.stdin is not None and proc.stdout is not None
             child_grant = {
@@ -1208,14 +1358,18 @@ class _PreparedPythonBoxTask:
                     break
                 raw_line = proc.stdout.readline()
                 if not raw_line:
+                    failure = "the box process stopped before the try ended"
                     break
                 try:
                     msg = json.loads(raw_line.decode("utf-8"))
                 except (UnicodeDecodeError, ValueError):
-                    break
+                    msg = None
                 if not isinstance(msg, dict):
+                    failure = "the box process sent a line that is not a JSON object"
                     break
                 if msg.get("op") == "done":
+                    if msg.get("ok") is not True:
+                        failure = str(msg.get("error") or "the boxed try failed")
                     break
                 reply = _handle_parent_rpc(
                     msg,
@@ -1234,9 +1388,10 @@ class _PreparedPythonBoxTask:
                     proc.stdin.write((json.dumps(reply, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8"))
                     proc.stdin.flush()
                 except OSError:
+                    failure = "the box process stopped before the try ended"
                     break
         except OSError:
-            pass
+            failure = "the box process stopped before the try ended"
         finally:
             finished.set()
             try_cancel.set()
@@ -1255,6 +1410,8 @@ class _PreparedPythonBoxTask:
             open_fds.clear()
             if watcher.is_alive():
                 watcher.join(timeout=1.0)
+        if failure is not None and not signal_event.is_set():
+            raise RuntimeError(failure)
 
     def run_perform(self, request: Mapping[str, Any], hooks: Mapping[str, Any]) -> None:
         self._run_boxed("perform", request, hooks)
@@ -1296,6 +1453,7 @@ def _prevalidate_with_wasmtime(wasmtime_mod: Any, component_bytes: bytes, timeou
         return
 
     err_box2: List[Optional[BaseException]] = [None]
+    linking = [False]
     done2 = threading.Event()
 
     def build_worker() -> None:
@@ -1305,7 +1463,23 @@ def _prevalidate_with_wasmtime(wasmtime_mod: Any, component_bytes: bytes, timeou
             if hasattr(cfg, "wasm_component_model"):
                 cfg.wasm_component_model = True
             eng = wasmtime_mod.Engine(cfg)
-            wasmtime_mod.component.Component(eng, component_bytes)
+            comp_ns = wasmtime_mod.component
+            component = comp_ns.Component(eng, component_bytes)
+            if engine_supports_wasi(comp_ns):
+                # Link Caveat's host as every try will, without instantiating, so
+                # a wasmtime whose component API no longer fits the host is
+                # refused here rather than failing every try (D138).
+                linking[0] = True
+                linker = comp_ns.Linker(eng)
+                import_names = list(component.type.imports(eng).keys())
+                _link_wasmtime_host(
+                    linker,
+                    cast(Any, None),
+                    record_cls=getattr(comp_ns, "Record", None),
+                    wasi=WasiHost(comp_ns, None, {}),
+                    import_names=import_names,
+                )
+                linker.define_unknown_imports_as_traps(component)
         except BaseException as error:  # noqa: BLE001
             err_box2[0] = error
         finally:
@@ -1318,6 +1492,12 @@ def _prevalidate_with_wasmtime(wasmtime_mod: Any, component_bytes: bytes, timeou
     if err_box2[0] is not None:
         if isinstance(err_box2[0], RunnerError):
             raise err_box2[0]
+        if linking[0]:
+            raise RunnerError(
+                "config",
+                f"this wasmtime cannot link Caveat's host for the component: {err_box2[0]}; "
+                "use a wasmtime the box is tested with (51.0.0)",
+            )
         raise RunnerError("config", f"wasmtime rejected component: {err_box2[0]}")
 
 
@@ -1382,11 +1562,36 @@ class _WasmtimeBox:
         # 1. Inspect component header, imports and exports BEFORE calling wasmtime.
         inspection = validate_task_component(raw_bytes, max_component_bytes=self._max_component_bytes)
 
+        # 1b. Caveat's WASI host (_box_wasi.py) needs an engine that can define
+        # host resources. With an older engine, a component that imports a
+        # WASI interface would pass startup and then fail every try, so it is
+        # refused here (D117). An engine adapter that supplies run_component
+        # provides its own host and is not limited.
+        if not callable(getattr(self._wasmtime_module, "run_component", None)) and not engine_supports_wasi(
+            getattr(self._wasmtime_module, "component", None)
+        ):
+            wasi_imports = [
+                imp.name for imp in inspection.imports if imp.kind == "instance" and imp.name != HOST_INTERFACE
+            ]
+            if wasi_imports:
+                named = ", ".join(wasi_imports[:3])
+                if len(wasi_imports) > 3:
+                    named += f" and {len(wasi_imports) - 3} more"
+                raise RunnerError(
+                    "config",
+                    f"task {agent} component imports {named}; this wasmtime cannot define host "
+                    f"resources, so the Python box can give a component only {HOST_INTERFACE}, "
+                    "not WASI files, clocks, random numbers or web calls; install a newer wasmtime "
+                    "(pip install --upgrade wasmtime) or run this task with the Node runner (caveat run)",
+                )
+
         # 2. Validate grant shape, origins and protected-path exclusions.
         normalized_grant = normalize_grant(grant)
         merged_protected = dict(protected_paths or {})
         merged_protected["components"] = component_paths
-        resolved_dirs = validate_protected_dirs(normalized_grant.dirs, merged_protected)
+        resolved_dirs = validate_protected_dirs(
+            normalized_grant.dirs, merged_protected, read_write_protected=child_code_dirs(self._extra_sys_path)
+        )
 
         # 3. Validate/prepare with the caller's engine under startup timeout.
         _prevalidate_with_wasmtime(self._wasmtime_module, raw_bytes, self._prepare_timeout)

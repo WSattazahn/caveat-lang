@@ -1,6 +1,9 @@
 # Real-engine refund parity fixtures
 
 The baseline runs the same handwritten WAT component in both Jco and Wasmtime.
+It then runs a copy that instantiates its memory's module a second time: both
+engines must refuse that second memory, so every try fails and the request
+needs a person, with the same records (D119).
 The expanded test builds independent Rust and C implementations from the
 repository's `caveat-task-0.1.0.wit`. Neither guest transfers money or has WASI
 imports. The host recognizes the request record type alias emitted by the
@@ -41,3 +44,32 @@ to check atomic refusal of a stale amount, records the runner's subsequent
 stop separately, and reconciles the corrected amount through `ops` on the
 same ledger. The default `run` and `checked-run` modes remain strict parity
 controls requiring both component reports to succeed.
+
+## WASI calls
+
+`rust-wasi/` is a synthetic task written as an ordinary Rust program for
+`wasm32-wasip2`: it reads its environment and arguments, the clocks and random
+numbers, lists, reads and writes files in its granted folders, tries to leave
+them through `..` and a link, opens one file 70 times, and makes web calls to
+an allowed loopback server, a refused port, a name that resolves to loopback
+and a name that does not resolve. It then drops 33 responses, holds 32 and asks
+for a 33rd; tries the request parts and fields WASI's reference host (Wasmtime's
+`wasi-http`) accepts or refuses, and what it may take only once; sends an
+`ftp` request; sends a path and header bytes the server echoes back; and opens
+a socket. Every step turns its outcome into a short word, and the receipt joins
+them, so a refusal shows as plainly as a success. It moves no money.
+
+Jco must run it to the expected receipt; Wasmtime must then give the same
+records, view and explanations, send the server the same path and header bytes,
+and leave the same files in the read-write folder. Build it with the repository's pinned Rust compiler and its
+`wasm32-wasip2` target:
+
+```sh
+rustup target add wasm32-wasip2
+cargo build --locked --release --target wasm32-wasip2 \
+  --manifest-path scripts/fixtures/real-box-parity/rust-wasi/Cargo.toml --target-dir /tmp/wasi-guest
+node scripts/test-real-box-parity.mjs /path/to/python /path/to/jco-install \
+  --wasi /tmp/wasi-guest/wasm32-wasip2/release/caveat_wasi_fixture.wasm
+```
+
+The report's **Rust WASI** row gives this component's SHA-256.

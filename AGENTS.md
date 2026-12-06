@@ -23,9 +23,9 @@ says what the proofs and tests cover and where they stop.
   and `caveat test` against the program, and use `explain` or `dependents` to
   inspect what its decisions rest on.
 
-Identify the package version before following commands. The published 1.6.0 release provides `caveat-lang`
+Identify the package version before following commands. The published 1.7.0 release provides `caveat-lang`
 (with `caveat` supported shorthand), `doctor` and `demo agent`, on both npm and PyPI.
-The [verified publication record](docs/releases/v1.6.0.md) identifies its exact
+The [verified publication record](docs/releases/v1.7.0.md) identifies its exact
 tested artifacts. Do not infer publication from a checkout's version.
 In a checkout with doctor support, after building, `node kit/bin/caveat.mjs doctor --json`
 checks the runtime and `node kit/bin/caveat.mjs demo agent` demonstrates the
@@ -34,7 +34,7 @@ illustrative inputs and changes no project files.
 
 The Caveat runtime records the evidence supplied to it; it does not
 authenticate that evidence, act on its own, or authorize external actions. The
-task runner (`caveat-lang/run` and `caveat run`, 1.7 draft) starts only the
+task runner (`caveat-lang/run` and `caveat run`, from 1.7.0) starts only the
 caller-supplied tasks it is given, for requests waiting when it starts them.
 Follow the user's instructions and the host's permissions when acting on a
 result.

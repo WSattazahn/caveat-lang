@@ -22,7 +22,7 @@ release channel. The release checklist asks for that review each release.
    execute host code, touch files, start processes or reach the network. The
    task runner (`caveat-lang/run` and `caveat run` in the npm package, and
    `caveat_lang.run` and `python -m caveat_lang run` in the Python package;
-   1.7 draft) is the only part of either package that invokes caller-supplied
+   from 1.7.0) is the only part of either package that invokes caller-supplied
    task code when events arrive; every other CLI command, library call, starter
    host, `serve` server and MCP tool runs no task code.
 3. **The integrity of what is shipped.** A user installs the bytes that CI
@@ -43,9 +43,9 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
 | Agent named on an event (from 1.4.0) | Host | The host's word, not authenticated: the runtime checks that the program lets that agent send the event and records the name, not who really sent it ([Agents 0.1](../spec/caveat-agents-0.1.md)) |
 | Saves | Whoever stored them | Untrusted data checked against the program, not authenticated |
 | Starter event log and lock file (`events.jsonl`, `store.lock`) | Whoever writes the store directory | Untrusted JSON lines verified against the checkpoint's `log_sha256` and replayed through normal event rules; never authenticated |
-| Task code (`caveat-lang/run`, `caveat run`, `caveat_lang.run`, `python -m caveat_lang run`; 1.7 draft) | Host author (their own JavaScript or Python module or functions) | Trusted host code invoked by the task runner alone with the process's access; never loaded or run by any other Caveat surface |
-| Boxed WebAssembly task components (`.wasm`; `caveat-lang/box` and `caveat_lang.create_wasmtime_box`, 1.7 draft) | Third-party, generated or untrusted task author | Untrusted executable code confined to `caveat:task/host@0.1.0` (`spec/wit/caveat-task-0.1.0.wit`) plus explicit operator `grant` capabilities ([boxed tasks design](design/boxed-tasks.md)); never given the store, ambient host access or runner code paths |
-| Runner operational state (`runner.json`; 1.7 draft) | Whoever writes the store directory | Untrusted JSON verified for schema and `source_sha256`, never read by the Caveat record; tracks try counts, `lookup` calls and refused starts/reports across restarts |
+| Task code (`caveat-lang/run`, `caveat run`, `caveat_lang.run`, `python -m caveat_lang run`; from 1.7.0) | Host author (their own JavaScript or Python module or functions) | Trusted host code invoked by the task runner alone with the process's access; never loaded or run by any other Caveat surface |
+| Boxed WebAssembly task components (`.wasm`; `caveat-lang/box` and `caveat_lang.create_wasmtime_box`, from 1.7.0) | Third-party, generated or untrusted task author | Untrusted executable code confined to `caveat:task/host@0.1.0` (`spec/wit/caveat-task-0.1.0.wit`) plus explicit operator `grant` capabilities ([boxed tasks design](design/boxed-tasks.md)); never given the store, ambient host access or runner code paths |
+| Runner operational state (`runner.json`; from 1.7.0) | Whoever writes the store directory | Untrusted JSON verified for schema and `source_sha256`, never read by the Caveat record; tracks try counts, `lookup` calls and refused starts/reports across restarts |
 | Local HTTP requests (`caveat serve --http`, `caveat run --http`, `python -m caveat_lang run --http`) | Local caller holding the ready line's bearer token | Loopback-only, token-authenticated host requests; browser and DNS-rebinding requests refused before touching the session |
 | MCP requests (stdio or HTTP) | Any connected client | Untrusted JSON-RPC with size, depth and time limits |
 | npm tarball and crates | The release workflow and crates.io | Verified by hash, provenance and audit before publishing |
@@ -156,7 +156,7 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
   and may name any `agent` on `dispatch` requests, as on standard input. Keep
   the token out of logs, command lines and untrusted processes.
 
-### The task runner (`caveat-lang/run`, `caveat run`, `caveat_lang.run`, `python -m caveat_lang run`; 1.7 draft)
+### The task runner (`caveat-lang/run`, `caveat run`, `caveat_lang.run`, `python -m caveat_lang run`; from 1.7.0)
 
 - **Trusted caller task code.** The task runner
   ([Runner 0.1](../spec/caveat-runner-0.1.md)) is the only surface in either
@@ -167,10 +167,10 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
   `--tasks` file or module (`importlib.util.spec_from_file_location` /
   `importlib.import_module`), which executes that module's top-level code as
   well as its task callbacks; treat `--tasks` strictly as trusted host code and
-  never pass untrusted files or module names. (Sandboxing untrusted task code
-  in WebAssembly components is designed in
-  [boxed tasks](design/boxed-tasks.md) for Step 3, PRs 14–15.)
-- **Boxed WebAssembly tasks (`caveat-lang/box` and `caveat_lang.create_wasmtime_box`, 1.7 draft).**
+  never pass untrusted files or module names. Untrusted task code runs
+  instead as a boxed WebAssembly component, below
+  ([boxed tasks design](design/boxed-tasks.md)).
+- **Boxed WebAssembly tasks (`caveat-lang/box` and `caveat_lang.create_wasmtime_box`, from 1.7.0).**
   Unlike Step 2 JS/Python tasks, a boxed `.wasm` component implementing
   `caveat:task@0.1.0` ([`spec/wit/caveat-task-0.1.0.wit`](../spec/wit/caveat-task-0.1.0.wit))
   is treated as untrusted executable code
@@ -178,12 +178,20 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
   - *Deny by default:* ungranted WASI `0.2.x` imports are linked to Caveat's own
     inert stubs (empty env/args, no directories, no HTTP, no raw sockets, zeroed
     clock/seed, denied cryptographic randomness), and any import outside
-    `caveat:task/host@0.1.0` and allowed WASI `0.2.x` interfaces fails startup
-    before calling the engine or touching the store.
+    `caveat:task/host@0.1.0` and the WASI `0.2.x` interfaces the box provides
+    fails startup before calling the engine or touching the store (D131). Both
+    runners give a component the same WASI answers: Node through its shim,
+    Python through `caveat_lang/_box_wasi.py` in the box child. With a
+    `wasmtime` too old to define host resources, the Python runner refuses
+    every WASI import at startup (D117), and with one whose component API does
+    not fit Caveat's host, it refuses the component when the runner opens
+    (D138).
   - *No store or host-code grants:* startup resolves symlinks (`realpath`) and
     refuses any `grant.dirs` entry that equals, contains or lies inside the
     store directory, any `.wasm` component or `--tasks` module path, the `.cav`
-    program path, or the installed Caveat package; runtime file operations walk
+    program path, or the installed Caveat package (and, in Python, any
+    read-write entry that overlaps a folder the box child loads code from,
+    D121); runtime file operations walk
     every path segment and refuse traversal (`..`) and symlink escapes outside
     the granted root.
   - *Allowlisted HTTP only:* `wasi:sockets/*` is never granted; `grant.http`
@@ -197,10 +205,13 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
     terminated via `worker.terminate()`, with all filesystem and HTTP calls
     executed and aborted in `kit/lib/box-node.mjs`) and in Python inside a fresh
     spawned child process (`python -m caveat_lang._box`, with clean environment,
-    `wasmtime` `epoch_interruption` and `Store.set_limits`, parent-side HTTP and
-    directory enforcement, and forced `terminate()`/`kill()` on `timeout`,
-    cancellation or `close()`). Core linear memory limits are capped by
-    `grant.memoryMb` / `memory_mb`, `maxComponentBytes` / `max_component_bytes`
+    `wasmtime` `epoch_interruption` and `Store.set_limits`, only Caveat's
+    host interface and Caveat's own WASI host linked, every file and web call
+    crossing to the parent runner, and forced `terminate()`/`kill()` on
+    `timeout`, cancellation or `close()`). A try gets one linear memory, capped by
+    `grant.memoryMb` / `memory_mb`: a component whose core modules define more
+    than one is refused at startup, and a try that would create a second memory
+    fails (D119). `maxComponentBytes` / `max_component_bytes`
     and `prepareTimeout` / `prepare_timeout` bound startup loading and
     compilation/transpilation, and `maxHttpBytes` / `maxReportBytes` /
     open-handle caps bound host-side buffers.

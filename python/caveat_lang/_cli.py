@@ -10,9 +10,10 @@ import importlib
 import importlib.util
 import json
 import pathlib
+import re
 import signal
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, Dict, List, Optional
 
 from ._box import load_default_wasmtime_box
@@ -20,7 +21,7 @@ from ._http import http_listen_error, start_http_server
 from ._store import file_store, read_text_file
 from .run import RUN_SCHEMA, RunnerError, create_run_server, open_runner
 
-USAGE = """CAVEAT Language for Python — task runner (1.7 draft)
+USAGE = """CAVEAT Language for Python — task runner
 
 Usage:
   python -m caveat_lang run [--tasks <module_or_file>]
@@ -36,6 +37,18 @@ Usage:
 def _write_json(value: Dict[str, Any]) -> None:
     sys.stdout.write(json.dumps(value, separators=(",", ":"), ensure_ascii=False) + "\n")
     sys.stdout.flush()
+
+
+def _write_run_failure(info: Mapping[str, Any]) -> None:
+    """One stderr line for each try, lookup or key that failed (D122), as ``caveat run`` writes it.
+
+    A message on several lines (an engine's trap, say) is joined into one.
+    """
+    step = f"perform try {info['attempt']}" if info["step"] == "perform" else info["step"]
+    error = info.get("error")
+    detail = "" if error is None else ": " + re.sub(r"\s*[\r\n]+\s*", " ", str(error))
+    sys.stderr.write(f"caveat run: {info['id']} {step} {info.get('reason') or 'error'}{detail}\n")
+    sys.stderr.flush()
 
 
 def _fail_ready(kind: str, message: str) -> int:
@@ -319,6 +332,7 @@ def run_cli(argv: Optional[Sequence[str]] = None) -> int:
                 generate_key=generate_key,
                 box=box,
                 protected_paths=protected_paths,
+                on_error=_write_run_failure,
             )
         else:
             runner = open_runner(
@@ -329,6 +343,7 @@ def run_cli(argv: Optional[Sequence[str]] = None) -> int:
                 generate_key=generate_key,
                 box=box,
                 protected_paths=protected_paths,
+                on_error=_write_run_failure,
             )
             try:
                 for entry in cli_component_tasks:

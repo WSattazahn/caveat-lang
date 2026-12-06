@@ -170,8 +170,10 @@ jobs:
       wat: ${{ steps.wat.outputs.WAT_sha256 }}
       rust: ${{ steps.guests.outputs.Rust_sha256 }}
       c: ${{ steps.guests.outputs.C_sha256 }}
+      wasi: ${{ steps.wasi.outputs.WASI_sha256 }}
       wat-outcome: ${{ steps.wat.outcome }}
       guests-outcome: ${{ steps.guests.outcome }}
+      wasi-outcome: ${{ steps.wasi.outcome }}
     steps:
       - uses: actions/checkout@v5
         id: checkout
@@ -206,6 +208,16 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/caveat-box-engine" --ignore-scripts --no-audit --no-fund @bytecodealliance/jco@1.43.0
           /tmp/test/bin/pip install --only-binary=:all: wasmtime==51.0.0
           node scripts/test-real-box-parity.mjs /tmp/test/bin/python "$RUNNER_TEMP/caveat-box-engine"
+      - name: A Rust task's WASI calls agree on Jco and Wasmtime
+        id: wasi
+        run: |
+          manifest=scripts/fixtures/real-box-parity/rust-wasi/Cargo.toml
+          .github/ci/retry-download.sh rustup target add wasm32-wasip2
+          .github/ci/retry-download.sh cargo fetch --locked --manifest-path "$manifest"
+          cargo build --offline --locked --release --target wasm32-wasip2 --manifest-path "$manifest" \
+            --target-dir "$RUNNER_TEMP/wasi-guest"
+          node scripts/test-real-box-parity.mjs /tmp/test/bin/python "$RUNNER_TEMP/caveat-box-engine" \
+            --wasi "$RUNNER_TEMP/wasi-guest/wasm32-wasip2/release/caveat_wasi_fixture.wasm"
       - name: Build independent Rust and C refund guests
         run: |
           tools="$RUNNER_TEMP/caveat-guest-tools"
@@ -286,8 +298,10 @@ jobs:
           WAT_SHA256: ${{ needs.same-bytes.outputs.wat }}
           RUST_SHA256: ${{ needs.same-bytes.outputs.rust }}
           C_SHA256: ${{ needs.same-bytes.outputs.c }}
+          WASI_SHA256: ${{ needs.same-bytes.outputs.wasi }}
           WAT_OUTCOME: ${{ needs.same-bytes.outputs.wat-outcome }}
           GUESTS_OUTCOME: ${{ needs.same-bytes.outputs.guests-outcome }}
+          WASI_OUTCOME: ${{ needs.same-bytes.outputs.wasi-outcome }}
           TESTED_SHA: ${{ needs.same-bytes.outputs.tested }}
           SOURCE_JOB_ID: ${{ needs.same-bytes.outputs.job-id }}
         run: node scripts/fixtures/real-box-parity/report.mjs
