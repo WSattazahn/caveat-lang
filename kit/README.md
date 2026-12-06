@@ -1,7 +1,7 @@
 # CAVEAT Language (`caveat-lang`)
 
 <!-- caveat-package:identity -->
-Package: **`caveat-lang@1.6.0`**.
+Package: **`caveat-lang@1.7.0`**.
 <!-- /caveat-package:identity -->
 
 ![Mr. Caveat holding a fortune ticket whose fine print runs off the card](https://raw.githubusercontent.com/WSattazahn/caveat-lang/main/caveatism/character/mr-caveat-hero.png)
@@ -24,7 +24,7 @@ In an empty directory with Node 20 or later, install the package:
 <!-- caveat-package:install -->
 ```sh
 npm init -y
-npm install caveat-lang@1.6.0
+npm install caveat-lang@1.7.0
 ```
 <!-- /caveat-package:install -->
 
@@ -109,7 +109,7 @@ installation check, agent demo and starter:
 <!-- caveat-package:starter -->
 ```sh
 npm init -y
-npm install caveat-lang@1.6.0
+npm install caveat-lang@1.7.0
 npx --no-install caveat-lang --version
 npx --no-install caveat-lang doctor
 npx --no-install caveat-lang demo agent
@@ -599,7 +599,7 @@ checkpoints every accepted event with the source's SHA-256 and keeps drained
 items until its store has written them. Its guide states what happens when a
 write fails and when the process restarts.
 
-The task runner (`caveat-lang/run` and `caveat run`, 1.7 draft,
+The task runner (`caveat-lang/run` and `caveat run`, from 1.7.0,
 [Runner 0.1](https://github.com/WSattazahn/caveat-lang/blob/main/spec/caveat-runner-0.1.md))
 builds on the log-backed starter host to run caller-supplied tasks for waiting
 decision requests, with startup interface checks, request-bound `report`,

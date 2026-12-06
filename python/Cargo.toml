@@ -1,6 +1,6 @@
 [package]
 name = "caveat-lang-python"
-version = "1.6.0"
+version = "1.7.0"
 edition = "2021"
 description = "Python bindings for the CAVEAT runtime"
 license = "MIT"

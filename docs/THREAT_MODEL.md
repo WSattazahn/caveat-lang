@@ -22,7 +22,7 @@ release channel. The release checklist asks for that review each release.
    execute host code, touch files, start processes or reach the network. The
    task runner (`caveat-lang/run` and `caveat run` in the npm package, and
    `caveat_lang.run` and `python -m caveat_lang run` in the Python package;
-   1.7 draft) is the only part of either package that invokes caller-supplied
+   from 1.7.0) is the only part of either package that invokes caller-supplied
    task code when events arrive; every other CLI command, library call, starter
    host, `serve` server and MCP tool runs no task code.
 3. **The integrity of what is shipped.** A user installs the bytes that CI
@@ -43,9 +43,9 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
 | Agent named on an event (from 1.4.0) | Host | The host's word, not authenticated: the runtime checks that the program lets that agent send the event and records the name, not who really sent it ([Agents 0.1](../spec/caveat-agents-0.1.md)) |
 | Saves | Whoever stored them | Untrusted data checked against the program, not authenticated |
 | Starter event log and lock file (`events.jsonl`, `store.lock`) | Whoever writes the store directory | Untrusted JSON lines verified against the checkpoint's `log_sha256` and replayed through normal event rules; never authenticated |
-| Task code (`caveat-lang/run`, `caveat run`, `caveat_lang.run`, `python -m caveat_lang run`; 1.7 draft) | Host author (their own JavaScript or Python module or functions) | Trusted host code invoked by the task runner alone with the process's access; never loaded or run by any other Caveat surface |
-| Boxed WebAssembly task components (`.wasm`; `caveat-lang/box` and `caveat_lang.create_wasmtime_box`, 1.7 draft) | Third-party, generated or untrusted task author | Untrusted executable code confined to `caveat:task/host@0.1.0` (`spec/wit/caveat-task-0.1.0.wit`) plus explicit operator `grant` capabilities ([boxed tasks design](design/boxed-tasks.md)); never given the store, ambient host access or runner code paths |
-| Runner operational state (`runner.json`; 1.7 draft) | Whoever writes the store directory | Untrusted JSON verified for schema and `source_sha256`, never read by the Caveat record; tracks try counts, `lookup` calls and refused starts/reports across restarts |
+| Task code (`caveat-lang/run`, `caveat run`, `caveat_lang.run`, `python -m caveat_lang run`; from 1.7.0) | Host author (their own JavaScript or Python module or functions) | Trusted host code invoked by the task runner alone with the process's access; never loaded or run by any other Caveat surface |
+| Boxed WebAssembly task components (`.wasm`; `caveat-lang/box` and `caveat_lang.create_wasmtime_box`, from 1.7.0) | Third-party, generated or untrusted task author | Untrusted executable code confined to `caveat:task/host@0.1.0` (`spec/wit/caveat-task-0.1.0.wit`) plus explicit operator `grant` capabilities ([boxed tasks design](design/boxed-tasks.md)); never given the store, ambient host access or runner code paths |
+| Runner operational state (`runner.json`; from 1.7.0) | Whoever writes the store directory | Untrusted JSON verified for schema and `source_sha256`, never read by the Caveat record; tracks try counts, `lookup` calls and refused starts/reports across restarts |
 | Local HTTP requests (`caveat serve --http`, `caveat run --http`, `python -m caveat_lang run --http`) | Local caller holding the ready line's bearer token | Loopback-only, token-authenticated host requests; browser and DNS-rebinding requests refused before touching the session |
 | MCP requests (stdio or HTTP) | Any connected client | Untrusted JSON-RPC with size, depth and time limits |
 | npm tarball and crates | The release workflow and crates.io | Verified by hash, provenance and audit before publishing |
@@ -156,7 +156,7 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
   and may name any `agent` on `dispatch` requests, as on standard input. Keep
   the token out of logs, command lines and untrusted processes.
 
-### The task runner (`caveat-lang/run`, `caveat run`, `caveat_lang.run`, `python -m caveat_lang run`; 1.7 draft)
+### The task runner (`caveat-lang/run`, `caveat run`, `caveat_lang.run`, `python -m caveat_lang run`; from 1.7.0)
 
 - **Trusted caller task code.** The task runner
   ([Runner 0.1](../spec/caveat-runner-0.1.md)) is the only surface in either
@@ -167,10 +167,10 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
   `--tasks` file or module (`importlib.util.spec_from_file_location` /
   `importlib.import_module`), which executes that module's top-level code as
   well as its task callbacks; treat `--tasks` strictly as trusted host code and
-  never pass untrusted files or module names. (Sandboxing untrusted task code
-  in WebAssembly components is designed in
-  [boxed tasks](design/boxed-tasks.md) for Step 3, PRs 14–15.)
-- **Boxed WebAssembly tasks (`caveat-lang/box` and `caveat_lang.create_wasmtime_box`, 1.7 draft).**
+  never pass untrusted files or module names. Untrusted task code runs
+  instead as a boxed WebAssembly component, below
+  ([boxed tasks design](design/boxed-tasks.md)).
+- **Boxed WebAssembly tasks (`caveat-lang/box` and `caveat_lang.create_wasmtime_box`, from 1.7.0).**
   Unlike Step 2 JS/Python tasks, a boxed `.wasm` component implementing
   `caveat:task@0.1.0` ([`spec/wit/caveat-task-0.1.0.wit`](../spec/wit/caveat-task-0.1.0.wit))
   is treated as untrusted executable code

@@ -1,4 +1,4 @@
-"""Task runner for Caveat programs (spec/caveat-runner-0.1.md, 1.7 draft).
+"""Task runner for Caveat programs (spec/caveat-runner-0.1.md, from 1.7.0).
 
 Built on the persisting host with ``log=True`` and the single-writer lock on.
 Pure: performs no direct filesystem, network, subprocess or environment I/O;

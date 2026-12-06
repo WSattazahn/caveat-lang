@@ -34,7 +34,7 @@ illustrative inputs and changes no project files.
 
 The Caveat runtime records the evidence supplied to it; it does not
 authenticate that evidence, act on its own, or authorize external actions. The
-task runner (`caveat-lang/run` and `caveat run`, 1.7 draft) starts only the
+task runner (`caveat-lang/run` and `caveat run`, from 1.7.0) starts only the
 caller-supplied tasks it is given, for requests waiting when it starts them.
 Follow the user's instructions and the host's permissions when acting on a
 result.

@@ -1,6 +1,6 @@
 # CAVEAT Decision Series Windows 0.1 — letting old revisions retire and depart
 
-**Status:** not part of the [compatibility commitment](../docs/COMPATIBILITY.md#what-is-not-stable); it may change in any release. Draft for 1.7: it becomes stable when a 1.x release ships it. It adds to
+**Status:** stable from 1.7.0 under the [compatibility commitment](../docs/COMPATIBILITY.md); drafted for 1.7. It adds to
 [Windows 0.1](caveat-windows-0.1.md),
 [Lineage Compaction 0.1](caveat-lineage-compaction-0.1.md),
 [Departure 0.1](caveat-departure-0.1.md),
@@ -569,3 +569,4 @@ From [Caveat's invariants](../docs/CAVEAT_ESSENCE.md):
 - 2026-12-05: section 7's runner check for a `window N` series asks for a
   `revision` maximum above `N` (was `max >= N`), since a maximum of `N`
   stopped the series at its first request past the window (D120).
+- 0.1 (1.7.0): promoted to stable under the compatibility commitment.
