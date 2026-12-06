@@ -23,6 +23,7 @@ Use Caveat when decisions get revisited and someone — a user, a reviewer, or a
 | **Agent undo lists & tool corrections** | Withdraw a bad tool output; reopen only the actions whose frozen grounds depended on it, keeping every original reason intact | [15-minute agent undo-list tutorial](docs/tutorials/agent-undo-list/README.md) |
 | **Release, deploy & approval gates** | Record test readings, named thresholds, caveats, and explicit grants (`permitted by`) separately from grounds; reopen when a check is withdrawn or ages | [Engineering readiness](kit/examples/readiness/README.md) · [PR ledger Action](actions/pr-ledger/README.md) |
 | **Multi-agent handoffs** | Pass a compact save to a sub-agent, enforce foreclosures (`irreversible forecloses`), hold changes mid-task, and keep sub-agent caveats on return | [Handoff example](kit/examples/handoff/README.md) |
+| **Doing the work a decision asks for** (from 1.7.0) | The task runner starts your own code for each decision waiting on work, retries it with the same key each time (so a payment service that checks the key is not charged twice), and, when retries run out, records a stop so your program can hand the request to a person; untrusted task code can run in a box that reaches only the files, clock, randomness and web sites you grant | [Task runner examples](examples/tasks/README.md) · [Runner 0.1](spec/caveat-runner-0.1.md) |
 | **Auditable decision memory** | Inspect decisions with `caveat explain`, trace forward impact with `caveat dependents`, search past ledgers with `caveat find`, or step a ledger over MCP (`caveat_dispatch`, `caveat_find`) | [Project's own ledger](ledger/README.md) · [Retracted studies](kit/examples/retractions/README.md) |
 
 **When plain code is better:** one-off actions nobody will revisit, hot inner loops (events take tens of microseconds in WebAssembly), or programs where no one will ever ask *"why?"*.
@@ -57,8 +58,8 @@ on ci_was_wrong reveal rerun opposes safe_to_ship;
 on ci_was_wrong withdraw latest(tests) because rerun;
 on ci_was_wrong reopen ship because rerun;
 CAV
-printf '%s\n' '{"event":"ci_passed"}' '{"event":"ci_was_wrong"}' > events.jsonl
-npx --no-install caveat-lang explain hello.cav events.jsonl
+printf '%s\n' '{"event":"ci_passed"}' '{"event":"ci_was_wrong"}' > hello.events.jsonl
+npx --no-install caveat-lang explain hello.cav hello.events.jsonl
 ```
 
 Part of what it prints:
