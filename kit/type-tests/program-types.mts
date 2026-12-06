@@ -4,10 +4,12 @@
 // --noEmit --strict --module nodenext --target es2022
 // --lib ES2022,ESNext.Disposable,DOM kit/type-tests/program-types.mts
 import { typed } from '../lib/types.mjs';
+import type { PayloadArgument, ProgramTypes, TypedSession } from '../lib/types.mjs';
 import { decisionHistory } from '../lib/session.mjs';
-import type { ArchiveEntry, CaveatRuntime, DecisionHistoryEntry } from '../lib/session.mjs';
+import type { ArchiveEntry, CaveatRuntime, DecisionHistoryEntry, DispatchOptions } from '../lib/session.mjs';
 import { dependents, explain } from '../lib/explain.mjs';
 import type { Program, ProgramEvent, Session, View } from './gauge.js';
+import type { Program as SenderProgram, Session as SenderSession } from './senders.js';
 
 export function use(runtime: CaveatRuntime, source: string): void {
   const session: Session = typed<Program>(runtime.open(source));
@@ -128,11 +130,17 @@ export async function host(runtime: CaveatRuntime, source: string, directory: st
   // 1.4-style wrapper reading Parameters<...> and ReturnType<...> of TypedHost.send.
   const wrapSend = (...args: Parameters<typeof typedHost.send>): ReturnType<typeof typedHost.send> => typedHost.send(...args);
   void wrapSend;
-  // Session dispatch/dispatchView options overloads.
+  // An agentless program accepts anonymous sends and view options.
   const typedSession: Session = typed<Program>(runtime.open(source));
+  typedSession.dispatch('read', { celsius: 17 }, {});
+  typedSession.dispatchView('read', { celsius: 17 }, {});
+  typedSession.dispatchView('read', { celsius: 17 }, { fields: ['bindings'] });
+  typedSession.dispatchView('read', { celsius: 17 }, { reuse: true });
+  // @ts-expect-error Gauge declares no agents
   typedSession.dispatch('read', { celsius: 17 }, { agent: 'sensor' });
-  typedSession.dispatchView('read', { celsius: 17 }, { agent: 'sensor' });
+  // @ts-expect-error the same rule applies with selected fields
   typedSession.dispatchView('read', { celsius: 17 }, { fields: ['bindings'], agent: 'sensor' });
+  // @ts-expect-error the same rule applies with reused views
   typedSession.dispatchView('read', { celsius: 17 }, { reuse: true, agent: 'sensor' });
   // Scoped typed host, waitingRequest, dependents and opt-in log.
   const scoped = typedHost.scope(['read'], { agent: 'sensor' });
@@ -231,4 +239,171 @@ export async function runBoxedTasks(
   });
   void inspection;
   await runner.close();
+}
+
+// Reuse the actual generated Session, including each dispatchView overload.
+export function namedSenders(session: SenderSession, event: 'request' | 'approve'): void {
+  session.dispatch('refunded', { receipt: 'R-1' }, { agent: 'payments' });
+  session.dispatch('refunded', { receipt: 'R-1' }, { agent: 'ops' });
+  session.dispatch('release', {}, { agent: 'manager' });
+  session.dispatch('note');
+  session.dispatch('note', {}, { agent: 'reviewer' });
+  session.dispatchView('note', {}, { fields: ['bindings'] });
+  session.dispatchView('refunded', { receipt: 'R-1' }, { agent: 'payments' });
+  const selected = session.dispatchView('approve', { order: 'O-1' }, { agent: 'manager', fields: ['bindings'] });
+  if (selected.outcome === 'accepted') selected.view.bindings satisfies object | undefined;
+  const reused = session.dispatchView('request', { order: 'O-1' }, { agent: 'support', reuse: true });
+  if (reused.outcome === 'accepted') {
+    // @ts-expect-error reused views are readonly
+    reused.view.sequence = 0;
+  }
+
+  // @ts-expect-error manager may approve but may not report a refund
+  session.dispatch('refunded', { receipt: 'R-1' }, { agent: 'manager' });
+  // @ts-expect-error a named sender is required for approve
+  session.dispatch('approve', { order: 'O-1' });
+  // @ts-expect-error a payload-free event still needs its designated sender
+  session.dispatch('release');
+  // @ts-expect-error an empty option object does not identify a sender
+  session.dispatch('approve', { order: 'O-1' }, {});
+  // @ts-expect-error an unclaimed event still rejects undeclared agents
+  session.dispatch('note', {}, { agent: 'anonymous' });
+  // @ts-expect-error a legitimate sender does not relax the event payload
+  session.dispatch('refunded', {}, { agent: 'ops' });
+  // @ts-expect-error excess option fields are still rejected
+  session.dispatch('approve', { order: 'O-1' }, { agent: 'manager', extra: true });
+  // These two events have identical payloads. A sender valid for only one
+  // cannot be used before the event is narrowed.
+  // @ts-expect-error manager cannot send request
+  session.dispatch(event, { order: 'O-1' }, { agent: 'manager' });
+  if (event === 'approve') session.dispatch(event, { order: 'O-1' }, { agent: 'manager' });
+  else session.dispatch(event, { order: 'O-1' }, { agent: 'support' });
+  // @ts-expect-error view dispatch has the same restricted sender requirement
+  session.dispatchView('approve', { order: 'O-1' });
+  // @ts-expect-error plain options must reject the wrong sender
+  session.dispatchView('refunded', { receipt: 'R-1' }, { agent: 'manager' });
+  // @ts-expect-error selected view fields cannot bypass the sender restriction
+  session.dispatchView('refunded', { receipt: 'R-1' }, { agent: 'manager', fields: ['bindings'] });
+  // @ts-expect-error reuse cannot bypass the sender restriction
+  session.dispatchView('refunded', { receipt: 'R-1' }, { agent: 'manager', reuse: true });
+}
+
+// Queued ProgramEvent values and generic event keys continue to work with options.
+export function forwardQueuedAndGeneric<K extends keyof Program['events']>(
+  session: Session,
+  item: ProgramEvent,
+  event: K,
+  payload: Program['events'][K],
+  ...rest: PayloadArgument<Program, K>
+): void {
+  session.dispatch(item.event, item.payload);
+  session.dispatch(item.event, item.payload, {});
+  session.dispatchView(item.event, item.payload, { fields: ['bindings'] });
+  session.dispatchView(item.event, item.payload, { reuse: true });
+  // @ts-expect-error agentless ProgramEvent dispatch still rejects named agents
+  session.dispatch(item.event, item.payload, { agent: 'sensor' });
+
+  session.dispatch(event, ...rest);
+  session.dispatchView(event, ...rest);
+  session.dispatch(event, payload, {});
+  session.dispatchView(event, payload, { fields: ['bindings'] });
+  session.dispatchView(event, payload, { reuse: true });
+  // @ts-expect-error agentless generic dispatch still rejects named agents
+  session.dispatch(event, payload, { agent: 'sensor' });
+}
+
+export function genericSendersRejected<K extends keyof SenderProgram['events']>(
+  session: SenderSession,
+  event: K,
+  payload: SenderProgram['events'][K],
+): void {
+  // @ts-expect-error manager is not allowed for every event of SenderProgram
+  session.dispatch(event, payload, { agent: 'manager' });
+}
+
+// Generic wrapper over any TypedSession<T> forwarding Parameters<...>.
+export function wrapGeneric<T extends ProgramTypes>(
+  session: TypedSession<T>,
+  dispatchArgs: Parameters<TypedSession<T>['dispatch']>,
+  dispatchViewArgs: Parameters<TypedSession<T>['dispatchView']>,
+): [ReturnType<TypedSession<T>['dispatch']>, ReturnType<TypedSession<T>['dispatchView']>] {
+  return [session.dispatch(...dispatchArgs), session.dispatchView(...dispatchViewArgs)];
+}
+
+// When every event requires a declared sender, Parameters<Session['dispatch']>
+// stays usable with valid [event, payload, options] tuples instead of never.
+type AllClaimedProgram = {
+  events: {
+    approve: { order: string };
+    refunded: { revision: number; receipt: string };
+  };
+  senders: {
+    approve: { agent: 'manager' };
+    refunded: { agent: 'ops' | 'payments' };
+  };
+  bindings: {};
+};
+type AllClaimedSession = TypedSession<AllClaimedProgram>;
+
+export function wrapAllClaimed(
+  session: AllClaimedSession,
+  dispatchArgs: Parameters<AllClaimedSession['dispatch']>,
+  dispatchViewArgs: Parameters<AllClaimedSession['dispatchView']>,
+): [ReturnType<AllClaimedSession['dispatch']>, ReturnType<AllClaimedSession['dispatchView']>] {
+  wrapAllClaimed(
+    session,
+    ['refunded', { revision: 1, receipt: 'R-1' }, { agent: 'payments' }],
+    ['approve', { order: 'O-1' }, { agent: 'manager' }],
+  );
+  wrapAllClaimed(
+    session,
+    // @ts-expect-error wrong sender is still rejected through Parameters<...>
+    ['refunded', { revision: 1, receipt: 'R-1' }, { agent: 'manager' }],
+    ['approve', { order: 'O-1' }, { agent: 'manager' }],
+  );
+  return [session.dispatch(...dispatchArgs), session.dispatchView(...dispatchViewArgs)];
+}
+
+// Declarations emitted by older generators contained no sender metadata.
+// Their existing dispatch options still typecheck, including dynamic agents and generic keys.
+type LegacyProgram = { events: { read: { n: number }; decide: Record<string, never> }; bindings: {} };
+export function legacyCaller<K extends keyof LegacyProgram['events']>(
+  session: TypedSession<LegacyProgram>,
+  agent: string,
+  event: K,
+  payload: LegacyProgram['events'][K],
+  options: DispatchOptions,
+): void {
+  session.dispatch('read', { n: 3 });
+  session.dispatch('read', { n: 3 }, { agent });
+  session.dispatchView('read', { n: 3 }, { agent, fields: ['bindings'] });
+  session.dispatchView('read', { n: 3 }, { agent, reuse: true });
+  session.dispatch(event, payload, options);
+  session.dispatchView(event, payload, { ...options, reuse: true });
+}
+
+// The compiler limits how many tuple combinations it explores. A common
+// sender and payload still work when the event can be any of 30 names.
+type BatchEvent = `event${0 | 1 | 2}${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`;
+type BatchProgram = {
+  events: Record<BatchEvent, { n: number }>;
+  senders: { [E in BatchEvent]: { agent: 'shared' | E } };
+  bindings: {};
+};
+
+export function forwardBatch<K extends BatchEvent>(session: TypedSession<BatchProgram>, event: BatchEvent, genericEvent: K): void {
+  session.dispatch(event, { n: 1 }, { agent: 'shared' });
+  // @ts-expect-error event00 is a sender for just one possible event
+  session.dispatch(event, { n: 1 }, { agent: 'event00' });
+  session.dispatch(genericEvent, { n: 1 }, { agent: 'shared' });
+  // @ts-expect-error event00 is a sender for just one possible event
+  session.dispatch(genericEvent, { n: 1 }, { agent: 'event00' });
+}
+
+export function forwardKnownPair(session: SenderSession, ...args:
+  | [event: 'release', payload: {}, options: { agent: 'manager' }]
+  | [event: 'request', payload: { order: string }, options: { agent: 'support' }]
+): void {
+  session.dispatch(...args);
+  session.dispatchView(...args);
 }

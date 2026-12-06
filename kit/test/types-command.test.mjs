@@ -38,6 +38,14 @@ test('caveat types prints the declarations kit/type-tests compiles', async () =>
   assert.equal(plain.stdout.replace('"caveat-lang/types"', '"../lib/types.mjs"'), result.stdout);
 });
 
+test('the sender-aware TypeScript fixture comes from the CLI', async () => {
+  const fixture = path.join(kit, 'type-tests', 'senders.cav');
+  const result = caveat(['types', '--from', '../lib/types.mjs', fixture]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, await readFile(path.join(kit, 'type-tests', 'senders.d.ts'), 'utf8'),
+    'regenerate: node kit/bin/caveat.mjs types --from ../lib/types.mjs kit/type-tests/senders.cav > kit/type-tests/senders.d.ts');
+});
+
 test('caveat types --json prints the interface itself', async () => {
   const result = caveat(['types', '--json', gauge]);
   assert.equal(result.status, 0, result.stderr);
@@ -67,8 +75,18 @@ test('declarations quote names that are not identifiers and refuse another schem
   }, { program: 'cave.cav' });
   assert.match(text, /^\/\/ Declarations for cave\.cav,/);
   assert.match(text, /^ {4}poke: Record<string, never>;$/m);
+  assert.match(text, /^  senders: \{ \[K in keyof Program\['events'\]\]: \{ agent\?: undefined \} \};$/m);
   assert.match(text, /^ {4}cave: \{ "why\.absorb"\?: string \};$/m);
   assert.match(text, /^export type CueName = never;$/m);
+
+  const withAgents = declarations({
+    schema: INTERFACE_SCHEMA,
+    events: [{ name: 'go', parameters: [] }, { name: 'note', parameters: [] }],
+    agents: [{ name: 'ops', sends: ['go'] }, { name: 'payments', sends: ['go'] }, { name: 'reviewer', sends: [] }],
+    states: [], cues: [], decisions: [], readings: [], evidence: [], caveats: [], claims: [], bindings: [],
+  }, { program: 'agents.cav' });
+  assert.match(withAgents, /^ {4}go: \{ agent: "ops" \| "payments" \};$/m);
+  assert.match(withAgents, /^ {4}note: \{ agent\?: "ops" \| "payments" \| "reviewer" \| undefined \};$/m);
   assert.throws(() => declarations({ schema: 'caveat-check/0.1' }), /expected a caveat-interface\/0\.1 interface/);
 });
 
