@@ -501,7 +501,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## serde_json 1.0.151
+## serde_json 1.0.157
 
 Declared license: `MIT OR Apache-2.0`. Used under MIT.
 
