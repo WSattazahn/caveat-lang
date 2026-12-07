@@ -700,17 +700,23 @@ validation and host trust mechanisms separately from this contract.
 
 ## Changes
 
-- 2026-12-06 (D089): `may_load_before_rc12` and bundle `release_bounds` now
-  cover all six places previously discarded before classification: state
-  initial values, uncalled function bodies, unspecialized procedure templates,
-  source-expanded nested `for` blocks (1.2.0) and across-members forms
-  (1.5.0), and expressions whose pre-D034 expansion exceeds the 4,096-node
-  limit (1.5.0). A program whose only post-rc.11 construct is in one of those
-  places no longer keeps rc.11's wide parameter-grounds allowance, and a
-  bundle using those forms is bounded to the releases that could load it.
-  Every genuine save written by rc.1 through 1.7.0 restores as before. Tests:
+- 2026-12-07 (D089): `may_load_before_rc12` now covers six places the loaded
+  program does not keep: state initial values, uncalled function bodies,
+  unspecialized procedure templates, source-expanded nested `for` blocks
+  (1.2.0) and across-members forms (1.5.0), and expressions whose pre-D034
+  expansion exceeds the 4,096-node limit (1.5.0). A program whose only
+  post-rc.11 construct is in one of those places no longer keeps rc.11's wide
+  parameter-grounds allowance. Bundle `release_bounds` do not change, so every
+  bundle 1.5.0 to 1.7.0 loads still loads and reads as before. Checked: each
+  construct is refused by the published rc.3 to rc.11 packages (rc.1 and rc.2
+  by their source), and 7,718 saves written by 16 releases from rc.3 to
+  1.7.0 restore as before. Still open from D089: the bundle exception, where a
+  program that declares `fn MODULE__only_if` for one module stops `only_if`
+  counting anywhere; it only keeps the allowance where rc.11 would not have
+  loaded the bundle. Tests:
   `runtime/tests/d089_save_classification_blind_spots.rs`,
-  `runtime/src/reactive_reach.rs`, `runtime/src/reactive_releases.rs`, and
+  `runtime/src/reactive_reach.rs`, `runtime/src/reactive_releases.rs`
+  (`d089_places_keep_bundles_1_7_0_loads`), and
   `runtime/src/reactive_expr.rs`.
 - 2026-11-28 (D116): saves of a fresh session of a program that declares
   `work skips other routes;` and has a route 1.5.0 read with more terms than

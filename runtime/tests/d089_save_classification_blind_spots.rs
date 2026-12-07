@@ -1,5 +1,5 @@
-//! D089: `may_load_before_rc12` and `release_bounds` now cover the six places
-//! that were previously discarded before classification:
+//! D089: `may_load_before_rc12` now covers the six places the loaded
+//! program does not keep:
 //! 1. State initial value expressions (`state u = ...;`)
 //! 2. Functions that nothing in the loaded program calls (`fn unused(...) = ...;`)
 //! 3. Procedure templates that no call specializes (`proc t(ev evidence) { ... };`)
@@ -11,7 +11,8 @@
 //! places, restore now refuses forged rc.11-style parameter grounds (where a
 //! procedure parameter grounds on its argument's whole lineage rather than its
 //! grounds), while rc.11-compatible counterparts at the exact boundary still
-//! restore as before. See spec/caveat-save-0.1.md ("Restore validation",
+//! restore as before. Bundle `release_bounds` do not change, so a bundle reads
+//! as it did on 1.7.0. See spec/caveat-save-0.1.md ("Restore validation",
 //! "Changes") and spec/caveat-0.5-draft.md.
 use caveat_runtime::reactive::{ModuleBindings, ReactiveSession, RestoreOptions};
 use serde_json::{json, Value};
@@ -186,7 +187,7 @@ fn d089_rc11_boundary_counterparts_keep_wide_parameter_grounds() {
 }
 
 #[test]
-fn d089_bundle_with_nested_for_or_template_resolves_unmarked_legacy_save_without_choice() {
+fn d089_bundle_with_nested_for_or_template_keeps_its_unmarked_save_choice() {
     let bundle = |module: &str, root: &str| {
         format!(
             "#caveat-bundle 1\n#module m {}\n{module}#module main {}\n{root}",
@@ -216,20 +217,26 @@ fn d089_bundle_with_nested_for_or_template_resolves_unmarked_legacy_save_without
         let fresh_snap = serde_json::to_value(fresh.snapshot()).unwrap();
         assert_eq!(fresh_snap["values"]["m__t"], json!(1.0), "{label}");
 
-        // An unmarked save from a release that could load this bundle can only
-        // have been written by 1.2.0–1.4.1 (legacy-hold-capture), never 1.0–1.1,
-        // so restore picks legacy-hold-capture without requiring a choice and
-        // reads root `hold = 5` -> max(1, 5) = 5.
+        // D089's places take away only rc.11's parameter-grounds allowance;
+        // they do not narrow which releases' reading a bundle takes (review
+        // of PR #559), so an unmarked save of this bundle still asks for the
+        // choice, as on 1.7.0, and each choice reads as before.
         let mut unmarked = ReactiveSession::from_source(&source).unwrap().save().unwrap();
         assert_eq!(unmarked.module_bindings, Some(ModuleBindings::Scoped), "{label}");
         unmarked.module_bindings = None;
-        let mut restored = ReactiveSession::restore(&source, &unmarked)
-            .unwrap_or_else(|error| panic!("{label}: unmarked save failed: {error}"));
         assert_eq!(
-            restored.save().unwrap().module_bindings,
-            Some(ModuleBindings::LegacyHoldCapture),
+            ReactiveSession::restore(&source, &unmarked).map(|_| ()).unwrap_err(),
+            "cannot restore save: this source has ambiguous historical module bindings; supply moduleBindings as scoped or legacy-hold-capture",
             "{label}"
         );
+        let mut restored = ReactiveSession::restore_with_options(
+            &source,
+            &unmarked,
+            &RestoreOptions {
+                module_bindings: Some(ModuleBindings::LegacyHoldCapture),
+            },
+        )
+        .unwrap_or_else(|error| panic!("{label}: legacy-hold-capture failed: {error}"));
         send(&mut restored, "m__tap");
         let restored_snap = serde_json::to_value(restored.snapshot()).unwrap();
         assert_eq!(restored_snap["values"]["m__t"], json!(5.0), "{label}");

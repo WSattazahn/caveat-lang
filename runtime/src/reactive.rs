@@ -2842,16 +2842,18 @@ pub struct ReactiveSession {
     flat_only_if: bool,
     /// The releases that could have loaded this program as it loaded here,
     /// as far as what the session does not keep shows it: the first release
-    /// that reads every form its function bodies, state initial values,
-    /// procedure templates and source-expanded forms use, and the last before
-    /// one that refused a function body this runtime reads again
-    /// (`reactive_expr::validate_functions_reading`). `release_bounds` adds
-    /// what the session keeps (findings D088, D089).
+    /// that reads every form its function bodies and state initial values
+    /// use, and the last before one that refused a function body this
+    /// runtime reads again (`reactive_expr::validate_functions_reading`).
+    /// `release_bounds` adds what the session keeps (finding D088).
     loaded_releases: (Release, Release),
     /// Whether anything the session does not keep (state initial values,
     /// uncalled functions, unspecialized procedure templates, nested `for`
     /// blocks, across-members forms or an expansion past the pre-D034 limit)
-    /// holds a construct no release before rc.12 loads (finding D089).
+    /// holds a construct no release before rc.12 loads (finding D089). It
+    /// only takes away rc.11's parameter-grounds allowance
+    /// (`may_load_before_rc12`); it does not narrow `loaded_releases`, so
+    /// every bundle 1.5.0 to 1.7.0 loads still loads, read as they read it.
     loaded_after_rc11: bool,
 }
 
@@ -3290,11 +3292,9 @@ impl ReactiveSession {
             last_agent: None,
             reach: Arc::default(),
             flat_only_if,
-            loaded_releases: (
-                functions_reading.first.max(expanded_first),
-                functions_reading.last,
-            ),
-            loaded_after_rc11: functions_reading.first.max(expanded_first) > Release::Before1_1,
+            loaded_releases: (functions_reading.first, functions_reading.last),
+            loaded_after_rc11: functions_reading.first.max(expanded_first) > Release::Before1_1
+                || functions_reading.exceeds_pre_d034,
         };
         // Reopening triggers: declared streams and claims, by series in name
         // order, each with its reopening condition.
@@ -3933,11 +3933,6 @@ impl ReactiveSession {
         let only_if = !self.flat_only_if;
         for template in templates.values() {
             for step in &template.body {
-                self.loaded_releases.0 = self
-                    .loaded_releases
-                    .0
-                    .max(step.condition.first_release())
-                    .max(releases::effect_first_release(&step.effect));
                 if step.condition.has_form_after_rc11(only_if)
                     || reach::effect_after_rc11(&step.effect, only_if)
                 {

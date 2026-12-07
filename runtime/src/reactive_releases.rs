@@ -5,13 +5,14 @@
 //! program uses no form that came after that release, and no function body
 //! that a release from that one on refused.
 //!
-//! What the loaded program keeps and what the loader records before
-//! discarding it are both looked at: declarations, rules, procedures and
-//! procedure templates (specialized or not), bindings, defines, state initial
-//! values, every function body (`reactive_expr::validate_functions_reading`),
-//! source-expanded nested `for` blocks and across-members forms
-//! (`repeat::expand_with_release`), and pre-D034 expansion size
-//! (`Expr::exceeds_pre_d034_expansion`; findings D088, D089).
+//! What the loaded program keeps is looked at: its declarations, rules,
+//! procedures as they loaded, bindings, defines and state initial values,
+//! and every function body (`reactive_expr::validate_functions_reading`).
+//! A template no call specializes is not, nor a nested `for` block or an
+//! across-members form, which leave nothing once expanded, nor an expansion
+//! larger than a release allowed. Finding D089 counts those places only for
+//! `may_load_before_rc12`: counting them here too would refuse bundles
+//! 1.5.0 to 1.7.0 load, read as 1.1.0 linked them (review of PR #559).
 
 use super::{
     BindingExpression, DecisionChange, Effect, EvidenceSelector, ModuleBindings, ReactiveSession,
@@ -243,7 +244,7 @@ impl<'a> Readings<'a> {
 /// The first release that reads an effect: its form, and the expressions
 /// it holds. The match is exhaustive, so a new effect must say which release
 /// first read it.
-pub(super) fn effect_first_release(effect: &Effect) -> Release {
+fn effect_first_release(effect: &Effect) -> Release {
     let all = |expressions: &[Expr]| {
         expressions
             .iter()
@@ -530,98 +531,46 @@ mod tests {
         );
     }
 
-    /// Finding D089: nested `for` blocks (1.2.0) and unspecialized procedure
-    /// templates with 1.2.0 effects (`hold`) rule out releases before 1.2.0,
-    /// so an unmarked save of an affected bundle restores as
-    /// `LegacyHoldCapture` without asking for a choice. Across-members forms
-    /// and pre-D034 > 4,096-node expansions (1.5.0) rule out every release
-    /// through 1.4.1.
+    /// Finding D089, review of PR #559: a module that declares
+    /// `irreversible` loads only as 1.1.0 linked it, and 1.5.0 to 1.7.0
+    /// load such a bundle beside a nested `for` block, an across-members
+    /// form, an expansion larger than 4,096 pre-D034 nodes or a template no
+    /// call specializes that holds `hold`. D089's places take away rc.11's
+    /// parameter-grounds allowance (no release before rc.12 loads these
+    /// bundles), but do not narrow which releases' reading a bundle takes,
+    /// so each still loads and each save 1.7.0 wrote of it restores and
+    /// saves the same bytes again.
     #[test]
-    fn d089_blind_spots_classify_bundle_release_bounds() {
-        use super::super::Release;
-
-        // Nested `for` block: first release is 1.2.0, so an affected bundle
-        // could only have been written by 1.2.0–1.4.1 (legacy-hold-capture),
-        // never by 1.0–1.1 (scoped).
-        let nested_module = "module m;\nplace p kind room;\nentity a kind beast at p;\nfor beast as $x {\n    for beast as $y {\n        state u_$x_$y = 0;\n    };\n};\nstate hold = 0;\nstate t = 0 min 0 max 10;\nevent tap;\non tap set t = max(1, hold ) because nothing;\n";
-        let nested_source = bundle(nested_module, &format!("{ROOT}state hold = 5;\n"));
-        let nested_session = ReactiveSession::from_source(&nested_source).unwrap();
-        assert_eq!(
-            nested_session.release_bounds(),
-            (Release::V1_2, Release::Later)
-        );
-        let (legacy_session, saved) = unmarked(&nested_source, ModuleBindings::LegacyHoldCapture);
-        let restored = ReactiveSession::restore(&nested_source, &saved).unwrap();
-        assert_eq!(restored.snapshot(), legacy_session.snapshot());
-        assert_eq!(
-            restored.save().unwrap().module_bindings,
-            Some(ModuleBindings::LegacyHoldCapture)
-        );
-
-        // Nested `for` block beside a module declaring `irreversible` (which
-        // only 1.0–1.1 allowed): neither 1.0–1.1 nor 1.2+ could load both, so
-        // it must not fall back to 1.1's linking.
-        let nested_irrev = bundle(
-            "module m;\nplace p kind room;\nentity a kind beast at p;\nfor beast as $x {\n    for beast as $y {\n        state u_$x_$y = 0;\n    };\n};\nstate irreversible = 0;\n",
-            ROOT,
-        );
-        assert!(ReactiveSession::from_source(&nested_irrev).is_err());
-
-        // Unspecialized template with `hold` (1.2.0): same 1.2.0–1.4.1 bound.
-        let tpl_module = "module m;\ndecisions d limit 3;\nproc unused(ev evidence) { hold d because ev; };\nstate hold = 0;\nstate t = 0 min 0 max 10;\nevent tap;\non tap set t = max(1, hold ) because nothing;\n";
-        let tpl_source = bundle(tpl_module, &format!("{ROOT}state hold = 5;\n"));
-        let tpl_session = ReactiveSession::from_source(&tpl_source).unwrap();
-        assert_eq!(
-            tpl_session.release_bounds(),
-            (Release::V1_2, Release::Later)
-        );
-        let (tpl_legacy, tpl_saved) = unmarked(&tpl_source, ModuleBindings::LegacyHoldCapture);
-        let tpl_restored = ReactiveSession::restore(&tpl_source, &tpl_saved).unwrap();
-        assert_eq!(tpl_restored.snapshot(), tpl_legacy.snapshot());
-        assert_eq!(
-            tpl_restored.save().unwrap().module_bindings,
-            Some(ModuleBindings::LegacyHoldCapture)
-        );
-
-        // Across-members form (1.5.0) and pre-D034 > 4,096-node expansion
-        // (1.5.0) both classify as `Release::Later` (so 1.0–1.4.1 cannot load
-        // them, and a module declaring `irreversible` beside them cannot fall
-        // back to 1.1).
-        let across_source = bundle(
-            "module m;\nplace p kind room;\nentity a kind beast at p;\nstate t = sum(for beast as $x: 1);\n",
-            ROOT,
-        );
-        assert_eq!(
-            ReactiveSession::from_source(&across_source)
-                .unwrap()
-                .release_bounds(),
-            (Release::Later, Release::Later)
-        );
-        let across_irrev = bundle(
-            "module m;\nplace p kind room;\nentity a kind beast at p;\nstate t = sum(for beast as $x: 1);\nstate irreversible = 0;\n",
-            ROOT,
-        );
-        assert!(ReactiveSession::from_source(&across_irrev).is_err());
-
-        let d034_later = bundle(
-            "module m;\nstate a = 1;\nstate t = min(a, min(a, min(a, min(a, min(a, min(a, min(a, a)))))));\n",
-            ROOT,
-        );
-        assert_eq!(
-            ReactiveSession::from_source(&d034_later)
-                .unwrap()
-                .release_bounds(),
-            (Release::Later, Release::Later)
-        );
-        let d034_older = bundle(
-            "module m;\nstate a = 1;\nstate t = min(a, min(a, min(a, min(a, min(a, min(a, a))))));\n",
-            ROOT,
-        );
-        assert_eq!(
-            ReactiveSession::from_source(&d034_older)
-                .unwrap()
-                .release_bounds(),
-            (Release::Before1_1, Release::Later)
-        );
+    fn d089_places_keep_bundles_1_7_0_loads() {
+        for (case, module, saved) in [
+            (
+                "nested_irrev",
+                "module m;\nplace p kind room;\nentity a kind beast at p;\nfor beast as $x {\n    for beast as $y {\n        state u_$x_$y = 0;\n    };\n};\nstate irreversible = 0;\n",
+                r#"{"schema":"caveat-reactive-save/0.1","source_id":"fnv1a64:41bfd8fe996149d5:284","source_sha256":"544fbee1207293b9fe01a68e5bbaf468c2c367314fa0914416139699576f98c1","sequence":3,"last_event":"go","elapsed":0.0,"states":{"s":{"value":3.0}},"graph":{}}"#,
+            ),
+            (
+                "across_irrev",
+                "module m;\nplace p kind room;\nentity a kind beast at p;\nstate t = sum(for beast as $x: 1);\nstate irreversible = 0;\n",
+                r#"{"schema":"caveat-reactive-save/0.1","source_id":"fnv1a64:c276981f251b69c9:242","source_sha256":"da1484976e50309163d6f43927827c06a80960f4b64cfa327a319a0b7613a958","sequence":3,"last_event":"go","elapsed":0.0,"states":{"s":{"value":3.0}},"graph":{}}"#,
+            ),
+            (
+                "big_irrev",
+                "module m;\nstate a = 1;\nstate t = min(a, min(a, min(a, min(a, min(a, min(a, min(a, a)))))));\nstate irreversible = 0;\n",
+                r#"{"schema":"caveat-reactive-save/0.1","source_id":"fnv1a64:6f5de43655c98a62:244","source_sha256":"92a29aff6de370547d6c6d2a55854b62e0b408198780f40427b960e4e8af3668","sequence":3,"last_event":"go","elapsed":0.0,"states":{"s":{"value":3.0}},"graph":{}}"#,
+            ),
+            (
+                "tpl_hold_irrev",
+                "module m;\ndecisions d limit 3;\nproc unused(ev evidence) { hold d because ev; };\nstate irreversible = 0;\n",
+                r#"{"schema":"caveat-reactive-save/0.1","source_id":"fnv1a64:7ce501be77864f31:232","source_sha256":"24782eb505e0ab9a62e64ba85738efc7c2552907007776e07d52cda658b16419","sequence":3,"last_event":"go","elapsed":0.0,"states":{"s":{"value":3.0}},"graph":{},"decision_series":{"m__d":{"limit":3,"current":null,"revisions":[],"selection_qualifications":{"evidence":[],"caveats":[]}}}}"#,
+            ),
+        ] {
+            let source = bundle(module, ROOT);
+            let session = ReactiveSession::from_source(&source)
+                .unwrap_or_else(|error| panic!("{case}: {error}"));
+            assert!(!session.may_load_before_rc12(), "{case}");
+            let restored = ReactiveSession::restore_json(&source, saved)
+                .unwrap_or_else(|error| panic!("{case}: {error}"));
+            assert_eq!(restored.save_json().unwrap(), saved, "{case}");
+        }
     }
 }
