@@ -29,13 +29,15 @@ if (target.target_us === null) {
   console.log(line);
   process.exit(0);
 }
-const days = Math.ceil((Date.parse(target.deadline) - Date.now()) / 86_400_000);
 const met = measured <= target.target_us;
 const factor = measured / target.target_us;
+const deadlineNote = target.deadline
+  ? `, with ${Math.ceil((Date.parse(target.deadline) - Date.now()) / 86_400_000)} day(s) to ${target.deadline}`
+  : '';
 const line = met
   ? `Met: ${measured} µs per event against the target of ${target.target_us} µs.`
-  : `Not met: ${measured} µs per event, ${factor.toFixed(1)}x the target of ${target.target_us} µs, with ${days} day(s) to ${target.deadline}.`;
-const result = { schema: 'caveat-carmack-target/1', workload: target.workload, measure: target.measure, measured_us: measured, fresh_view_us: fresh ?? null, target_us: target.target_us, deadline: target.deadline, met, factor: Number(factor.toFixed(2)), host: profile.host };
+  : `Not met: ${measured} µs per event, ${factor.toFixed(1)}x the target of ${target.target_us} µs${deadlineNote}.`;
+const result = { schema: 'caveat-carmack-target/1', workload: target.workload, measure: target.measure, measured_us: measured, fresh_view_us: fresh ?? null, target_us: target.target_us, deadline: target.deadline ?? null, met, factor: Number(factor.toFixed(2)), host: profile.host };
 writeFileSync(path.join(out, 'target.json'), `${JSON.stringify(result, null, 2)}\n`);
 const freshLine = target.view === 'reused' && typeof fresh === 'number' ? `With the whole view built fresh: ${fresh} µs per event.` : '';
 writeFileSync(path.join(out, 'target.md'), `# Speed target\n\n${target.measure}\n\n${line}\n${freshLine ? `\n${freshLine}\n` : ''}`);
