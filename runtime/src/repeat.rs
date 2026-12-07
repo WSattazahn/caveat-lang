@@ -22,10 +22,19 @@ use crate::link::{
     statements_of,
 };
 use crate::parser::position_of;
+use crate::release_line::Release;
 
 /// Expand every `for` block in one source. A source with no `for` block is
 /// returned unchanged, so an existing program expands to itself byte for byte.
 pub fn expand(source: &str) -> Result<String, String> {
+    expand_with_release(source).map(|(out, _)| out)
+}
+
+/// Expand every `for` block and across-members form in one source, returning
+/// the expanded text and the earliest release line that reads every expansion
+/// form used (`Release::V1_2` for nested `for` blocks, `Release::Later` for
+/// across-members forms; finding D089).
+pub(crate) fn expand_with_release(source: &str) -> Result<(String, Release), String> {
     // A last block without its `;` is a block too: the loader reads a last
     // statement without one.
     let statements = statements_of(source);
@@ -35,7 +44,7 @@ pub fn expand(source: &str) -> Result<String, String> {
         .filter(|(start, end)| statement_words(&source[*start..*end]).first() == Some(&"for"))
         .collect();
     if blocks.is_empty() && across_at(&blank_comments(source)).is_none() {
-        return Ok(source.to_string());
+        return Ok((source.to_string(), Release::Before1_1));
     }
     let members = entity_kinds(source, &statements);
     let part = Part {
@@ -46,13 +55,24 @@ pub fn expand(source: &str) -> Result<String, String> {
 
     let mut out = String::with_capacity(source.len());
     let mut cursor = 0;
+    let mut first = Release::Before1_1;
     for (start, end) in blocks {
-        out.push_str(&expand_across(&source[cursor..start], &members, &[])?);
-        out.push_str(&expand_block((start, end), &part, &[], true)?);
+        out.push_str(&expand_across_with_release(
+            &source[cursor..start],
+            &members,
+            &[],
+            &mut first,
+        )?);
+        out.push_str(&expand_block((start, end), &part, &[], true, &mut first)?);
         cursor = end;
     }
-    out.push_str(&expand_across(&source[cursor..], &members, &[])?);
-    Ok(out)
+    out.push_str(&expand_across_with_release(
+        &source[cursor..],
+        &members,
+        &[],
+        &mut first,
+    )?);
+    Ok((out, first))
 }
 
 /// Across Members 0.1: each `sum(for KIND as $NAME: E)`, `any(…)` and
@@ -67,6 +87,16 @@ pub(crate) fn expand_across(
     text: &str,
     kinds: &[(String, Vec<String>)],
     scope: &[&str],
+) -> Result<String, String> {
+    let mut ignored = Release::Before1_1;
+    expand_across_with_release(text, kinds, scope, &mut ignored)
+}
+
+fn expand_across_with_release(
+    text: &str,
+    kinds: &[(String, Vec<String>)],
+    scope: &[&str],
+    first: &mut Release,
 ) -> Result<String, String> {
     let code = blank_comments(text);
     let sources = evidence_sources(text);
@@ -107,7 +137,7 @@ pub(crate) fn expand_across(
             ));
         };
         let inner = [scope, &[name][..]].concat();
-        let expression = expand_across(expression, kinds, &inner)?;
+        let expression = expand_across_with_release(expression, kinds, &inner, first)?;
         if blank_comments(&expression).trim().is_empty() {
             return Err(format!("`{written}` has no expression after its `:`"));
         }
@@ -136,6 +166,7 @@ pub(crate) fn expand_across(
     if cursor == 0 {
         return Ok(text.to_string());
     }
+    *first = (*first).max(Release::Later);
     out.push_str(&text[cursor..]);
     Ok(out)
 }
@@ -304,6 +335,7 @@ fn expand_nested(
     (start, length): (usize, usize),
     scope: &[&str],
     route: bool,
+    first: &mut Release,
 ) -> Result<String, String> {
     let body = &part.source[start..start + length];
     let mut out = String::with_capacity(body.len());
@@ -312,12 +344,14 @@ fn expand_nested(
         if statement_words(&body[inner..inner_end]).first() != Some(&"for") {
             continue;
         }
+        *first = (*first).max(Release::V1_2);
         out.push_str(&body[cursor..inner]);
         out.push_str(&expand_block(
             (start + inner, start + inner_end),
             part,
             scope,
             route,
+            first,
         )?);
         cursor = inner_end;
     }
@@ -381,6 +415,7 @@ fn expand_block(
     part: &Part,
     outer: &[&str],
     route: bool,
+    first: &mut Release,
 ) -> Result<String, String> {
     let block = read_block(part.source, span, part.kinds)?;
     // The body is copied as written and no `;` is added, so its last
@@ -405,8 +440,14 @@ fn expand_block(
     // Nested blocks expand first, with this block's names and the enclosing
     // blocks' kept as written. What is left of `$index` is this block's.
     let scope = [outer, &[block.name][..]].concat();
-    let body = expand_nested(part, (block.body_start, block.body.len()), &scope, route)?;
-    let body = expand_across(&body, part.kinds, &scope)?;
+    let body = expand_nested(
+        part,
+        (block.body_start, block.body.len()),
+        &scope,
+        route,
+        first,
+    )?;
+    let body = expand_across_with_release(&body, part.kinds, &scope, first)?;
     // Which rules are routed is read from the body, once.
     let routed = match block.route.filter(|_| route) {
         Some(parameter) => Routing {
@@ -713,6 +754,7 @@ impl Part<'_> {
     /// it. None when the block does not expand.
     fn copies(&self, span: (usize, usize)) -> Option<Vec<String>> {
         let block = read_block(self.source, span, self.kinds).ok()?;
+        let mut ignored = Release::Before1_1;
         // Routing changes no declaration, and reading the events of a block
         // must not route the blocks nested in it, which read the events.
         let body = expand_nested(
@@ -720,6 +762,7 @@ impl Part<'_> {
             (block.body_start, block.body.len()),
             &[block.name],
             false,
+            &mut ignored,
         )
         .ok()?;
         let body = expand_across(&body, self.kinds, &[block.name]).ok()?;
