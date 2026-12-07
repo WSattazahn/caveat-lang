@@ -41,7 +41,7 @@ serde = { version = "1", features = ["derive", "rc"] }
 # float_roundtrip: parse every f64 exactly. The default rounds some 17-digit
 # numbers by one unit in the last place, so a restored clock drifted and a
 # `>= 45` test moved by a tick (found by the round-6 differential fuzz).
-serde_json = { version = "1", features = ["raw_value", "float_roundtrip"] }
+serde_json = { version = "1.0.157", features = ["raw_value", "float_roundtrip"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "=0.2.104"
