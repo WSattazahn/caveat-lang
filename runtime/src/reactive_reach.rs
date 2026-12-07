@@ -1407,7 +1407,7 @@ impl std::fmt::Display for Place<'_> {
 /// `with` caveats; and a commit `citing` grounds or `retaining` a caveat
 /// `because` evidence. The match is exhaustive, so a new effect must say
 /// whether those releases read it.
-fn effect_after_rc11(effect: &Effect, only_if: bool) -> bool {
+pub(super) fn effect_after_rc11(effect: &Effect, only_if: bool) -> bool {
     let after = |expression: &Expr| expression.has_form_after_rc11(only_if);
     match effect {
         Effect::Unqualify { .. } | Effect::Unset { .. } | Effect::Resolve(_) => true,
@@ -1464,25 +1464,22 @@ impl ReactiveSession {
     /// those releases did (F268). Not when the program declares a window, a
     /// threshold, an agent, `work skips other routes`, an irreversible
     /// series, one that forecloses, an integer clock, a state `unset`, or a
-    /// reopening `changed` trigger, and not when a rule, a procedure as it
-    /// loaded, a binding or a define holds an effect or an expression that
-    /// no such release reads (`effect_after_rc11`,
-    /// `Expr::has_form_after_rc11`): each came in a later release, so no
-    /// release before rc.12 loads a program that has one (D083). `only_if`
+    /// reopening `changed` trigger, and not when a rule, a procedure or
+    /// procedure template (specialized or not), a binding, a define, a state
+    /// initial value or a function body (called or not) holds an effect or an
+    /// expression that no such release reads (`effect_after_rc11`,
+    /// `Expr::has_form_after_rc11`), or an expansion larger than releases
+    /// before 1.5.0 allowed (D034), or when the source expanded a nested `for`
+    /// block or an across-members form (findings D083, D089). `only_if`
     /// counts unless the program of a bundle declares a function
     /// `MODULE__only_if` for one of its modules (`flat_only_if`), which a
     /// release before rc.12 calls for it in that module when the module
-    /// declares `only_if` as something other than a function. What the
-    /// loaded program does not keep is not looked at, so a program whose
-    /// only later construct is there still may: a state's initial value, a
-    /// function that nothing the loaded program keeps calls, a template no
-    /// call specializes, and an expansion larger than rc.11 allowed (D034).
-    /// Nor are a nested `for` block and an across-members form, which leave
-    /// nothing once expanded; what they expand to is looked at.
+    /// declares `only_if` as something other than a function.
     pub(crate) fn may_load_before_rc12(&self) -> bool {
         let only_if = !self.flat_only_if;
         let after = |expression: &Expr| expression.has_form_after_rc11(only_if);
-        let declares_later = self.windowed()
+        let declares_later = self.loaded_after_rc11
+            || self.windowed()
             || self.has_thresholds
             || self.routed_work
             || !self.agents.is_empty()
@@ -2514,13 +2511,16 @@ on go set s = s + 1;
 ";
 
     /// Lines that make a program no release from rc.1 to rc.11 loads, each
-    /// checked against those releases' binaries (D083): a declaration, an
-    /// effect or an expression that came later, and such an expression in
-    /// each place the loaded program keeps one.
-    const LATER: [(&str, &str); 58] = [
+    /// checked against those releases' binaries (D083, D089): a declaration,
+    /// an effect or an expression that came later (including in a state's
+    /// initial value, an uncalled function, or an unspecialized procedure
+    /// template), a nested `for` block, an across-members form, or an
+    /// expansion larger than releases before 1.5.0 allowed (D034).
+    const LATER: [(&str, &str); 76] = [
         ("journal window", "journal window 5;"),
         ("readings window", "readings r from e window 3;"),
         ("renewable window", "renewable e window 3;"),
+        ("decisions window", "decisions d window 3;"),
         ("threshold", "threshold t = 3;"),
         ("routed work", "work skips other routes;"),
         ("agent", "agent bot sends go;"),
@@ -2576,12 +2576,29 @@ on go set s = s + 1;
         ("only_if in a set's because", "on go reveal e supports c;\non go set s = 1 because only_if(s > 0, 1);"),
         ("only_if in a binding's condition", "bind hud.score = s when only_if(s > 0, 1) > 0;"),
         ("only_if in a binding's because", "bind hud.score = s because only_if(s > 0, 1);"),
+        ("only_if in a state initializer", "state u = only_if(s >= 0, 1);"),
+        ("choose in a state initializer", "state u = choose(s >= 0, 1, 2);"),
+        ("only_if in an uncalled function", "fn unused(a) = only_if(a > 0, a);"),
+        ("choose in an uncalled function", "fn unused(a) = choose(a > 0, a, 0);"),
+        ("only_if body beside fn only_if", "fn only_if(a, b) = a + b;\nfn unused(a) = only_if(a > 0, a);"),
+        ("only_if in an unspecialized template", "proc t(x evidence) { set s = only_if(observed(x), 1); };"),
+        ("hold in an unspecialized template", "decisions d limit 3;\nproc t(x evidence) { hold d because x; };"),
+        ("unqualify in an unspecialized template", "caveat k consequence low;\nproc t(x evidence) { unqualify x with k; };"),
+        ("nested for block", "place p kind room;\nentity a kind beast at p;\nfor beast as $x {\n    for beast as $y {\n        state u_$x_$y = 0;\n    };\n};"),
+        ("across-members sum", "place p kind room;\nentity a kind beast at p;\non go set s = sum(for beast as $x: 1);"),
+        ("across-members any", "place p kind room;\nentity a kind beast at p;\non go when any(for beast as $x: s > 0) set s = 1;"),
+        ("across-members all", "place p kind room;\nentity a kind beast at p;\non go when all(for beast as $x: s >= 0) set s = 1;"),
+        ("across-members inside a for block", "place p kind room;\nentity a kind beast at p;\nfor beast as $x {\n    on go set s = sum(for beast as $y: 1);\n};"),
+        ("expansion past pre-D034 limit in a rule", "on go set s = min(s, min(s, min(s, min(s, min(s, min(s, min(s, s)))))));"),
+        ("expansion past pre-D034 limit in an uncalled function", "fn big(x) = min(x, min(x, min(x, min(x, min(x, min(x, min(x, x)))))));"),
+        ("expansion past pre-D034 limit in a state initializer", "state u = min(s, min(s, min(s, min(s, min(s, min(s, min(s, s)))))));"),
+        ("expansion past pre-D034 limit in an unspecialized template", "proc t(x evidence) { set s = min(s, min(s, min(s, min(s, min(s, min(s, min(s, s))))))); };"),
     ];
 
     /// Lines that keep a program rc.11 loads, each checked against its
     /// binary: names spelled like a later word, functions named like a
     /// later form, and forms rc.11 reads.
-    const OLDER: [(&str, &str); 34] = [
+    const OLDER: [(&str, &str); 42] = [
         ("base", ""),
         ("procedure", "proc p(v) { set s = v; };\non go call p(1);"),
         ("state named unset", "state unset = 0;"),
@@ -2616,6 +2633,14 @@ on go set s = s + 1;
         ("set because", "on go reveal e supports c;\non go set s = 1 because s;"),
         ("binding condition", "bind hud.score = s when s > 0;"),
         ("binding because", "bind hud.score = s because s;"),
+        ("plain state initializer", "state u = min(s, 1);"),
+        ("plain uncalled function", "fn unused(a) = a + 1;"),
+        ("plain unspecialized template", "proc t(x evidence) { when observed(x) set s = 1; };"),
+        ("single-level for block", "place p kind room;\nentity a kind beast at p;\nfor beast as $x {\n    state u_$x = 0;\n};"),
+        ("single-level routed for block", "place p kind room;\nentity a kind beast at p;\nevent act who kind beast;\nfor beast as $x routed by who {\n    on act set s = $index;\n};"),
+        ("evidence source spelling across form (D086)", "place p kind room;\nentity a kind beast at p;\nevidence es from sum(for beast as $x: s);"),
+        ("7-way right-nested min within pre-D034 limit", "on go set s = min(s, min(s, min(s, min(s, min(s, min(s, s))))));"),
+        ("balanced 8-way min within pre-D034 limit", "on go set s = min(min(min(s, s), min(s, s)), min(min(s, s), min(s, s)));"),
     ];
 
     /// A parameter grounds on what its argument carries only in a program a

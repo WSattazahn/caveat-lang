@@ -243,8 +243,12 @@ that no release could load so is read as this runtime links it, which may
 refuse it. So a bundle 1.4.1 loads is read as 1.4.1 linked it, corrected,
 where that loads. What a release could load is judged from what the loaded
 program keeps: a template no call specializes, a nested `for` block, an
-across-members form and the size of an expansion are not looked at, the places
-finding D089 lists.
+across-members form and the size of an expansion are not looked at here.
+Finding D089 counts those places only to decide whether a release before
+rc.12 could load the program (the parameter grounds allowance in
+[caveat-save-0.1](caveat-save-0.1.md)); counting them here would refuse
+bundles 1.5.0 to 1.7.0 load, such as a module that declares `irreversible`
+beside a nested `for` block.
 
 The flat name is a linking mechanism, not the record of who declared what.
 [caveat-authorship-0.1](caveat-authorship-0.1.md) puts that in the graph, so

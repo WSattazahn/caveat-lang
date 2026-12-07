@@ -328,29 +328,26 @@ save is refused with an error, and never crashes the runtime, when:
   only through the parameter the step reads; a reopening
   trigger reads its condition and the stream it watches, whose reading it
   names as the cause; and each declaration carries what it leaves. No
-  release before rc.12 loads a program that, as it loaded, declares a
+  release before rc.12 loads a program that declares a
   window, a threshold, an agent, `work skips other routes`, an irreversible
   series or one that forecloses, an integer clock, a state `unset` or a
-  `reopened by changed` trigger, or has, in a rule, a procedure, a template
-  a call specializes, a binding or a define: `unqualify`, `unset`,
+  `reopened by changed` trigger, or has, in a rule, a procedure, a procedure
+  template (specialized or not), a binding, a define, a state's initial value
+  or a function body (called or not): `unqualify`, `unset`,
   `resolve`, `hold`, `release`, `withdraw every`, a withdrawal of, a
   reopening because of or a qualification of `occurrence(...)` or
   `reading(...)`, a qualification of `latest(...)`, a neutral sample or one
   `noting` or `with`, a commit `citing` or `retaining ... because`, or the
   expressions `in_basis`, `grounds_of`, `outcome`, `resolved`, `on_hold`,
-  `is_set`, a threshold's value, `carries_any`, `carries` asked of
-  `latest(...)`, `occurrence(...)`, `reading(...)` or `revision(...)`, and
-  `only_if` unless the program of a bundle declares a function
-  `MODULE__only_if` for one of its modules, which those releases call for it
-  in that module when the module declares `only_if` as something else
-  (finding D083). Each came after rc.11, as the release binaries from rc.1
-  to rc.11 confirm. The check reads only what the loaded program keeps, so a
-  program keeps the wider bound when its only later construct sits in a
-  state's initial value, in a function nothing the loaded program keeps
-  calls or in a template no call specializes, or is a nested `for` block or
-  an across-members form, which leave nothing once expanded (what they
-  expand to is read like the rest), or an expansion larger than rc.11
-  allowed. A read carries the parts the runtime reads for it, and no
+  `is_set`, a threshold's value, `choose`, `lowest`, `highest`, `carries_any`,
+  `carries` asked of `latest(...)`, `occurrence(...)`, `reading(...)` or
+  `revision(...)`, and `only_if` unless the program of a bundle declares a
+  function `MODULE__only_if` for one of its modules, which those releases call
+  for it in that module when the module declares `only_if` as something else
+  (finding D083), or expands a nested `for` block or an across-members form,
+  or has an expression whose pre-D034 expansion exceeds 4,096 nodes (finding
+  D089). Each came after rc.11, as the release binaries from rc.1 to rc.11
+  confirm. A read carries the parts the runtime reads for it, and no
   other part of what it names. A read of evidence or of a stream carries the record's name and
   what its observation and `observed` records can hold, and a read of a
   stream also what its readings and its selection can. A value read of a
@@ -703,6 +700,24 @@ validation and host trust mechanisms separately from this contract.
 
 ## Changes
 
+- 2026-12-07 (D089): `may_load_before_rc12` now covers six places the loaded
+  program does not keep: state initial values, uncalled function bodies,
+  unspecialized procedure templates, source-expanded nested `for` blocks
+  (1.2.0) and across-members forms (1.5.0), and expressions whose pre-D034
+  expansion exceeds the 4,096-node limit (1.5.0). A program whose only
+  post-rc.11 construct is in one of those places no longer keeps rc.11's wide
+  parameter-grounds allowance. Bundle `release_bounds` do not change, so every
+  bundle 1.5.0 to 1.7.0 loads still loads and reads as before. Checked: each
+  construct is refused by the published rc.3 to rc.11 packages (rc.1 and rc.2
+  by their source), and 7,718 saves written by 16 releases from rc.3 to
+  1.7.0 restore as before. Still open from D089: the bundle exception, where a
+  program that declares `fn MODULE__only_if` for one module stops `only_if`
+  counting anywhere; it only keeps the allowance where rc.11 would not have
+  loaded the bundle. Tests:
+  `runtime/tests/d089_save_classification_blind_spots.rs`,
+  `runtime/src/reactive_reach.rs`, `runtime/src/reactive_releases.rs`
+  (`d089_places_keep_bundles_1_7_0_loads`), and
+  `runtime/src/reactive_expr.rs`.
 - 2026-11-28 (D116): saves of a fresh session of a program that declares
   `work skips other routes;` and has a route 1.5.0 read with more terms than
   Routed Work 0.1 does carry `"routes":"end-at-true"`
