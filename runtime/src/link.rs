@@ -257,7 +257,15 @@ pub fn split_bundle(bundle: &str) -> Result<Vec<BundlePart>, String> {
 
 /// Link a bundle into one program source.
 pub fn link(bundle: &str) -> Result<String, String> {
-    link_reading(bundle, Reading::NOW)
+    link_reading(bundle, Reading::NOW).map(|linked| linked.source)
+}
+
+/// One linked program source and the earliest release line that reads every
+/// source-expanded form (`repeat::expand`) used to produce it (finding D089).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Linked {
+    pub(crate) source: String,
+    pub(crate) first_release: Release,
 }
 
 /// How a line of releases linked a bundle, as far as the lines differ
@@ -358,8 +366,9 @@ impl Reading {
     }
 }
 
-/// The bundle as `reading` links it.
-pub(crate) fn link_reading(bundle: &str, reading: Reading) -> Result<String, String> {
+/// The bundle as `reading` links it, with the earliest release line that
+/// reads its expanded repetition and across-members forms.
+pub(crate) fn link_reading(bundle: &str, reading: Reading) -> Result<Linked, String> {
     link_with(bundle, reading)
 }
 
@@ -369,23 +378,30 @@ enum HoldWords {
     Effects,
 }
 
-fn link_with(bundle: &str, reading: Reading) -> Result<String, String> {
+fn link_with(bundle: &str, reading: Reading) -> Result<Linked, String> {
     let mut parts = split_bundle(bundle)?;
     // Repetition 0.1 expands first, so everything downstream — the declared
     // names, the single-writer check, the rewriter — sees the statements the
     // block generated rather than the block. A part with no `for` block is
     // returned unchanged, so this is a no-op for every existing program.
+    let mut first_release = Release::Before1_1;
     for part in &mut parts {
-        part.source = crate::repeat::expand(&part.source).map_err(|error| {
-            if part.name.is_empty() {
-                error.clone()
-            } else {
-                format!("{}: {error}", part.name)
-            }
-        })?;
+        let (expanded, part_first) =
+            crate::repeat::expand_with_release(&part.source).map_err(|error| {
+                if part.name.is_empty() {
+                    error.clone()
+                } else {
+                    format!("{}: {error}", part.name)
+                }
+            })?;
+        part.source = expanded;
+        first_release = first_release.max(part_first);
     }
     if parts.len() == 1 && parts[0].name.is_empty() {
-        return Ok(parts[0].source.clone());
+        return Ok(Linked {
+            source: parts[0].source.clone(),
+            first_release,
+        });
     }
 
     let (root, modules) = parts
@@ -465,7 +481,10 @@ fn link_with(bundle: &str, reading: Reading) -> Result<String, String> {
     writes.push((label, written));
     linked.push_str(&rewritten);
     check_single_writer(&writes)?;
-    Ok(linked)
+    Ok(Linked {
+        source: linked,
+        first_release,
+    })
 }
 
 /// A module's text with its last statement ended by `;`. The loader reads a

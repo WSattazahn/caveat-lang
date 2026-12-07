@@ -10,14 +10,15 @@
 //! and every function body (`reactive_expr::validate_functions_reading`).
 //! A template no call specializes is not, nor a nested `for` block or an
 //! across-members form, which leave nothing once expanded, nor an expansion
-//! larger than a release allowed; the same places finding D089 lists for
-//! `may_load_before_rc12`.
+//! larger than a release allowed. Finding D089 counts those places only for
+//! `may_load_before_rc12`: counting them here too would refuse bundles
+//! 1.5.0 to 1.7.0 load, read as 1.1.0 linked them (review of PR #559).
 
 use super::{
     BindingExpression, DecisionChange, Effect, EvidenceSelector, ModuleBindings, ReactiveSession,
     Release,
 };
-use crate::link::{self, Reading};
+use crate::link::{self, Linked, Reading};
 use crate::reactive_expr::Expr;
 use std::cell::RefCell;
 use std::ops::RangeInclusive;
@@ -29,21 +30,21 @@ use std::ops::RangeInclusive;
 /// save says such a release wrote it (finding D091).
 pub(super) struct Readings<'a> {
     source: &'a str,
-    now: Result<String, String>,
-    v1_4: Result<String, String>,
-    v1_3: Result<String, String>,
+    now: Result<Linked, String>,
+    v1_4: Result<Linked, String>,
+    v1_3: Result<Linked, String>,
     /// 1.3.x corrected: as 1.3.x linked it, with a module's `hold` and
     /// `release` its own.
-    v1_3_scoped: Result<String, String>,
-    v1_2: Result<String, String>,
-    v1_1: Result<String, String>,
-    v1_0: Result<String, String>,
+    v1_3_scoped: Result<Linked, String>,
+    v1_2: Result<Linked, String>,
+    v1_1: Result<Linked, String>,
+    v1_0: Result<Linked, String>,
     /// 1.1.0 and the releases before it, with the program's `hold` and
     /// `release` as from 1.2.0: no release read a bundle so. Compared with
     /// their readings, they say whether the program's `hold` and `release`
     /// would change how those releases read it.
-    v1_1_captured: Result<String, String>,
-    v1_0_captured: Result<String, String>,
+    v1_1_captured: Result<Linked, String>,
+    v1_0_captured: Result<Linked, String>,
     /// Whether a module's `hold` or `release` reads differently where the
     /// program declares the name, so that a save says which reading wrote
     /// it.
@@ -61,7 +62,7 @@ impl<'a> Readings<'a> {
         // position (`changed`, `resolve`, `materialized`, `strict`, `every`,
         // `once`), whose names are then in the linked text, or `irreversible`
         // or `forecloses`, which these refuse.
-        let older = now.as_ref().map_or(true, |text| {
+        let older = now.as_ref().map_or(true, |linked| {
             [
                 "only_if",
                 "changed",
@@ -72,7 +73,7 @@ impl<'a> Readings<'a> {
                 "once",
             ]
             .iter()
-            .any(|word| text.contains(word))
+            .any(|word| linked.source.contains(word))
         });
         let (v1_3, v1_3_scoped, v1_2, v1_1, v1_0, v1_1_captured, v1_0_captured) = if older {
             (
@@ -139,7 +140,7 @@ impl<'a> Readings<'a> {
     /// 1.1.0's for a bundle 1.2.0 could load; else as 1.1.0 or the releases
     /// before it read it, where they could load it; else as this runtime
     /// reads it.
-    pub(super) fn scoped_reading(&self) -> &Result<String, String> {
+    pub(super) fn scoped_reading(&self) -> &Result<Linked, String> {
         if self.by_1_4() && self.program(&self.now).is_ok() {
             &self.now
         } else if self.by_1_3() && self.program(&self.v1_3_scoped).is_ok() {
@@ -160,7 +161,7 @@ impl<'a> Readings<'a> {
     /// 1.2.0 could load it, none read it so: it is read as they read it
     /// where the program's `hold` and `release` would change nothing, and
     /// is `None` where they would.
-    pub(super) fn legacy_reading(&self) -> Option<&Result<String, String>> {
+    pub(super) fn legacy_reading(&self) -> Option<&Result<Linked, String>> {
         if self.by_1_4() {
             Some(&self.v1_4)
         } else if self.by_1_3() {
@@ -212,7 +213,7 @@ impl<'a> Readings<'a> {
 
     /// Whether `linked` loads as a program a release from `first` to `last`
     /// could have loaded.
-    fn could_load(&self, linked: &Result<String, String>, first: Release, last: Release) -> bool {
+    fn could_load(&self, linked: &Result<Linked, String>, first: Release, last: Release) -> bool {
         self.program(linked).is_ok_and(|session| {
             let (from, to) = session.release_bounds();
             from.max(first) <= to.min(last)
@@ -220,16 +221,22 @@ impl<'a> Readings<'a> {
     }
 
     /// The program `linked` loads.
-    fn program(&self, linked: &Result<String, String>) -> Result<ReactiveSession, String> {
+    fn program(&self, linked: &Result<Linked, String>) -> Result<ReactiveSession, String> {
         let linked = linked.as_ref().map_err(String::clone)?;
-        if let Some((_, program)) = self.loaded.borrow().iter().find(|(text, _)| text == linked) {
+        if let Some((_, program)) = self
+            .loaded
+            .borrow()
+            .iter()
+            .find(|(text, _)| text == &linked.source)
+        {
             return program.clone();
         }
-        let program = crate::parser::parse(linked)
-            .and_then(|program| ReactiveSession::load_program(self.source, program, None));
+        let program = crate::parser::parse(&linked.source).and_then(|program| {
+            ReactiveSession::load_program(self.source, program, None, linked.first_release)
+        });
         self.loaded
             .borrow_mut()
-            .push((linked.clone(), program.clone()));
+            .push((linked.source.clone(), program.clone()));
         program
     }
 }
@@ -522,5 +529,48 @@ mod tests {
             ReactiveSession::restore_with_options(&source, &saved, &legacy).unwrap_err(),
             "cannot restore save: legacy-hold-capture is no reading of this source; only releases before 1.2.0 could load it, and they read its modules' hold and release as their own"
         );
+    }
+
+    /// Finding D089, review of PR #559: a module that declares
+    /// `irreversible` loads only as 1.1.0 linked it, and 1.5.0 to 1.7.0
+    /// load such a bundle beside a nested `for` block, an across-members
+    /// form, an expansion larger than 4,096 pre-D034 nodes or a template no
+    /// call specializes that holds `hold`. D089's places take away rc.11's
+    /// parameter-grounds allowance (no release before rc.12 loads these
+    /// bundles), but do not narrow which releases' reading a bundle takes,
+    /// so each still loads and each save 1.7.0 wrote of it restores and
+    /// saves the same bytes again.
+    #[test]
+    fn d089_places_keep_bundles_1_7_0_loads() {
+        for (case, module, saved) in [
+            (
+                "nested_irrev",
+                "module m;\nplace p kind room;\nentity a kind beast at p;\nfor beast as $x {\n    for beast as $y {\n        state u_$x_$y = 0;\n    };\n};\nstate irreversible = 0;\n",
+                r#"{"schema":"caveat-reactive-save/0.1","source_id":"fnv1a64:41bfd8fe996149d5:284","source_sha256":"544fbee1207293b9fe01a68e5bbaf468c2c367314fa0914416139699576f98c1","sequence":3,"last_event":"go","elapsed":0.0,"states":{"s":{"value":3.0}},"graph":{}}"#,
+            ),
+            (
+                "across_irrev",
+                "module m;\nplace p kind room;\nentity a kind beast at p;\nstate t = sum(for beast as $x: 1);\nstate irreversible = 0;\n",
+                r#"{"schema":"caveat-reactive-save/0.1","source_id":"fnv1a64:c276981f251b69c9:242","source_sha256":"da1484976e50309163d6f43927827c06a80960f4b64cfa327a319a0b7613a958","sequence":3,"last_event":"go","elapsed":0.0,"states":{"s":{"value":3.0}},"graph":{}}"#,
+            ),
+            (
+                "big_irrev",
+                "module m;\nstate a = 1;\nstate t = min(a, min(a, min(a, min(a, min(a, min(a, min(a, a)))))));\nstate irreversible = 0;\n",
+                r#"{"schema":"caveat-reactive-save/0.1","source_id":"fnv1a64:6f5de43655c98a62:244","source_sha256":"92a29aff6de370547d6c6d2a55854b62e0b408198780f40427b960e4e8af3668","sequence":3,"last_event":"go","elapsed":0.0,"states":{"s":{"value":3.0}},"graph":{}}"#,
+            ),
+            (
+                "tpl_hold_irrev",
+                "module m;\ndecisions d limit 3;\nproc unused(ev evidence) { hold d because ev; };\nstate irreversible = 0;\n",
+                r#"{"schema":"caveat-reactive-save/0.1","source_id":"fnv1a64:7ce501be77864f31:232","source_sha256":"24782eb505e0ab9a62e64ba85738efc7c2552907007776e07d52cda658b16419","sequence":3,"last_event":"go","elapsed":0.0,"states":{"s":{"value":3.0}},"graph":{},"decision_series":{"m__d":{"limit":3,"current":null,"revisions":[],"selection_qualifications":{"evidence":[],"caveats":[]}}}}"#,
+            ),
+        ] {
+            let source = bundle(module, ROOT);
+            let session = ReactiveSession::from_source(&source)
+                .unwrap_or_else(|error| panic!("{case}: {error}"));
+            assert!(!session.may_load_before_rc12(), "{case}");
+            let restored = ReactiveSession::restore_json(&source, saved)
+                .unwrap_or_else(|error| panic!("{case}: {error}"));
+            assert_eq!(restored.save_json().unwrap(), saved, "{case}");
+        }
     }
 }
