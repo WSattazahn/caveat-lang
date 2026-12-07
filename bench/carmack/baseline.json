@@ -1,23 +1,23 @@
 {
   "schema": "caveat-carmack-baseline/1",
-  "recorded": "2026-12-06",
+  "recorded": "2026-12-07",
   "node": "v22.23.5",
   "platform": "linux",
   "measures": {
     "wasm_bytes": {
-      "value": 5220952,
+      "value": 5219989,
       "unit": "bytes",
       "allowed_growth": 0.02,
       "exact": true
     },
     "wasm_gzip_bytes": {
-      "value": 1378707,
+      "value": 1382042,
       "unit": "bytes",
       "allowed_growth": 0.02,
       "exact": true
     },
     "host_ships_gzip_bytes": {
-      "value": 1401022,
+      "value": 1404357,
       "unit": "bytes",
       "allowed_growth": 0.02,
       "exact": true
@@ -29,19 +29,19 @@
       "exact": true
     },
     "runtime_load_ms": {
-      "value": 32.09,
+      "value": 34.63,
       "unit": "ms",
       "allowed_growth": 0.5,
       "exact": false
     },
     "open_release-gate_ms": {
-      "value": 84.06,
+      "value": 93.83,
       "unit": "ms",
       "allowed_growth": 0.5,
       "exact": false
     },
     "open_ledger_ms": {
-      "value": 10.02,
+      "value": 9.19,
       "unit": "ms",
       "allowed_growth": 0.5,
       "exact": false
@@ -65,17 +65,17 @@
       "exact": true
     },
     "memory_per_session_ledger_bytes": {
-      "value": 848691,
+      "value": 871629,
       "unit": "bytes",
       "allowed_growth": 0.1,
       "exact": true
     },
     "state_save_ledger_bytes": {
-      "value": 413435,
+      "value": 428862,
       "unit": "bytes",
       "allowed_growth": 0.05,
       "exact": true
     }
   },
-  "recorded_on": "CI run 47678523092 (job 146175223419) on ubuntu-24.04 at main 9e54b8ff"
+  "recorded_on": "CI run 47938426031 (job 147047337322) on ubuntu-24.04 at main 5e53adad"
 }
