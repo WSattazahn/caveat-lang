@@ -34,6 +34,9 @@ const newerThanBaseline = {
   'experiments/prompt-injection/inbox-agent-recipients.cav': /\birreversible\b/,
   'docs/tutorials/agent-undo-list/support.cav': /\bd decisions, why evidence\)/,
   'docs/tutorials/agent-undo-list/solutions/order-correction.cav': /\bd decisions, why evidence\)/,
+  // The museum comparison uses the same post-rc.15 typed procedure handles.
+  // Its current-runtime checks and TypeScript comparison run in run.mjs.
+  'experiments/museum-record/museum.cav': /\bd decisions, why evidence\)/,
   'experiments/model-votes/votes.cav': /\bwithdraw every\b/,
   'bench/carmack/programs/release-gate.cav': /\bunqualify\b/,
   'kit/examples/intel-betrayal/intel.cav': /\bwithdraw every\b|\bsum\s*\(\s*for\s/,

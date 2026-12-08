@@ -8,6 +8,8 @@ Most programs and agents act on evidence, then lose track of *why*. Later a tool
 
 Caveat is an embeddable rules language and WebAssembly runtime (Node.js, browser, MCP, Python, no npm dependencies, no Rust needed to install) built for decisions that may need taking back. Every value carries the evidence and caveats it was computed from; every committed decision freezes its exact grounds; and when evidence is withdrawn or qualified later, rules you write reopen the affected decisions without erasing history.
 
+If you know these fields: Caveat addresses a problem shared by truth maintenance, belief revision, and decision provenance (decision lineage): what should be reconsidered when evidence is corrected? Unlike a general-purpose truth-maintenance or inference engine, Caveat keeps a committed decision separately from current evidence and uses authored policy to determine what reopens. See [Related work](docs/RELATED_WORK.md) for the connections to classical truth-maintenance systems and provenance-aware computation.
+
 [Limits](docs/LIMITS.md) states up front what Caveat does **not** do (verify that evidence is true, sign saves, or authenticate who sent an event) and what it costs.
 
 > **Published release: `caveat-lang@1.7.0`** (the seventh minor release of 1.x; stable under the [1.x compatibility commitment](docs/COMPATIBILITY.md)).
@@ -92,6 +94,7 @@ npx --no-install caveat-lang explain umbrella.cav events.jsonl
 | If you want to… | Start here |
 | --- | --- |
 | **Understand the value in 2 minutes** | [What Caveat is for](https://wsattazahn.github.io/caveat-lang/about.html) · [Why Caveat](docs/WHY_CAVEAT.md) |
+| **Compare evidence correction with TypeScript** | [Museum decision record](experiments/museum-record/README.md) |
 | **Give an agent an undo list in 15 minutes** | [An agent with an undo list (tutorial)](docs/tutorials/agent-undo-list/README.md) |
 | **Walk through Caveat step by step** | [Getting started](kit/docs/GETTING_STARTED.md) · [Worked example](kit/docs/WORKED_EXAMPLE.md) |
 | **Connect an agent over MCP (local or hosted)** | [MCP server](#mcp-server) · [MCP setup & limits](kit/docs/MCP.md) |
