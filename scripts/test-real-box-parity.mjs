@@ -145,6 +145,47 @@ async function testSecondMemoryRefused(dir) {
   console.log('D119: Jco and Wasmtime both refuse a second linear memory in one try.');
 }
 
+// Optional per-try boxed input log (caveat-try-inputs/0.1): Jco and Wasmtime
+// must write the exact same try-inputs.jsonl bytes alongside events.jsonl and
+// runner.json when recordTryInputs / record_try_inputs is enabled.
+async function testTryInputsParity(dir, component) {
+  const storeDirectory = join(dir, 'try-inputs');
+  const runner = await openRunner({
+    runtime: await loadRuntimeFromDirectory(process.env.CAVEAT_TEST_RUNTIME),
+    source: await readFile(source, 'utf8'),
+    store: await fileStore(storeDirectory),
+    agent: 'runner', generateKey: request => 'real-' + request.id,
+    recordTryInputs: true,
+    box: createJcoBox({ jco }),
+    tasks: [{
+      agent: 'payments', answers: 'refund', start: 'refund_started', stop: 'refund_stopped',
+      attempts: 1, timeout: 15000, component, grant: {},
+    }],
+  });
+  let result;
+  try {
+    for (const [order, amount] of [['T-1', 500], ['T-1-corrected', 450]]) {
+      assert.equal((await runner.send('request_refund', { order, amount }, { agent: 'support' })).accepted, true);
+      assert.equal((await runner.send('approve', { order }, { agent: 'manager' })).accepted, true);
+      await runner.idle();
+      assert.equal(runner.view().bindings.refund.status, 'paid or failed', 'Jco must settle with recordTryInputs');
+    }
+    result = { view: runner.view(), explain: await runner.explain() };
+  } finally {
+    await runner.close();
+  }
+  for (const filename of ['events.jsonl', 'runner.json', 'try-inputs.jsonl']) {
+    result[filename] = (await readFile(join(storeDirectory, filename))).toString('hex');
+  }
+  const pythonResult = JSON.parse(runPython('try-inputs', source, component));
+  assert.deepEqual(pythonResult, result, 'try-inputs.jsonl: Jco and Wasmtime must write the exact same bytes');
+  const records = Buffer.from(result['try-inputs.jsonl'], 'hex').toString('utf8').trim().split('\n').map(l => JSON.parse(l));
+  assert.equal(records.length, 2);
+  assert.equal(records[0].schema, 'caveat-try-inputs/0.1');
+  assert.equal(records[0].truncated, false);
+  console.log('try-inputs.jsonl: Jco and Wasmtime write the exact same bytes.');
+}
+
 // The WASI guest (fixtures/real-box-parity/rust-wasi) under a grant of a
 // read-only and a read-write folder, the clock, random numbers and three web
 // origins. Both engines start from the same folders and must write the same
@@ -270,6 +311,7 @@ try {
     runPython('compile', join(fixtures, 'receipt.wat'), component);
     await testGuest(dir, component, 'WAT', ['real-engine-fixture', 'real-engine-fixture']);
     await testSecondMemoryRefused(dir);
+    await testTryInputsParity(dir, component);
   } else {
     const receipts = ['synthetic-500', 'synthetic-450'];
     const rust = await testGuest(dir, resolve(guests[0]), 'Rust', receipts);

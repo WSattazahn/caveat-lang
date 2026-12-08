@@ -384,7 +384,7 @@ class OutputStream {
   }
 }
 
-function createWasiShim({ bridge, grant, maxReportBytes }) {
+function createWasiShim({ bridge, grant, maxReportBytes, recordTryInputs = false }) {
   // 1. caveat:task/host@0.1.0
   const caveatHost = {
     waiting() {
@@ -449,6 +449,10 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
   const clocksWall = {
     now() {
       if (!grant.clock) return { seconds: 0n, nanoseconds: 0 };
+      if (recordTryInputs) {
+        const { meta } = bridge.rpc('clockWall');
+        return { seconds: BigInt(meta.seconds), nanoseconds: meta.nanoseconds };
+      }
       const ms = Date.now();
       return { seconds: BigInt(Math.floor(ms / 1000)), nanoseconds: (ms % 1000) * 1_000_000 };
     },
@@ -458,7 +462,12 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
   };
   const clocksMonotonic = {
     now() {
-      return grant.clock ? process.hrtime.bigint() : 0n;
+      if (!grant.clock) return 0n;
+      if (recordTryInputs) {
+        const { meta } = bridge.rpc('clockMonotonic');
+        return BigInt(meta.nanoseconds);
+      }
+      return process.hrtime.bigint();
     },
     resolution() {
       return 1000n;
@@ -483,7 +492,13 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
       }
       const buf = new Uint8Array(count);
       for (let off = 0; off < count; off += 65536) {
-        globalThis.crypto.getRandomValues(buf.subarray(off, Math.min(off + 65536, count)));
+        const step = Math.min(65536, count - off);
+        if (recordTryInputs) {
+          const { bin } = bridge.rpc('randomBytes', { length: step });
+          buf.set(bin, off);
+        } else {
+          globalThis.crypto.getRandomValues(buf.subarray(off, off + step));
+        }
       }
       return buf;
     },
@@ -509,6 +524,10 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
   const randomInsecureSeed = {
     insecureSeed() {
       if (!grant.random) return [0n, 0n];
+      if (recordTryInputs) {
+        const { meta } = bridge.rpc('insecureSeed');
+        return [BigInt(meta.low), BigInt(meta.high)];
+      }
       return [randomMain.getRandomU64(), randomMain.getRandomU64()];
     },
   };
@@ -1134,10 +1153,10 @@ function createWasiShim({ bridge, grant, maxReportBytes }) {
 // ------------------------------------------------------------------ Worker execution
 
 async function runWorker(data) {
-  const { entrySource, coreModules, grant, mode, request, sab, port, maxReportBytes } = data;
+  const { entrySource, coreModules, grant, mode, request, sab, port, maxReportBytes, recordTryInputs = false } = data;
   try {
     const bridge = createBridge(port, sab);
-    const imports = createWasiShim({ bridge, grant, maxReportBytes });
+    const imports = createWasiShim({ bridge, grant, maxReportBytes, recordTryInputs });
     const maxBytes = grant.memoryMb * 1024 * 1024;
     const maxPages = Math.floor(maxBytes / 65536);
 

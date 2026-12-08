@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import http.server
 import importlib.util
 import json
@@ -2395,7 +2396,7 @@ class TestPythonWasiHost(unittest.TestCase):
                     raise PermissionError(13, "Permission denied", str(path))
                 return real_open(path, flags, *args)
 
-            open_fds: Dict[int, Tuple[int, str]] = {}
+            open_fds: Dict[int, Tuple[int, str, str, str]] = {}
             with unittest.mock.patch("caveat_lang._box.os.open", windows_open):
                 reply = _handle_parent_rpc(
                     {"op": "fs_open", "dir_index": 0, "rel_path": "sub"},
@@ -2465,6 +2466,551 @@ class TestPythonWasiHost(unittest.TestCase):
             _prevalidate_with_wasmtime(namespace(NewerInstance), b"\0asm", 5.0)
         self.assertEqual(refused.exception.kind, "config")
         self.assertIn("cannot link Caveat's host", str(refused.exception))
+
+    # ------------------------------------------------------------------ 12. Optional per-try boxed input log
+
+    def test_record_try_inputs_default_off_and_validation(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="caveat-py-try-inputs-off-") as tmp:
+            root = pathlib.Path(tmp)
+            store_dir = root / "store"
+            eng = write_test_engine_module(
+                root,
+                "_ti_off_eng",
+                """
+import json
+
+def run_component(_bytes, mode, _req, bridge, _grant):
+    if mode == "perform":
+        bridge.report("refunded", json.dumps({"receipt": "re_no_log"}))
+""",
+            )
+            comp = build_component_binary(imports=(HOST_INTERFACE,), tag="py-ti-off")
+            with caveat.open_runner(
+                REFUND_PROGRAM,
+                store_dir,
+                agent="runner",
+                box=caveat.create_wasmtime_box(eng),
+                tasks=[
+                    {
+                        "agent": "payments",
+                        "answers": "refund",
+                        "start": "refund_started",
+                        "stop": "refund_stopped",
+                        "component": comp,
+                    }
+                ],
+            ) as runner:
+                runner.send("request_refund", {"order": "TI-0", "amount": 10}, agent="support")
+                runner.send("approve", {"order": "TI-0"}, agent="manager")
+                runner.idle()
+                self.assertEqual(runner.view()["bindings"]["refund"]["status"], "paid or failed")
+            self.assertFalse((store_dir / "try-inputs.jsonl").exists())
+
+            with self.assertRaises(caveat.RunnerError) as bad_opt:
+                caveat.open_runner(
+                    REFUND_PROGRAM,
+                    caveat.MemoryStore(),
+                    agent="runner",
+                    record_try_inputs="yes",  # type: ignore[arg-type]
+                    box=caveat.create_wasmtime_box(eng),
+                    tasks=[
+                        {
+                            "agent": "payments",
+                            "answers": "refund",
+                            "start": "refund_started",
+                            "stop": "refund_stopped",
+                            "component": comp,
+                        }
+                    ],
+                )
+            self.assertEqual(bad_opt.exception.kind, "config")
+
+            class _BareStore(caveat.MemoryStore):
+                append_try_input = None  # type: ignore[assignment]
+
+            with self.assertRaises(caveat.RunnerError) as bad_store:
+                caveat.open_runner(
+                    REFUND_PROGRAM,
+                    _BareStore(),
+                    agent="runner",
+                    record_try_inputs=True,
+                    box=caveat.create_wasmtime_box(eng),
+                    tasks=[
+                        {
+                            "agent": "payments",
+                            "answers": "refund",
+                            "start": "refund_started",
+                            "stop": "refund_stopped",
+                            "component": comp,
+                        }
+                    ],
+                )
+            self.assertEqual(bad_store.exception.kind, "store")
+
+    def test_record_try_inputs_captures_fs_http_clock_random_and_redacts_secrets(self) -> None:
+        def handle(req: http.server.BaseHTTPRequestHandler) -> None:
+            length = int(req.headers.get("Content-Length", "0"))
+            body_in = req.rfile.read(length).decode("utf-8") if length else ""
+            payload = json.dumps({"receipt": "re_py_logged", "echo": body_in}).encode("utf-8")
+            req.send_response(200)
+            req.send_header("Content-Type", "application/json")
+            req.send_header("Set-Cookie", "sid=super-secret-cookie; HttpOnly")
+            req.send_header("X-Trace", "trace-py-42")
+            req.send_header("Content-Length", str(len(payload)))
+            req.end_headers()
+            req.wfile.write(payload)
+
+        _port, origin, close_srv = start_http_server(handle)
+        try:
+            with tempfile.TemporaryDirectory(prefix="caveat-py-try-inputs-") as tmp:
+                root = pathlib.Path(tmp)
+                store_dir = root / "store"
+                docs_dir = root / "secret-host-docs-dir"
+                out_dir = root / "secret-host-out-dir"
+                docs_dir.mkdir()
+                out_dir.mkdir()
+                doc_text = "Runtime dependencies: present (uses libfoo 2.1).\n"
+                bin_bytes = b"\x00\x01\x02\xff"
+                (docs_dir / "doc.txt").write_bytes(doc_text.encode("utf-8"))
+                (docs_dir / "blob.bin").write_bytes(bin_bytes)
+
+                eng_dir = root / "eng"
+                eng_dir.mkdir()
+                eng = write_test_engine_module(
+                    eng_dir,
+                    "_ti_full_eng",
+                    f"""
+import json
+
+def run_component(_bytes, mode, req, bridge, _grant):
+    if mode == "lookup":
+        bridge.report("refunded", json.dumps({{"receipt": f"re_py_lookup_{{req['revision']}}"}}))
+        return
+    assert bridge.waiting() is True
+    bridge.wasi_fs_stat(0, "doc.txt")
+    bridge.wasi_fs_readdir(0, "")
+    opened = bridge.wasi_fs_open(0, "doc.txt")
+    bridge.wasi_fs_read(opened["fd"], 0, 4096)
+    bridge.wasi_fs_close(opened["fd"])
+    b_open = bridge.wasi_fs_open(0, "blob.bin")
+    bridge.wasi_fs_read(b_open["fd"], 0, 64)
+    bridge.wasi_fs_close(b_open["fd"])
+    w_open = bridge.wasi_fs_open(1, "note.txt", create=True, truncate=True, write=True)
+    bridge.wasi_fs_write(w_open["fd"], 0, b"wrote-note")
+    bridge.wasi_fs_close(w_open["fd"])
+
+    sec, _ns = bridge.wasi_wall_clock_now()
+    assert sec > 0
+    assert bridge.wasi_monotonic_clock_now() > 0
+    assert len(bridge.wasi_random_bytes(16)) == 16
+    bridge.wasi_insecure_seed()
+
+    res = bridge.wasi_http_request(
+        "POST",
+        "{origin}/",
+        headers=[
+            ("Authorization", "Bearer top-secret-token"),
+            ("Cookie", "session=abc123"),
+            ("X-Api-Key", "sk-live-secret"),
+            ("X-Goog-Api-Key", "AIza-goog-header-secret"),
+            ("X-Auth-Token", "tok-secret"),
+            ("X-Amz-Security-Token", "amz-sec-tok"),
+            ("X-Client-Secret", "cli-sec-val"),
+            ("X-Session-Id", "sess-secret-99"),
+            ("Idempotency-Key", "idem-visible-1"),
+            ("X-Public", "visible-value"),
+        ],
+        body=b'{{"amount":50}}',
+        path="/charge?order=TI-1&api_key=sk-url-secret&key=AIza-url-key&accessToken=tok-url-secret&sig=hmac-url-sig",
+    )
+    assert res["ok"] and res["status"] == 200
+    # Refused report in perform, then settle in lookup.
+    bridge.report("approve", json.dumps({{"order": "FORGED"}}))
+""",
+                )
+                comp = build_component_binary(
+                    imports=(
+                        HOST_INTERFACE,
+                        "wasi:filesystem/preopens@0.2.2",
+                        "wasi:http/outgoing-handler@0.2.2",
+                    ),
+                    tag="py-ti-full",
+                )
+                expected_sha = hashlib.sha256(comp).hexdigest()
+                with caveat.open_runner(
+                    REFUND_PROGRAM,
+                    store_dir,
+                    agent="runner",
+                    generate_key=lambda _ctx: "rk_py_ti_full",
+                    record_try_inputs=True,
+                    box=caveat.create_wasmtime_box(eng),
+                    tasks=[
+                        {
+                            "agent": "payments",
+                            "answers": "refund",
+                            "start": "refund_started",
+                            "stop": "refund_stopped",
+                            "attempts": 1,
+                            "timeout": 5.0,
+                            "component": comp,
+                            "grant": {
+                                "http": [origin],
+                                "allow_loopback_http": True,
+                                "clock": True,
+                                "random": True,
+                                "dirs": [
+                                    {"path": str(docs_dir), "guest": "/docs", "mode": "ro"},
+                                    {"path": str(out_dir), "guest": "/out", "mode": "rw"},
+                                ],
+                            },
+                        }
+                    ],
+                ) as runner:
+                    runner.send("request_refund", {"order": "TI-1", "amount": 50}, agent="support")
+                    runner.send("approve", {"order": "TI-1"}, agent="manager")
+                    runner.idle()
+                    self.assertEqual(runner.view()["bindings"]["refund"]["status"], "paid or failed")
+
+                raw = (store_dir / "try-inputs.jsonl").read_text(encoding="utf-8")
+                for forbidden in (
+                    "secret-host-docs-dir",
+                    "secret-host-out-dir",
+                    "top-secret-token",
+                    "session=abc123",
+                    "sk-live-secret",
+                    "AIza-goog-header-secret",
+                    "tok-secret",
+                    "amz-sec-tok",
+                    "cli-sec-val",
+                    "sess-secret-99",
+                    "super-secret-cookie",
+                    "sk-url-secret",
+                    "AIza-url-key",
+                    "tok-url-secret",
+                    "hmac-url-sig",
+                ):
+                    self.assertNotIn(forbidden, raw)
+
+                records = [json.loads(line) for line in raw.strip().splitlines()]
+                self.assertEqual(len(records), 2)
+                perf, look = records
+                self.assertEqual(perf["schema"], caveat.TRY_INPUTS_SCHEMA)
+                self.assertEqual(perf["id"], "refund@1")
+                self.assertEqual(perf["series"], "refund")
+                self.assertEqual(perf["revision"], 1)
+                self.assertEqual(perf["key"], "rk_py_ti_full")
+                self.assertEqual(perf["agent"], "payments")
+                self.assertEqual(perf["step"], "perform")
+                self.assertEqual(perf["attempt"], 1)
+                self.assertEqual(perf["component_sha256"], expected_sha)
+                self.assertEqual(perf["outcome"], "returned")
+                self.assertFalse(perf["truncated"])
+                self.assertEqual(
+                    perf["grant"],
+                    {
+                        "http": [origin],
+                        "dirs": [{"guest": "/docs", "mode": "ro"}, {"guest": "/out", "mode": "rw"}],
+                        "clock": True,
+                        "random": True,
+                        "memory_mb": 64,
+                    },
+                )
+
+                by_op = lambda op: [e for e in perf["inputs"] if e["op"] == op]
+                self.assertEqual([e["result"] for e in by_op("waiting")], [True])
+                reads = by_op("fs_read")
+                self.assertEqual(reads[0]["dir"], "/docs")
+                self.assertEqual(reads[0]["path"], "doc.txt")
+                self.assertEqual(reads[0]["utf8"], doc_text)
+                self.assertEqual(reads[0]["sha256"], hashlib.sha256(doc_text.encode("utf-8")).hexdigest())
+                self.assertEqual(reads[1]["path"], "blob.bin")
+                self.assertNotIn("utf8", reads[1])
+                self.assertEqual(reads[1]["bytes"], len(bin_bytes))
+
+                writes = by_op("fs_write")
+                self.assertEqual(writes[0]["dir"], "/out")
+                self.assertEqual(writes[0]["path"], "note.txt")
+                self.assertEqual(writes[0]["written"], 10)
+                self.assertEqual(writes[0]["sha256"], hashlib.sha256(b"wrote-note").hexdigest())
+
+                self.assertEqual(len(by_op("clock_wall")), 1)
+                self.assertEqual(len(by_op("clock_monotonic")), 1)
+                self.assertEqual(by_op("random_bytes")[0]["bytes"], 16)
+                self.assertEqual(len(by_op("insecure_seed")), 1)
+
+                http_call = by_op("http")[0]
+                self.assertEqual(http_call["method"], "POST")
+                self.assertEqual(
+                    http_call["url"],
+                    f"{origin}/charge?order=TI-1&api_key=[REDACTED]&key=[REDACTED]&accessToken=[REDACTED]&sig=[REDACTED]",
+                )
+                self.assertTrue(http_call["ok"])
+                self.assertEqual(http_call["status"], 200)
+                self.assertEqual(http_call["request_body"]["utf8"], '{"amount":50}')
+                self.assertEqual(json.loads(http_call["response_body"]["utf8"])["receipt"], "re_py_logged")
+                req_hdr = {k.lower(): v for k, v in http_call["request_headers"]}
+                self.assertEqual(req_hdr["authorization"], "[REDACTED]")
+                self.assertEqual(req_hdr["cookie"], "[REDACTED]")
+                self.assertEqual(req_hdr["x-api-key"], "[REDACTED]")
+                self.assertEqual(req_hdr["x-goog-api-key"], "[REDACTED]")
+                self.assertEqual(req_hdr["x-auth-token"], "[REDACTED]")
+                self.assertEqual(req_hdr["x-amz-security-token"], "[REDACTED]")
+                self.assertEqual(req_hdr["x-client-secret"], "[REDACTED]")
+                self.assertEqual(req_hdr["x-session-id"], "[REDACTED]")
+                self.assertEqual(req_hdr["idempotency-key"], "idem-visible-1")
+                self.assertEqual(req_hdr["x-public"], "visible-value")
+                resp_hdr = {k.lower(): v for k, v in http_call["response_headers"]}
+                self.assertEqual(resp_hdr["set-cookie"], "[REDACTED]")
+                self.assertEqual(resp_hdr["x-trace"], "trace-py-42")
+
+                self.assertEqual(by_op("report")[0]["outcome"], "refused")
+                self.assertEqual(by_op("report")[0]["rejection"]["code"], "unknown_event")
+
+                self.assertEqual(look["step"], "lookup")
+                self.assertNotIn("attempt", look)
+                self.assertEqual(len(look["inputs"]), 1)
+                self.assertEqual(look["inputs"][0]["outcome"], "accepted")
+                self.assertEqual(look["inputs"][0]["payload"], {"receipt": "re_py_lookup_1", "revision": 1})
+        finally:
+            close_srv()
+
+    def test_record_try_inputs_caps_and_write_error_isolation(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="caveat-py-try-inputs-caps-") as tmp:
+            root = pathlib.Path(tmp)
+            docs_dir = root / "docs"
+            docs_dir.mkdir()
+            big_payload = "A" * (70 * 1024)
+            (docs_dir / "big.txt").write_text(big_payload, encoding="utf-8")
+
+            eng = write_test_engine_module(
+                root,
+                "_ti_caps_eng",
+                """
+import json
+
+def run_component(_bytes, mode, _req, bridge, _grant):
+    if mode != "perform":
+        return
+    opened = bridge.wasi_fs_open(0, "big.txt")
+    bridge.wasi_fs_read(opened["fd"], 0, 80000)
+    bridge.wasi_fs_close(opened["fd"])
+    for _ in range(270):
+        bridge.waiting()
+    bridge.report("refunded", json.dumps({"receipt": "re_py_capped"}))
+""",
+            )
+            comp = build_component_binary(
+                imports=(HOST_INTERFACE, "wasi:filesystem/preopens@0.2.2"),
+                tag="py-ti-caps",
+            )
+            mem = caveat.MemoryStore()
+            with caveat.open_runner(
+                REFUND_PROGRAM,
+                mem,
+                agent="runner",
+                record_try_inputs=True,
+                box=caveat.create_wasmtime_box(eng),
+                tasks=[
+                    {
+                        "agent": "payments",
+                        "answers": "refund",
+                        "start": "refund_started",
+                        "stop": "refund_stopped",
+                        "attempts": 1,
+                        "timeout": 5.0,
+                        "component": comp,
+                        "grant": {"dirs": [{"path": str(docs_dir), "guest": "/docs", "mode": "ro"}]},
+                    }
+                ],
+            ) as runner:
+                runner.send("request_refund", {"order": "CAP-1", "amount": 15}, agent="support")
+                runner.send("approve", {"order": "CAP-1"}, agent="manager")
+                runner.idle()
+                self.assertEqual(runner.view()["bindings"]["refund"]["status"], "paid or failed")
+
+            records = [json.loads(l) for l in mem.read_try_inputs()]
+            self.assertEqual(len(records), 1)
+            rec = records[0]
+            self.assertTrue(rec["truncated"])
+            self.assertEqual(len(rec["inputs"]), 256)
+            self.assertGreaterEqual(rec["omitted_events"], 15)
+            big_read = next(e for e in rec["inputs"] if e["op"] == "fs_read")
+            self.assertEqual(big_read["bytes"], len(big_payload))
+            self.assertEqual(big_read["sha256"], hashlib.sha256(big_payload.encode("utf-8")).hexdigest())
+            self.assertEqual(len(big_read["utf8"]), 65536)
+            self.assertTrue(big_read["bytes_truncated"])
+
+            # Failing append_try_input triggers on_error(step="try_inputs") without breaking settlement.
+            class _FailingStore(caveat.MemoryStore):
+                def append_try_input(self, line: str) -> None:
+                    raise OSError("disk full on try-inputs")
+
+            errors: List[Dict[str, Any]] = []
+            with caveat.open_runner(
+                REFUND_PROGRAM,
+                _FailingStore(),
+                agent="runner",
+                record_try_inputs=True,
+                on_error=lambda info: errors.append(dict(info)),
+                box=caveat.create_wasmtime_box(eng),
+                tasks=[
+                    {
+                        "agent": "payments",
+                        "answers": "refund",
+                        "start": "refund_started",
+                        "stop": "refund_stopped",
+                        "attempts": 1,
+                        "timeout": 5.0,
+                        "component": comp,
+                        "grant": {"dirs": [{"path": str(docs_dir), "guest": "/docs", "mode": "ro"}]},
+                    }
+                ],
+            ) as runner2:
+                runner2.send("request_refund", {"order": "CAP-2", "amount": 15}, agent="support")
+                runner2.send("approve", {"order": "CAP-2"}, agent="manager")
+                runner2.idle()
+                self.assertEqual(runner2.view()["bindings"]["refund"]["status"], "paid or failed")
+            self.assertEqual(len(errors), 1)
+            self.assertEqual(errors[0]["step"], "try_inputs")
+            self.assertEqual(errors[0]["id"], "refund@1")
+            self.assertIn("disk full on try-inputs", str(errors[0]["error"]))
+
+    def test_record_try_inputs_counts_long_urls_headers_and_paths_toward_256kib_cap(self) -> None:
+        def handle(req: http.server.BaseHTTPRequestHandler) -> None:
+            req.send_response(200)
+            req.send_header("Content-Type", "text/plain")
+            req.send_header("Content-Length", "2")
+            req.end_headers()
+            req.wfile.write(b"ok")
+
+        _port, origin, close_srv = start_http_server(handle)
+        try:
+            with tempfile.TemporaryDirectory(prefix="caveat-py-try-inputs-meta-cap-") as tmp:
+                root = pathlib.Path(tmp)
+                docs_dir = root / "docs"
+                docs_dir.mkdir()
+                eng_dir = root / "eng"
+                eng_dir.mkdir()
+                eng = write_test_engine_module(
+                    eng_dir,
+                    "_ti_meta_cap_eng",
+                    f"""
+import json
+
+def run_component(_bytes, mode, _req, bridge, _grant):
+    if mode != "perform":
+        return
+    big_path = "p" * 4000
+    for i in range(40):
+        bridge.wasi_fs_stat(0, f"{{big_path}}/{{i}}")
+    big_hdr = "h" * 4000
+    big_query = "/q?v=" + ("x" * 6000)
+    for i in range(40):
+        bridge.wasi_http_request(
+            "GET",
+            "{origin}/",
+            headers=[("X-Pad-1", big_hdr), ("X-Pad-2", big_hdr)],
+            path=f"{{big_query}}&i={{i}}",
+        )
+    bridge.report("refunded", json.dumps({{"receipt": "re_py_bounded_meta"}}))
+""",
+                )
+                comp = build_component_binary(
+                    imports=(
+                        HOST_INTERFACE,
+                        "wasi:filesystem/preopens@0.2.2",
+                        "wasi:http/outgoing-handler@0.2.2",
+                    ),
+                    tag="py-ti-meta-cap",
+                )
+                mem = caveat.MemoryStore()
+                with caveat.open_runner(
+                    REFUND_PROGRAM,
+                    mem,
+                    agent="runner",
+                    record_try_inputs=True,
+                    box=caveat.create_wasmtime_box(eng),
+                    tasks=[
+                        {
+                            "agent": "payments",
+                            "answers": "refund",
+                            "start": "refund_started",
+                            "stop": "refund_stopped",
+                            "attempts": 1,
+                            "timeout": 10.0,
+                            "component": comp,
+                            "grant": {
+                                "http": [origin],
+                                "allow_loopback_http": True,
+                                "dirs": [{"path": str(docs_dir), "guest": "/docs", "mode": "ro"}],
+                            },
+                        }
+                    ],
+                ) as runner:
+                    runner.send("request_refund", {"order": "META-1", "amount": 15}, agent="support")
+                    runner.send("approve", {"order": "META-1"}, agent="manager")
+                    runner.idle()
+                    self.assertEqual(runner.view()["bindings"]["refund"]["status"], "paid or failed")
+
+                raw_lines = mem.read_try_inputs()
+                self.assertEqual(len(raw_lines), 1)
+                line_bytes = len(raw_lines[0].encode("utf-8"))
+                self.assertLessEqual(line_bytes, 262_144, f"try-inputs line ({line_bytes} bytes) exceeded 256 KiB cap")
+                rec = json.loads(raw_lines[0])
+                self.assertTrue(rec["truncated"])
+                self.assertGreater(rec["omitted_events"], 0)
+        finally:
+            close_srv()
+
+    def test_cli_run_record_try_inputs_flag(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="caveat-py-cli-ti-") as tmp:
+            root = pathlib.Path(tmp)
+            prog = root / "refund.cav"
+            comp = root / "pay.wasm"
+            store = root / "store"
+            tasks_py = root / "tasks_mod.py"
+            eng_py = root / "cli_ti_eng.py"
+            prog.write_text(REFUND_PROGRAM, encoding="utf-8")
+            comp.write_bytes(build_component_binary(imports=(HOST_INTERFACE,), tag="py-cli-ti"))
+            eng_py.write_text(
+                "import json\n"
+                "def run_component(_b, mode, req, bridge, _g):\n"
+                "    if mode == 'perform':\n"
+                "        bridge.waiting()\n"
+                "        bridge.report('refunded', json.dumps({'receipt': 're_py_cli_' + str(req['revision'])}))\n",
+                encoding="utf-8",
+            )
+            tasks_py.write_text(
+                "import importlib.util, pathlib, caveat_lang as caveat\n"
+                f"spec = importlib.util.spec_from_file_location('cli_ti_eng', {str(eng_py)!r})\n"
+                "mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)\n"
+                "agent = 'runner'\n"
+                "box = caveat.create_wasmtime_box(mod)\n"
+                "tasks = [{'agent': 'payments', 'answers': 'refund', 'start': 'refund_started', "
+                f"'stop': 'refund_stopped', 'component': {str(comp)!r}}}]\n",
+                encoding="utf-8",
+            )
+            stdin_lines = (
+                json.dumps({"id": 1, "op": "dispatch", "event": "request_refund", "payload": {"order": "CLI-TI", "amount": 25}, "agent": "support"}) + "\n"
+                + json.dumps({"id": 2, "op": "dispatch", "event": "approve", "payload": {"order": "CLI-TI"}, "agent": "manager"}) + "\n"
+                + json.dumps({"id": 3, "op": "idle"}) + "\n"
+                + json.dumps({"id": 4, "op": "close"}) + "\n"
+            )
+            proc = subprocess.run(
+                [sys.executable, "-m", "caveat_lang", "run", "--record-try-inputs", "--tasks", str(tasks_py), "--store", str(store), str(prog)],
+                input=stdin_lines,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            records = [json.loads(l) for l in (store / "try-inputs.jsonl").read_text(encoding="utf-8").strip().splitlines()]
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0]["schema"], caveat.TRY_INPUTS_SCHEMA)
+            self.assertEqual(records[0]["step"], "perform")
+            self.assertEqual([e["op"] for e in records[0]["inputs"]], ["waiting", "report"])
+            self.assertEqual(records[0]["inputs"][1]["outcome"], "accepted")
 
 
 if __name__ == "__main__":

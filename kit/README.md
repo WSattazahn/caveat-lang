@@ -633,7 +633,11 @@ idempotency keys, retries, `lookup` and `needsAttention()` handoff.
 Boxed WebAssembly tasks (`caveat run --component`) also need
 `@bytecodealliance/jco`, which this package does not install: add it to your
 project (`npm install @bytecodealliance/jco`) and run `caveat run` from that
-folder, which also works through `npx`.
+folder, which also works through `npx`. Passing `recordTryInputs: true` (or
+`caveat run --record-try-inputs`) optionally records each boxed try's inputs,
+host calls and reports to `try-inputs.jsonl` (`caveat-try-inputs/0.1`,
+`TRY_INPUTS_SCHEMA`) beside `events.jsonl` with sensitive HTTP headers redacted
+and host filesystem paths omitted (off by default).
 
 ## TypeScript and bundlers
 
