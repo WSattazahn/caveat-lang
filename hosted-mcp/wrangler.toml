@@ -32,8 +32,8 @@ namespace_id = "4021"
 binding = "MCP_USAGE"
 dataset = "caveat_mcp_usage"
 
-# Keep the existing request metadata logs for the initial one-week
-# reconciliation. Disable invocation logs after comparing the counts.
+# Keep existing request metadata logs until December 15, 2026 to compare
+# counts. Disable invocation logs on that date and update the privacy notice.
 # Never log submitted programs, events, tool responses, or prompts.
 [observability]
 enabled = true

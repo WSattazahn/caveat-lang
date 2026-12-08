@@ -84,12 +84,10 @@ ORDER BY day DESC, phase, method, tool, outcome
   smoke tests, record the time window and known calls separately; an unlabelled
   call cannot be reliably attributed to an independent user. These counts do
   not estimate unique people, active installations, or intent.
-- Initial rollout: keep existing invocation logs for about one week to compare
+- Initial rollout: keep existing invocation logs until December 15, 2026 to compare
   the aggregate request totals and recognizable calls over the same time
   range. Restrict access to logs because Cloudflare request metadata can include
-  IPs and headers. Do not export raw records into reports. Once reconciled,
-  disable detailed invocation logs and update this config and privacy notice
-  accordingly. Analytics Engine remains enabled independently.
+  IPs and headers. Do not export raw records into reports. Compare daily totals so that no raw records need to be retained beyond Cloudflare's retention period. On December 15, disable detailed invocation logs and update both the Wrangler config and privacy notice in the same PR, even if some comparisons are inconclusive. Analytics Engine remains enabled independently.
 
 See [Cloudflare Analytics Engine](https://developers.cloudflare.com/analytics/analytics-engine/get-started/)
 and its [sampling guidance](https://developers.cloudflare.com/analytics/analytics-engine/sampling/).
