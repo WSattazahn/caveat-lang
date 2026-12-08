@@ -8,7 +8,7 @@ Most programs and agents act on evidence, then lose track of *why*. Later a tool
 
 Caveat is an embeddable rules language and WebAssembly runtime (Node.js, browser, MCP, Python, no npm dependencies, no Rust needed to install) built for decisions that may need taking back. Every value carries the evidence and caveats it was computed from; every committed decision freezes its exact grounds; and when evidence is withdrawn or qualified later, rules you write reopen the affected decisions without erasing history.
 
-Caveat addresses a problem shared by **truth maintenance**, belief revision, and **decision provenance** (decision lineage): what should be reconsidered when evidence is corrected? Unlike a general-purpose truth-maintenance or inference engine, Caveat keeps a committed decision separately from current evidence and uses authored policy to determine what reopens. See [Related work](docs/RELATED_WORK.md) for the connections to classical truth-maintenance systems and provenance-aware computation.
+If you know these fields: Caveat addresses a problem shared by truth maintenance, belief revision, and decision provenance (decision lineage): what should be reconsidered when evidence is corrected? Unlike a general-purpose truth-maintenance or inference engine, Caveat keeps a committed decision separately from current evidence and uses authored policy to determine what reopens. See [Related work](docs/RELATED_WORK.md) for the connections to classical truth-maintenance systems and provenance-aware computation.
 
 [Limits](docs/LIMITS.md) states up front what Caveat does **not** do (verify that evidence is true, sign saves, or authenticate who sent an event) and what it costs.
 
