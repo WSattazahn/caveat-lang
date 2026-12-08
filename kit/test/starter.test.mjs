@@ -619,3 +619,85 @@ test('a process killed mid-run with log: true recovers from its lock and log, an
     assert.equal(report.events.length, finalSequence);
   }
 });
+
+test('caveat review and review --all work on a starter log: true store (with declared agents) and match serve --log', async t => {
+  const cli = fileURLToPath(new URL('../bin/caveat.mjs', import.meta.url));
+  const reviewProgram = `
+claim refund_warranted;
+evidence order_record from "the order system";
+evidence customer_email from "the customer's email";
+evidence delivery_scan from "the carrier's signed delivery scan";
+caveat self_reported consequence material;
+self_reported qualifies customer_email;
+decisions refund limit 4;
+state price = 0 min 0 max 500;
+state missing = 0 min 0 max 5;
+agent intake sends receive_email, receive_order;
+agent reviewer sends approve_refund, record_fraud;
+event receive_email amount min 1 max 500;
+event receive_order;
+event approve_refund;
+event record_fraud;
+on receive_order reveal order_record supports refund_warranted;
+on receive_order set price = qualified(80, order_record);
+on receive_email reveal customer_email supports refund_warranted;
+on receive_email set missing = qualified(1, customer_email);
+on approve_refund when missing >= 1
+  commit refund because enough using price * missing retaining self_reported;
+on record_fraud reveal delivery_scan opposes refund_warranted;
+on record_fraud resolve refund = 0 because delivery_scan materialized self_reported;
+`;
+  const where = await directory(t);
+  const programFile = path.join(where, 'refund.cav');
+  await writeFile(programFile, reviewProgram);
+
+  const host = await openHost({ runtime: real, source: reviewProgram, store: await fileStore(where), log: true });
+  try {
+    const intake = host.scope(['receive_email', 'receive_order'], { agent: 'intake' });
+    const reviewer = host.scope(['approve_refund', 'record_fraud'], { agent: 'reviewer' });
+    assert.equal((await intake.send('receive_email', { amount: 80 })).accepted, true);
+    assert.equal((await host.send('receive_order', {}, { agent: 'reviewer' })).accepted, false);
+    assert.equal((await intake.send('receive_order')).accepted, true);
+    assert.equal((await reviewer.send('approve_refund')).accepted, true);
+    assert.equal((await reviewer.send('record_fraud')).accepted, true);
+  } finally { await host.close(); }
+
+  const logFile = path.join(where, 'events.jsonl');
+  const single = spawnSync(process.execPath, [cli, 'review', '--json', programFile, 'refund@1', logFile], { encoding: 'utf8' });
+  assert.equal(single.status, 0, single.stderr);
+  const starterReport = JSON.parse(single.stdout);
+  assert.equal(starterReport.revision, 'refund@1');
+  assert.equal(starterReport.value, 80);
+  assert.equal(starterReport.decided_by.agent, 'reviewer');
+  assert.deepEqual(starterReport.decisive.map(item => item.evidence), [['customer_email']]);
+  assert.deepEqual(starterReport.value_only.map(item => item.evidence), [['order_record']]);
+  assert.deepEqual(starterReport.came_true, [{ caveat: 'self_reported', carried_by: ['customer_email'], decisive: true }]);
+
+  const all = spawnSync(process.execPath, [cli, 'review', '--all', '--json', where], { encoding: 'utf8' });
+  assert.equal(all.status, 0, all.stderr);
+  const entries = all.stdout.trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].revision, 'refund@1');
+  assert.equal(entries[0].decided_by.agent, 'reviewer');
+  assert.deepEqual(entries[0].came_true, [{ caveat: 'self_reported', carried_by: ['customer_email'], decisive: true }]);
+
+  // Same events driven through caveat serve --log produce byte-identical events.jsonl and matching review output.
+  const serveDir = await directory(t);
+  const serveLog = path.join(serveDir, 'events.jsonl');
+  const served = spawnSync(process.execPath, [cli, 'serve', '--log', serveLog, programFile], {
+    input: [
+      { id: 1, op: 'dispatch', event: 'receive_email', payload: { amount: 80 }, agent: 'intake' },
+      { id: 2, op: 'dispatch', event: 'receive_order', agent: 'reviewer' },
+      { id: 3, op: 'dispatch', event: 'receive_order', agent: 'intake' },
+      { id: 4, op: 'dispatch', event: 'approve_refund', agent: 'reviewer' },
+      { id: 5, op: 'dispatch', event: 'record_fraud', agent: 'reviewer' },
+      { id: 6, op: 'close' },
+    ].map(req => JSON.stringify(req)).join('\n') + '\n',
+    encoding: 'utf8',
+  });
+  assert.equal(served.status, 0, served.stderr);
+  assert.equal(await readFile(serveLog, 'utf8'), await readFile(logFile, 'utf8'));
+  const serveReviewed = spawnSync(process.execPath, [cli, 'review', '--json', programFile, 'refund@1', serveLog], { encoding: 'utf8' });
+  assert.equal(serveReviewed.status, 0, serveReviewed.stderr);
+  assert.deepEqual(JSON.parse(serveReviewed.stdout), starterReport);
+});

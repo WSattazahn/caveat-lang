@@ -43,6 +43,7 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
 | Agent named on an event (from 1.4.0) | Host | The host's word, not authenticated: the runtime checks that the program lets that agent send the event and records the name, not who really sent it ([Agents 0.1](../spec/caveat-agents-0.1.md)) |
 | Saves | Whoever stored them | Untrusted data checked against the program, not authenticated |
 | Starter event log and lock file (`events.jsonl`, `store.lock`) | Whoever writes the store directory | Untrusted JSON lines verified against the checkpoint's `log_sha256` and replayed through normal event rules; never authenticated |
+| `caveat serve --log` event log | Whoever writes the log file | Untrusted JSON lines replayed through normal event rules (and verified against `--state` when both are used); never authenticated; single-writer concurrency is the host's responsibility |
 | Task code (`caveat-lang/run`, `caveat run`, `caveat_lang.run`, `python -m caveat_lang run`; from 1.7.0) | Host author (their own JavaScript or Python module or functions) | Trusted host code invoked by the task runner alone with the process's access; never loaded or run by any other Caveat surface |
 | Boxed WebAssembly task components (`.wasm`; `caveat-lang/box` and `caveat_lang.create_wasmtime_box`, from 1.7.0) | Third-party, generated or untrusted task author | Untrusted executable code confined to `caveat:task/host@0.1.0` (`spec/wit/caveat-task-0.1.0.wit`) plus explicit operator `grant` capabilities ([boxed tasks design](design/boxed-tasks.md)); never given the store, ambient host access or runner code paths |
 | Runner operational state (`runner.json`; from 1.7.0) | Whoever writes the store directory | Untrusted JSON verified for schema and `source_sha256`, never read by the Caveat record; tracks try counts, `lookup` calls and refused starts/reports across restarts |
@@ -136,6 +137,14 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
   atomically. The nonce identifies the lock instance on loopback and grants no
   access to the store. `caveat_lang/_store.py` is the only Python module in the
   wheel permitted filesystem or loopback socket imports.
+- `caveat serve --log FILE` writes accepted events in the same JSONL format
+  (`{ event, payload, [agent] }`, synced per line) so `caveat review` and
+  `caveat explain` can inspect a `serve` session's history. On startup it
+  truncates a torn trailing line, replays the log (verifying prefix agreement
+  with `--state` when both are given), and disables `restore` so the log stays
+  contiguous. Unlike the starter store's `store.lock`, `caveat serve --log`
+  does not hold a cross-process lock; the host must not run two writers against
+  the same `--log` file, and the log is not authenticated at rest.
 
 ### The local HTTP server (`caveat serve --http`)
 

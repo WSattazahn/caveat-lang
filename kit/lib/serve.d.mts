@@ -16,6 +16,13 @@ import type {
 
 export declare const SERVE_SCHEMA: 'caveat-serve/0.1';
 
+/** One accepted dispatch event, in the `{ event, payload, [agent] }` event-log shape. */
+export interface ServeAcceptedEvent {
+  event: string;
+  payload: Record<string, JsonValue>;
+  agent?: string;
+}
+
 export interface ServeOptions {
   runtime: CaveatRuntime;
   source: string;
@@ -28,6 +35,10 @@ export interface ServeOptions {
   restore?: string | null;
   /** Explicit interpretation of an older save; requires `restore`. Newly saved text records the selection. */
   restoreOptions?: RestoreOptions;
+  /** Whether the `restore` operation is allowed (default `true`; false when an event log is active). */
+  allowRestore?: boolean;
+  /** Called synchronously when a `dispatch` request is accepted, with its normalized event-log record. */
+  onAccepted?: ((entry: ServeAcceptedEvent) => void) | null;
 }
 
 /** The first line to write. */

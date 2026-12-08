@@ -144,7 +144,8 @@ read and write the exact same files:
   and `archive.jsonl`. No lock is held.
 - **With `log: true` / `log=True`:** every accepted event appends one synced
   JSON line (`event`, `payload`, optional `agent`) to `events.jsonl` — readable
-  directly by `caveat explain PROGRAM ledger-store/events.jsonl` — beside a
+  directly by `caveat explain PROGRAM ledger-store/events.jsonl` and
+  `caveat review PROGRAM DECISION@1 ledger-store/events.jsonl` — beside a
   `caveat-starter-log-checkpoint/0.1` checkpoint carrying `log_sha256`. An
   event is `durable` once its line lands in `events.jsonl`; on restart, any
   complete lines past the checkpoint replay automatically. Both Node and
@@ -158,22 +159,23 @@ read and write the exact same files:
 Any language that can run a subprocess or make HTTP requests can drive a
 session with `caveat serve` ([Serve 0.1](../spec/caveat-serve-0.1.md)):
 
-### Stdio JSON lines (`caveat serve PROGRAM [--state FILE]`)
+### Stdio JSON lines (`caveat serve PROGRAM [--state FILE] [--log FILE]`)
 
 Start `caveat-lang serve program.cav` (adding `--state state.json` to persist
-across restarts). Send one JSON request object per line on stdin and read one
+across restarts and/or `--log events.jsonl` to append each accepted event as a
+JSON line readable by `caveat review` and `caveat explain`). Send one JSON request object per line on stdin and read one
 JSON response object per line on stdout. No socket is opened; stdin/stdout
 ownership is the boundary. The
 [Python `caveat serve` example](../kit/examples/agent-evidence/README.md) shows
 a complete client pattern.
 
-### Local HTTP (`caveat serve PROGRAM --http PORT [--state FILE]`)
+### Local HTTP (`caveat serve PROGRAM --http PORT [--state FILE] [--log FILE]`)
 
 For Go, Java, C#, Ruby, shell scripts or anything that prefers HTTP over a
 custom stdio framing loop, start `caveat serve` with `--http`:
 
 ```sh
-npx --no-install caveat-lang serve assessment.cav --http 0 --state assessment.state.json
+npx --no-install caveat-lang serve assessment.cav --http 0 --state assessment.state.json --log assessment.events.jsonl
 ```
 
 It prints one ready JSON line to stdout containing `http.url` (always

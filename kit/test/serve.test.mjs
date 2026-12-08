@@ -946,3 +946,350 @@ test('serve --http reports bind failure, validates CLI flags, and leaves stdio s
     assert.equal(stdio.stdout, expectedLines);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+const reviewableAgentProgram = `
+claim refund_warranted;
+evidence order_record from "the order system";
+evidence customer_email from "the customer's email";
+evidence delivery_scan from "the carrier's signed delivery scan";
+caveat self_reported consequence material;
+self_reported qualifies customer_email;
+decisions refund limit 4;
+state price = 0 min 0 max 500;
+state missing = 0 min 0 max 5;
+agent intake sends receive_email, receive_order;
+agent reviewer sends approve_refund, record_fraud;
+event receive_email amount min 1 max 500;
+event receive_order;
+event approve_refund;
+event record_fraud;
+on receive_order reveal order_record supports refund_warranted;
+on receive_order set price = qualified(80, order_record);
+on receive_email reveal customer_email supports refund_warranted;
+on receive_email set missing = qualified(1, customer_email);
+on approve_refund when missing >= 1
+  commit refund because enough using price * missing retaining self_reported;
+on record_fraud reveal delivery_scan opposes refund_warranted;
+on record_fraud resolve refund = 0 because delivery_scan materialized self_reported;
+`;
+
+test('createServer supports allowRestore: false and onAccepted without changing handle() shape', () => {
+  const accepted = [];
+  const server = createServer({
+    runtime: real,
+    source: reviewableAgentProgram,
+    program: 'refund.cav',
+    allowRestore: false,
+    onAccepted: entry => accepted.push(entry),
+  });
+  const send = req => server.handle(JSON.stringify(req));
+  const saved = send({ id: 0, op: 'save' }).response.save;
+
+  // Accepted dispatch returns the exact { response, exit, changed } shape and invokes onAccepted.
+  const first = send({ id: 1, op: 'dispatch', event: 'receive_email', payload: { amount: 80 }, agent: 'intake' });
+  assert.deepEqual(first, { response: { id: 1, ok: true, outcome: 'accepted', sequence: 1 }, exit: null, changed: true });
+
+  // Rejected dispatch (wrong agent / out of range), malformed request, and read-only ops do not fire onAccepted.
+  const wrongAgent = send({ id: 2, op: 'dispatch', event: 'receive_order', agent: 'reviewer' });
+  assert.equal(wrongAgent.response.outcome, 'rejected');
+  assert.equal(wrongAgent.changed, false);
+  const badRange = send({ id: 3, op: 'dispatch', event: 'receive_email', payload: { amount: 5000 }, agent: 'intake' });
+  assert.equal(badRange.response.outcome, 'rejected');
+  send({ id: 4, op: 'snapshot' });
+  send({ id: 5, op: 'dispatch' });
+
+  // restore is refused with kind: "request" and leaves the session unchanged.
+  const refusedRestore = send({ id: 6, op: 'restore', save: saved });
+  assert.deepEqual(refusedRestore, {
+    response: { id: 6, ok: false, error: { kind: 'request', message: 'restore is disabled when an event log is active' } },
+    exit: null,
+    changed: false,
+  });
+  assert.equal(send({ id: 7, op: 'snapshot' }).response.snapshot.sequence, 1);
+
+  assert.deepEqual(accepted, [{ event: 'receive_email', payload: { amount: 80 }, agent: 'intake' }]);
+  server.close();
+
+  assert.throws(() => createServer({ runtime: real, source: thermostat, allowRestore: 'no' }), TypeError);
+  assert.throws(() => createServer({ runtime: real, source: thermostat, onAccepted: 'nope' }), TypeError);
+});
+
+test('caveat serve --log writes accepted events, recovers from torn lines on restart, and works with caveat review and review --all', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'caveat-serve-log-'));
+  try {
+    const program = path.join(directory, 'refund.cav');
+    const log = path.join(directory, 'events.jsonl');
+    await writeFile(program, reviewableAgentProgram);
+
+    const run1 = spawnSync(process.execPath, [cli, 'serve', '--log', log, program], {
+      input: [
+        JSON.stringify({ id: 1, op: 'dispatch', event: 'receive_email', payload: { amount: 80 }, agent: 'intake' }),
+        JSON.stringify({ id: 2, op: 'dispatch', event: 'receive_order', agent: 'reviewer' }), // rejected: wrong agent
+        JSON.stringify({ id: 3, op: 'dispatch', event: 'receive_order', agent: 'intake' }),
+        JSON.stringify({ id: 4, op: 'restore', save: 'ignored' }), // refused while --log active
+        JSON.stringify({ id: 5, op: 'dispatch', event: 'approve_refund', agent: 'reviewer' }),
+        JSON.stringify({ id: 6, op: 'close' }),
+      ].join('\n') + '\n',
+      encoding: 'utf8',
+    });
+    assert.equal(run1.status, 0, run1.stderr);
+    const out1 = run1.stdout.trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(out1[0].log, { path: log, events: 0 });
+    assert.equal(out1[1].outcome, 'accepted');
+    assert.equal(out1[2].outcome, 'rejected');
+    assert.equal(out1[3].outcome, 'accepted');
+    assert.equal(out1[4].ok, false);
+    assert.equal(out1[4].error.kind, 'request');
+    assert.match(out1[4].error.message, /restore is disabled/);
+    assert.equal(out1[5].outcome, 'accepted');
+    assert.equal(out1[5].sequence, 3);
+
+    const logged1 = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(logged1, [
+      { event: 'receive_email', payload: { amount: 80 }, agent: 'intake' },
+      { event: 'receive_order', payload: {}, agent: 'intake' },
+      { event: 'approve_refund', payload: {}, agent: 'reviewer' },
+    ]);
+
+    // Simulate a crash mid-append: add a torn line without LF, then restart and record the outcome.
+    await writeFile(log, `${await readFile(log, 'utf8')}{"event":"record_fr`);
+    const run2 = spawnSync(process.execPath, [cli, 'serve', '--log', log, program], {
+      input: [
+        JSON.stringify({ id: 1, op: 'explain' }),
+        JSON.stringify({ id: 2, op: 'dispatch', event: 'record_fraud', agent: 'reviewer' }),
+        JSON.stringify({ id: 3, op: 'close' }),
+      ].join('\n') + '\n',
+      encoding: 'utf8',
+    });
+    assert.equal(run2.status, 0, run2.stderr);
+    const out2 = run2.stdout.trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(out2[0].log, { path: log, events: 3 });
+    assert.equal(out2[1].report.sequence, 3);
+    assert.equal(out2[1].report.events.length, 3);
+    assert.equal(out2[2].outcome, 'accepted');
+    assert.equal(out2[2].sequence, 4);
+
+    // Single-ledger caveat review reads the serve log directly.
+    const single = spawnSync(process.execPath, [cli, 'review', '--json', program, 'refund@1', log], { encoding: 'utf8' });
+    assert.equal(single.status, 0, single.stderr);
+    const report = JSON.parse(single.stdout);
+    assert.equal(report.revision, 'refund@1');
+    assert.equal(report.value, 80);
+    assert.equal(report.decided_by.agent, 'reviewer');
+    assert.deepEqual(report.decisive.map(item => item.evidence), [['customer_email']]);
+    assert.deepEqual(report.value_only.map(item => item.evidence), [['order_record']]);
+    assert.deepEqual(report.came_true, [{ caveat: 'self_reported', carried_by: ['customer_email'], decisive: true }]);
+
+    // caveat review --all and caveat find also preserve agent senders on the serve log directory.
+    const all = spawnSync(process.execPath, [cli, 'review', '--all', '--json', directory], { encoding: 'utf8' });
+    assert.equal(all.status, 0, all.stderr);
+    const allEntries = all.stdout.trim().split('\n').map(line => JSON.parse(line));
+    assert.equal(allEntries.length, 1);
+    assert.equal(allEntries[0].revision, 'refund@1');
+    assert.equal(allEntries[0].decided_by.agent, 'reviewer');
+    assert.deepEqual(allEntries[0].came_true, [{ caveat: 'self_reported', carried_by: ['customer_email'], decisive: true }]);
+
+    const found = spawnSync(process.execPath, [cli, 'find', '--json', directory, 'self_reported'], { encoding: 'utf8' });
+    assert.equal(found.status, 0, found.stderr);
+    const foundReport = JSON.parse(found.stdout);
+    assert.equal(foundReport.found.length, 1);
+    assert.equal(foundReport.found[0].revision, 'refund@1');
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('caveat serve --state with --log reconciles across restarts, heals log-ahead crashes, and refuses mismatches', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'caveat-serve-state-log-'));
+  try {
+    const program = path.join(directory, 'thermostat.cav');
+    const state = path.join(directory, 'thermostat.save');
+    const log = path.join(directory, 'events.jsonl');
+    await writeFile(program, thermostat);
+
+    const run1 = spawnSync(process.execPath, [cli, 'serve', '--state', state, '--log', log, program], {
+      input: [
+        JSON.stringify({ id: 1, op: 'dispatch', event: 'read', payload: { value: 17 } }),
+        JSON.stringify({ id: 2, op: 'dispatch', event: 'read', payload: { value: 25 } }),
+        JSON.stringify({ id: 3, op: 'close' }),
+      ].join('\n') + '\n',
+      encoding: 'utf8',
+    });
+    assert.equal(run1.status, 0, run1.stderr);
+    const ready1 = JSON.parse(run1.stdout.trim().split('\n')[0]);
+    assert.deepEqual(ready1.state, { path: state, restored: false });
+    assert.deepEqual(ready1.log, { path: log, events: 0 });
+
+    // Crash-ahead recovery: log has event 3, state is still at sequence 2.
+    await writeFile(log, `${await readFile(log, 'utf8')}${JSON.stringify({ event: 'read', payload: { value: 19 } })}\n`);
+    const run2 = spawnSync(process.execPath, [cli, 'serve', '--state', state, '--log', log, program], {
+      input: [
+        JSON.stringify({ id: 1, op: 'snapshot' }),
+        JSON.stringify({ id: 2, op: 'close' }),
+      ].join('\n') + '\n',
+      encoding: 'utf8',
+    });
+    assert.equal(run2.status, 0, run2.stderr);
+    const out2 = run2.stdout.trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(out2[0].state, { path: state, restored: true });
+    assert.deepEqual(out2[0].log, { path: log, events: 3 });
+    assert.equal(out2[1].snapshot.sequence, 3);
+    assert.deepEqual(out2[1].snapshot.bindings.temperature, { text: '19 C' });
+
+    // State file was healed to sequence 3 before ready: verify by restarting with --state alone.
+    const stateOnly = spawnSync(process.execPath, [cli, 'serve', '--state', state, program], {
+      input: '{"id":1,"op":"snapshot"}\n{"id":2,"op":"close"}\n',
+      encoding: 'utf8',
+    });
+    assert.equal(stateOnly.status, 0, stateOnly.stderr);
+    assert.equal(JSON.parse(stateOnly.stdout.trim().split('\n')[1]).snapshot.sequence, 3);
+
+    // Missing log for non-zero state file is refused with kind: "log".
+    const missingLog = spawnSync(process.execPath, [cli, 'serve', '--state', state, '--log', path.join(directory, 'missing.jsonl'), program], {
+      input: '', encoding: 'utf8',
+    });
+    assert.equal(missingLog.status, 2);
+    assert.equal(JSON.parse(missingLog.stdout).error.kind, 'log');
+
+    // Short log is refused.
+    const shortLog = path.join(directory, 'short.jsonl');
+    await writeFile(shortLog, `${JSON.stringify({ event: 'read', payload: { value: 17 } })}\n`);
+    const shortRes = spawnSync(process.execPath, [cli, 'serve', '--state', state, '--log', shortLog, program], {
+      input: '', encoding: 'utf8',
+    });
+    assert.equal(shortRes.status, 2);
+    assert.equal(JSON.parse(shortRes.stdout).error.kind, 'log');
+    assert.match(JSON.parse(shortRes.stdout).error.message, /fewer than/);
+
+    // Mismatched log of the same length is refused.
+    const wrongLog = path.join(directory, 'wrong.jsonl');
+    await writeFile(wrongLog, [
+      { event: 'read', payload: { value: 17 } },
+      { event: 'read', payload: { value: 25 } },
+      { event: 'read', payload: { value: 22 } },
+    ].map(item => JSON.stringify(item)).join('\n') + '\n');
+    const wrongRes = spawnSync(process.execPath, [cli, 'serve', '--state', state, '--log', wrongLog, program], {
+      input: '', encoding: 'utf8',
+    });
+    assert.equal(wrongRes.status, 2);
+    assert.equal(JSON.parse(wrongRes.stdout).error.kind, 'log');
+    assert.match(JSON.parse(wrongRes.stdout).error.message, /does not match/);
+
+    // Corrupt JSONL and refused event in log are refused with kind: "log".
+    const badJson = path.join(directory, 'bad.jsonl');
+    await writeFile(badJson, 'not-json\n');
+    const badJsonRes = spawnSync(process.execPath, [cli, 'serve', '--log', badJson, program], { input: '', encoding: 'utf8' });
+    assert.equal(badJsonRes.status, 2);
+    assert.equal(JSON.parse(badJsonRes.stdout).error.kind, 'log');
+
+    const refusedLog = path.join(directory, 'refused.jsonl');
+    await writeFile(refusedLog, `${JSON.stringify({ event: 'read', payload: { value: 9999 } })}\n`);
+    const refusedRes = spawnSync(process.execPath, [cli, 'serve', '--log', refusedLog, program], { input: '', encoding: 'utf8' });
+    assert.equal(refusedRes.status, 2);
+    assert.equal(JSON.parse(refusedRes.stdout).error.kind, 'log');
+    assert.match(JSON.parse(refusedRes.stdout).error.message, /not accepted on replay/);
+
+    // Unwritable log path fails cleanly with kind: "log" and does not write a fresh state file.
+    const freshState = path.join(directory, 'never-created.save');
+    const unwritable = spawnSync(process.execPath, [cli, 'serve', '--state', freshState, '--log', path.join(directory, 'no-such-dir', 'events.jsonl'), program], {
+      input: '', encoding: 'utf8',
+    });
+    assert.equal(unwritable.status, 2);
+    assert.equal(JSON.parse(unwritable.stdout).error.kind, 'log');
+    assert.equal(existsSync(freshState), false);
+
+    // Invalid CLI flag combinations exit 2.
+    for (const [args, expected] of [
+      [['serve', '--log'], /--log needs a file/],
+      [['serve', '--http', '0', '--log', log, '--allow-restore', program], /--log cannot be combined with --allow-restore/],
+      [['serve', '--state', log, '--log', log, program], /--log and --state must be different files/],
+      [['validate', '--log', log, program], /unknown option --log for validate/],
+    ]) {
+      const result = spawnSync(process.execPath, [cli, ...args], { input: '', encoding: 'utf8' });
+      assert.equal(result.status, 2, args.join(' '));
+      assert.match(result.stderr, expected, args.join(' '));
+    }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('caveat serve --http --log records history for caveat review and fails with HTTP 500 kind: "log" on log write error', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'caveat-serve-http-log-'));
+  try {
+    const program = path.join(directory, 'refund.cav');
+    const state = path.join(directory, 'refund.save');
+    const log = path.join(directory, 'events.jsonl');
+    await writeFile(program, reviewableAgentProgram);
+
+    const start = () => new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [cli, 'serve', '--http', '0', '--allow-close', '--state', state, '--log', log, program], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stderr.on('data', chunk => { stderr += chunk.toString('utf8'); });
+      child.stdout.on('data', chunk => {
+        stdout += chunk.toString('utf8');
+        const nl = stdout.indexOf('\n');
+        if (nl >= 0) resolve({ child, ready: JSON.parse(stdout.slice(0, nl)), stderr: () => stderr });
+      });
+      child.once('error', reject);
+      child.once('exit', code => { if (!stdout.includes('\n')) reject(new Error(`exited ${code}: ${stderr}`)); });
+    });
+
+    const p1 = await start();
+    try {
+      assert.deepEqual(p1.ready.log, { path: log, events: 0 });
+      assert.deepEqual(p1.ready.state, { path: state, restored: false });
+      const call = body => httpCall(p1.ready.http.port, {
+        headers: { Authorization: `Bearer ${p1.ready.http.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      assert.equal((await call({ id: 1, op: 'dispatch', event: 'receive_email', payload: { amount: 80 }, agent: 'intake' })).json.outcome, 'accepted');
+      assert.equal((await call({ id: 2, op: 'dispatch', event: 'receive_order', agent: 'intake' })).json.outcome, 'accepted');
+      assert.equal((await call({ id: 3, op: 'dispatch', event: 'approve_refund', agent: 'reviewer' })).json.outcome, 'accepted');
+      assert.equal((await call({ id: 4, op: 'close' })).status, 200);
+      assert.equal(await new Promise(resolve => p1.child.once('exit', resolve)), 0);
+    } finally { if (p1.child.exitCode === null) p1.child.kill('SIGKILL'); }
+
+    // Restart over HTTP with --state and --log, record the outcome, and run caveat review.
+    const p2 = await start();
+    try {
+      assert.deepEqual(p2.ready.log, { path: log, events: 3 });
+      assert.deepEqual(p2.ready.state, { path: state, restored: true });
+      const call = body => httpCall(p2.ready.http.port, {
+        headers: { Authorization: `Bearer ${p2.ready.http.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      assert.equal((await call({ id: 1, op: 'dispatch', event: 'record_fraud', agent: 'reviewer' })).json.sequence, 4);
+      assert.equal((await call({ id: 2, op: 'close' })).status, 200);
+      assert.equal(await new Promise(resolve => p2.child.once('exit', resolve)), 0);
+    } finally { if (p2.child.exitCode === null) p2.child.kill('SIGKILL'); }
+
+    const reviewed = spawnSync(process.execPath, [cli, 'review', '--json', program, 'refund@1', log], { encoding: 'utf8' });
+    assert.equal(reviewed.status, 0, reviewed.stderr);
+    const report = JSON.parse(reviewed.stdout);
+    assert.equal(report.decided_by.agent, 'reviewer');
+    assert.deepEqual(report.decisive.map(item => item.evidence), [['customer_email']]);
+    assert.deepEqual(report.value_only.map(item => item.evidence), [['order_record']]);
+    assert.deepEqual(report.came_true, [{ caveat: 'self_reported', carried_by: ['customer_email'], decisive: true }]);
+
+    // Direct startHttpServer appendLog failure returns HTTP 500 kind: "log", skips checkpoint, and exits 1.
+    let checkpointed = false;
+    const server = createServer({ runtime: real, source: thermostat, program: 'thermostat.cav', allowRestore: false });
+    const handle = await startHttpServer({
+      server,
+      port: 0,
+      signals: false,
+      logPath: 'broken.jsonl',
+      appendLog: async () => { throw new Error('no space'); },
+      statePath: 'untouched.save',
+      checkpoint: async () => { checkpointed = true; },
+    });
+    const failed = await httpCall(handle.info.port, {
+      headers: { Authorization: `Bearer ${handle.info.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 9, op: 'dispatch', event: 'read', payload: { value: 17 } }),
+    });
+    assert.equal(failed.status, 500);
+    assert.deepEqual(failed.json, { id: 9, ok: false, error: { kind: 'log', message: 'cannot write broken.jsonl: no space' } });
+    assert.equal(checkpointed, false);
+    assert.equal(await handle.wait(), 1);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
