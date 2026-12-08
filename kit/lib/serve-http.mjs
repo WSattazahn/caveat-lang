@@ -95,6 +95,8 @@ export async function startHttpServer({
   disabledOps = HTTP_DEFAULT_DISABLED_OPS,
   checkpoint = null,
   statePath = null,
+  appendLog = null,
+  logPath = null,
   token = randomBytes(32).toString('hex'),
   signals = true,
 }) {
@@ -226,6 +228,22 @@ export async function startHttpServer({
           return;
         }
         const { response, exit, changed } = await server.handle(body.text);
+        if (changed && appendLog !== null) {
+          try {
+            await appendLog();
+          } catch (error) {
+            closing = true;
+            exitStatus = 1;
+            shouldCloseSession = true;
+            startClosingListener();
+            await sendJson(res, 500, {
+              id: response.id,
+              ok: false,
+              error: { kind: 'log', message: `cannot write ${logPath}: ${error.message}` },
+            }, { Connection: 'close' });
+            return;
+          }
+        }
         if (changed && checkpoint !== null) {
           try {
             await checkpoint();
