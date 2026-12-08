@@ -29,7 +29,10 @@ exercised here. The [three-language authoring trial](../../experiments/task-lang
 now measures detection of four seeded refund mistakes. Its original
 receipt comparison is extended with a separate reported amount, checked
 against the exact approved revision, and a corrected report after refusal.
-Human review, authoring time and the broader Step 4 scenarios remain open.
+The [two-measure evaluation](../../experiments/task-language/two-measures/README.md)
+adds blind record-only wrong-report review and blind agent authoring cost
+(tokens, time, size, and first-time pass) on three unseen `abilities none;`
+tasks; ability-bearing tasks and per-try recorded inputs remain open.
 
 The trial's result gate requires the two stale-report cases to pass their
 source checkers and actually execute. A static rejection in either case fails

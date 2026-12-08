@@ -1,0 +1,63 @@
+scene "Request a tier-based risk audit and record the score and tag reported by auditor.";
+
+claim low_risk;
+
+evidence tier_input from "the requested tier";
+evidence runner_log from "the task runner";
+evidence audit_report from "the auditor risk score";
+
+readings tiers from tier_input limit 16;
+readings starts from runner_log limit 16;
+readings stops from runner_log limit 16;
+readings scores from audit_report limit 16;
+
+decisions audit limit 16;
+identifiers limit 256;
+
+state started = 0;
+state stopped = 0;
+
+agent coordinator sends request_audit;
+agent runner sends audit_started, audit_stopped;
+agent auditor sends audit_scored;
+
+event request_audit tier min 1 max 2;
+event audit_started revision min 1 max 16, key id;
+event audit_stopped revision min 1 max 16;
+event audit_scored revision min 1 max 16, risk_score min 0 max 100, tag id;
+
+on request_audit when committed(audit) and not reopened(audit) and not resolved(audit)
+    reject "An audit is already waiting.";
+on request_audit sample tiers = tier supports low_risk;
+on request_audit when committed(audit) and not reopened(audit)
+    reopen audit because latest(tiers);
+on request_audit commit audit because enough using latest(tiers);
+
+on audit_started when not committed(audit) or reopened(audit) or resolved(audit)
+    reject "No audit is waiting.";
+on audit_started when revision != history_count(audit)
+    reject "This is not the current audit.";
+on audit_started when started == revision
+    reject "This audit has already started.";
+on audit_started sample starts = revision noting key;
+on audit_started set started = revision;
+
+on audit_stopped when resolved(revision(audit, revision))
+    reject "This audit is already resolved.";
+on audit_stopped sample stops = revision;
+on audit_stopped when revision == history_count(audit)
+    set stopped = revision;
+
+on audit_scored when revision != history_count(audit) or reopened(audit)
+    reject "This audit is no longer current.";
+on audit_scored when resolved(revision(audit, revision))
+    reject "This audit is already resolved.";
+on audit_scored when risk_score <= 50
+    sample scores = risk_score supports low_risk noting tag;
+on audit_scored when risk_score > 50
+    sample scores = risk_score opposes low_risk noting tag;
+on audit_scored resolve revision(audit, revision) = risk_score because latest(scores);
+
+bind audit.status = if(not committed(audit), "none",
+    if(reopened(audit), "reopened", if(resolved(audit), "scored",
+        if(stopped == history_count(audit), "needs a person", "waiting"))));

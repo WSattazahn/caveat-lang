@@ -30,6 +30,11 @@ The [refund authoring trial](refund-trial/README.md) compares the draft checker
 with Caveat-generated Python and TypeScript types on three deliberate mistakes.
 Its CI summary shows the first stage at which each mistake was detected.
 
+The [two-measure evaluation](two-measures/README.md) tests Step 4 item 19's
+blind record-only review (seeded wrong reports) and blind agent authoring cost
+(tokens, wall-clock time, code size, and first-time pass rate) across
+`.cavtask`, Typed TypeScript, and Typed Python.
+
 ## Claim-checker experiment
 
 A second task uses the existing claim-checking ledger. It supplies fixture

@@ -1,0 +1,11 @@
+program "tier_audit.cav";
+agent auditor;
+abilities none;
+perform {
+  require whole request.value between 1 and 2;
+  require waiting;
+  report audit_scored { risk_score: if(request.value == 1, 15, 85), tag: "tier-" + text(request.value) };
+}
+lookup {
+  fail "no lookup";
+}

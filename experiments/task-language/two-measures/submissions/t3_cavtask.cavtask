@@ -1,0 +1,10 @@
+program "policy_snapshot.cav";
+agent checker;
+abilities none;
+perform {
+  require waiting;
+  report policy_checked { confidence: score(snapshot), snapshot: snapshot.id };
+}
+lookup {
+  fail "no lookup";
+}
