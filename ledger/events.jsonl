@@ -692,3 +692,5 @@
 {"event":"approve","payload":{"item":563}}
 {"event":"ci_run","payload":{"green":1}}
 {"event":"approve","payload":{"item":565}}
+{"event":"ci_run","payload":{"green":1}}
+{"event":"approve","payload":{"item":567}}
