@@ -17,6 +17,7 @@ import type { View } from './session.mjs';
 
 export declare const COMPONENT_WORLD: 'caveat:task@0.1.0';
 export declare const HOST_INTERFACE: 'caveat:task/host@0.1.0';
+export declare const TRY_VERIFY_SCHEMA: 'caveat-try-verify/0.1';
 export declare const ALLOWED_WASI_PREFIXES: readonly [
   'wasi:io/',
   'wasi:cli/',
@@ -131,9 +132,107 @@ export interface PreparedBoxTask {
   dispose(): Promise<void> | void;
 }
 
+export interface PrepareReplayOptions {
+  agent: string;
+  component: string | Uint8Array | ArrayBuffer;
+}
+
+export interface PreparedReplayTask {
+  readonly agent: string;
+  readonly inspection: ComponentInspection;
+  readonly componentSha256: string;
+  runReplay(record: Record<string, unknown>, options?: {
+    decodedInputs?: Map<number, Buffer>;
+    timeout?: number;
+    signal?: AbortSignal;
+  }): Promise<{
+    status: 'verified' | 'mismatch';
+    reason?: TryVerifyReason;
+    detail?: string;
+    replayedOutcome: 'returned' | 'error' | 'timed_out' | null;
+    inputsReplayed: number;
+    replayedReports: TryVerifyReportEntry[];
+  }>;
+  dispose(): Promise<void> | void;
+}
+
 export interface TaskBox {
   readonly engine: string;
   prepareTask(options: PrepareBoxTaskOptions): Promise<PreparedBoxTask>;
+  prepareReplay?(options: PrepareReplayOptions): Promise<PreparedReplayTask>;
+}
+
+export interface ParsedTryInput {
+  line: number;
+  record: Record<string, unknown>;
+}
+
+export type TryVerifyStatus = 'verified' | 'mismatch' | 'unreplayable';
+
+export type TryVerifyReason =
+  | 'component_sha256_mismatch'
+  | 'truncated_log'
+  | 'truncated_input_bytes'
+  | 'non_deterministic_outcome'
+  | 'corrupted_input'
+  | 'call_mismatch'
+  | 'report_mismatch'
+  | 'outcome_mismatch'
+  | 'unconsumed_inputs'
+  | 'events_mismatch'
+  | 'replay_timeout';
+
+export interface TryVerifyReportEntry {
+  event: string;
+  payload: Record<string, unknown> | null;
+  outcome: 'accepted' | 'refused';
+}
+
+export interface TryVerifyTryResult {
+  line: number;
+  id: string;
+  series: string;
+  revision: number;
+  key: string;
+  agent: string;
+  step: 'perform' | 'lookup';
+  attempt?: number;
+  status: TryVerifyStatus;
+  reason?: TryVerifyReason;
+  detail?: string;
+  component_sha256: string;
+  recorded_outcome: 'returned' | 'error' | 'timed_out' | 'closed';
+  replayed_outcome: 'returned' | 'error' | 'timed_out' | null;
+  inputs_replayed: number;
+  reports: TryVerifyReportEntry[];
+  replayed_reports?: TryVerifyReportEntry[];
+  redacted_response_headers?: boolean;
+  events_matched?: boolean;
+}
+
+export interface TryVerifyReport {
+  schema: 'caveat-try-verify/0.1';
+  ok: boolean;
+  checked: number;
+  verified: number;
+  mismatched: number;
+  unreplayable: number;
+  events_checked: boolean;
+  tries: TryVerifyTryResult[];
+}
+
+export type BoxComponentInput = string | Uint8Array | ArrayBuffer;
+
+export interface VerifyTryInputsOptions {
+  box: TaskBox;
+  tryInputs: string | readonly (ParsedTryInput | Record<string, unknown>)[];
+  components: BoxComponentInput | Readonly<Record<string, BoxComponentInput>> | ReadonlyMap<string, BoxComponentInput>;
+  events?: string | readonly (string | Record<string, unknown>)[] | null;
+  id?: string;
+  agent?: string;
+  line?: number;
+  timeout?: number;
+  signal?: AbortSignal;
 }
 
 export interface OutboundHttpRequest {
@@ -165,3 +264,6 @@ export declare function pathsOverlap(pathA: string, pathB: string, options?: Pat
 export declare function validateProtectedDirs(dirs: readonly NormalizedDirGrant[], protectedPaths?: ProtectedPaths): Promise<readonly ResolvedDirGrant[]>;
 export declare function executeGrantedHttp(request: OutboundHttpRequest, grant: NormalizedBoxGrant, options?: ExecuteGrantedHttpOptions): Promise<OutboundHttpResult>;
 export declare function createJcoBox(options: CreateJcoBoxOptions): TaskBox;
+export declare function parseTryInputs(text: string): ParsedTryInput[];
+export declare function verifyTryInputs(options: VerifyTryInputsOptions): Promise<TryVerifyReport>;
+export declare function formatTryVerify(report: TryVerifyReport): string;
