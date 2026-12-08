@@ -140,11 +140,14 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
 - `caveat serve --log FILE` writes accepted events in the same JSONL format
   (`{ event, payload, [agent] }`, synced per line) so `caveat review` and
   `caveat explain` can inspect a `serve` session's history. On startup it
-  truncates a torn trailing line, replays the log (verifying prefix agreement
-  with `--state` when both are given), and disables `restore` so the log stays
-  contiguous. Unlike the starter store's `store.lock`, `caveat serve --log`
-  does not hold a cross-process lock; the host must not run two writers against
-  the same `--log` file, and the log is not authenticated at rest.
+  validates every complete line and checks any missing-LF tail before modifying
+  disk (refusing non-log files and leaving them untouched, and refusing `--log`
+  naming the program file or `--state`), truncates a torn `{"event":"…` tail
+  only after replay and `--state` verification succeed, and disables `restore`
+  so the log stays contiguous. Unlike the starter store's `store.lock`,
+  `caveat serve --log` does not hold a cross-process lock; the host must not
+  run two writers against the same `--log` file, and the log is not
+  authenticated at rest.
 
 ### The local HTTP server (`caveat serve --http`)
 

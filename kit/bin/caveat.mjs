@@ -412,6 +412,9 @@ function parseArguments(argv) {
     return { error: `${flag} requires --http` };
   }
   if (options.log !== null && options.httpAllow.includes('restore')) return { error: '--log cannot be combined with --allow-restore' };
+  if (options.log !== null && path.resolve(options.log) === path.resolve(options.files[0])) {
+    return { error: '--log must not name the program file' };
+  }
   if (options.log !== null && options.state !== null && path.resolve(options.log) === path.resolve(options.state)) {
     return { error: '--log and --state must be different files' };
   }
@@ -783,24 +786,69 @@ function parseServeLogLine(line, number) {
   };
 }
 
-async function readServeLog(file) {
-  const bytes = await readFile(file);
-  const complete = bytes.lastIndexOf(0x0a) + 1;
-  if (complete < bytes.length) {
-    const writable = await open(file, 'r+');
-    try {
-      await writable.truncate(complete);
-      await writable.sync();
-    } finally { await writable.close(); }
-  }
-  if (complete === 0) return [];
-  const lines = bytes.subarray(0, complete - 1).toString('utf8').split('\n');
-  return lines.map((line, index) => parseServeLogLine(line, index + 1));
+const SERVE_LOG_PREFIX = '{"event":"';
+
+function isTornServeLogTail(text) {
+  return text.length < SERVE_LOG_PREFIX.length
+    ? SERVE_LOG_PREFIX.startsWith(text)
+    : text.startsWith(SERVE_LOG_PREFIX);
 }
 
-async function ensureServeLogWritable(file) {
+// Read-only inspection of an existing --log file: validates every complete
+// non-blank line and checks any missing-LF tail BEFORE modifying disk.
+// Never truncates or mutates a file that is not a valid Caveat event log.
+async function inspectServeLog(file) {
+  const bytes = await readFile(file);
+  const complete = bytes.lastIndexOf(0x0a) + 1;
+  const events = [];
+  let lineCount = 0;
+  if (complete > 0) {
+    const lines = bytes.subarray(0, complete - 1).toString('utf8').split('\n');
+    lineCount = lines.length;
+    for (let index = 0; index < lines.length; index++) {
+      if (!lines[index].trim()) continue;
+      events.push(parseServeLogLine(lines[index], index + 1));
+    }
+  }
+  let truncateTo = null;
+  let needsNewline = false;
+  if (complete < bytes.length) {
+    const tailNumber = lineCount + 1;
+    const tailText = bytes.subarray(complete).toString('utf8');
+    if (!tailText.trim()) {
+      needsNewline = true;
+    } else {
+      let jsonError = null;
+      try { JSON.parse(tailText); } catch (error) { jsonError = error; }
+      if (jsonError === null) {
+        // Complete JSON without trailing LF: valid log line is kept; non-log JSON is refused untouched.
+        events.push(parseServeLogLine(tailText, tailNumber));
+        needsNewline = true;
+      } else if (isTornServeLogTail(tailText)) {
+        // Genuine partial append from appendServeLogLine; defer truncation until replay/state checks pass.
+        truncateTo = complete;
+      } else {
+        throw new Error(`line ${tailNumber} is not JSON: ${jsonError.message}`);
+      }
+    }
+  }
+  return { events, truncateTo, needsNewline };
+}
+
+async function prepareServeLogForWrite(file, { truncateTo = null, needsNewline = false } = {}) {
+  if (truncateTo !== null) {
+    const writable = await open(file, 'r+');
+    try {
+      await writable.truncate(truncateTo);
+      await writable.sync();
+    } finally { await writable.close(); }
+    return;
+  }
   const handle = await open(file, 'a');
-  try { await handle.sync(); } finally { await handle.close(); }
+  try {
+    if (needsNewline) await handle.writeFile('\n', 'utf8');
+    await handle.sync();
+  } finally { await handle.close(); }
 }
 
 async function appendServeLogLine(file, entry) {
@@ -890,6 +938,7 @@ async function serveProgram(options) {
   const closeServerQuietly = () => { try { server.close(); } catch { /* runtime trapped */ } };
   let loggedEvents = 0;
   let replayedPastState = false;
+  let logRepair = { truncateTo: null, needsNewline: false };
   if (options.log !== null) {
     const failLog = (message, kind = 'log') => {
       closeServerQuietly();
@@ -900,7 +949,11 @@ async function serveProgram(options) {
     const restoredSeq = restore === null ? 0 : server.handle('{"op":"snapshot"}').response.snapshot.sequence;
     let existingEvents = [];
     if (logExists) {
-      try { existingEvents = await readServeLog(options.log); } catch (error) {
+      try {
+        const inspected = await inspectServeLog(options.log);
+        existingEvents = inspected.events;
+        logRepair = { truncateTo: inspected.truncateTo, needsNewline: inspected.needsNewline };
+      } catch (error) {
         return failLog(`cannot read ${options.log}: ${error.message}`);
       }
     } else if (restore !== null && restoredSeq > 0) {
@@ -993,7 +1046,7 @@ async function serveProgram(options) {
       return 2;
     }
     if (options.log !== null) {
-      try { await ensureServeLogWritable(options.log); } catch (error) {
+      try { await prepareServeLogForWrite(options.log, logRepair); } catch (error) {
         await httpServer.close(true);
         write({ schema: 'caveat-serve/0.1', ready: false, error: { kind: 'log', message: `cannot write ${options.log}: ${error.message}` } });
         return 2;
@@ -1010,7 +1063,7 @@ async function serveProgram(options) {
     return httpServer.wait();
   }
   if (options.log !== null) {
-    try { await ensureServeLogWritable(options.log); } catch (error) {
+    try { await prepareServeLogForWrite(options.log, logRepair); } catch (error) {
       closeServerQuietly();
       write({ schema: 'caveat-serve/0.1', ready: false, error: { kind: 'log', message: `cannot write ${options.log}: ${error.message}` } });
       return 2;

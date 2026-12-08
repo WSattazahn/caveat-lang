@@ -152,8 +152,8 @@ Later starts use the saved marker without the flag.
 events in `events.jsonl` format, so `caveat review`, `caveat review --all`,
 `caveat explain`, `caveat dependents`, `caveat undo-list` and `caveat replay`
 can read a `serve` session's full history directly. It combines with
-`--state FILE` and `--http PORT`, and must name a different file than
-`--state`.
+`--state FILE` and `--http PORT`, and must name a different file than both
+`PROGRAM` and `--state`.
 
 - **Format.** Each accepted `dispatch` appends one LF-terminated, synced JSON
   line holding only `event`, `payload` (normalized as `payloadText` does) and
@@ -169,9 +169,14 @@ can read a `serve` session's full history directly. It combines with
   - If `FILE` does not exist and there is no non-zero `--state` file, the server
     creates an empty `FILE` (verifying writability before the ready line) and
     reports `"log":{"path":"FILE","events":0}`.
-  - If `FILE` exists, a torn trailing line without LF is truncated and synced
-    before parsing. Each complete line must be a JSON object carrying only
-    `event`, optional `payload` object and optional non-empty `agent` string.
+  - If `FILE` exists, every complete non-blank line is validated first (blank
+    lines are ignored, as in `caveat review`). A missing-LF trailing line is
+    kept if it is a complete valid log entry, refused without modifying `FILE`
+    if it is non-log text or non-log JSON, and truncated only if every
+    preceding line parses, replays and reconciles with `--state` and the tail
+    is a partial `{"event":"…` write from an interrupted append. A file that
+    fails any check is refused with `"kind":"log"` and left byte-for-byte
+    untouched.
   - Without an existing `--state` file, every line is replayed onto the fresh
     session before the ready line (every logged event must be accepted).
   - With an existing `--state` file at sequence `S`, `FILE` must exist and hold

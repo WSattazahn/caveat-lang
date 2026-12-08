@@ -1200,6 +1200,7 @@ test('caveat serve --state with --log reconciles across restarts, heals log-ahea
     for (const [args, expected] of [
       [['serve', '--log'], /--log needs a file/],
       [['serve', '--http', '0', '--log', log, '--allow-restore', program], /--log cannot be combined with --allow-restore/],
+      [['serve', '--log', program, program], /--log must not name the program file/],
       [['serve', '--state', log, '--log', log, program], /--log and --state must be different files/],
       [['validate', '--log', log, program], /unknown option --log for validate/],
     ]) {
@@ -1207,6 +1208,42 @@ test('caveat serve --state with --log reconciles across restarts, heals log-ahea
       assert.equal(result.status, 2, args.join(' '));
       assert.match(result.stderr, expected, args.join(' '));
     }
+
+    // Wrong files pointed to by --log (with or without trailing LF) are refused and left byte-for-byte untouched.
+    const programBefore = await readFile(program, 'utf8');
+    const selfLog = spawnSync(process.execPath, [cli, 'serve', '--log', program, program], { input: '', encoding: 'utf8' });
+    assert.equal(selfLog.status, 2);
+    assert.equal(await readFile(program, 'utf8'), programBefore);
+
+    for (const [name, content] of [
+      ['notes.txt', 'first note line\nsecond note without trailing newline'],
+      ['single-line.txt', 'API_KEY=do-not-truncate'],
+      ['other.json', '{"name":"not-a-caveat-log","version":"1.0.0"}'],
+      ['torn-but-bad-prefix.jsonl', 'not a log line\n{"event":"read","payload":{"va'],
+      ['torn-but-refused-replay.jsonl', `${JSON.stringify({ event: 'read', payload: { value: 9999 } })}\n{"event":"read","pay`],
+    ]) {
+      const wrongFile = path.join(directory, name);
+      await writeFile(wrongFile, content, 'utf8');
+      const res = spawnSync(process.execPath, [cli, 'serve', '--log', wrongFile, program], { input: '', encoding: 'utf8' });
+      assert.equal(res.status, 2, name);
+      assert.equal(JSON.parse(res.stdout).error.kind, 'log', name);
+      assert.equal(await readFile(wrongFile, 'utf8'), content, `${name} must not be modified on refusal`);
+    }
+
+    // Blank lines and a valid final log line without trailing LF are accepted, matching caveat review.
+    const spacedLog = path.join(directory, 'spaced.jsonl');
+    await writeFile(spacedLog, `\n${JSON.stringify({ event: 'read', payload: { value: 17 } })}\n\n${JSON.stringify({ event: 'read', payload: { value: 25 } })}`, 'utf8');
+    const spacedRun = spawnSync(process.execPath, [cli, 'serve', '--log', spacedLog, program], {
+      input: '{"id":1,"op":"dispatch","event":"read","payload":{"value":19}}\n{"id":2,"op":"close"}\n',
+      encoding: 'utf8',
+    });
+    assert.equal(spacedRun.status, 0, spacedRun.stderr);
+    const spacedOut = spacedRun.stdout.trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(spacedOut[0].log, { path: spacedLog, events: 2 });
+    assert.equal(spacedOut[1].sequence, 3);
+    const spacedExplain = spawnSync(process.execPath, [cli, 'explain', '--json', program, spacedLog], { encoding: 'utf8' });
+    assert.equal(spacedExplain.status, 0, spacedExplain.stderr);
+    assert.equal(JSON.parse(spacedExplain.stdout).sequence, 3);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
