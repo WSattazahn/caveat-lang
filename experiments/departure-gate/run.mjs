@@ -20,6 +20,13 @@ function run(script, args = [], output) {
   if (result.error) throw result.error;
   assert.equal(result.status, 0, `${script} failed`);
 }
+// The published museum example uses post-rc.15 typed procedure handles,
+// so the historical byte-for-byte sweep cannot compare it. Exercise its
+// exact shared fixtures on the current built kit and TypeScript baseline.
+run('kit/bin/caveat.mjs', ['validate', 'experiments/museum-record/museum.cav']);
+run('kit/bin/caveat.mjs', ['check', '--strict', 'experiments/museum-record/museum.cav']);
+run('kit/bin/caveat.mjs', ['test', 'experiments/museum-record/museum.scenarios.json']);
+run('experiments/museum-record/verify.ts');
 if (!process.argv.includes('--skip-sweeps')) run('experiments/departure-gate/sweep.mjs');
 copyFileSync(fixture + 'rc15-c3-measurement.json', 'test-results/c3-published-rc15.json');
 run('experiments/departure-gate/c3.mjs', ['--package=kit'], 'test-results/c3-reviewed.json');
