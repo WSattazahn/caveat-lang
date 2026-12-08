@@ -139,6 +139,10 @@ have triggered the reopening is still refused.
   `explain`, `dependents` and `check` C002 over WebAssembly.
 - `kit/docs/REFERENCE.md`, `kit/docs/README.md`, `docs/AI_AUTHORING.md` and
   `editors/vscode/scripts/build-grammar.mjs` document and highlight the form.
+- Corpus and save sweeps confirmed no existing tracked program changed: CI's
+  `rc.15 compatibility and departure gates` passed on PR #567 and the review
+  sweep across all 228 tracked `.cav` programs (check output, seeded runs,
+  saves/restores and final snapshots) was byte-for-byte identical.
 
 ## Changes
 
