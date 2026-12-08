@@ -27,6 +27,19 @@ namespace_id = "4021"
   limit = 60
   period = 60
 
-# The server writes no logs of request contents (web/plugin-privacy.html).
+# Content-free, best-effort counters. The dataset is created on first write.
+[[analytics_engine_datasets]]
+binding = "MCP_USAGE"
+dataset = "caveat_mcp_usage"
+
+# Keep the existing request metadata logs for the initial one-week
+# reconciliation. Disable invocation logs after comparing the counts.
+# Never log submitted programs, events, tool responses, or prompts.
 [observability]
+enabled = true
+[observability.logs]
+enabled = true
+invocation_logs = true
+head_sampling_rate = 1
+[observability.traces]
 enabled = false
