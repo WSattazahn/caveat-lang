@@ -75,8 +75,18 @@ test('declarations quote names that are not identifiers and refuse another schem
   }, { program: 'cave.cav' });
   assert.match(text, /^\/\/ Declarations for cave\.cav,/);
   assert.match(text, /^ {4}poke: Record<string, never>;$/m);
+  assert.match(text, /^  senders: \{ \[K in keyof Program\['events'\]\]: \{ agent\?: undefined \} \};$/m);
   assert.match(text, /^ {4}cave: \{ "why\.absorb"\?: string \};$/m);
   assert.match(text, /^export type CueName = never;$/m);
+
+  const withAgents = declarations({
+    schema: INTERFACE_SCHEMA,
+    events: [{ name: 'go', parameters: [] }, { name: 'note', parameters: [] }],
+    agents: [{ name: 'ops', sends: ['go'] }, { name: 'payments', sends: ['go'] }, { name: 'reviewer', sends: [] }],
+    states: [], cues: [], decisions: [], readings: [], evidence: [], caveats: [], claims: [], bindings: [],
+  }, { program: 'agents.cav' });
+  assert.match(withAgents, /^ {4}go: \{ agent: "ops" \| "payments" \};$/m);
+  assert.match(withAgents, /^ {4}note: \{ agent\?: "ops" \| "payments" \| "reviewer" \| undefined \};$/m);
   assert.throws(() => declarations({ schema: 'caveat-check/0.1' }), /expected a caveat-interface\/0\.1 interface/);
 });
 

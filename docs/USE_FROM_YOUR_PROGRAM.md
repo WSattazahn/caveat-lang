@@ -220,11 +220,11 @@ run:
   ```
   Wrap a session with `typed<Program>(session)` from `caveat-lang/types` or
   open a typed host with `openHost<Program>(...)` from `caveat-lang/starter`.
-  With declarations regenerated from this checkout, the session's `dispatch`
-  and `dispatchView` also check the sender. For example, if only `payments`
-  declares `sends refunded`, use
-  `session.dispatch('refunded', { receipt: 'R-1' }, { agent: 'payments' })`.
-  An event with no listed sender accepts an anonymous call or any declared agent.
+  Regenerated declarations also check event senders on the session's `dispatch`
+  and `dispatchView`: for example, if only `payments` declares `sends refunded`,
+  use `session.dispatch('refunded', { receipt: 'R-1' }, { agent: 'payments' })`.
+  An event with no listed sender accepts an anonymous call or any declared agent,
+  and older declarations without sender metadata keep their existing signatures.
 - **Python (3.9+, stdlib only):**
   ```sh
   npx --no-install caveat-lang types --python program.cav > program_types.py
