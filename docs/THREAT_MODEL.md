@@ -269,11 +269,17 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
   prevent any boxed component or concurrent writer from reading or writing it,
   and host directory paths are never written (only guest mount paths such as
   `/docs`). To prevent a noisy or hostile boxed task from exhausting host memory
-  or disk, every try is hard-capped at 256 recorded calls (`omitted_events`
-  counts further calls), 64 KiB inline bytes per call, and 256 KiB captured
-  bytes per try (`sha256` and full byte count are still recorded). Sensitive
-  HTTP headers (`authorization`, `proxy-authorization`, `cookie`, `set-cookie`,
-  `x-api-key`, `x-auth-token`) are redacted to `"[REDACTED]"`. However,
+  or disk, every try is hard-capped at 256 recorded calls and a 256 KiB total
+  serialized UTF-8 line budget counting every field (URLs, headers, paths,
+  directory listings, reports, inline bodies, and JSON framing; inline bodies
+  are also capped at 64 KiB per call while retaining full `bytes` and `sha256`,
+  and omitted entries increment `omitted_events` with `truncated: true`).
+  Sensitive HTTP headers (such as `Authorization`, `Proxy-Authorization`,
+  `Cookie`, `Set-Cookie`, `X-Api-Key`, `X-Goog-Api-Key`, `*Token*`, `*Secret*`,
+  `*Password*`, `*Credential*`, `*Signature*`, and `*Session*`), URL userinfo,
+  and sensitive URL query/fragment parameters (such as `?key=`, `?api_key=`,
+  `?access_token=`, `?token=`, `?secret=`, `?sig=`, `#access_token=`) are
+  redacted to `"[REDACTED]"`. However,
   `try-inputs.jsonl` intentionally captures file bytes and HTTP response bodies
   that a boxed task reads so an auditor can inspect what a report rested on;
   operators must protect `try-inputs.jsonl` with the same access controls as the

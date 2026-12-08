@@ -2574,8 +2574,10 @@ def run_component(_bytes, mode, _req, bridge, _grant):
                 (docs_dir / "doc.txt").write_text(doc_text, encoding="utf-8")
                 (docs_dir / "blob.bin").write_bytes(bin_bytes)
 
+                eng_dir = root / "eng"
+                eng_dir.mkdir()
                 eng = write_test_engine_module(
-                    root,
+                    eng_dir,
                     "_ti_full_eng",
                     f"""
 import json
@@ -2610,11 +2612,16 @@ def run_component(_bytes, mode, req, bridge, _grant):
             ("Authorization", "Bearer top-secret-token"),
             ("Cookie", "session=abc123"),
             ("X-Api-Key", "sk-live-secret"),
+            ("X-Goog-Api-Key", "AIza-goog-header-secret"),
             ("X-Auth-Token", "tok-secret"),
+            ("X-Amz-Security-Token", "amz-sec-tok"),
+            ("X-Client-Secret", "cli-sec-val"),
+            ("X-Session-Id", "sess-secret-99"),
+            ("Idempotency-Key", "idem-visible-1"),
             ("X-Public", "visible-value"),
         ],
         body=b'{{"amount":50}}',
-        path="/charge?order=TI-1",
+        path="/charge?order=TI-1&api_key=sk-url-secret&key=AIza-url-key&accessToken=tok-url-secret&sig=hmac-url-sig",
     )
     assert res["ok"] and res["status"] == 200
     # Refused report in perform, then settle in lookup.
@@ -2671,8 +2678,16 @@ def run_component(_bytes, mode, req, bridge, _grant):
                     "top-secret-token",
                     "session=abc123",
                     "sk-live-secret",
+                    "AIza-goog-header-secret",
                     "tok-secret",
+                    "amz-sec-tok",
+                    "cli-sec-val",
+                    "sess-secret-99",
                     "super-secret-cookie",
+                    "sk-url-secret",
+                    "AIza-url-key",
+                    "tok-url-secret",
+                    "hmac-url-sig",
                 ):
                     self.assertNotIn(forbidden, raw)
 
@@ -2725,7 +2740,10 @@ def run_component(_bytes, mode, req, bridge, _grant):
 
                 http_call = by_op("http")[0]
                 self.assertEqual(http_call["method"], "POST")
-                self.assertEqual(http_call["url"], f"{origin}/charge?order=TI-1")
+                self.assertEqual(
+                    http_call["url"],
+                    f"{origin}/charge?order=TI-1&api_key=[REDACTED]&key=[REDACTED]&accessToken=[REDACTED]&sig=[REDACTED]",
+                )
                 self.assertTrue(http_call["ok"])
                 self.assertEqual(http_call["status"], 200)
                 self.assertEqual(http_call["request_body"]["utf8"], '{"amount":50}')
@@ -2734,7 +2752,12 @@ def run_component(_bytes, mode, req, bridge, _grant):
                 self.assertEqual(req_hdr["authorization"], "[REDACTED]")
                 self.assertEqual(req_hdr["cookie"], "[REDACTED]")
                 self.assertEqual(req_hdr["x-api-key"], "[REDACTED]")
+                self.assertEqual(req_hdr["x-goog-api-key"], "[REDACTED]")
                 self.assertEqual(req_hdr["x-auth-token"], "[REDACTED]")
+                self.assertEqual(req_hdr["x-amz-security-token"], "[REDACTED]")
+                self.assertEqual(req_hdr["x-client-secret"], "[REDACTED]")
+                self.assertEqual(req_hdr["x-session-id"], "[REDACTED]")
+                self.assertEqual(req_hdr["idempotency-key"], "idem-visible-1")
                 self.assertEqual(req_hdr["x-public"], "visible-value")
                 resp_hdr = {k.lower(): v for k, v in http_call["response_headers"]}
                 self.assertEqual(resp_hdr["set-cookie"], "[REDACTED]")
@@ -2852,6 +2875,93 @@ def run_component(_bytes, mode, _req, bridge, _grant):
             self.assertEqual(errors[0]["id"], "refund@1")
             self.assertIn("disk full on try-inputs", str(errors[0]["error"]))
 
+    def test_record_try_inputs_counts_long_urls_headers_and_paths_toward_256kib_cap(self) -> None:
+        def handle(req: http.server.BaseHTTPRequestHandler) -> None:
+            req.send_response(200)
+            req.send_header("Content-Type", "text/plain")
+            req.send_header("Content-Length", "2")
+            req.end_headers()
+            req.wfile.write(b"ok")
+
+        _port, origin, close_srv = start_http_server(handle)
+        try:
+            with tempfile.TemporaryDirectory(prefix="caveat-py-try-inputs-meta-cap-") as tmp:
+                root = pathlib.Path(tmp)
+                docs_dir = root / "docs"
+                docs_dir.mkdir()
+                eng_dir = root / "eng"
+                eng_dir.mkdir()
+                eng = write_test_engine_module(
+                    eng_dir,
+                    "_ti_meta_cap_eng",
+                    f"""
+import json
+
+def run_component(_bytes, mode, _req, bridge, _grant):
+    if mode != "perform":
+        return
+    big_path = "p" * 4000
+    for i in range(40):
+        bridge.wasi_fs_stat(0, f"{{big_path}}/{{i}}")
+    big_hdr = "h" * 4000
+    big_query = "/q?v=" + ("x" * 6000)
+    for i in range(40):
+        bridge.wasi_http_request(
+            "GET",
+            "{origin}/",
+            headers=[("X-Pad-1", big_hdr), ("X-Pad-2", big_hdr)],
+            path=f"{{big_query}}&i={{i}}",
+        )
+    bridge.report("refunded", json.dumps({{"receipt": "re_py_bounded_meta"}}))
+""",
+                )
+                comp = build_component_binary(
+                    imports=(
+                        HOST_INTERFACE,
+                        "wasi:filesystem/preopens@0.2.2",
+                        "wasi:http/outgoing-handler@0.2.2",
+                    ),
+                    tag="py-ti-meta-cap",
+                )
+                mem = caveat.MemoryStore()
+                with caveat.open_runner(
+                    REFUND_PROGRAM,
+                    mem,
+                    agent="runner",
+                    record_try_inputs=True,
+                    box=caveat.create_wasmtime_box(eng),
+                    tasks=[
+                        {
+                            "agent": "payments",
+                            "answers": "refund",
+                            "start": "refund_started",
+                            "stop": "refund_stopped",
+                            "attempts": 1,
+                            "timeout": 10.0,
+                            "component": comp,
+                            "grant": {
+                                "http": [origin],
+                                "allow_loopback_http": True,
+                                "dirs": [{"path": str(docs_dir), "guest": "/docs", "mode": "ro"}],
+                            },
+                        }
+                    ],
+                ) as runner:
+                    runner.send("request_refund", {"order": "META-1", "amount": 15}, agent="support")
+                    runner.send("approve", {"order": "META-1"}, agent="manager")
+                    runner.idle()
+                    self.assertEqual(runner.view()["bindings"]["refund"]["status"], "paid or failed")
+
+                raw_lines = mem.read_try_inputs()
+                self.assertEqual(len(raw_lines), 1)
+                line_bytes = len(raw_lines[0].encode("utf-8"))
+                self.assertLessEqual(line_bytes, 262_144, f"try-inputs line ({line_bytes} bytes) exceeded 256 KiB cap")
+                rec = json.loads(raw_lines[0])
+                self.assertTrue(rec["truncated"])
+                self.assertGreater(rec["omitted_events"], 0)
+        finally:
+            close_srv()
+
     def test_cli_run_record_try_inputs_flag(self) -> None:
         with tempfile.TemporaryDirectory(prefix="caveat-py-cli-ti-") as tmp:
             root = pathlib.Path(tmp)
@@ -2886,13 +2996,11 @@ def run_component(_bytes, mode, _req, bridge, _grant):
                 + json.dumps({"id": 3, "op": "idle"}) + "\n"
                 + json.dumps({"id": 4, "op": "close"}) + "\n"
             )
-            env = {**os.environ, "PYTHONPATH": str(REPO_ROOT / "python")}
             proc = subprocess.run(
                 [sys.executable, "-m", "caveat_lang", "run", "--record-try-inputs", "--tasks", str(tasks_py), "--store", str(store), str(prog)],
                 input=stdin_lines,
                 capture_output=True,
                 text=True,
-                env=env,
                 timeout=30,
                 check=False,
             )

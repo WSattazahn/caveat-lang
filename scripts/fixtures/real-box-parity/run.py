@@ -14,13 +14,15 @@ def main():
         wat = pathlib.Path(source).read_text(encoding="utf-8")
         pathlib.Path(target).write_bytes(wasmtime.wat2wasm(wat))
         return
-    if mode not in ("run", "stopped", "wasi"):
+    if mode not in ("run", "stopped", "wasi", "try-inputs"):
         raise ValueError(f"unknown test mode: {mode}")
     # "stopped" runs one order whose every try must fail (D119's second memory).
     # "wasi" runs one order of the WASI guest under the grant given as JSON.
-    orders = [("T-1", 500), ("T-1-corrected", 450)] if mode == "run" else [("T-1", 500)]
+    # "try-inputs" runs the baseline with record_try_inputs=True and returns try-inputs.jsonl bytes too.
+    orders = [("T-1", 500), ("T-1-corrected", 450)] if mode in ("run", "try-inputs") else [("T-1", 500)]
     expected = "needs a person" if mode == "stopped" else "paid or failed"
     grant = json.loads(rest[0]) if mode == "wasi" else {}
+    record_try_inputs = mode == "try-inputs"
 
     with tempfile.TemporaryDirectory(prefix="caveat-real-engine-py-") as directory:
         with caveat.open_runner(
@@ -28,6 +30,7 @@ def main():
             directory,
             agent="runner",
             generate_key=lambda request: "real-" + request["id"],
+            record_try_inputs=record_try_inputs,
             box=caveat.create_wasmtime_box(wasmtime),
             tasks=[{
                 "agent": "payments", "answers": "refund", "start": "refund_started",
@@ -41,7 +44,8 @@ def main():
                 assert runner.idle(25), "the runner did not settle within 25 seconds"
                 assert runner.view()["bindings"]["refund"]["status"] == expected, runner.explain()
             result = {"view": runner.view(), "explain": runner.explain()}
-        for filename in ("events.jsonl", "runner.json"):
+        filenames = ("events.jsonl", "runner.json", "try-inputs.jsonl") if record_try_inputs else ("events.jsonl", "runner.json")
+        for filename in filenames:
             result[filename] = (pathlib.Path(directory) / filename).read_bytes().hex()
         print(json.dumps(result, ensure_ascii=True))
 

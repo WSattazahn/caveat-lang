@@ -11,6 +11,7 @@ export const RUN_SCHEMA = 'caveat-run/0.1';
 export const TRY_INPUTS_SCHEMA = 'caveat-try-inputs/0.1';
 
 const HEX_SHA256 = /^[a-f0-9]{64}$/;
+const UTF8_ENCODER = new TextEncoder();
 const DEFAULT_ATTEMPTS = 1;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_FLUSH_RETRY_MS = 10;
@@ -416,12 +417,24 @@ function sanitizeGrantForRecord(grant) {
 
 function createTryInputRecorder() {
   const inputs = [];
+  let nextSeq = 0;
   let omittedEvents = 0;
-  let remainingBytes = MAX_RECORDED_BYTES_PER_TRY;
+  let usedBytes = 0;
+  let pendingInlineBytes = 0;
   let truncated = false;
+  const utf8Bytes = text => UTF8_ENCODER.encode(text).byteLength;
   return {
     record(entry) {
+      pendingInlineBytes = 0;
+      nextSeq += 1;
       if (inputs.length >= MAX_RECORDED_EVENTS_PER_TRY) {
+        omittedEvents += 1;
+        truncated = true;
+        return;
+      }
+      const recorded = { seq: nextSeq, ...entry };
+      const entryBytes = utf8Bytes(JSON.stringify(recorded)) + (inputs.length > 0 ? 1 : 0);
+      if (usedBytes + entryBytes > MAX_RECORDED_BYTES_PER_TRY) {
         omittedEvents += 1;
         truncated = true;
         return;
@@ -429,23 +442,33 @@ function createTryInputRecorder() {
       if (entry?.bytes_truncated || entry?.request_body?.bytes_truncated || entry?.response_body?.bytes_truncated) {
         truncated = true;
       }
-      inputs.push({ seq: inputs.length + 1, ...entry });
+      usedBytes += entryBytes;
+      inputs.push(recorded);
     },
     consumeBytes(wanted) {
       const n = Math.max(0, Math.floor(Number(wanted) || 0));
-      const take = Math.min(n, MAX_INLINE_BYTES_PER_CALL, remainingBytes);
-      remainingBytes -= take;
+      const avail = Math.max(0, MAX_RECORDED_BYTES_PER_TRY - usedBytes - pendingInlineBytes - 512);
+      const take = Math.min(n, MAX_INLINE_BYTES_PER_CALL, avail);
+      pendingInlineBytes += take;
       if (take < n) truncated = true;
       return take;
     },
     finish(meta) {
-      return {
+      const build = () => ({
         schema: TRY_INPUTS_SCHEMA,
         ...meta,
         inputs,
         truncated,
         ...(omittedEvents > 0 ? { omitted_events: omittedEvents } : {}),
-      };
+      });
+      let out = build();
+      while (inputs.length > 0 && utf8Bytes(JSON.stringify(out)) > MAX_RECORDED_BYTES_PER_TRY) {
+        inputs.pop();
+        omittedEvents += 1;
+        truncated = true;
+        out = build();
+      }
+      return out;
     },
   };
 }

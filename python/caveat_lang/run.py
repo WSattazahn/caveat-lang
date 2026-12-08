@@ -612,12 +612,27 @@ class _TryInputRecorder:
 
     def __init__(self) -> None:
         self._items: List[JsonObject] = []
+        self._next_seq: int = 0
         self._omitted: int = 0
-        self._remaining_bytes: int = _MAX_RECORDED_BYTES_PER_TRY
+        self._used_bytes: int = 0
+        self._pending_inline_bytes: int = 0
         self._truncated: bool = False
 
+    @staticmethod
+    def _json_utf8_bytes(value: Any) -> int:
+        return len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+
     def record(self, entry: Mapping[str, Any]) -> None:
+        self._pending_inline_bytes = 0
+        self._next_seq += 1
         if len(self._items) >= _MAX_RECORDED_EVENTS_PER_TRY:
+            self._omitted += 1
+            self._truncated = True
+            return
+        recorded: JsonObject = {"seq": self._next_seq}
+        recorded.update(entry)
+        entry_bytes = self._json_utf8_bytes(recorded) + (1 if self._items else 0)
+        if self._used_bytes + entry_bytes > _MAX_RECORDED_BYTES_PER_TRY:
             self._omitted += 1
             self._truncated = True
             return
@@ -627,25 +642,34 @@ class _TryInputRecorder:
             or (isinstance(entry.get("response_body"), Mapping) and entry["response_body"].get("bytes_truncated"))
         ):
             self._truncated = True
-        recorded: JsonObject = {"seq": len(self._items) + 1}
-        recorded.update(entry)
+        self._used_bytes += entry_bytes
         self._items.append(recorded)
 
     def consume_bytes(self, wanted: int) -> int:
         n = max(0, int(wanted))
-        take = min(n, _MAX_INLINE_BYTES_PER_CALL, self._remaining_bytes)
-        self._remaining_bytes -= take
+        avail = max(0, _MAX_RECORDED_BYTES_PER_TRY - self._used_bytes - self._pending_inline_bytes - 512)
+        take = min(n, _MAX_INLINE_BYTES_PER_CALL, avail)
+        self._pending_inline_bytes += take
         if take < n:
             self._truncated = True
         return take
 
     def finish(self, meta: Mapping[str, Any]) -> JsonObject:
-        out: JsonObject = {"schema": TRY_INPUTS_SCHEMA}
-        out.update(meta)
-        out["inputs"] = self._items
-        out["truncated"] = self._truncated
-        if self._omitted > 0:
-            out["omitted_events"] = self._omitted
+        def build() -> JsonObject:
+            out: JsonObject = {"schema": TRY_INPUTS_SCHEMA}
+            out.update(meta)
+            out["inputs"] = self._items
+            out["truncated"] = self._truncated
+            if self._omitted > 0:
+                out["omitted_events"] = self._omitted
+            return out
+
+        out = build()
+        while self._items and self._json_utf8_bytes(out) > _MAX_RECORDED_BYTES_PER_TRY:
+            self._items.pop()
+            self._omitted += 1
+            self._truncated = True
+            out = build()
         return out
 
 

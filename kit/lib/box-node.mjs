@@ -84,26 +84,53 @@ const UNVERSIONED_ALLOWED_IMPORT = /^(?:caveat:task\/host|wasi:(?:io|cli|clocks|
 const FORBIDDEN_GLUE_PATTERN = /\bfrom\s*['"](?:node:|file:)|\bimport\s*\(|\brequire\s*\(/;
 const UTF8_ENCODER = new TextEncoder();
 const UTF8_STRICT_DECODER = new TextDecoder('utf-8', { fatal: true });
-const REDACTED_HEADERS = new Set([
-  'authorization',
-  'proxy-authorization',
-  'cookie',
-  'set-cookie',
-  'x-api-key',
-  'x-auth-token',
-]);
+const CAMEL_BOUNDARY = /([a-z0-9])([A-Z])/g;
+const SENSITIVE_HEADER = /(?:^|[-_])(?:auth(?:enticate|orization)?|cookie|token|secret|pass(?:word|wd|phrase)?|pwd|credential|signature|session|api[-_]?key|apikey|access[-_]?key|private[-_]?key|client[-_]?key|secret[-_]?key|signing[-_]?key|subscription[-_]?key)(?:$|[-_])/i;
+const SENSITIVE_QUERY_PARAM = /(?:^|[-_.])(?:key|sig|sid|jwt|pwd|bearer|cookie|auth(?:enticate|orization)?|token|secret|pass(?:word|wd|phrase)?|credential|signature|session|api[-_.]?key|apikey|access[-_.]?key|private[-_.]?key|client[-_.]?key)(?:$|[-_.])/i;
+const URL_USERINFO = /^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^/?#@]+)@/;
+
+function splitCamel(text) {
+  return text.replace(CAMEL_BOUNDARY, '$1_$2');
+}
+
+function redactQueryPairs(raw) {
+  return raw.split('&').map(segment => {
+    const eq = segment.indexOf('=');
+    if (eq <= 0) return segment;
+    const rawName = segment.slice(0, eq);
+    let decoded = rawName;
+    try { decoded = decodeURIComponent(rawName.replace(/\+/g, ' ')); } catch { /* keep raw */ }
+    return SENSITIVE_QUERY_PARAM.test(splitCamel(decoded)) ? `${rawName}=[REDACTED]` : segment;
+  }).join('&');
+}
 
 function recordedHttpUrl(rawUrl, rawPath) {
   const base = String(rawUrl ?? '');
-  if (typeof rawPath !== 'string' || !rawPath) return base;
-  return base.endsWith('/') && rawPath.startsWith('/') ? `${base.slice(0, -1)}${rawPath}` : `${base}${rawPath}`;
+  let full = base;
+  if (typeof rawPath === 'string' && rawPath) {
+    full = base.endsWith('/') && rawPath.startsWith('/') ? `${base.slice(0, -1)}${rawPath}` : `${base}${rawPath}`;
+  }
+  full = full.replace(URL_USERINFO, '$1[REDACTED]@');
+  const hashIdx = full.indexOf('#');
+  const beforeHash = hashIdx >= 0 ? full.slice(0, hashIdx) : full;
+  let fragment = hashIdx >= 0 ? full.slice(hashIdx + 1) : null;
+  const queryIdx = beforeHash.indexOf('?');
+  let result = beforeHash;
+  if (queryIdx >= 0) {
+    result = `${beforeHash.slice(0, queryIdx)}?${redactQueryPairs(beforeHash.slice(queryIdx + 1))}`;
+  }
+  if (fragment !== null) {
+    if (fragment.includes('=')) fragment = redactQueryPairs(fragment);
+    result = `${result}#${fragment}`;
+  }
+  return result;
 }
 
 function redactHeaders(headers) {
-  return (headers ?? []).map(([name, value]) => [
-    String(name),
-    REDACTED_HEADERS.has(String(name).toLowerCase()) ? '[REDACTED]' : String(value),
-  ]);
+  return (headers ?? []).map(([name, value]) => {
+    const key = String(name);
+    return [key, SENSITIVE_HEADER.test(splitCamel(key)) ? '[REDACTED]' : String(value)];
+  });
 }
 
 function captureBytes(raw, recorder) {
@@ -1257,13 +1284,14 @@ export function createJcoBox({
           writeSabReply(ctrl, data, { ok: false, errorCode: 'unsupported' });
         }
 
-        let pendingRpc = Promise.resolve();
+        let pendingRpc = null;
         hostPort.on('message', msg => {
-          pendingRpc = handleRpc(msg).catch(() => {
+          const call = handleRpc(msg).catch(() => {
             if (!terminated) {
               writeSabReply(ctrl, data, { ok: false, errorCode: 'io', errorTag: 'connection-terminated' });
             }
           });
+          if (recorder) pendingRpc = call;
         });
 
         // A try that fails inside the box (a trap, a throw, a second memory, an
@@ -1307,7 +1335,7 @@ export function createJcoBox({
           }
           openFiles.clear();
           try { await worker.terminate(); } catch { /* ignore */ }
-          await pendingRpc;
+          if (pendingRpc) await pendingRpc;
         }
         if (failure && !hooks.signal?.aborted) throw failure;
       }

@@ -1,0 +1,18 @@
+claim_checker.cav: review of check@2 = 2  in force
+  decided at #5 request_check by host
+  based on docs@2
+  also carrying, through its lineage: withdrawn
+  control outside its grounds: docs@1, file_change
+  resolved at #7 claim_judged = 10 because judgments@2
+
+Decisive (without these, it is not decided)
+  nothing
+
+Value only (without these, it is decided with another value)
+  nothing
+
+Not decisive: docs@1, file_change
+Observed by the deciding event, not separable: docs@2
+Observed before the decision, outside its lineage: starts@1, judgments@1
+
+3 replays searched every combination of 2 observing events.

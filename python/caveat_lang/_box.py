@@ -565,30 +565,70 @@ def execute_granted_http(
 # ------------------------------------------------------------------ Child-process RPC bridge & Wasmtime execution
 
 
-_REDACTED_HEADERS = frozenset((
-    "authorization",
-    "proxy-authorization",
-    "cookie",
-    "set-cookie",
-    "x-api-key",
-    "x-auth-token",
-))
+_CAMEL_BOUNDARY_RE = re.compile(r"([a-z0-9])([A-Z])")
+_SENSITIVE_HEADER_RE = re.compile(
+    r"(?:^|[-_])(?:auth(?:enticate|orization)?|cookie|token|secret|pass(?:word|wd|phrase)?|pwd"
+    r"|credential|signature|session|api[-_]?key|apikey|access[-_]?key|private[-_]?key"
+    r"|client[-_]?key|secret[-_]?key|signing[-_]?key|subscription[-_]?key)(?:$|[-_])",
+    re.IGNORECASE,
+)
+_SENSITIVE_QUERY_PARAM_RE = re.compile(
+    r"(?:^|[-_.])(?:key|sig|sid|jwt|pwd|bearer|cookie|auth(?:enticate|orization)?|token|secret"
+    r"|pass(?:word|wd|phrase)?|credential|signature|session|api[-_.]?key|apikey"
+    r"|access[-_.]?key|private[-_.]?key|client[-_.]?key)(?:$|[-_.])",
+    re.IGNORECASE,
+)
+_URL_USERINFO_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*://)([^/?#@]+)@")
+
+
+def _split_camel(text: str) -> str:
+    return _CAMEL_BOUNDARY_RE.sub(r"\1_\2", text)
+
+
+def _redact_query_pairs(raw: str) -> str:
+    parts: List[str] = []
+    for segment in raw.split("&"):
+        eq = segment.find("=")
+        if eq <= 0:
+            parts.append(segment)
+            continue
+        raw_name = segment[:eq]
+        try:
+            decoded = urllib.parse.unquote_plus(raw_name)
+        except Exception:  # noqa: BLE001
+            decoded = raw_name
+        if _SENSITIVE_QUERY_PARAM_RE.search(_split_camel(decoded)):
+            parts.append(f"{raw_name}=[REDACTED]")
+        else:
+            parts.append(segment)
+    return "&".join(parts)
 
 
 def _recorded_http_url(raw_url: Any, raw_path: Any) -> str:
     base = str(raw_url or "")
-    if not isinstance(raw_path, str) or not raw_path:
-        return base
-    if base.endswith("/") and raw_path.startswith("/"):
-        return f"{base[:-1]}{raw_path}"
-    return f"{base}{raw_path}"
+    full = base
+    if isinstance(raw_path, str) and raw_path:
+        full = f"{base[:-1]}{raw_path}" if (base.endswith("/") and raw_path.startswith("/")) else f"{base}{raw_path}"
+    full = _URL_USERINFO_RE.sub(r"\1[REDACTED]@", full, count=1)
+    hash_idx = full.find("#")
+    before_hash = full[:hash_idx] if hash_idx >= 0 else full
+    fragment: Optional[str] = full[hash_idx + 1 :] if hash_idx >= 0 else None
+    query_idx = before_hash.find("?")
+    result = before_hash
+    if query_idx >= 0:
+        result = f"{before_hash[:query_idx]}?{_redact_query_pairs(before_hash[query_idx + 1 :])}"
+    if fragment is not None:
+        if "=" in fragment:
+            fragment = _redact_query_pairs(fragment)
+        result = f"{result}#{fragment}"
+    return result
 
 
 def _redact_headers(headers: Sequence[Any]) -> List[List[str]]:
     result: List[List[str]] = []
     for pair in headers or ():
         name = str(pair[0])
-        val = "[REDACTED]" if name.lower() in _REDACTED_HEADERS else str(pair[1])
+        val = "[REDACTED]" if _SENSITIVE_HEADER_RE.search(_split_camel(name)) else str(pair[1])
         result.append([name, val])
     return result
 

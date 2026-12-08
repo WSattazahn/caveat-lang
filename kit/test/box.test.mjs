@@ -2418,14 +2418,19 @@ test('recordTryInputs records fs, http (with redacted headers), clock, random, w
                 ['authorization', new TextEncoder().encode('Bearer top-secret-token')],
                 ['cookie', new TextEncoder().encode('session=abc123')],
                 ['x-api-key', new TextEncoder().encode('sk-live-secret')],
+                ['x-goog-api-key', new TextEncoder().encode('AIza-goog-header-secret')],
                 ['x-auth-token', new TextEncoder().encode('tok-secret')],
+                ['x-amz-security-token', new TextEncoder().encode('amz-sec-tok')],
+                ['x-client-secret', new TextEncoder().encode('cli-sec-val')],
+                ['x-session-id', new TextEncoder().encode('sess-secret-99')],
+                ['idempotency-key', new TextEncoder().encode('idem-visible-1')],
                 ['x-public', new TextEncoder().encode('visible-value')],
               ]);
               const outReq = new httpTypes.OutgoingRequest(fields);
               outReq.setMethod({ tag: 'post' });
               outReq.setScheme({ tag: 'HTTP' });
               outReq.setAuthority('127.0.0.1:${server.port}');
-              outReq.setPathWithQuery('/charge?order=TI-1');
+              outReq.setPathWithQuery('/charge?order=TI-1&api_key=sk-url-secret&key=AIza-url-key&accessToken=tok-url-secret&sig=hmac-url-sig');
               const body = outReq.body();
               const stream = body.write();
               stream.blockingWriteAndFlush(new TextEncoder().encode('{"amount":50}'));
@@ -2504,8 +2509,16 @@ test('recordTryInputs records fs, http (with redacted headers), clock, random, w
       assert.equal(raw.includes('top-secret-token'), false, 'Authorization header leaked');
       assert.equal(raw.includes('session=abc123'), false, 'Cookie header leaked');
       assert.equal(raw.includes('sk-live-secret'), false, 'X-Api-Key header leaked');
+      assert.equal(raw.includes('AIza-goog-header-secret'), false, 'X-Goog-Api-Key header leaked');
       assert.equal(raw.includes('tok-secret'), false, 'X-Auth-Token header leaked');
+      assert.equal(raw.includes('amz-sec-tok'), false, 'X-Amz-Security-Token header leaked');
+      assert.equal(raw.includes('cli-sec-val'), false, 'X-Client-Secret header leaked');
+      assert.equal(raw.includes('sess-secret-99'), false, 'X-Session-Id header leaked');
       assert.equal(raw.includes('super-secret-cookie'), false, 'Set-Cookie header leaked');
+      assert.equal(raw.includes('sk-url-secret'), false, 'URL api_key leaked');
+      assert.equal(raw.includes('AIza-url-key'), false, 'URL key leaked');
+      assert.equal(raw.includes('tok-url-secret'), false, 'URL accessToken leaked');
+      assert.equal(raw.includes('hmac-url-sig'), false, 'URL sig leaked');
 
       const records = raw.trim().split('\n').map(l => JSON.parse(l));
       assert.equal(records.length, 2, 'expected one perform record and one lookup record');
@@ -2561,7 +2574,10 @@ test('recordTryInputs records fs, http (with redacted headers), clock, random, w
 
       const httpCall = byOp('http')[0];
       assert.equal(httpCall.method, 'POST');
-      assert.equal(httpCall.url, `${server.origin}/charge?order=TI-1`);
+      assert.equal(
+        httpCall.url,
+        `${server.origin}/charge?order=TI-1&api_key=[REDACTED]&key=[REDACTED]&accessToken=[REDACTED]&sig=[REDACTED]`,
+      );
       assert.equal(httpCall.ok, true);
       assert.equal(httpCall.status, 200);
       assert.equal(httpCall.request_body.utf8, '{"amount":50}');
@@ -2570,7 +2586,12 @@ test('recordTryInputs records fs, http (with redacted headers), clock, random, w
       assert.equal(reqHdr.authorization, '[REDACTED]');
       assert.equal(reqHdr.cookie, '[REDACTED]');
       assert.equal(reqHdr['x-api-key'], '[REDACTED]');
+      assert.equal(reqHdr['x-goog-api-key'], '[REDACTED]');
       assert.equal(reqHdr['x-auth-token'], '[REDACTED]');
+      assert.equal(reqHdr['x-amz-security-token'], '[REDACTED]');
+      assert.equal(reqHdr['x-client-secret'], '[REDACTED]');
+      assert.equal(reqHdr['x-session-id'], '[REDACTED]');
+      assert.equal(reqHdr['idempotency-key'], 'idem-visible-1');
       assert.equal(reqHdr['x-public'], 'visible-value');
       const respHdr = Object.fromEntries(httpCall.response_headers.map(([k, v]) => [k.toLowerCase(), v]));
       assert.equal(respHdr['set-cookie'], '[REDACTED]');
@@ -2703,6 +2724,99 @@ test('recordTryInputs enforces event and byte caps and isolates appendTryInput w
     assert.equal(errors[0].id, 'refund@1');
     assert.match(errors[0].error.message, /disk full on try-inputs/);
   });
+});
+
+test('recordTryInputs counts long URLs, headers and file paths toward the 256 KiB total line cap', async () => {
+  const server = await startHttpServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('ok');
+  });
+  try {
+    await withTempDir(async dir => {
+      const docsDir = path.join(dir, 'docs');
+      await mkdir(docsDir, { recursive: true });
+      const glue = `
+        export async function instantiate(_getCoreModule, imports) {
+          const host = imports['caveat:task/host@0.1.0'];
+          const preopens = imports['wasi:filesystem/preopens@0.2.2'];
+          const httpTypes = imports['wasi:http/types@0.2.2'];
+          const httpOut = imports['wasi:http/outgoing-handler@0.2.2'];
+          return {
+            perform() {
+              const [[docs]] = preopens.getDirectories();
+              const bigPath = 'p'.repeat(4000);
+              for (let i = 0; i < 40; i++) {
+                try { docs.statAt({}, bigPath + '/' + i); } catch { /* expected no-entry */ }
+              }
+              const bigQuery = '/q?' + 'v=' + 'x'.repeat(6000);
+              const bigHdrVal = new TextEncoder().encode('h'.repeat(4000));
+              for (let i = 0; i < 40; i++) {
+                const fields = httpTypes.Fields.fromList([['x-pad-1', bigHdrVal], ['x-pad-2', bigHdrVal]]);
+                const req = new httpTypes.OutgoingRequest(fields);
+                req.setMethod({ tag: 'get' });
+                req.setScheme({ tag: 'HTTP' });
+                req.setAuthority('127.0.0.1:${server.port}');
+                req.setPathWithQuery(bigQuery + '&i=' + i);
+                httpOut.handle(req).get();
+              }
+              host.report('refunded', JSON.stringify({ receipt: 're_bounded_meta' }));
+            },
+            lookup() {},
+          };
+        }
+      `;
+      const componentBytes = buildComponentBinary({
+        imports: [
+          HOST_INTERFACE,
+          'wasi:filesystem/preopens@0.2.2',
+          'wasi:filesystem/types@0.2.2',
+          'wasi:http/types@0.2.2',
+          'wasi:http/outgoing-handler@0.2.2',
+        ],
+        tag: 'try-inputs-meta-cap',
+      });
+      const mem = memoryStore();
+      const runner = await openRunner({
+        runtime: real,
+        source: REFUND_PROGRAM,
+        store: mem,
+        agent: 'runner',
+        recordTryInputs: true,
+        box: createJcoBox({ jco: makeTestJco({ 'try-inputs-meta-cap': { glue } }) }),
+        tasks: [{
+          agent: 'payments',
+          answers: 'refund',
+          start: 'refund_started',
+          stop: 'refund_stopped',
+          attempts: 1,
+          timeout: 10000,
+          component: componentBytes,
+          grant: {
+            http: [server.origin],
+            allowLoopbackHttp: true,
+            dirs: [{ path: docsDir, guest: '/docs', mode: 'ro' }],
+          },
+        }],
+      });
+      try {
+        await runner.send('request_refund', { order: 'META-1', amount: 15 }, { agent: 'support' });
+        await runner.send('approve', { order: 'META-1' }, { agent: 'manager' });
+        await runner.idle();
+        assert.equal(runner.view().bindings.refund.status, 'paid or failed');
+      } finally {
+        await runner.close();
+      }
+      const rawLines = await mem.readTryInputs();
+      assert.equal(rawLines.length, 1);
+      const lineBytes = Buffer.byteLength(rawLines[0], 'utf8');
+      assert.ok(lineBytes <= 262_144, `serialized try-inputs line (${lineBytes} bytes) exceeded 256 KiB cap`);
+      const rec = JSON.parse(rawLines[0]);
+      assert.equal(rec.truncated, true);
+      assert.ok(rec.omitted_events > 0, 'expected oversized metadata calls to be omitted');
+    });
+  } finally {
+    await server.close();
+  }
 });
 
 test('caveat run --record-try-inputs writes try-inputs.jsonl beside events.jsonl', async () => {

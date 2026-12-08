@@ -312,16 +312,23 @@ Each completed or terminated boxed try appends one compact JSON line:
   `accepted` / `refused` + rejection), granted filesystem calls (`fs_stat`,
   `fs_readdir`, `fs_open`, `fs_read`, `fs_write`, `fs_close`, `fs_mkdir`,
   `fs_unlink` — naming only guest mount paths, never host paths), granted HTTP
-  calls (`http`, with `authorization`, `proxy-authorization`, `cookie`,
-  `set-cookie`, `x-api-key` and `x-auth-token` header values redacted to
+  calls (`http`, with sensitive HTTP headers such as `Authorization`,
+  `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `*Api-Key*` including
+  `X-Goog-Api-Key`, `*Token*`, `*Secret*`, `*Password*`, `*Credential*`,
+  `*Signature*`, `*Session*`, URL userinfo, and sensitive URL query/fragment
+  parameters such as `key`, `api_key`, `access_token`, `token`, `secret`,
+  `password`, `sig`, `signature`, `credential`, `session` redacted to
   `"[REDACTED]"`), and granted clock/random calls (`clock_wall`,
   `clock_monotonic`, `random_bytes`, `insecure_seed`).
 - **Byte encoding and hard bounds:** Captured byte payloads always record the
   full byte count (`bytes`) and SHA-256 of the full bytes (`sha256`), plus
   inline `utf8` (for valid UTF-8 without NUL bytes) or `base64` capped at
-  64 KiB per call (`bytes_truncated: true` when clipped) and 256 KiB total per
-  try. Each try records at most 256 calls; further calls are counted in
-  `omitted_events` with `truncated: true`.
+  64 KiB per call (`bytes_truncated: true` when clipped). Every field of every
+  recorded entry (URLs, headers, file paths, directory entries, reports,
+  captured bodies, and JSON framing) counts against a hard 256 KiB total UTF-8
+  line budget per try, and each try records at most 256 calls; calls that
+  exceed either bound are omitted and counted in `omitted_events` with
+  `truncated: true`.
 - **Replay and failure isolation:** Neither the Caveat runtime, `caveat explain`
   nor `openRunner` startup ever reads `try-inputs.jsonl`. A failed append to
   `try-inputs.jsonl` is reported via `onError` / `on_error` (`step: 'try_inputs'`)
