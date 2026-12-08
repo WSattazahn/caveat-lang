@@ -139,7 +139,9 @@ Pass `log: true` to `openHost` to keep an append-only event log (`events.jsonl`)
 beside the checkpoint:
 
 - Each accepted event appends one synced JSON line with only `event`, `payload`
-  and optional `agent`, so `caveat explain` reads `events.jsonl` directly. Line
+  and optional `agent`, so `caveat explain` and `caveat review` read
+  `events.jsonl` directly (and `caveat review --all` discovers it when placed
+  beside a single `.cav` program). Line
   N is the event at sequence N from the store's first event.
 - The checkpoint uses schema `caveat-starter-log-checkpoint/0.1` and records
   `log_sha256`, the SHA-256 of the LF-terminated lines `1..sequence`. Opening

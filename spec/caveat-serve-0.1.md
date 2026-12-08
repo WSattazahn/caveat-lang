@@ -33,6 +33,13 @@ When the runtime fails while restoring the file, as when the save is too large
 for its memory, the line has `"kind":"fatal"` and the runtime's error, and the
 server exits with status 2 without serving.
 
+Started with `--log FILE`, the ready line also carries
+`"log":{"path":"FILE","events":N}`, where `N` is the number of accepted events
+already present in `FILE` when the server starts (see "Event log"). A log file
+that cannot be read, parsed, written, replayed, or reconciled with `--state` is
+reported with `"kind":"log"` (or `"kind":"fatal"` when replay traps the
+runtime), and the server exits with status 2 without serving.
+
 ## Requests
 
 A request is a JSON object with an `op`, an optional `id` of any JSON value,
@@ -139,13 +146,64 @@ explicit restore atomically checkpoints the marked save before the ready
 line, even without a new event. A refused restore leaves the file unchanged.
 Later starts use the saved marker without the flag.
 
+## Event log
+
+`caveat serve --log FILE PROGRAM` keeps an append-only event log of accepted
+events in `events.jsonl` format, so `caveat review`, `caveat review --all`,
+`caveat explain`, `caveat dependents`, `caveat undo-list` and `caveat replay`
+can read a `serve` session's full history directly. It combines with
+`--state FILE` and `--http PORT`, and must name a different file than both
+`PROGRAM` and `--state`.
+
+- **Format.** Each accepted `dispatch` appends one LF-terminated, synced JSON
+  line holding only `event`, `payload` (normalized as `payloadText` does) and
+  optional `agent` — the exact format written by the starter host's
+  `{ log: true }` store. Refused events, malformed requests, read-only
+  operations, `close` and fatal outcomes write nothing to the log.
+- **`restore` is disabled.** Because an in-place `restore` replaces the session
+  with arbitrary history that would not match the append-only log, `--log`
+  cannot be combined with `--allow-restore`, and a `restore` request is refused
+  with `ok: false`, `error.kind: "request"`, leaving the session and log
+  unchanged.
+- **Starting and crash recovery.**
+  - If `FILE` does not exist and there is no non-zero `--state` file, the server
+    creates an empty `FILE` (verifying writability before the ready line) and
+    reports `"log":{"path":"FILE","events":0}`.
+  - If `FILE` exists, every complete non-blank line is validated first (blank
+    lines are ignored, as in `caveat review`). A missing-LF trailing line is
+    kept if it is a complete valid log entry, refused without modifying `FILE`
+    if it is non-log text or non-log JSON, and truncated only if every
+    preceding line parses, replays and reconciles with `--state` and the tail
+    is a partial `{"event":"…` write from an interrupted append. A file that
+    fails any check is refused with `"kind":"log"` and left byte-for-byte
+    untouched.
+  - Without an existing `--state` file, every line is replayed onto the fresh
+    session before the ready line (every logged event must be accepted).
+  - With an existing `--state` file at sequence `S`, `FILE` must exist and hold
+    at least `S` events; replaying its first `S` events in a fresh session must
+    produce the exact state save restored from `--state`. Any complete lines
+    past `S` (from a stop after logging an event and before updating `--state`)
+    are replayed onto the session and `--state` is rewritten before the ready
+    line.
+- **Write ordering and failure.** On an accepted `dispatch`, the server appends
+  and syncs `--log` first, then rewrites `--state` (if given). If writing the
+  log fails, the response is
+  `{"id":…,"ok":false,"error":{"kind":"log","message":"…"}}` (HTTP `500` over
+  `--http`), `--state` is not rewritten, and the server exits with status 1. If
+  logging succeeds and writing `--state` fails, the server answers with
+  `"kind":"state"` and exits with status 1; restarting with both `--state` and
+  `--log` replays the logged event and heals `--state`.
+
+A server started without `--log` touches no log file and answers byte for byte
+as before.
+
 ## Local HTTP
 
 `caveat serve --http PORT PROGRAM` carries the same requests and responses over
 local HTTP, one request per `POST /`, so a program in another language or a
 shell script can call Caveat without driving standard input and output. `PORT`
 is an integer from `0` to `65535`; `0` asks the operating system for an
-ephemeral port. It combines with `--state FILE` and
+ephemeral port. It combines with `--state FILE`, `--log FILE` and
 `--restore-module-bindings`.
 
 - **Loopback and secret token.** The listener binds `127.0.0.1` only. On start
@@ -200,8 +258,8 @@ ephemeral port. It combines with `--state FILE` and
   - `404`: request path other than `/`.
   - `405`: method other than `POST`.
   - `415`: `Content-Type` other than `application/json`.
-  - `500`: fatal session error or `--state` write failure (`ok: false`,
-    `error.kind` `"fatal"`, `"state"`, or another non-`"request"` error).
+  - `500`: fatal session error or `--log`/`--state` write failure (`ok: false`,
+    `error.kind` `"fatal"`, `"log"`, `"state"`, or another non-`"request"` error).
   - `503`: request arrived after shutdown began (`ok: false`, `error.kind`
     `"closed"`).
 
@@ -209,7 +267,7 @@ ephemeral port. It combines with `--state FILE` and
   - When `close` is enabled and received, the server writes the HTTP `200`
     response (`{"id":…,"ok":true}`), closes the listener and session, and exits
     with status `0`.
-  - When a request ends fatally or a `--state` write fails, the server writes
+  - When a request ends fatally or a `--log`/`--state` write fails, the server writes
     the HTTP `500` error response, closes the listener and session, and exits
     with status `1`.
   - On `SIGINT` or `SIGTERM`, the server stops accepting new connections,
@@ -234,6 +292,12 @@ not a request error, and so is restoring the state file at start (see
 their size first.
 
 ## Changes
+
+- 2026-12-07: `--log FILE` keeps an append-only, synced JSONL event log of
+  accepted `dispatch` events (`{ event, payload, [agent] }`) directly readable
+  by `caveat review` and `caveat explain`, replays and reconciles with `--state`
+  on restart, and disables `restore` while active. Additive: a server started
+  without `--log` answers byte for byte as before. Tests: `kit/test/serve.test.mjs`.
 
 - 2026-11-30: `--http PORT` carries Serve 0.1 over a loopback-only HTTP
   listener with a secret bearer token on the ready line, `Host`, `Origin` and

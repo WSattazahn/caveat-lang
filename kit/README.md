@@ -304,6 +304,9 @@ session. Added in 1.4.0 ([Review 0.1](https://github.com/WSattazahn/caveat-lang/
 npx --no-install caveat-lang review program.cav choose@1 events.jsonl
 ```
 
+`events.jsonl` can be authored directly, written by a starter host opened with
+`{ log: true }` (`store/events.jsonl`), or recorded by `caveat serve --log`.
+
 `caveat review --all <directory>` reviews a set of past ledgers: every
 `NAME.cav` beside `NAME.events.jsonl` under the directory, and a directory's
 only `.cav` beside `events.jsonl`. It reviews each revision that has an
@@ -388,7 +391,11 @@ The operations are `dispatch`, `snapshot`, `explain`, `dependents`, `save`,
 ```
 
 A malformed request gets an error response and changes nothing. A fatal
-outcome ends the server with status 1. With `--http PORT` (`0` for an
+outcome ends the server with status 1. With `--log FILE`, each accepted event
+appends one synced JSON line (`{ event, payload, [agent] }`) directly readable
+by `caveat review` and `caveat explain`, replays on restart (verifying prefix
+agreement with `--state` when both are given), and disables `restore`. With
+`--http PORT` (`0` for an
 ephemeral port), `caveat serve` instead listens on `127.0.0.1` and answers one
 request per `POST /` using a secret bearer token printed on its ready line,
 leaving `restore`, `drainArchive` and `close` off unless `--allow-restore`,

@@ -10,11 +10,11 @@
 // caveat check [--runtime <dir>] [--json] [--strict] [--unused] [--names] [--records [--save <save.json>]] [--withdrawals] <program.cav>
 // caveat types [--runtime <dir>] [--json | --python] [--from <module>] <program.cav>
 // caveat replay [--runtime <dir>] <program.cav> <events.jsonl>
-// caveat serve [--runtime <dir>] [--state <file>] [--http <port>] <program.cav>
+// caveat serve [--runtime <dir>] [--state <file>] [--log <file>] [--http <port>] <program.cav>
 // caveat run [--runtime <dir>] [--tasks <module>] [--component <agent>:<answers>:<start>:<stop>=<file.wasm>]... --store <dir> [--agent <name>] [--http <port>] [--allow-close] <program.cav>
 // caveat init [<directory>]
 import { existsSync, statSync } from 'node:fs';
-import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -51,7 +51,7 @@ Usage:
                     [--records [--save <save.json>]] [--withdrawals] <program.cav>
   caveat-lang types [--runtime <dir>] [--json | --python] [--from <module>] <program.cav>
   caveat-lang replay [--runtime <dir>] <program.cav> <events.jsonl>
-  caveat-lang serve [--runtime <dir>] [--state <file>] [--http <port>]
+  caveat-lang serve [--runtime <dir>] [--state <file>] [--log <file>] [--http <port>]
                     [--allow-restore] [--allow-drain-archive] [--allow-close] <program.cav>
   caveat-lang run [--runtime <dir>] [--tasks <module>]
                   [--component <agent>:<answers>:<start>:<stop>=<file.wasm>]...
@@ -174,9 +174,13 @@ host that stops and starts again loses nothing and keeps no save logic of its
 own; the file holds the compact save where the runtime has one.
 --restore-module-bindings chooses scoped or legacy-hold-capture for an older
 --state save and records the choice in that file before accepting requests.
+With --log, each accepted event appends one synced JSON line to the file in
+events.jsonl format (directly readable by caveat review and caveat explain); on
+restart the log is replayed (and verified against --state when both are given),
+and the restore operation is disabled.
 Exit status:
-0 closed, 1 a fatal outcome ended the session or the state file could not be
-written, 2 the program does not load, the state file is not a save of it, the
+0 closed, 1 a fatal outcome ended the session or the state/log file could not be
+written, 2 the program does not load, the state or log file cannot be used, the
 HTTP listener cannot bind, or the runtime failed restoring it.
 
 run opens the program on a log-backed, single-writer store (--store) and runs
@@ -207,6 +211,7 @@ into a directory (default: the current one). It refuses to overwrite a file.
 
   --runtime <dir>  directory holding caveat_runtime.js and caveat_runtime_bg.wasm
   --state <file>   (serve) the session's save: read on start, rewritten on change
+  --log <file>     (serve) append-only JSONL event log for caveat review / explain
   --restore-module-bindings <scoped|legacy-hold-capture>
                    (serve) choose the interpretation of an existing --state save
   --http <port>    (serve, run) answer one request per POST / on 127.0.0.1:<port>
@@ -270,13 +275,13 @@ const COMMANDS = {
 };
 
 // Which command takes each option, as parseArguments reads them.
-const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--tasks', '--component', '--grant-http', '--grant-dir', '--grant-clock', '--grant-random', '--allow-loopback-http', '--store', '--agent', '--runtime', '--withdrawals', '--later-caveats', '--lineage-notes'];
+const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--log', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--tasks', '--component', '--grant-http', '--grant-dir', '--grant-clock', '--grant-random', '--allow-loopback-http', '--store', '--agent', '--runtime', '--withdrawals', '--later-caveats', '--lineage-notes'];
 function optionFor(option, command) {
   return ({
     '--json': !['replay', 'serve', 'run', 'init', 'mcp'].includes(command),
     '--python': command === 'types',
     '--all': command === 'review', '--summary': command === 'review', '--strict': command === 'check', '--unused': command === 'check', '--names': command === 'check', '--records': command === 'check', '--save': command === 'check',
-    '--from': command === 'types', '--state': command === 'serve', '--restore-module-bindings': command === 'serve', '--http': command === 'serve' || command === 'run', '--allow-restore': command === 'serve', '--allow-drain-archive': command === 'serve', '--allow-close': command === 'serve' || command === 'run', '--tasks': command === 'run', '--component': command === 'run', '--grant-http': command === 'run', '--grant-dir': command === 'run', '--grant-clock': command === 'run', '--grant-random': command === 'run', '--allow-loopback-http': command === 'run', '--store': command === 'run', '--agent': command === 'run', '--runtime': command !== 'init',
+    '--from': command === 'types', '--state': command === 'serve', '--log': command === 'serve', '--restore-module-bindings': command === 'serve', '--http': command === 'serve' || command === 'run', '--allow-restore': command === 'serve', '--allow-drain-archive': command === 'serve', '--allow-close': command === 'serve' || command === 'run', '--tasks': command === 'run', '--component': command === 'run', '--grant-http': command === 'run', '--grant-dir': command === 'run', '--grant-clock': command === 'run', '--grant-random': command === 'run', '--allow-loopback-http': command === 'run', '--store': command === 'run', '--agent': command === 'run', '--runtime': command !== 'init',
     '--withdrawals': command === 'check', '--later-caveats': command === 'explain', '--lineage-notes': command === 'explain',
   })[option];
 }
@@ -303,7 +308,7 @@ function parseArguments(argv) {
   if ((command === '--version' || command === '-v' || command === 'version') && rest.length === 0) return { command: 'version' };
   if (!command || command === 'help' || command === '--help' || command === '-h') return { command: 'help' };
   if (!Object.hasOwn(COMMANDS, command)) return { error: `unknown command ${command}${nearest(command, [...Object.keys(COMMANDS), 'help', 'version'])}` };
-  const options = { command, files: [], all: false, summary: false, json: false, python: false, strict: false, unused: false, names: false, records: false, withdrawals: false, laterCaveats: false, lineageNotes: false, save: null, runtime: null, from: null, state: null, restoreModuleBindings: null, http: null, httpAllow: [], tasks: null, components: [], grantHttp: [], grantDirs: [], grantClock: [], grantRandom: [], allowLoopbackHttp: [], store: null, agent: null };
+  const options = { command, files: [], all: false, summary: false, json: false, python: false, strict: false, unused: false, names: false, records: false, withdrawals: false, laterCaveats: false, lineageNotes: false, save: null, runtime: null, from: null, state: null, log: null, restoreModuleBindings: null, http: null, httpAllow: [], tasks: null, components: [], grantHttp: [], grantDirs: [], grantClock: [], grantRandom: [], allowLoopbackHttp: [], store: null, agent: null };
   for (let index = 0; index < rest.length; index++) {
     const argument = rest[index];
     if (argument === '--json' && !['replay', 'serve', 'run', 'init', 'mcp'].includes(command)) options.json = true;
@@ -328,6 +333,10 @@ function parseArguments(argv) {
     else if (argument === '--state' && command === 'serve') {
       options.state = rest[++index];
       if (!options.state) return { error: '--state needs a file' };
+    }
+    else if (argument === '--log' && command === 'serve') {
+      options.log = rest[++index];
+      if (!options.log) return { error: '--log needs a file' };
     }
     else if (argument === '--restore-module-bindings' && command === 'serve') {
       options.restoreModuleBindings = rest[++index];
@@ -401,6 +410,13 @@ function parseArguments(argv) {
   if (options.httpAllow.length > 0 && options.http === null) {
     const flag = { restore: '--allow-restore', drainArchive: '--allow-drain-archive', close: '--allow-close' }[options.httpAllow[0]];
     return { error: `${flag} requires --http` };
+  }
+  if (options.log !== null && options.httpAllow.includes('restore')) return { error: '--log cannot be combined with --allow-restore' };
+  if (options.log !== null && path.resolve(options.log) === path.resolve(options.files[0])) {
+    return { error: '--log must not name the program file' };
+  }
+  if (options.log !== null && options.state !== null && path.resolve(options.log) === path.resolve(options.state)) {
+    return { error: '--log and --state must be different files' };
   }
   if (options.python && options.json) return { error: '--python and --json cannot be used together' };
   if (options.python && options.from !== null) return { error: '--from is for TypeScript declarations, not --python' };
@@ -574,7 +590,11 @@ async function readLedgers(options, directory) {
   for (const item of found) {
     const inputs = await readInputs(item.program, item.events_file);
     if (!inputs) { unusable = true; continue; }
-    ledgers.push({ ...item, source: inputs.source, events: inputs.events.map(({ event, payload }) => ({ event, payload })) });
+    ledgers.push({
+      ...item,
+      source: inputs.source,
+      events: inputs.events.map(({ event, payload, agent }) => ({ event, payload, ...(agent === undefined ? {} : { agent }) })),
+    });
   }
   return { runtime, ledgers, unusable };
 }
@@ -734,6 +754,111 @@ async function writeState(file, text) {
   await rename(partial, file);
 }
 
+// Event-log helpers for `caveat serve --log`: LF-terminated JSONL lines matching
+// starter's events.jsonl (`{ event, payload, [agent] }`), synced on append and
+// mended on startup when a crash left a torn trailing line without LF.
+function parseServeLogLine(line, number) {
+  let record;
+  try { record = JSON.parse(line); } catch (error) {
+    throw new Error(`line ${number} is not JSON: ${error.message}`);
+  }
+  if (!record || typeof record !== 'object' || Array.isArray(record)) {
+    throw new Error(`line ${number} must be a JSON object`);
+  }
+  for (const key of Object.keys(record)) {
+    if (key !== 'event' && key !== 'payload' && key !== 'agent') {
+      throw new Error(`line ${number} has unknown field ${key}`);
+    }
+  }
+  if (typeof record.event !== 'string' || !record.event) {
+    throw new Error(`line ${number} must name an event`);
+  }
+  if ('payload' in record && (!record.payload || typeof record.payload !== 'object' || Array.isArray(record.payload))) {
+    throw new Error(`line ${number} payload must be an object`);
+  }
+  if ('agent' in record && (typeof record.agent !== 'string' || !record.agent)) {
+    throw new Error(`line ${number} agent must be a non-empty string`);
+  }
+  return {
+    event: record.event,
+    payload: record.payload ?? {},
+    ...(record.agent === undefined ? {} : { agent: record.agent }),
+  };
+}
+
+const SERVE_LOG_PREFIX = '{"event":"';
+
+function isTornServeLogTail(text) {
+  return text.length < SERVE_LOG_PREFIX.length
+    ? SERVE_LOG_PREFIX.startsWith(text)
+    : text.startsWith(SERVE_LOG_PREFIX);
+}
+
+// Read-only inspection of an existing --log file: validates every complete
+// non-blank line and checks any missing-LF tail BEFORE modifying disk.
+// Never truncates or mutates a file that is not a valid Caveat event log.
+async function inspectServeLog(file) {
+  const bytes = await readFile(file);
+  const complete = bytes.lastIndexOf(0x0a) + 1;
+  const events = [];
+  let lineCount = 0;
+  if (complete > 0) {
+    const lines = bytes.subarray(0, complete - 1).toString('utf8').split('\n');
+    lineCount = lines.length;
+    for (let index = 0; index < lines.length; index++) {
+      if (!lines[index].trim()) continue;
+      events.push(parseServeLogLine(lines[index], index + 1));
+    }
+  }
+  let truncateTo = null;
+  let needsNewline = false;
+  if (complete < bytes.length) {
+    const tailNumber = lineCount + 1;
+    const tailText = bytes.subarray(complete).toString('utf8');
+    if (!tailText.trim()) {
+      needsNewline = true;
+    } else {
+      let jsonError = null;
+      try { JSON.parse(tailText); } catch (error) { jsonError = error; }
+      if (jsonError === null) {
+        // Complete JSON without trailing LF: valid log line is kept; non-log JSON is refused untouched.
+        events.push(parseServeLogLine(tailText, tailNumber));
+        needsNewline = true;
+      } else if (isTornServeLogTail(tailText)) {
+        // Genuine partial append from appendServeLogLine; defer truncation until replay/state checks pass.
+        truncateTo = complete;
+      } else {
+        throw new Error(`line ${tailNumber} is not JSON: ${jsonError.message}`);
+      }
+    }
+  }
+  return { events, truncateTo, needsNewline };
+}
+
+async function prepareServeLogForWrite(file, { truncateTo = null, needsNewline = false } = {}) {
+  if (truncateTo !== null) {
+    const writable = await open(file, 'r+');
+    try {
+      await writable.truncate(truncateTo);
+      await writable.sync();
+    } finally { await writable.close(); }
+    return;
+  }
+  const handle = await open(file, 'a');
+  try {
+    if (needsNewline) await handle.writeFile('\n', 'utf8');
+    await handle.sync();
+  } finally { await handle.close(); }
+}
+
+async function appendServeLogLine(file, entry) {
+  const handle = await open(file, 'a');
+  try {
+    await handle.writeFile(`${JSON.stringify(entry)}\n`, 'utf8');
+    await handle.sync();
+  } finally { await handle.close(); }
+}
+
 // The runtime's refusal of an unmarked save that needs a binding choice.
 const AMBIGUOUS_BINDINGS = 'this source has ambiguous historical module bindings';
 
@@ -757,8 +882,20 @@ async function serveProgram(options) {
     return 2;
   }
   const restoreOptions = options.restoreModuleBindings === null ? undefined : { moduleBindings: options.restoreModuleBindings };
+  let pendingLog = null;
+  let captureLog = false;
   let server;
-  try { server = createServer({ runtime, source: inputs.source, program: path.basename(program), restore, restoreOptions }); } catch (error) {
+  try {
+    server = createServer({
+      runtime,
+      source: inputs.source,
+      program: path.basename(program),
+      restore,
+      restoreOptions,
+      allowRestore: options.log === null,
+      onAccepted: options.log === null ? null : entry => { if (captureLog) pendingLog = entry; },
+    });
+  } catch (error) {
     // The runtime reads the save before the program, so a program that does
     // not load is told apart by opening it fresh: that is a load error. A
     // runtime that trapped restoring the file, as when the save is too large
@@ -797,23 +934,125 @@ async function serveProgram(options) {
     write({ schema: 'caveat-serve/0.1', ready: false, error: { kind, message } });
     return 2;
   }
+
+  const closeServerQuietly = () => { try { server.close(); } catch { /* runtime trapped */ } };
+  let loggedEvents = 0;
+  let replayedPastState = false;
+  let logRepair = { truncateTo: null, needsNewline: false };
+  if (options.log !== null) {
+    const failLog = (message, kind = 'log') => {
+      closeServerQuietly();
+      write({ schema: 'caveat-serve/0.1', ready: false, error: { kind, message } });
+      return 2;
+    };
+    const logExists = existsSync(options.log);
+    const restoredSeq = restore === null ? 0 : server.handle('{"op":"snapshot"}').response.snapshot.sequence;
+    let existingEvents = [];
+    if (logExists) {
+      try {
+        const inspected = await inspectServeLog(options.log);
+        existingEvents = inspected.events;
+        logRepair = { truncateTo: inspected.truncateTo, needsNewline: inspected.needsNewline };
+      } catch (error) {
+        return failLog(`cannot read ${options.log}: ${error.message}`);
+      }
+    } else if (restore !== null && restoredSeq > 0) {
+      return failLog(`${options.log} does not exist for state file ${options.state} at sequence ${restoredSeq}`);
+    }
+    if (restore !== null) {
+      if (existingEvents.length < restoredSeq) {
+        return failLog(`${options.log} has ${existingEvents.length} event${existingEvents.length === 1 ? '' : 's'}, fewer than ${options.state} at sequence ${restoredSeq}`);
+      }
+      const restoredStateSave = server.handle('{"op":"save"}').response.save;
+      let verify;
+      try {
+        verify = runtime.open(inputs.source);
+        for (let index = 0; index < restoredSeq; index++) {
+          const { event, payload, agent } = existingEvents[index];
+          const outcome = agent === undefined
+            ? verify.dispatch(event, payload)
+            : verify.dispatch(event, payload, { agent });
+          if (outcome.outcome !== 'accepted') {
+            return failLog(`${options.log} line ${index + 1} was refused during verification: ${outcome.message}`);
+          }
+        }
+        if (verify.save() !== restoredStateSave) {
+          return failLog(`${options.log} does not match ${options.state} at sequence ${restoredSeq}`);
+        }
+      } catch (error) {
+        return failLog(`${options.log} failed verification: ${error.message}`, runtime.trapped ? 'fatal' : 'log');
+      } finally {
+        try { verify?.close(); } catch { /* runtime trapped */ }
+      }
+      for (let index = restoredSeq; index < existingEvents.length; index++) {
+        const { event, payload, agent } = existingEvents[index];
+        const req = agent === undefined ? { op: 'dispatch', event, payload } : { op: 'dispatch', event, payload, agent };
+        const { response } = server.handle(JSON.stringify(req));
+        if (!response.ok || response.outcome !== 'accepted') {
+          const detail = response.ok ? response.message : response.error.message;
+          const kind = !response.ok && response.error.kind === 'fatal' ? 'fatal' : 'log';
+          return failLog(`${options.log} line ${index + 1} was not accepted on replay: ${detail}`, kind);
+        }
+        replayedPastState = true;
+      }
+    } else {
+      for (let index = 0; index < existingEvents.length; index++) {
+        const { event, payload, agent } = existingEvents[index];
+        const req = agent === undefined ? { op: 'dispatch', event, payload } : { op: 'dispatch', event, payload, agent };
+        const { response } = server.handle(JSON.stringify(req));
+        if (!response.ok || response.outcome !== 'accepted') {
+          const detail = response.ok ? response.message : response.error.message;
+          const kind = !response.ok && response.error.kind === 'fatal' ? 'fatal' : 'log';
+          return failLog(`${options.log} line ${index + 1} was not accepted on replay: ${detail}`, kind);
+        }
+      }
+    }
+    loggedEvents = existingEvents.length;
+    captureLog = true;
+  }
+
+  const flushLog = options.log === null ? null : async () => {
+    const entry = pendingLog;
+    pendingLog = null;
+    if (entry !== null) await appendServeLogLine(options.log, entry);
+  };
   // A fresh session writes its state before the first event. Explicitly
-  // selecting an older save's bindings also checkpoints immediately, so the
-  // next process can restore the recorded selection without another flag.
+  // selecting an older save's bindings or replaying past --state from --log
+  // also checkpoints immediately before serving.
   const checkpoint = options.state === null ? null : () => writeState(options.state, server.save().text);
-  const readyBase = checkpoint === null ? server.ready : { ...server.ready, state: { path: options.state, restored: restore !== null } };
+  const needInitialCheckpoint = checkpoint !== null && (restore === null || restoreOptions !== undefined || replayedPastState);
+  const readyBase = {
+    ...server.ready,
+    ...(checkpoint === null ? {} : { state: { path: options.state, restored: restore !== null } }),
+    ...(options.log === null ? {} : { log: { path: options.log, events: loggedEvents } }),
+  };
   if (options.http !== null) {
     const { HTTP_DEFAULT_DISABLED_OPS, httpListenError, startHttpServer } = await import('../lib/serve-http.mjs');
     const disabledOps = HTTP_DEFAULT_DISABLED_OPS.filter(op => !options.httpAllow.includes(op));
     let httpServer;
     try {
-      httpServer = await startHttpServer({ server, port: options.http, disabledOps, checkpoint, statePath: options.state });
+      httpServer = await startHttpServer({
+        server,
+        port: options.http,
+        disabledOps,
+        checkpoint,
+        statePath: options.state,
+        appendLog: flushLog,
+        logPath: options.log,
+      });
     } catch (error) {
-      server.close();
+      closeServerQuietly();
       write(httpListenError(options.http, error));
       return 2;
     }
-    if (checkpoint !== null && (restore === null || restoreOptions !== undefined)) {
+    if (options.log !== null) {
+      try { await prepareServeLogForWrite(options.log, logRepair); } catch (error) {
+        await httpServer.close(true);
+        write({ schema: 'caveat-serve/0.1', ready: false, error: { kind: 'log', message: `cannot write ${options.log}: ${error.message}` } });
+        return 2;
+      }
+    }
+    if (needInitialCheckpoint) {
       try { await checkpoint(); } catch (error) {
         await httpServer.close(true);
         write({ schema: 'caveat-serve/0.1', ready: false, error: { kind: 'state', message: `cannot write ${options.state}: ${error.message}` } });
@@ -823,9 +1062,16 @@ async function serveProgram(options) {
     write({ ...readyBase, http: httpServer.info });
     return httpServer.wait();
   }
-  if (checkpoint !== null && (restore === null || restoreOptions !== undefined)) {
+  if (options.log !== null) {
+    try { await prepareServeLogForWrite(options.log, logRepair); } catch (error) {
+      closeServerQuietly();
+      write({ schema: 'caveat-serve/0.1', ready: false, error: { kind: 'log', message: `cannot write ${options.log}: ${error.message}` } });
+      return 2;
+    }
+  }
+  if (needInitialCheckpoint) {
     try { await checkpoint(); } catch (error) {
-      server.close();
+      closeServerQuietly();
       write({ schema: 'caveat-serve/0.1', ready: false, error: { kind: 'state', message: `cannot write ${options.state}: ${error.message}` } });
       return 2;
     }
@@ -836,7 +1082,14 @@ async function serveProgram(options) {
   let stopped = false;
   for await (const line of lines) {
     if (!line.trim()) continue;
+    pendingLog = null;
     const { response, exit, changed } = server.handle(line);
+    if (changed && flushLog !== null) {
+      try { await flushLog(); } catch (error) {
+        write({ id: response.id, ok: false, error: { kind: 'log', message: `cannot write ${options.log}: ${error.message}` } });
+        status = 1; stopped = true; break;
+      }
+    }
     if (changed && checkpoint !== null) {
       // The session took the event, but the file did not: answer with that
       // instead of the acceptance and stop, so the host does not believe the
@@ -849,7 +1102,7 @@ async function serveProgram(options) {
     write(response);
     if (typeof exit === 'number') { status = exit; stopped = true; break; }
   }
-  if (!stopped) server.close();
+  if (!stopped || status !== 0) closeServerQuietly();
   process.stdin.destroy();
   return status;
 }

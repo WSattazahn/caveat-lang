@@ -4,7 +4,7 @@
 // line. See spec/caveat-serve-0.1.md. This module does no I/O: the caller feeds
 // it lines and writes what it returns.
 import { dependents, explain } from './explain.mjs';
-import { CaveatError } from './session.mjs';
+import { CaveatError, payloadText } from './session.mjs';
 
 export const SERVE_SCHEMA = 'caveat-serve/0.1';
 
@@ -53,8 +53,18 @@ function parseRequest(line) {
  * file's text, compact where the runtime supports it, with `compact` saying
  * which it is.
  */
-export function createServer({ runtime, source, program = null, restore = null, restoreOptions = undefined }) {
+export function createServer({
+  runtime,
+  source,
+  program = null,
+  restore = null,
+  restoreOptions = undefined,
+  allowRestore = true,
+  onAccepted = null,
+}) {
   if (restoreOptions !== undefined && restore === null) throw new TypeError('restoreOptions requires a save to restore');
+  if (typeof allowRestore !== 'boolean') throw new TypeError('allowRestore must be true or false');
+  if (onAccepted !== null && typeof onAccepted !== 'function') throw new TypeError('onAccepted must be a function');
   let session = restore === null ? runtime.open(source) : runtime.restore(source, restore, restoreOptions);
   // The events since the session opened or was restored, for explain.
   let events = [];
@@ -97,8 +107,12 @@ export function createServer({ runtime, source, program = null, restore = null, 
       }
       const { schema: _schema, snapshot, ...outcome } = result;
       const after = snapshot ?? session.snapshot();
-      events.push({ event: request.event, payload, ...(request.agent === undefined ? {} : { agent: request.agent }), outcome,
+      const agentField = request.agent === undefined ? {} : { agent: request.agent };
+      events.push({ event: request.event, payload, ...agentField, outcome,
         ...(outcome.outcome === 'accepted' ? { sequence: after.sequence, effects: after.effects } : {}) });
+      if (outcome.outcome === 'accepted' && onAccepted !== null) {
+        onAccepted({ event: request.event, payload: JSON.parse(payloadText(payload)), ...agentField });
+      }
       return {
         ...outcome,
         sequence: after.sequence,
@@ -127,6 +141,7 @@ export function createServer({ runtime, source, program = null, restore = null, 
       return { save: session.save({ compact: request.compact === true }) };
     }
     if (op === 'restore') {
+      if (!allowRestore) throw new RequestError('restore is disabled when an event log is active');
       if (typeof request.save !== 'string') throw new RequestError('restore needs "save", the text a save returned');
       if (request.moduleBindings !== undefined && !['scoped', 'legacy-hold-capture'].includes(request.moduleBindings)) {
         throw new RequestError('"moduleBindings" must be "scoped" or "legacy-hold-capture"');
