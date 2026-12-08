@@ -38,8 +38,62 @@ stdio; `test/handler.test.mjs` checks that side by side, and
   `/.well-known/openai-apps-challenge`. The Worker serves the token from the
   `OPENAI_APPS_CHALLENGE` secret (`npx wrangler secret put OPENAI_APPS_CHALLENGE`)
   and answers 404 while it is unset.
-- Nothing is stored or logged; see `web/plugin-privacy.html` and
+- Submitted source, events, saves, prompts and reports are not stored or logged. Content-free usage metrics and temporary Cloudflare request metadata logs are described below; see `web/plugin-privacy.html` and
   `web/plugin-terms.html`.
+
+## Usage measurement
+
+The Worker emits a request-completed data point for each handled `/mcp`
+request and an additional attempt data point for an admitted tool-call
+envelope before evaluating its arguments. It classifies the parsed JSON-RPC
+method, not optional MCP headers. Registry monitoring is only a self-reported
+user-agent hint; it does not establish identity.
+
+The private Analytics Engine dataset `caveat_mcp_usage` has five fixed
+string dimensions: phase, method, known tool (or none/unknown), outcome, and
+registry hint/unclassified. Its one number is HTTP status (0 for attempts or
+exceptions). It stores no IP, session or user ID, raw header, source hash,
+program, prompt, argument, report, error message or request ID. Analytics
+writes are best effort and never change the tool response. The dataset uses
+the event class, not a person, as its sampling key. Cloudflare retains these
+data points for three months.
+
+After deployment, run the following in the Analytics Engine SQL API with an
+Account Analytics Read token kept outside the repository:
+
+```sql
+SELECT toStartOfInterval(timestamp, INTERVAL '1' DAY) AS day, blob1 AS phase, blob2 AS method,
+       blob3 AS tool, blob4 AS outcome, blob5 AS client_hint,
+       SUM(_sample_interval) AS count
+FROM caveat_mcp_usage
+WHERE timestamp > NOW() - INTERVAL '7' DAY
+GROUP BY day, phase, method, tool, outcome, client_hint
+ORDER BY day DESC, phase, method, tool, outcome
+```
+
+- Use only `phase = 'request'` for connection/list/discovery totals and HTTP
+  reconciliation. Use `phase = 'tool_attempt'` for admitted attempts; never
+  sum attempts and completions as distinct requests.
+- `operation_ok` means the tool's structured exit code is zero.
+  `program_failure` means a nonzero exit code (a legitimate negative
+  validation or test result, not necessarily a server fault). Input/budget/
+  runtime/protocol errors are separate. HTTP 200 alone is not a pass.
+- Attempts without completed request rows may indicate hard termination,
+  dropped metrics or sampling; compare estimates over the same time window.
+- Test locally or on a separate test deployment/dataset. For deliberate live
+  smoke tests, record the time window and known calls separately; an unlabelled
+  call cannot be reliably attributed to an independent user. These counts do
+  not estimate unique people, active installations, or intent.
+- Initial rollout: keep existing invocation logs until December 15, 2026 to compare
+  the aggregate request totals and recognizable calls over the same time
+  range. Restrict access to logs because Cloudflare request metadata can include
+  IPs and headers. Do not export raw records into reports. Compare daily totals so that no raw records need to be retained beyond Cloudflare's retention period. On December 15, disable detailed invocation logs and update both the Wrangler config and privacy notice in the same PR, even if some comparisons are inconclusive. Analytics Engine remains enabled independently.
+
+See [Cloudflare Analytics Engine](https://developers.cloudflare.com/analytics/analytics-engine/get-started/)
+and its [sampling guidance](https://developers.cloudflare.com/analytics/analytics-engine/sampling/).
+The free allowance is 100,000 data points per day; a handled request writes
+one, or two for an admitted tool call. A sustained increase in load or
+sampling is a reason to review usage and limits.
 
 ## Free plan fit
 
