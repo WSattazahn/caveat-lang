@@ -1517,6 +1517,76 @@ fn a_changed_trigger_survives_a_module_that_declares_its_name() {
 }
 
 #[test]
+fn an_evidence_trigger_survives_a_module_that_declares_any() {
+    // `reopened by any evidence supporting|opposing|on CLAIM` arrives as a 1.8
+    // draft (spec/caveat-evidence-triggers-0.1.md). A module may still name a
+    // stream `any`, keep exact byte offsets after UTF-8 comments, and the
+    // program may watch a module's claim (`m::ready`).
+    let source = bundle(&[
+        (
+            "m",
+            "# météo\n\
+             module m;\n\
+             claim ready;\n\
+             evidence probe from \"a probe\";\n\
+             evidence paper from \"a paper\";\n\
+             readings any from probe limit 4;\n\
+             decisions go limit 4 reopened by any, any supporting ready, changed any, any evidence on ready;\n\
+             event init;\n\
+             event decide;\n\
+             event publish;\n\
+             on init sample any = 1 supports ready;\n\
+             on decide when not committed(go) or reopened(go) commit go because enough using latest(any);\n\
+             on publish reveal paper supports ready;\n",
+        ),
+        (
+            "main",
+            "use m;\n\
+             decisions watch limit 4 reopened by any evidence supporting m::ready;\n\
+             event decide_main;\n\
+             on decide_main when not committed(watch) or reopened(watch) commit watch because enough using latest(m::any);\n",
+        ),
+    ]);
+    let linked_src = link::link(&source).unwrap();
+    assert!(
+        linked_src.contains(
+            "decisions m__go limit 4 reopened by m__any, m__any supporting m__ready, changed m__any, any evidence on m__ready;"
+        ),
+        "{linked_src}"
+    );
+    assert!(
+        linked_src
+            .contains("decisions watch limit 4 reopened by any evidence supporting m__ready;"),
+        "{linked_src}"
+    );
+    let mut session = ReactiveSession::from_source(&source).unwrap();
+    session.dispatch_json("m__init", "{}").unwrap();
+    session.dispatch_json("m__decide", "{}").unwrap();
+    session.dispatch_json("decide_main", "{}").unwrap();
+    session.dispatch_json("m__publish", "{}").unwrap();
+    let snap = serde_json::to_value(session.snapshot()).unwrap();
+    let reopened: Vec<_> = snap["decision_journal"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["change"] == "reopened")
+        .map(|entry| {
+            (
+                entry["commitment"].as_str().unwrap().to_string(),
+                entry["because"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        reopened,
+        vec![
+            ("m__go@1".to_string(), serde_json::json!(["m__paper"])),
+            ("watch@1".to_string(), serde_json::json!(["m__paper"])),
+        ]
+    );
+}
+
+#[test]
 fn a_strict_irreversible_survives_a_module_that_declares_strict() {
     // `irreversible strict` arrives in 1.4
     // (spec/caveat-strict-irreversible-0.1.md). A module may name a series
@@ -1847,6 +1917,7 @@ fn grammar_keywords() -> std::collections::BTreeSet<String> {
 /// are also prelude functions, and nothing stops a module claiming `every` or
 /// `reset`. Each is covered by a test above.
 const POSITIONAL: &[&str] = &[
+    "any",
     "min",
     "max",
     "every",

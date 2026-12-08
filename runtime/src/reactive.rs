@@ -2226,29 +2226,82 @@ pub enum EffectReport {
     },
 }
 
-/// One `reopened by` trigger: a reading stream, optionally only its readings
-/// that bear on a claim in one relation, and, when `changed`, only readings
-/// whose value differs from the stream's previous reading. See
-/// spec/caveat-changed-triggers-0.1.md.
+/// One `reopened by` trigger: either a reading stream (optionally filtered by
+/// stance and/or `changed`) or any newly observed evidence revealed bearing on
+/// a claim (`any evidence supporting|opposing|on CLAIM`). See
+/// spec/caveat-reopening-triggers-0.1.md, spec/caveat-changed-triggers-0.1.md
+/// and spec/caveat-evidence-triggers-0.1.md.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReopeningTrigger {
-    pub stream: String,
-    pub filter: Option<(Relation, String)>,
-    pub changed: bool,
+pub enum ReopeningTrigger {
+    Stream {
+        stream: String,
+        filter: Option<(Relation, String)>,
+        changed: bool,
+    },
+    Evidence {
+        /// `Some(Relation::Supports)` for `supporting`, `Some(Relation::Opposes)`
+        /// for `opposing`, or `None` for `on` (either stance).
+        relation: Option<Relation>,
+        claim: String,
+    },
 }
 
 impl ReopeningTrigger {
     /// A neutral reading, with no stance, matches only an unfiltered
-    /// trigger. See spec/caveat-neutral-sample-0.1.md.
-    fn matches(&self, stream: &str, stance: Option<&(Relation, String)>) -> bool {
-        self.stream == stream
-            && match (&self.filter, stance) {
-                (None, _) => true,
-                (Some((want, about)), Some((relation, claim))) => {
-                    want == relation && about == claim
-                }
-                (Some(_), None) => false,
+    /// stream trigger. See spec/caveat-neutral-sample-0.1.md.
+    fn matches_stream(&self, stream: &str, stance: Option<&(Relation, String)>) -> bool {
+        match self {
+            Self::Stream {
+                stream: watched,
+                filter,
+                ..
+            } => {
+                watched == stream
+                    && match (filter, stance) {
+                        (None, _) => true,
+                        (Some((want, about)), Some((relation, claim))) => {
+                            want == relation && about == claim
+                        }
+                        (Some(_), None) => false,
+                    }
             }
+            Self::Evidence { .. } => false,
+        }
+    }
+
+    fn matches_stream_changed(
+        &self,
+        stream: &str,
+        stance: Option<&(Relation, String)>,
+        changed: bool,
+    ) -> bool {
+        match self {
+            Self::Stream {
+                changed: needs_change,
+                ..
+            } => self.matches_stream(stream, stance) && (changed || !*needs_change),
+            Self::Evidence { .. } => false,
+        }
+    }
+
+    /// Whether a newly observed `reveal EVIDENCE supports|opposes CLAIM`
+    /// matches this trigger. See spec/caveat-evidence-triggers-0.1.md.
+    pub(crate) fn matches_reveal(&self, relation: Relation, claim: &str) -> bool {
+        match self {
+            Self::Evidence {
+                relation: want,
+                claim: about,
+            } => about == claim && want.is_none_or(|want| want == relation),
+            Self::Stream { .. } => false,
+        }
+    }
+
+    pub(crate) fn is_changed(&self) -> bool {
+        matches!(self, Self::Stream { changed: true, .. })
+    }
+
+    pub(crate) fn is_evidence(&self) -> bool {
+        matches!(self, Self::Evidence { .. })
     }
 }
 
@@ -2688,6 +2741,9 @@ pub struct ReactiveSession {
     /// each paired with its pre-built `Effect::Reopen` so `sample` allocates
     /// nothing when checking or firing triggers.
     reopening_triggers_by_stream: Arc<HashMap<String, Vec<(usize, Effect)>>>,
+    /// Pre-indexed evidence reopening triggers by claim name, in series name
+    /// order, deduplicated per series. See spec/caveat-evidence-triggers-0.1.md.
+    reopening_triggers_by_claim: Arc<HashMap<String, Vec<usize>>>,
     /// Qualifications waiting for time to pass, in the order scheduled.
     scheduled: Arc<Vec<ScheduledQualification>>,
     /// Seconds counted from the time event's `dt`.
@@ -3226,6 +3282,7 @@ impl ReactiveSession {
             retention_reasons: Arc::default(),
             reopening_triggers: Arc::default(),
             reopening_triggers_by_stream: Arc::default(),
+            reopening_triggers_by_claim: Arc::default(),
             scheduled: Arc::default(),
             elapsed: 0.0,
             time_event: None,
@@ -3811,37 +3868,58 @@ impl ReactiveSession {
         }
         for (series, triggers, _) in &declared_triggers {
             for trigger in triggers {
-                session
-                    .require_readings(&trigger.stream)
-                    .map_err(|error| format!("decisions {series} reopened by: {error}"))?;
-                if let Some((_, claim)) = &trigger.filter {
-                    session
-                        .require_kind(claim, "claim")
-                        .map_err(|error| format!("decisions {series} reopened by: {error}"))?;
+                match trigger {
+                    ReopeningTrigger::Stream { stream, filter, .. } => {
+                        session
+                            .require_readings(stream)
+                            .map_err(|error| format!("decisions {series} reopened by: {error}"))?;
+                        if let Some((_, claim)) = filter {
+                            session.require_kind(claim, "claim").map_err(|error| {
+                                format!("decisions {series} reopened by: {error}")
+                            })?;
+                        }
+                    }
+                    ReopeningTrigger::Evidence { claim, .. } => {
+                        session
+                            .require_kind(claim, "claim")
+                            .map_err(|error| format!("decisions {series} reopened by: {error}"))?;
+                    }
                 }
             }
         }
         let mut triggers_by_stream = HashMap::<String, Vec<(usize, Effect)>>::default();
+        let mut triggers_by_claim = HashMap::<String, Vec<usize>>::default();
         for (index, (series, triggers, _)) in declared_triggers.iter().enumerate() {
             let mut seen_streams = HashSet::default();
+            let mut seen_claims = HashSet::default();
             for trigger in triggers {
-                if seen_streams.insert(trigger.stream.as_str()) {
-                    triggers_by_stream
-                        .entry(trigger.stream.clone())
-                        .or_default()
-                        .push((
-                            index,
-                            Effect::Reopen {
-                                action: series.clone(),
-                                because: EvidenceSelector::Latest(trigger.stream.clone()),
-                                form: DecisionChange::Reopen,
-                            },
-                        ));
+                match trigger {
+                    ReopeningTrigger::Stream { stream, .. } => {
+                        if seen_streams.insert(stream.as_str()) {
+                            triggers_by_stream.entry(stream.clone()).or_default().push((
+                                index,
+                                Effect::Reopen {
+                                    action: series.clone(),
+                                    because: EvidenceSelector::Latest(stream.clone()),
+                                    form: DecisionChange::Reopen,
+                                },
+                            ));
+                        }
+                    }
+                    ReopeningTrigger::Evidence { claim, .. } => {
+                        if seen_claims.insert(claim.as_str()) {
+                            triggers_by_claim
+                                .entry(claim.clone())
+                                .or_default()
+                                .push(index);
+                        }
+                    }
                 }
             }
         }
         session.reopening_triggers = Arc::new(declared_triggers);
         session.reopening_triggers_by_stream = Arc::new(triggers_by_stream);
+        session.reopening_triggers_by_claim = Arc::new(triggers_by_claim);
         session.check_foreclosures()?;
         let (binding_types, revision_series, once_evidence) = session.validate_rules()?;
         session.revision_series = Arc::new(revision_series);
@@ -8589,21 +8667,31 @@ impl ReactiveSession {
                 relation,
                 claim,
             } => {
-                let evidence = &self.occurrence(evidence).to_string();
-                let from = self.symbols[evidence];
+                let occurrence = self.occurrence(evidence).to_string();
+                let from = self.symbols[&occurrence];
                 let to = self.symbols[claim];
                 if !self.graph.related(from, *relation, to) {
-                    self.clear_predicate_dependency("observed", evidence);
-                    let mut guard = guard.clone();
-                    self.freeze_observation(&mut guard);
-                    Self::merge_record(&mut self.observation_qualifications, evidence, &guard)?;
+                    let newly_observed = !self.predicate("observed", &occurrence)?;
+                    self.clear_predicate_dependency("observed", &occurrence);
+                    let mut observed_guard = guard.clone();
+                    self.freeze_observation(&mut observed_guard);
+                    Self::merge_record(
+                        &mut self.observation_qualifications,
+                        &occurrence,
+                        &observed_guard,
+                    )?;
                     self.record_observation(from, false);
                     self.relate(from, *relation, to);
                     self.effects.push(EffectReport::Reveal {
-                        evidence: evidence.clone(),
+                        evidence: occurrence,
                         relation: Some(relation_name(*relation).into()),
                         target: Some(claim.clone()),
                     });
+                    if newly_observed {
+                        self.run_evidence_reopening_triggers(
+                            evidence, *relation, claim, parameters, guard, budget,
+                        )?;
+                    }
                 }
             }
             Effect::Examine { caveat, cost } => {
@@ -10223,11 +10311,50 @@ impl ReactiveSession {
             let (_, watching, condition) = &triggers[*index];
             if !watching
                 .iter()
-                .any(|trigger| trigger.matches(stream, stance) && (changed || !trigger.changed))
+                .any(|trigger| trigger.matches_stream_changed(stream, stance, changed))
             {
                 continue;
             }
             self.execute_guarded_effect(condition, reopen, parameters, guard, budget)?;
+        }
+        Ok(())
+    }
+
+    /// Declared evidence reopening triggers for newly observed evidence: each
+    /// watching series, in name order, runs `when committed(D) and not
+    /// reopened(D) reopen D because EVIDENCE` with the reveal's guard. See
+    /// spec/caveat-evidence-triggers-0.1.md.
+    fn run_evidence_reopening_triggers(
+        &mut self,
+        evidence: &str,
+        relation: Relation,
+        claim: &str,
+        parameters: &Parameters<'_>,
+        guard: &Provenance,
+        budget: &mut ExecutionBudget,
+    ) -> Result<(), DispatchFailure> {
+        if self.reopening_triggers_by_claim.is_empty() {
+            return Ok(());
+        }
+        let by_claim = Arc::clone(&self.reopening_triggers_by_claim);
+        let Some(entries) = by_claim.get(claim) else {
+            return Ok(());
+        };
+        let triggers = Arc::clone(&self.reopening_triggers);
+        for &index in entries {
+            let (series, watching, condition) = &triggers[index];
+            if !watching
+                .iter()
+                .any(|trigger| trigger.matches_reveal(relation, claim))
+            {
+                continue;
+            }
+            let reopen = Effect::Reopen {
+                action: series.clone(),
+                because: EvidenceSelector::Named(evidence.to_string()),
+                form: DecisionChange::Reopen,
+            };
+            self.execute_guarded_effect(condition, &reopen, parameters, guard, budget)?;
         }
         Ok(())
     }
@@ -11619,6 +11746,23 @@ pub(crate) fn parse_directive_at(
                         .split(',')
                         .map(|trigger| {
                             let words = trigger.split_whitespace().collect::<Vec<_>>();
+                            // `any evidence supporting|opposing|on CLAIM`
+                            // (spec/caveat-evidence-triggers-0.1.md): `any evidence`
+                            // leads only as the first two words, so a stream named
+                            // `any` or `evidence` keeps its forms, and `changed`
+                            // does not combine with `any evidence`.
+                            if let ["any", "evidence", mode @ ("supporting" | "opposing" | "on"), claim] = words[..] {
+                                let relation = match mode {
+                                    "supporting" => Some(Relation::Supports),
+                                    "opposing" => Some(Relation::Opposes),
+                                    "on" => None,
+                                    _ => unreachable!(),
+                                };
+                                return Ok(ReopeningTrigger::Evidence {
+                                    relation,
+                                    claim: identifier(claim)?,
+                                });
+                            }
                             // `changed` leads only before a stream, so a stream
                             // named `changed` keeps both of its forms.
                             let (changed, words) = match words[..] {
@@ -11626,13 +11770,13 @@ pub(crate) fn parse_directive_at(
                                 _ => (false, &words[..]),
                             };
                             match *words {
-                                [stream] => Ok(ReopeningTrigger {
+                                [stream] => Ok(ReopeningTrigger::Stream {
                                     stream: identifier(stream)?,
                                     filter: None,
                                     changed,
                                 }),
                                 [stream, relation @ ("supporting" | "opposing"), claim] => {
-                                    Ok(ReopeningTrigger {
+                                    Ok(ReopeningTrigger::Stream {
                                         stream: identifier(stream)?,
                                         filter: Some((
                                             if relation == "supporting" {
@@ -11646,7 +11790,7 @@ pub(crate) fn parse_directive_at(
                                     })
                                 }
                                 _ => Err(format!(
-                                    "reopened by takes [changed] STREAM [supporting|opposing CLAIM], not {}",
+                                    "reopened by takes [changed] STREAM [supporting|opposing CLAIM] or any evidence supporting|opposing|on CLAIM, not {}",
                                     trigger.trim()
                                 )),
                             }

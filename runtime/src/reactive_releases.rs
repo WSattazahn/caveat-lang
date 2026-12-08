@@ -16,7 +16,7 @@
 
 use super::{
     BindingExpression, DecisionChange, Effect, EvidenceSelector, ModuleBindings, ReactiveSession,
-    Release,
+    Release, ReopeningTrigger,
 };
 use crate::link::{self, Linked, Reading};
 use crate::reactive_expr::Expr;
@@ -392,7 +392,7 @@ impl ReactiveSession {
             Release::V1_1,
             self.reopening_triggers
                 .iter()
-                .any(|(_, triggers, _)| triggers.iter().any(|trigger| trigger.changed)),
+                .any(|(_, triggers, _)| triggers.iter().any(ReopeningTrigger::is_changed)),
         );
         declared(Release::V1_2, !self.irreversible.is_empty());
         declared(
@@ -409,7 +409,11 @@ impl ReactiveSession {
                 || self
                     .decision_series
                     .keys()
-                    .any(|name| self.windows.contains(name)),
+                    .any(|name| self.windows.contains(name))
+                || self
+                    .reopening_triggers
+                    .iter()
+                    .any(|(_, triggers, _)| triggers.iter().any(ReopeningTrigger::is_evidence)),
         );
         for rule in self.rules.iter() {
             first = first

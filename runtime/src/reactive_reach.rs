@@ -1159,17 +1159,44 @@ impl<'a> Flows<'a> {
             self.procedure = None;
         }
         // A declared reopening trigger reopens its series because of the
-        // reading just taken, under the sample's guard, which the stream's
-        // records carry; a skipped one leaves that guard and its condition's
+        // reading just taken (or, for an evidence trigger, the evidence just
+        // revealed), under the sample's or reveal's guard, which that record's
+        // owner carries; a skipped one leaves that guard and its condition's
         // in the `reopened` record. Its filters are not read, and its cause
-        // is the reading's name alone.
+        // is the reading's or evidence's name alone.
+        let reached_reveals: Vec<_> = session
+            .reached_effects(None)
+            .into_iter()
+            .filter_map(|effect| match effect {
+                Effect::Reveal {
+                    evidence,
+                    relation,
+                    claim,
+                } if session.can_reveal_observe_first_time(evidence) => {
+                    Some((evidence.as_str(), *relation, claim.as_str()))
+                }
+                _ => None,
+            })
+            .collect();
         for (series, watching, condition) in session.reopening_triggers.iter() {
             let mut sources = Sources::default();
             let mut causes = Sources::default();
             self.expression(condition, &mut sources);
             for trigger in watching {
-                self.name(&trigger.stream, &mut sources);
-                self.named(&trigger.stream, &mut causes);
+                match trigger {
+                    ReopeningTrigger::Stream { stream, .. } => {
+                        self.name(stream, &mut sources);
+                        self.named(stream, &mut causes);
+                    }
+                    ReopeningTrigger::Evidence { .. } => {
+                        for &(evidence, relation, claim) in &reached_reveals {
+                            if trigger.matches_reveal(relation, claim) {
+                                self.name(evidence, &mut sources);
+                                self.named(evidence, &mut causes);
+                            }
+                        }
+                    }
+                }
             }
             self.connect(&sources, Owner::Reopening(series.clone()));
             self.connect(&sources, Owner::Reopened(series.clone()));
@@ -1487,10 +1514,11 @@ impl ReactiveSession {
             || !self.foreclosures.is_empty()
             || self.integer_clock()
             || self.ranges.values().any(|range| range.unset)
-            || self
-                .reopening_triggers
-                .iter()
-                .any(|(_, triggers, _)| triggers.iter().any(|trigger| trigger.changed));
+            || self.reopening_triggers.iter().any(|(_, triggers, _)| {
+                triggers
+                    .iter()
+                    .any(|trigger| trigger.is_changed() || trigger.is_evidence())
+            });
         let holds_later = || {
             self.rules.iter().any(|rule| {
                 after(&rule.condition) || effect_after_rc11(&rule.effect, only_if)

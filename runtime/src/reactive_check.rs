@@ -4,7 +4,8 @@
 
 use super::{
     parse_directive_at, BindingExpression, DecisionChange, Directive, Effect, EvidenceSelector,
-    Expr, FunctionDef, Parameter, ParameterDomain, Provenance, ReactiveSession, Reads, Value,
+    Expr, FunctionDef, Parameter, ParameterDomain, Provenance, ReactiveSession, Reads,
+    ReopeningTrigger, Value,
 };
 use crate::fast_hash::{HashMap, HashSet};
 use crate::link::{
@@ -1259,9 +1260,34 @@ fn unreopened_decisions(session: &ReactiveSession, statements: &[Statement]) -> 
                         .map(|step| (&step.condition, &step.effect))
                 }),
         );
+    // C002 counts an `any evidence` trigger as a reopening path only when some
+    // reached rule reveals evidence with a matching stance (and can observe it
+    // for the first time). See spec/caveat-evidence-triggers-0.1.md.
+    let reached_reveals: Vec<_> = session
+        .reached_effects(None)
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Reveal {
+                evidence,
+                relation,
+                claim,
+            } if session.can_reveal_observe_first_time(evidence) => {
+                Some((*relation, claim.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
     let mut reopened = session
         .reopening_triggers
         .iter()
+        .filter(|(_, triggers, _)| {
+            triggers.iter().any(|trigger| match trigger {
+                ReopeningTrigger::Stream { .. } => true,
+                ReopeningTrigger::Evidence { .. } => reached_reveals
+                    .iter()
+                    .any(|(relation, claim)| trigger.matches_reveal(*relation, claim)),
+            })
+        })
         .map(|(series, _, _)| series.clone())
         .collect::<BTreeSet<_>>();
     let mut read_by: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
