@@ -1251,15 +1251,20 @@ fn tag_offsets(source: &str, reading: Reading) -> Vec<usize> {
             }
         }
     }
-    if code.contains("unset") || matches!(reading.hold_words, HoldWords::Effects) {
+    if code.contains("unset")
+        || code.contains("any")
+        || matches!(reading.hold_words, HoldWords::Effects)
+    {
         offsets.extend(parsed_keyword_offsets(source, reading.hold_words));
     }
     offsets
 }
 
-/// `unset` in declarations and effects, and `hold`/`release` effects in the
-/// corrected linker, read with the parser. Ordinary references retain their
-/// module scope, including `state n= unset` and `f( unset )`.
+/// `unset` in declarations and effects, `any` leading an evidence trigger
+/// (`reopened by any evidence supporting|opposing|on CLAIM`), and
+/// `hold`/`release` effects in the corrected linker, read with exact UTF-8 byte
+/// offsets. Ordinary references retain their module scope, including
+/// `state n= unset`, `f( unset )`, and streams named `any`.
 fn parsed_keyword_offsets(source: &str, hold_words: HoldWords) -> Vec<usize> {
     // Keep strings for the parser, and preserve every byte offset, including
     // after non-ASCII text in comments and strings.
@@ -1281,6 +1286,10 @@ fn parsed_keyword_offsets(source: &str, hold_words: HoldWords) -> Vec<usize> {
             )
         {
             offsets.push(start + spans[2].0);
+        } else if first == Some("decisions") && statement.contains("any") {
+            for offset in evidence_trigger_any_offsets(statement, &spans) {
+                offsets.push(start + offset);
+            }
         } else if first == Some("on") {
             if let Some(offset) = effect_keyword_offset(statement, 2, hold_words) {
                 offsets.push(start + offset);
@@ -1318,6 +1327,40 @@ fn effect_keyword_offset(statement: &str, skip: usize, hold_words: HoldWords) ->
     (words[effect] == "unset"
         || matches!(hold_words, HoldWords::Effects) && matches!(words[effect], "hold" | "release"))
     .then_some(spans[skip + effect].0)
+}
+
+/// Byte offsets of `any` leading an evidence trigger inside a `decisions`
+/// statement (`reopened by any evidence supporting|opposing|on CLAIM`),
+/// including when CLAIM is module-qualified (`other::c`). A stream named `any`
+/// in `reopened by any`, `any supporting c` or `changed any` is left for
+/// module rewriting. See spec/caveat-evidence-triggers-0.1.md.
+fn evidence_trigger_any_offsets(statement: &str, spans: &[(usize, usize)]) -> Vec<usize> {
+    let mut found = Vec::new();
+    if spans.len() < 10 || !matches!(&statement[spans[2].0..spans[2].1], "limit" | "window") {
+        return found;
+    }
+    let Some(pos) = spans[4..].windows(2).position(|pair| {
+        &statement[pair[0].0..pair[0].1] == "reopened" && &statement[pair[1].0..pair[1].1] == "by"
+    }) else {
+        return found;
+    };
+    let after_by = spans[4 + pos + 1].1;
+    let mut offset = after_by;
+    for part in statement[after_by..].split(',') {
+        let part_spans = crate::reactive::syntax_word_spans(part);
+        if part_spans.len() == 4
+            && &part[part_spans[0].0..part_spans[0].1] == "any"
+            && &part[part_spans[1].0..part_spans[1].1] == "evidence"
+            && matches!(
+                &part[part_spans[2].0..part_spans[2].1],
+                "supporting" | "opposing" | "on"
+            )
+        {
+            found.push(offset + part_spans[0].0);
+        }
+        offset += part.len() + 1;
+    }
+    found
 }
 
 /// Words of a statement with their byte offsets.

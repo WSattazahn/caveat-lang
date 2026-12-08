@@ -5358,9 +5358,25 @@ impl ReactiveSession {
 
     /// Every effect a rule of `event` reaches, or with `None` of any event,
     /// directly or through the procedures it calls, as the source compiled
-    /// them. Conditions are ignored: their historical values are unavailable,
+    /// Whether revealing `evidence` can observe its current occurrence for the
+    /// first time: true unless `evidence` is non-renewable and already carries
+    /// a declared stance at load time. See spec/caveat-evidence-triggers-0.1.md.
+    pub(super) fn can_reveal_observe_first_time(&self, evidence: &str) -> bool {
+        self.renewals.contains_key(evidence)
+            || self.symbols.get(evidence).is_none_or(|id| {
+                !self.graph.edges.iter().take(self.loaded.edges).any(|edge| {
+                    edge.from == *id
+                        && matches!(edge.relation, Relation::Supports | Relation::Opposes)
+                })
+            })
+    }
+
+    /// Effects reachable from `event`, or from any event when `event` is `None`,
+    /// directly or through procedures.
+    ///
+    /// Conditions are ignored: their historical values are unavailable,
     /// so this is what the event could have done, not what it did.
-    fn reached_effects(&self, event: Option<&str>) -> Vec<&Effect> {
+    pub(super) fn reached_effects(&self, event: Option<&str>) -> Vec<&Effect> {
         let mut pending = self
             .rules
             .iter()
@@ -5785,7 +5801,28 @@ impl ReactiveSession {
                         named(action, series)
                             && triggers
                                 .iter()
-                                .any(|trigger| trigger.matches(stream, stance.as_ref()))
+                                .any(|trigger| trigger.matches_stream(stream, stance.as_ref()))
+                    })
+            }
+            (
+                EffectReport::Reopen { action, because },
+                Effect::Reveal {
+                    evidence,
+                    relation,
+                    claim,
+                },
+            ) => {
+                self.can_reveal_observe_first_time(evidence)
+                    && (named(because, evidence)
+                        || self
+                            .reopening_triggers
+                            .iter()
+                            .any(|(series, _, _)| named(action, series) && breaks_through(series)))
+                    && self.reopening_triggers.iter().any(|(series, triggers, _)| {
+                        named(action, series)
+                            && triggers
+                                .iter()
+                                .any(|trigger| trigger.matches_reveal(*relation, claim))
                     })
             }
             (
@@ -5835,6 +5872,18 @@ impl ReactiveSession {
                         | Effect::Reopen { .. }
                         | Effect::Resolve(_)
                         | Effect::Sample { .. }
+                ) || matches!(
+                    rule,
+                    Effect::Reveal {
+                        evidence,
+                        relation,
+                        claim,
+                    } if self.can_reveal_observe_first_time(evidence)
+                        && self.reopening_triggers.iter().any(|(_, triggers, _)| {
+                            triggers
+                                .iter()
+                                .any(|trigger| trigger.matches_reveal(*relation, claim))
+                        })
                 )
             }
             (EffectReport::Retire { history, .. }, Effect::Sample { stream, .. }) => {
@@ -5902,8 +5951,26 @@ impl ReactiveSession {
                             series == decision
                                 && triggers
                                     .iter()
-                                    .any(|trigger| trigger.matches(stream, stance.as_ref()))
+                                    .any(|trigger| trigger.matches_stream(stream, stance.as_ref()))
                         }) =>
+                {
+                    return true
+                }
+                // A declared evidence trigger reopens it when this reveal's
+                // relation and claim match and it can observe the evidence for
+                // the first time (spec/caveat-evidence-triggers-0.1.md).
+                Effect::Reveal {
+                    evidence,
+                    relation,
+                    claim,
+                } if matches!(change, "reopened" | "deferred")
+                    && self.can_reveal_observe_first_time(evidence)
+                    && self.reopening_triggers.iter().any(|(series, triggers, _)| {
+                        series == decision
+                            && triggers
+                                .iter()
+                                .any(|trigger| trigger.matches_reveal(*relation, claim))
+                    }) =>
                 {
                     return true
                 }

@@ -676,6 +676,18 @@ previous one, so the journal names the reading that changed.
 decisions install limit 4 reopened by changed n20_present;
 ```
 
+For declared evidence revealed once rather than sampled into a stream (papers,
+audits, reports), write `any evidence supporting|opposing|on CLAIM` (1.8 draft,
+[Evidence Triggers 0.1](../spec/caveat-evidence-triggers-0.1.md)): the trigger
+reopens the series whenever a `reveal` observes an evidence occurrence for the
+first time with a matching stance on `CLAIM` (neutral reveals and repeated
+reveals of already-observed evidence trigger nothing; a renewed occurrence
+triggers when revealed):
+
+```caveat
+decisions q17 limit 8 reopened by any evidence on brenodil_stroke;
+```
+
 When carrying out a decision can't be undone, such as dropping a table or
 publishing a package, declare it irreversible and name what it rules out:
 

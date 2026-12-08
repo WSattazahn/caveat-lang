@@ -146,6 +146,9 @@ Features added alongside the profiles:
 - [Decision Series Windows 0.1](../../spec/caveat-decision-windows-0.1.md) (from
   1.7.0): `decisions NAME window N`, letting superseded revisions retire and
   depart into the host archive.
+- [Evidence Triggers 0.1](../../spec/caveat-evidence-triggers-0.1.md) (1.8
+  draft): `reopened by any evidence supporting|opposing|on CLAIM`, reopening a
+  series when newly observed declared evidence bears on a claim.
 - [Standard functions](../../runtime/prelude.cav): the prelude every
   program can call.
 

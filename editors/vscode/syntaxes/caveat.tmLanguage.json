@@ -1170,6 +1170,20 @@
         {
           "name": "keyword.other.caveat",
           "match": "(?<![.\\w$])changed\\b(?=[ \\t]+[A-Za-z_]\\w*[ \\t]*(?:[,;]|supporting\\b|opposing\\b))"
+        },
+        {
+          "match": "(?<![.\\w$])(any)[ \\t]+(evidence)[ \\t]+(supporting|opposing|on)\\b(?=[ \\t]+[A-Za-z_$][\\w:$]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.caveat"
+            },
+            "2": {
+              "name": "keyword.other.caveat"
+            },
+            "3": {
+              "name": "keyword.other.caveat"
+            }
+          }
         }
       ]
     },
