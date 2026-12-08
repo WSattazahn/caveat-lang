@@ -13,6 +13,8 @@ evidence is later corrected or withdrawn, a rule you write can reopen the
 decision, and the original basis stays on record. `caveat explain` prints
 what each decision rested on.
 
+Caveat addresses a problem shared by truth maintenance, belief revision, and decision provenance (decision lineage): what should be reconsidered when evidence is corrected? It records committed decisions separately from current evidence and uses authored policies to reopen them; it is not a general-purpose truth-maintenance or inference engine. [Related work](https://github.com/WSattazahn/caveat-lang/blob/main/docs/RELATED_WORK.md) describes the distinctions.
+
 This package holds the runtime (a prebuilt 3.6 MB WebAssembly file), a
 Node and browser library and the CLI. It has no npm dependencies and needs
 Node 20 or later; no Rust installation is needed.

@@ -2,8 +2,10 @@
 
 A decision ledger for agents: Caveat keeps an AI's reasons in a record you can check. A Caveat program records what each decision
 rests on: values carry their evidence and caveats, a decision keeps the
-grounds it was made on, and when evidence is withdrawn, the decisions that
-rested on it reopen, with their original grounds still on record.
+grounds it was made on, and authored policies can reopen decisions when the evidence they rested on
+is withdrawn, with their original grounds still on record.
+
+Caveat addresses a problem shared by truth maintenance, belief revision, and decision provenance (decision lineage): what should be reconsidered when evidence is corrected? It records committed decisions separately from current evidence and uses authored policies to reopen them; it is not a general-purpose truth-maintenance or inference engine. [Related work](https://github.com/WSattazahn/caveat-lang/blob/main/docs/RELATED_WORK.md) describes the distinctions.
 
 This package runs the same Rust runtime as the
 [`caveat-lang`](https://www.npmjs.com/package/caveat-lang) npm package,

@@ -1,0 +1,512 @@
+{
+  "schema": "caveat-scenarios/0.1",
+  "source": "museum.cav",
+  "scenarios": [
+    {
+      "id": "S01",
+      "title": "Correct the catalog, but preserve the cleaning decision and frozen grounds",
+      "steps": [
+        {
+          "send": "inspect_catalog"
+        },
+        {
+          "send": "inspect_condition"
+        },
+        {
+          "send": "approve_loan"
+        },
+        {
+          "send": "schedule_cleaning"
+        },
+        {
+          "send": "correct_catalog",
+          "payload": {
+            "item": 1
+          }
+        },
+        {
+          "expect": {
+            "/bindings/museum/loan": "review",
+            "/bindings/museum/cleaning": "scheduled",
+            "/sequence": 5,
+            "/commitment_grounds/lending@1": {
+              "evidence": [
+                "catalog_rec@1"
+              ],
+              "caveats": []
+            },
+            "/commitment_grounds/cleaning_plan@1": {
+              "evidence": [
+                "condition_rec@1"
+              ],
+              "caveats": []
+            },
+            "/withdrawals": [
+              {
+                "evidence": "catalog_rec@1",
+                "because": "review",
+                "sequence": 5,
+                "event": "correct_catalog"
+              }
+            ],
+            "/decision_journal": [
+              {
+                "decision": "lending",
+                "commitment": "lending@1",
+                "change": "committed",
+                "sequence": 3,
+                "event": "approve_loan",
+                "because": [
+                  "catalog_rec@1"
+                ],
+                "caveats": []
+              },
+              {
+                "decision": "cleaning_plan",
+                "commitment": "cleaning_plan@1",
+                "change": "committed",
+                "sequence": 4,
+                "event": "schedule_cleaning",
+                "because": [
+                  "condition_rec@1"
+                ],
+                "caveats": []
+              },
+              {
+                "decision": "lending",
+                "commitment": "lending@1",
+                "change": "reopened",
+                "sequence": 5,
+                "event": "correct_catalog",
+                "because": [
+                  "review"
+                ],
+                "caveats": []
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "S02",
+      "title": "Reject premature approvals, invalid corrections, and duplicate actions without changing history",
+      "steps": [
+        {
+          "send": "approve_loan",
+          "rejected": "Inspect the catalog first."
+        },
+        {
+          "send": "schedule_cleaning",
+          "rejected": "Inspect the condition first."
+        },
+        {
+          "send": "correct_catalog",
+          "payload": {
+            "item": 1
+          },
+          "rejected": "No such catalog reading."
+        },
+        {
+          "expect": {
+            "/bindings/museum/loan": "not approved",
+            "/bindings/museum/cleaning": "not scheduled",
+            "/sequence": 0,
+            "/decision_journal": [],
+            "/withdrawals": {
+              "$absent": true
+            }
+          }
+        },
+        {
+          "send": "inspect_catalog"
+        },
+        {
+          "send": "inspect_condition"
+        },
+        {
+          "send": "approve_loan"
+        },
+        {
+          "send": "schedule_cleaning"
+        },
+        {
+          "send": "approve_loan",
+          "rejected": "Loan already approved."
+        },
+        {
+          "send": "schedule_cleaning",
+          "rejected": "Cleaning already scheduled."
+        },
+        {
+          "expect": {
+            "/bindings/museum/loan": "approved",
+            "/bindings/museum/cleaning": "scheduled",
+            "/sequence": 4,
+            "/decision_journal": [
+              {
+                "decision": "lending",
+                "commitment": "lending@1",
+                "change": "committed",
+                "sequence": 3,
+                "event": "approve_loan",
+                "because": [
+                  "catalog_rec@1"
+                ],
+                "caveats": []
+              },
+              {
+                "decision": "cleaning_plan",
+                "commitment": "cleaning_plan@1",
+                "change": "committed",
+                "sequence": 4,
+                "event": "schedule_cleaning",
+                "because": [
+                  "condition_rec@1"
+                ],
+                "caveats": []
+              }
+            ],
+            "/withdrawals": {
+              "$absent": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "S03",
+      "title": "A correction targets the original older reading; a new revision has separate grounds",
+      "steps": [
+        {
+          "send": "inspect_catalog"
+        },
+        {
+          "send": "inspect_condition"
+        },
+        {
+          "send": "approve_loan"
+        },
+        {
+          "send": "schedule_cleaning"
+        },
+        {
+          "send": "inspect_catalog"
+        },
+        {
+          "send": "correct_catalog",
+          "payload": {
+            "item": 1
+          }
+        },
+        {
+          "expect": {
+            "/bindings/museum/loan": "review",
+            "/bindings/museum/cleaning": "scheduled",
+            "/sequence": 6,
+            "/commitment_grounds/lending@1": {
+              "evidence": [
+                "catalog_rec@1"
+              ],
+              "caveats": []
+            }
+          }
+        },
+        {
+          "send": "approve_loan"
+        },
+        {
+          "send": "correct_catalog",
+          "payload": {
+            "item": 2
+          }
+        },
+        {
+          "expect": {
+            "/bindings/museum/loan": "review",
+            "/bindings/museum/cleaning": "scheduled",
+            "/sequence": 8,
+            "/commitment_grounds/lending@1": {
+              "evidence": [
+                "catalog_rec@1"
+              ],
+              "caveats": []
+            },
+            "/commitment_grounds/lending@2": {
+              "evidence": [
+                "catalog_rec@2"
+              ],
+              "caveats": []
+            },
+            "/commitment_grounds/cleaning_plan@1": {
+              "evidence": [
+                "condition_rec@1"
+              ],
+              "caveats": []
+            },
+            "/withdrawals": [
+              {
+                "evidence": "catalog_rec@1",
+                "because": "review",
+                "sequence": 6,
+                "event": "correct_catalog"
+              },
+              {
+                "evidence": "catalog_rec@2",
+                "because": "review@2",
+                "sequence": 8,
+                "event": "correct_catalog"
+              }
+            ],
+            "/decision_journal": [
+              {
+                "decision": "lending",
+                "commitment": "lending@1",
+                "change": "committed",
+                "sequence": 3,
+                "event": "approve_loan",
+                "because": [
+                  "catalog_rec@1"
+                ],
+                "caveats": []
+              },
+              {
+                "decision": "cleaning_plan",
+                "commitment": "cleaning_plan@1",
+                "change": "committed",
+                "sequence": 4,
+                "event": "schedule_cleaning",
+                "because": [
+                  "condition_rec@1"
+                ],
+                "caveats": []
+              },
+              {
+                "decision": "lending",
+                "commitment": "lending@1",
+                "change": "reopened",
+                "sequence": 6,
+                "event": "correct_catalog",
+                "because": [
+                  "review"
+                ],
+                "caveats": []
+              },
+              {
+                "decision": "lending",
+                "commitment": "lending@2",
+                "change": "committed",
+                "sequence": 7,
+                "event": "approve_loan",
+                "because": [
+                  "catalog_rec@2"
+                ],
+                "caveats": []
+              },
+              {
+                "decision": "lending",
+                "commitment": "lending@2",
+                "change": "reopened",
+                "sequence": 8,
+                "event": "correct_catalog",
+                "because": [
+                  "review@2"
+                ],
+                "caveats": []
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "S04",
+      "title": "An unused new reading is not grounds for reopening an older loan",
+      "steps": [
+        {
+          "send": "inspect_catalog"
+        },
+        {
+          "send": "inspect_condition"
+        },
+        {
+          "send": "approve_loan"
+        },
+        {
+          "send": "schedule_cleaning"
+        },
+        {
+          "send": "inspect_catalog"
+        },
+        {
+          "send": "correct_catalog",
+          "payload": {
+            "item": 2
+          }
+        },
+        {
+          "expect": {
+            "/bindings/museum/loan": "approved",
+            "/bindings/museum/cleaning": "scheduled",
+            "/sequence": 6,
+            "/commitment_grounds/lending@1": {
+              "evidence": [
+                "catalog_rec@1"
+              ],
+              "caveats": []
+            },
+            "/decision_journal": [
+              {
+                "decision": "lending",
+                "commitment": "lending@1",
+                "change": "committed",
+                "sequence": 3,
+                "event": "approve_loan",
+                "because": [
+                  "catalog_rec@1"
+                ],
+                "caveats": []
+              },
+              {
+                "decision": "cleaning_plan",
+                "commitment": "cleaning_plan@1",
+                "change": "committed",
+                "sequence": 4,
+                "event": "schedule_cleaning",
+                "because": [
+                  "condition_rec@1"
+                ],
+                "caveats": []
+              }
+            ],
+            "/withdrawals": [
+              {
+                "evidence": "catalog_rec@2",
+                "because": "review",
+                "sequence": 6,
+                "event": "correct_catalog"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "S05",
+      "title": "Duplicate correction and approval on withdrawn evidence do not change history",
+      "steps": [
+        {
+          "send": "inspect_catalog"
+        },
+        {
+          "send": "inspect_condition"
+        },
+        {
+          "send": "approve_loan"
+        },
+        {
+          "send": "schedule_cleaning"
+        },
+        {
+          "send": "correct_catalog",
+          "payload": {
+            "item": 1
+          }
+        },
+        {
+          "send": "correct_catalog",
+          "payload": {
+            "item": 1
+          },
+          "rejected": "Catalog reading already corrected."
+        },
+        {
+          "send": "approve_loan",
+          "rejected": "Inspect the corrected catalog first."
+        },
+        {
+          "expect": {
+            "/bindings/museum/loan": "review",
+            "/bindings/museum/cleaning": "scheduled",
+            "/sequence": 5,
+            "/decision_journal": [
+              {
+                "decision": "lending",
+                "commitment": "lending@1",
+                "change": "committed",
+                "sequence": 3,
+                "event": "approve_loan",
+                "because": [
+                  "catalog_rec@1"
+                ],
+                "caveats": []
+              },
+              {
+                "decision": "cleaning_plan",
+                "commitment": "cleaning_plan@1",
+                "change": "committed",
+                "sequence": 4,
+                "event": "schedule_cleaning",
+                "because": [
+                  "condition_rec@1"
+                ],
+                "caveats": []
+              },
+              {
+                "decision": "lending",
+                "commitment": "lending@1",
+                "change": "reopened",
+                "sequence": 5,
+                "event": "correct_catalog",
+                "because": [
+                  "review"
+                ],
+                "caveats": []
+              }
+            ],
+            "/withdrawals": [
+              {
+                "evidence": "catalog_rec@1",
+                "because": "review",
+                "sequence": 5,
+                "event": "correct_catalog"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "S06",
+      "title": "A full catalog history refuses extra records without partially changing the ledger",
+      "steps": [
+        {
+          "send": "inspect_catalog",
+          "repeat": 8
+        },
+        {
+          "send": "inspect_catalog",
+          "rejected": "Catalog history is full."
+        },
+        {
+          "send": "approve_loan"
+        },
+        {
+          "expect": {
+            "/bindings/museum/loan": "approved",
+            "/sequence": 9,
+            "/commitment_grounds/lending@1": {
+              "evidence": [
+                "catalog_rec@8"
+              ],
+              "caveats": []
+            },
+            "/withdrawals": {
+              "$absent": true
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
