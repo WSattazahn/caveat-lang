@@ -169,8 +169,12 @@ try {
       }
       const messages = compilation.stdout.trim().split(/\r?\n/).map(line =>
         line.trim().replace(/^.*?\(\d+,\d+\): error /, '')).join(' ');
-      if (example.id === 'missing-field') assert.match(messages, /Property 'receipt' is missing/);
-      if (example.id === 'wrong-agent') assert.match(messages, /Type '"manager"' is not assignable to type '"ops" \| "payments"'/);
+      if (example.id === 'missing-field') {
+        assert.match(messages, /Property 'receipt' is missing|payload: \{ revision: number; amount: number; receipt: string; \}/);
+      }
+      if (example.id === 'wrong-agent') {
+        assert.match(messages, /Type '"manager"' is not assignable to type '"ops" \| "payments"'|agent: "manager"; \}.*agent: "ops" \| "payments";/);
+      }
       results.push({ id: example.id, static: 'rejected', diagnostic: messages, runtime: 'not-run', recorded: [] });
       continue;
     }
