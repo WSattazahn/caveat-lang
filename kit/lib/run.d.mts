@@ -27,6 +27,7 @@ import type {
 
 export declare const RUNNER_STATE_SCHEMA: 'caveat-runner-state/0.1';
 export declare const RUN_SCHEMA: 'caveat-run/0.1';
+export declare const TRY_INPUTS_SCHEMA: 'caveat-try-inputs/0.1';
 
 export type RunnerErrorKind = 'config' | 'store' | 'source' | 'agent' | 'fatal' | 'closed' | 'unknown';
 
@@ -128,7 +129,7 @@ export type RunnerFailureReport =
     readonly error?: unknown;
   })
   | {
-    readonly step: 'key';
+    readonly step: 'key' | 'try_inputs';
     readonly id: string;
     readonly series: string;
     readonly revision: number;
@@ -165,6 +166,8 @@ export interface OpenRunnerOptions {
   flushRetryDelay?: number;
   box?: TaskBox;
   protectedPaths?: ProtectedPaths;
+  /** Keep each boxed try's inputs (request, abilities, `waiting` and `report`) in `try-inputs.jsonl` beside the store. Off by default. */
+  recordTryInputs?: boolean;
   /** Called for each failed try or lookup and each `generateKey` that throws; its result is ignored. */
   onError?: (report: RunnerFailureReport) => unknown;
 }

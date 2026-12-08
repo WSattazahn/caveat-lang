@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import errno
+import hashlib
 import http.client
 import importlib
 import json
@@ -564,12 +565,61 @@ def execute_granted_http(
 # ------------------------------------------------------------------ Child-process RPC bridge & Wasmtime execution
 
 
+_REDACTED_HEADERS = frozenset((
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "set-cookie",
+    "x-api-key",
+    "x-auth-token",
+))
+
+
+def _recorded_http_url(raw_url: Any, raw_path: Any) -> str:
+    base = str(raw_url or "")
+    if not isinstance(raw_path, str) or not raw_path:
+        return base
+    if base.endswith("/") and raw_path.startswith("/"):
+        return f"{base[:-1]}{raw_path}"
+    return f"{base}{raw_path}"
+
+
+def _redact_headers(headers: Sequence[Any]) -> List[List[str]]:
+    result: List[List[str]] = []
+    for pair in headers or ():
+        name = str(pair[0])
+        val = "[REDACTED]" if name.lower() in _REDACTED_HEADERS else str(pair[1])
+        result.append([name, val])
+    return result
+
+
+def _capture_bytes(raw: bytes, recorder: Any) -> Dict[str, Any]:
+    digest = hashlib.sha256(raw).hexdigest()
+    take = int(recorder.consume_bytes(len(raw)))
+    chunk = raw[:take] if take < len(raw) else raw
+    truncated = take < len(raw)
+    if b"\x00" not in chunk:
+        try:
+            text = chunk.decode("utf-8")
+            out: Dict[str, Any] = {"bytes": len(raw), "sha256": digest, "utf8": text}
+            if truncated:
+                out["bytes_truncated"] = True
+            return out
+        except UnicodeDecodeError:
+            pass
+    out = {"bytes": len(raw), "sha256": digest, "base64": base64.b64encode(chunk).decode("ascii")}
+    if truncated:
+        out["bytes_truncated"] = True
+    return out
+
+
 class _ChildHostBridge:
     """Synchronous framed JSON-lines RPC bridge inside the isolated child process."""
 
-    def __init__(self, grant: Dict[str, Any], max_report_bytes: int) -> None:
+    def __init__(self, grant: Dict[str, Any], max_report_bytes: int, record_try_inputs: bool = False) -> None:
         self._grant = grant
         self._max_report_bytes = max_report_bytes
+        self._record_try_inputs = record_try_inputs
 
     def _rpc(self, op: str, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         frame: Dict[str, Any] = {"op": op}
@@ -620,23 +670,44 @@ class _ChildHostBridge:
     def wasi_wall_clock_now(self) -> Tuple[int, int]:
         if not self._grant.get("clock"):
             return (0, 0)
+        if self._record_try_inputs:
+            reply = self._rpc("clock_wall")
+            return (int(reply.get("seconds", 0)), int(reply.get("nanoseconds", 0)))
         # Millisecond precision, as the Node box's Date.now().
         ms = time.time_ns() // 1_000_000
         return (ms // 1000, (ms % 1000) * 1_000_000)
 
     def wasi_monotonic_clock_now(self) -> int:
-        return time.monotonic_ns() if self._grant.get("clock") else 0
+        if not self._grant.get("clock"):
+            return 0
+        if self._record_try_inputs:
+            return int(self._rpc("clock_monotonic").get("nanoseconds", 0))
+        return time.monotonic_ns()
 
     def wasi_random_bytes(self, length: int) -> bytes:
         if not self._grant.get("random"):
             raise PermissionError("capability denied: grant.random is false")
         if length < 0 or length > 16 * 1024 * 1024:
             raise ValueError("invalid random byte length")
+        if self._record_try_inputs:
+            parts: List[bytes] = []
+            remaining = length
+            while remaining > 0:
+                step = min(65536, remaining)
+                reply = self._rpc("random_bytes", {"length": step})
+                if not reply.get("ok"):
+                    raise PermissionError("capability denied: grant.random is false")
+                parts.append(base64.b64decode(str(reply.get("bytes_b64") or "")))
+                remaining -= step
+            return b"".join(parts)
         return secrets.token_bytes(length)
 
     def wasi_insecure_seed(self) -> Tuple[int, int]:
         if not self._grant.get("random"):
             return (0, 0)
+        if self._record_try_inputs:
+            reply = self._rpc("insecure_seed")
+            return (int(reply.get("low", 0)), int(reply.get("high", 0)))
         return (secrets.randbits(64), secrets.randbits(64))
 
     def wasi_sockets_denied(self) -> None:
@@ -905,8 +976,9 @@ def _child_main() -> int:
         grant = dict(start["grant"])
         max_report_bytes = int(start["max_report_bytes"])
         timeout_s = float(start.get("timeout", 30.0))
+        record_try_inputs = bool(start.get("record_try_inputs"))
 
-        bridge = _ChildHostBridge(grant, max_report_bytes)
+        bridge = _ChildHostBridge(grant, max_report_bytes, record_try_inputs=record_try_inputs)
         _run_wasmtime_in_child(engine_mod, component_bytes, mode, request, bridge, grant, timeout_s)
         sys.stdout.write(json.dumps({"op": "done", "ok": True}, separators=(",", ":")) + "\n")
         sys.stdout.flush()
@@ -997,63 +1069,133 @@ def _handle_parent_rpc(
     hooks: Mapping[str, Any],
     grant: NormalizedBoxGrant,
     resolved_dirs: Tuple[ResolvedDirGrant, ...],
-    open_fds: Dict[int, Tuple[int, str]],
+    open_fds: Dict[int, Tuple[int, str, str, str]],
     next_fd_box: List[int],
     try_cancel: threading.Event,
     lookup_fn: Optional[Callable[[str], Sequence[Any]]],
     http_timeout: float,
+    request: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     op = msg.get("op")
+    recorder = hooks.get("try_recorder")
+
     if op == "waiting":
-        return {"waiting": bool(hooks["waiting"]())}
+        waiting = bool(hooks["waiting"]())
+        if recorder is not None:
+            recorder.record({"op": "waiting", "result": waiting})
+        return {"waiting": waiting}
 
     if op == "report":
         event = msg.get("event")
         payload_json = msg.get("payload_json")
         if not isinstance(event, str) or not isinstance(payload_json, str):
-            return {
-                "tag": "refused",
-                "val": {"origin": "input", "code": "payload_invalid", "message": "report arguments must be strings"},
-            }
+            rej = {"origin": "input", "code": "payload_invalid", "message": "report arguments must be strings"}
+            if recorder is not None:
+                recorder.record({"op": "report", "event": str(event), "payload": None, "outcome": "refused", "rejection": rej})
+            return {"tag": "refused", "val": rej}
         try:
             parsed = json.loads(payload_json)
         except ValueError:
-            return {
-                "tag": "refused",
-                "val": {"origin": "input", "code": "payload_invalid", "message": "payload-json is not valid JSON"},
-            }
+            rej = {"origin": "input", "code": "payload_invalid", "message": "payload-json is not valid JSON"}
+            if recorder is not None:
+                recorder.record({"op": "report", "event": event, "payload": None, "outcome": "refused", "rejection": rej})
+            return {"tag": "refused", "val": rej}
         if not isinstance(parsed, dict):
-            return {
-                "tag": "refused",
-                "val": {"origin": "input", "code": "payload_invalid", "message": "payload-json must be a JSON object"},
-            }
+            rej = {"origin": "input", "code": "payload_invalid", "message": "payload-json must be a JSON object"}
+            if recorder is not None:
+                recorder.record({"op": "report", "event": event, "payload": None, "outcome": "refused", "rejection": rej})
+            return {"tag": "refused", "val": rej}
         res = hooks["report"](event, parsed)
+        if "revision" in parsed:
+            recorded_payload = dict(parsed)
+        elif request is not None and "revision" in request:
+            recorded_payload = {**parsed, "revision": int(request["revision"])}
+        else:
+            recorded_payload = dict(parsed)
         if res.get("accepted"):
+            if recorder is not None:
+                recorder.record({"op": "report", "event": event, "payload": recorded_payload, "outcome": "accepted"})
             return {"tag": "accepted"}
         if res.get("handled") and isinstance(res.get("rejection"), Mapping):
-            rej = res["rejection"]
-            return {
-                "tag": "refused",
-                "val": {
-                    "origin": str(rej.get("origin", "input")),
-                    "code": str(rej.get("code", "payload_invalid")),
-                    "message": str(rej.get("message", "refused")),
-                },
+            rej_raw = res["rejection"]
+            rej = {
+                "origin": str(rej_raw.get("origin", "input")),
+                "code": str(rej_raw.get("code", "payload_invalid")),
+                "message": str(rej_raw.get("message", "refused")),
             }
+            if recorder is not None:
+                recorder.record({"op": "report", "event": event, "payload": recorded_payload, "outcome": "refused", "rejection": rej})
+            return {"tag": "refused", "val": rej}
         err = res.get("error") if isinstance(res.get("error"), Mapping) else {}
-        return {
-            "tag": "refused",
-            "val": {
-                "origin": "input",
-                "code": str(err.get("kind", "closed")),
-                "message": str(err.get("message", "report failed")),
-            },
+        rej = {
+            "origin": "input",
+            "code": str(err.get("kind", "closed")),
+            "message": str(err.get("message", "report failed")),
         }
+        if recorder is not None:
+            recorder.record({"op": "report", "event": event, "payload": recorded_payload, "outcome": "refused", "rejection": rej})
+        return {"tag": "refused", "val": rej}
+
+    if op == "clock_wall":
+        if not grant.clock:
+            return {"seconds": 0, "nanoseconds": 0}
+        ms = time.time_ns() // 1_000_000
+        seconds = ms // 1000
+        nanoseconds = (ms % 1000) * 1_000_000
+        if recorder is not None:
+            recorder.record({"op": "clock_wall", "seconds": seconds, "nanoseconds": nanoseconds})
+        return {"seconds": seconds, "nanoseconds": nanoseconds}
+
+    if op == "clock_monotonic":
+        if not grant.clock:
+            return {"nanoseconds": "0"}
+        ns = str(time.monotonic_ns())
+        if recorder is not None:
+            recorder.record({"op": "clock_monotonic", "nanoseconds": ns})
+        return {"nanoseconds": ns}
+
+    if op == "random_bytes":
+        if not grant.random:
+            return {"ok": False, "error_code": "not-permitted"}
+        length = max(0, min(int(msg.get("length", 0)), 65536))
+        raw = secrets.token_bytes(length)
+        if recorder is not None:
+            digest = hashlib.sha256(raw).hexdigest()
+            take = int(recorder.consume_bytes(len(raw)))
+            chunk = raw[:take] if take < len(raw) else raw
+            entry: Dict[str, Any] = {
+                "op": "random_bytes",
+                "bytes": len(raw),
+                "sha256": digest,
+                "base64": base64.b64encode(chunk).decode("ascii"),
+            }
+            if take < len(raw):
+                entry["bytes_truncated"] = True
+            recorder.record(entry)
+        return {"ok": True, "bytes_b64": base64.b64encode(raw).decode("ascii")}
+
+    if op == "insecure_seed":
+        if not grant.random:
+            return {"low": "0", "high": "0"}
+        low = str(secrets.randbits(64))
+        high = str(secrets.randbits(64))
+        if recorder is not None:
+            recorder.record({"op": "insecure_seed", "low": low, "high": high})
+        return {"low": low, "high": high}
 
     if op == "http_request":
+        full_url = _recorded_http_url(msg.get("url"), msg.get("path"))
         try:
             body_bytes = base64.b64decode(str(msg.get("body_b64") or ""))
         except BaseException:  # noqa: BLE001
+            if recorder is not None:
+                recorder.record({
+                    "op": "http",
+                    "method": str(msg.get("method") or "GET"),
+                    "url": full_url,
+                    "ok": False,
+                    "error": "HTTP-request-body-size",
+                })
             return {"ok": False, "error_tag": "HTTP-request-body-size"}
         outcome = execute_granted_http(
             {
@@ -1069,7 +1211,31 @@ def _handle_parent_rpc(
             timeout=http_timeout,
         )
         if not outcome.get("ok"):
-            return {"ok": False, "error_tag": outcome.get("error_tag", "HTTP-request-denied")}
+            err_tag = outcome.get("error_tag", "HTTP-request-denied")
+            if recorder is not None:
+                recorder.record({
+                    "op": "http",
+                    "method": str(msg.get("method") or "GET"),
+                    "url": full_url,
+                    "request_headers": _redact_headers(msg.get("headers") or ()),
+                    "ok": False,
+                    "error": err_tag,
+                })
+            return {"ok": False, "error_tag": err_tag}
+        if recorder is not None:
+            rec_entry: Dict[str, Any] = {
+                "op": "http",
+                "method": str(msg.get("method") or "GET"),
+                "url": full_url,
+                "request_headers": _redact_headers(msg.get("headers") or ()),
+            }
+            if body_bytes:
+                rec_entry["request_body"] = _capture_bytes(body_bytes, recorder)
+            rec_entry["ok"] = True
+            rec_entry["status"] = outcome["status"]
+            rec_entry["response_headers"] = _redact_headers(outcome["headers"])
+            rec_entry["response_body"] = _capture_bytes(outcome["body"], recorder)
+            recorder.record(rec_entry)
         return {
             "ok": True,
             "status": outcome["status"],
@@ -1079,28 +1245,48 @@ def _handle_parent_rpc(
 
     if op == "fs_stat":
         idx = msg.get("dir_index")
+        rel_path = str(msg.get("rel_path", ""))
         if not isinstance(idx, int) or idx < 0 or idx >= len(resolved_dirs):
+            if recorder is not None:
+                recorder.record({"op": "fs_stat", "dir": None, "path": rel_path, "ok": False, "error": "bad-descriptor"})
             return {"ok": False, "error_code": "bad-descriptor"}
+        guest_dir = resolved_dirs[idx].guest
         ok, target, no_follow = _resolve_stat_target(
-            resolved_dirs[idx].real_path, msg.get("rel_path", ""), msg.get("no_follow") is True
+            resolved_dirs[idx].real_path, rel_path, msg.get("no_follow") is True
         )
         if not ok:
+            if recorder is not None:
+                recorder.record({"op": "fs_stat", "dir": guest_dir, "path": rel_path, "ok": False, "error": target})
             return {"ok": False, "error_code": target}
         try:
             st = os.lstat(target) if no_follow else os.stat(target)
         except OSError as error:
-            return {"ok": False, "error_code": _map_fs_error(error)}
+            code = _map_fs_error(error)
+            if recorder is not None:
+                recorder.record({"op": "fs_stat", "dir": guest_dir, "path": rel_path, "ok": False, "error": code})
+            return {"ok": False, "error_code": code}
         if stat_module.S_ISLNK(st.st_mode):
+            if recorder is not None:
+                recorder.record({"op": "fs_stat", "dir": guest_dir, "path": rel_path, "ok": True, "type": "symbolic-link", "size": 0})
             return {"ok": True, "type": "symbolic-link", "size": 0}
         kind = "directory" if stat_module.S_ISDIR(st.st_mode) else "regular-file"
-        return {"ok": True, "type": kind, "size": int(st.st_size)}
+        size = int(st.st_size)
+        if recorder is not None:
+            recorder.record({"op": "fs_stat", "dir": guest_dir, "path": rel_path, "ok": True, "type": kind, "size": size})
+        return {"ok": True, "type": kind, "size": size}
 
     if op == "fs_readdir":
         idx = msg.get("dir_index")
+        rel_path = str(msg.get("rel_path", ""))
         if not isinstance(idx, int) or idx < 0 or idx >= len(resolved_dirs):
+            if recorder is not None:
+                recorder.record({"op": "fs_readdir", "dir": None, "path": rel_path, "ok": False, "error": "bad-descriptor"})
             return {"ok": False, "error_code": "bad-descriptor"}
-        ok, target, _ = _resolve_confined_path(resolved_dirs[idx].real_path, msg.get("rel_path", ""))
+        guest_dir = resolved_dirs[idx].guest
+        ok, target, _ = _resolve_confined_path(resolved_dirs[idx].real_path, rel_path)
         if not ok:
+            if recorder is not None:
+                recorder.record({"op": "fs_readdir", "dir": guest_dir, "path": rel_path, "ok": False, "error": target})
             return {"ok": False, "error_code": target}
         try:
             names = sorted(os.listdir(target))
@@ -1114,30 +1300,51 @@ def _handle_parent_rpc(
                 else:
                     kind = "regular-file"
                 entries.append({"name": name, "type": kind})
+            if recorder is not None:
+                recorder.record({"op": "fs_readdir", "dir": guest_dir, "path": rel_path, "ok": True, "entries": entries})
             return {"ok": True, "entries": entries}
         except OSError as error:
-            return {"ok": False, "error_code": _map_fs_error(error)}
+            code = _map_fs_error(error)
+            if recorder is not None:
+                recorder.record({"op": "fs_readdir", "dir": guest_dir, "path": rel_path, "ok": False, "error": code})
+            return {"ok": False, "error_code": code}
 
     if op == "fs_open":
         idx = msg.get("dir_index")
+        rel_path = str(msg.get("rel_path", ""))
+        wants_write = bool(msg.get("write") or msg.get("create") or msg.get("truncate") or msg.get("exclusive"))
+        open_mode = "rw" if wants_write else "r"
         if not isinstance(idx, int) or idx < 0 or idx >= len(resolved_dirs):
+            if recorder is not None:
+                recorder.record({"op": "fs_open", "dir": None, "path": rel_path, "mode": open_mode, "ok": False, "error": "bad-descriptor"})
             return {"ok": False, "error_code": "bad-descriptor"}
         d = resolved_dirs[idx]
-        wants_write = bool(msg.get("write") or msg.get("create") or msg.get("truncate") or msg.get("exclusive"))
         if wants_write and d.mode != "rw":
+            if recorder is not None:
+                recorder.record({"op": "fs_open", "dir": d.guest, "path": rel_path, "mode": open_mode, "ok": False, "error": "read-only"})
             return {"ok": False, "error_code": "read-only"}
         ok, target, _ = _resolve_confined_path(
-            d.real_path, msg.get("rel_path", ""), allow_missing_leaf=bool(msg.get("create"))
+            d.real_path, rel_path, allow_missing_leaf=bool(msg.get("create"))
         )
         if not ok:
+            if recorder is not None:
+                recorder.record({"op": "fs_open", "dir": d.guest, "path": rel_path, "mode": open_mode, "ok": False, "error": target})
             return {"ok": False, "error_code": target}
         if msg.get("directory"):
             if not os.path.exists(target):
+                if recorder is not None:
+                    recorder.record({"op": "fs_open", "dir": d.guest, "path": rel_path, "mode": open_mode, "ok": False, "error": "no-entry"})
                 return {"ok": False, "error_code": "no-entry"}
             if not os.path.isdir(target):
+                if recorder is not None:
+                    recorder.record({"op": "fs_open", "dir": d.guest, "path": rel_path, "mode": open_mode, "ok": False, "error": "not-directory"})
                 return {"ok": False, "error_code": "not-directory"}
+            if recorder is not None:
+                recorder.record({"op": "fs_open", "dir": d.guest, "path": rel_path, "mode": open_mode, "ok": True, "is_dir": True})
             return {"ok": True, "is_dir": True, "fd": None}
         if len(open_fds) >= _MAX_OPEN_FILES_PER_TRY:
+            if recorder is not None:
+                recorder.record({"op": "fs_open", "dir": d.guest, "path": rel_path, "mode": open_mode, "ok": False, "error": "too-many-links"})
             return {"ok": False, "error_code": "too-many-links"}
         # A folder opened to read without the directory flag is a folder
         # descriptor, as in the Node box. Windows cannot os.open a folder, so
@@ -1145,6 +1352,8 @@ def _handle_parent_rpc(
         if not wants_write:
             try:
                 if stat_module.S_ISDIR(os.lstat(target).st_mode):
+                    if recorder is not None:
+                        recorder.record({"op": "fs_open", "dir": d.guest, "path": rel_path, "mode": open_mode, "ok": True, "is_dir": True})
                     return {"ok": True, "is_dir": True, "fd": None}
             except OSError:
                 pass
@@ -1162,97 +1371,172 @@ def _handle_parent_rpc(
         try:
             raw_fd = os.open(target, flags, 0o600)
         except OSError as error:
-            return {"ok": False, "error_code": _map_fs_error(error)}
+            code = _map_fs_error(error)
+            if recorder is not None:
+                recorder.record({"op": "fs_open", "dir": d.guest, "path": rel_path, "mode": open_mode, "ok": False, "error": code})
+            return {"ok": False, "error_code": code}
         # A folder opened without the directory flag is a folder descriptor,
         # as in the Node box: it holds no open file.
         try:
             opened_dir = stat_module.S_ISDIR(os.fstat(raw_fd).st_mode)
         except OSError as error:
             os.close(raw_fd)
-            return {"ok": False, "error_code": _map_fs_error(error)}
+            code = _map_fs_error(error)
+            if recorder is not None:
+                recorder.record({"op": "fs_open", "dir": d.guest, "path": rel_path, "mode": open_mode, "ok": False, "error": code})
+            return {"ok": False, "error_code": code}
         if opened_dir:
             os.close(raw_fd)
+            if recorder is not None:
+                recorder.record({"op": "fs_open", "dir": d.guest, "path": rel_path, "mode": open_mode, "ok": True, "is_dir": True})
             return {"ok": True, "is_dir": True, "fd": None}
         handle_id = next_fd_box[0]
         next_fd_box[0] += 1
-        open_fds[handle_id] = (raw_fd, d.mode)
+        open_fds[handle_id] = (raw_fd, d.mode, d.guest, rel_path)
+        if recorder is not None:
+            recorder.record({"op": "fs_open", "dir": d.guest, "path": rel_path, "mode": open_mode, "ok": True, "fd": handle_id})
         return {"ok": True, "is_dir": False, "fd": handle_id}
 
     if op == "fs_read":
         handle_id = msg.get("fd")
         item = open_fds.get(handle_id) if isinstance(handle_id, int) else None
         if item is None:
+            if recorder is not None:
+                recorder.record({"op": "fs_read", "fd": handle_id, "ok": False, "error": "bad-descriptor"})
             return {"ok": False, "error_code": "bad-descriptor"}
-        raw_fd, _ = item
+        raw_fd, _, guest_dir, rel_path = item
         length = max(0, min(int(msg.get("length", 65536)), _MAX_READ_CHUNK_BYTES))
         offset = max(0, int(msg.get("offset", 0)))
         try:
             os.lseek(raw_fd, offset, os.SEEK_SET)
             chunk = os.read(raw_fd, length)
-            return {"ok": True, "eof": len(chunk) == 0, "bytes_b64": base64.b64encode(chunk).decode("ascii")}
+            eof = len(chunk) == 0
+            if recorder is not None:
+                read_entry: Dict[str, Any] = {
+                    "op": "fs_read",
+                    "dir": guest_dir,
+                    "path": rel_path,
+                    "offset": offset,
+                    "ok": True,
+                    "eof": eof,
+                }
+                if chunk:
+                    read_entry.update(_capture_bytes(chunk, recorder))
+                else:
+                    read_entry["bytes"] = 0
+                recorder.record(read_entry)
+            return {"ok": True, "eof": eof, "bytes_b64": base64.b64encode(chunk).decode("ascii")}
         except OSError as error:
-            return {"ok": False, "error_code": _map_fs_error(error)}
+            code = _map_fs_error(error)
+            if recorder is not None:
+                recorder.record({"op": "fs_read", "dir": guest_dir, "path": rel_path, "offset": offset, "ok": False, "error": code})
+            return {"ok": False, "error_code": code}
 
     if op == "fs_write":
         handle_id = msg.get("fd")
         item = open_fds.get(handle_id) if isinstance(handle_id, int) else None
         if item is None:
+            if recorder is not None:
+                recorder.record({"op": "fs_write", "fd": handle_id, "ok": False, "error": "bad-descriptor"})
             return {"ok": False, "error_code": "bad-descriptor"}
-        raw_fd, mode = item
+        raw_fd, mode, guest_dir, rel_path = item
+        offset = max(0, int(msg.get("offset", 0)))
         if mode != "rw":
+            if recorder is not None:
+                recorder.record({"op": "fs_write", "dir": guest_dir, "path": rel_path, "offset": offset, "ok": False, "error": "read-only"})
             return {"ok": False, "error_code": "read-only"}
         raw_bytes = base64.b64decode(str(msg.get("bytes_b64") or ""))
         if len(raw_bytes) > _MAX_WRITE_CHUNK_BYTES:
+            if recorder is not None:
+                recorder.record({"op": "fs_write", "dir": guest_dir, "path": rel_path, "offset": offset, "ok": False, "error": "file-too-large"})
             return {"ok": False, "error_code": "file-too-large"}
-        offset = max(0, int(msg.get("offset", 0)))
         try:
             os.lseek(raw_fd, offset, os.SEEK_SET)
             written = os.write(raw_fd, raw_bytes)
+            if recorder is not None:
+                recorder.record({
+                    "op": "fs_write",
+                    "dir": guest_dir,
+                    "path": rel_path,
+                    "offset": offset,
+                    "ok": True,
+                    "written": int(written),
+                    "sha256": hashlib.sha256(raw_bytes[:written]).hexdigest(),
+                })
             return {"ok": True, "written": int(written)}
         except OSError as error:
-            return {"ok": False, "error_code": _map_fs_error(error)}
+            code = _map_fs_error(error)
+            if recorder is not None:
+                recorder.record({"op": "fs_write", "dir": guest_dir, "path": rel_path, "offset": offset, "ok": False, "error": code})
+            return {"ok": False, "error_code": code}
 
     if op == "fs_close":
         handle_id = msg.get("fd")
         if isinstance(handle_id, int) and handle_id in open_fds:
-            raw_fd, _ = open_fds.pop(handle_id)
+            raw_fd, _, _, _ = open_fds.pop(handle_id)
             try:
                 os.close(raw_fd)
             except OSError:
                 pass
+        if recorder is not None:
+            recorder.record({"op": "fs_close", "fd": handle_id, "ok": True})
         return {"ok": True}
 
     if op == "fs_mkdir":
         idx = msg.get("dir_index")
+        rel_path = str(msg.get("rel_path", ""))
         if not isinstance(idx, int) or idx < 0 or idx >= len(resolved_dirs):
+            if recorder is not None:
+                recorder.record({"op": "fs_mkdir", "dir": None, "path": rel_path, "ok": False, "error": "bad-descriptor"})
             return {"ok": False, "error_code": "bad-descriptor"}
         d = resolved_dirs[idx]
         if d.mode != "rw":
+            if recorder is not None:
+                recorder.record({"op": "fs_mkdir", "dir": d.guest, "path": rel_path, "ok": False, "error": "read-only"})
             return {"ok": False, "error_code": "read-only"}
-        ok, target, _ = _resolve_confined_path(d.real_path, msg.get("rel_path", ""), allow_missing_leaf=True)
+        ok, target, _ = _resolve_confined_path(d.real_path, rel_path, allow_missing_leaf=True)
         if not ok:
+            if recorder is not None:
+                recorder.record({"op": "fs_mkdir", "dir": d.guest, "path": rel_path, "ok": False, "error": target})
             return {"ok": False, "error_code": target}
         try:
             os.mkdir(target)
+            if recorder is not None:
+                recorder.record({"op": "fs_mkdir", "dir": d.guest, "path": rel_path, "ok": True})
             return {"ok": True}
         except OSError as error:
-            return {"ok": False, "error_code": _map_fs_error(error)}
+            code = _map_fs_error(error)
+            if recorder is not None:
+                recorder.record({"op": "fs_mkdir", "dir": d.guest, "path": rel_path, "ok": False, "error": code})
+            return {"ok": False, "error_code": code}
 
     if op == "fs_unlink":
         idx = msg.get("dir_index")
+        rel_path = str(msg.get("rel_path", ""))
         if not isinstance(idx, int) or idx < 0 or idx >= len(resolved_dirs):
+            if recorder is not None:
+                recorder.record({"op": "fs_unlink", "dir": None, "path": rel_path, "ok": False, "error": "bad-descriptor"})
             return {"ok": False, "error_code": "bad-descriptor"}
         d = resolved_dirs[idx]
         if d.mode != "rw":
+            if recorder is not None:
+                recorder.record({"op": "fs_unlink", "dir": d.guest, "path": rel_path, "ok": False, "error": "read-only"})
             return {"ok": False, "error_code": "read-only"}
-        ok, target, _ = _resolve_confined_path(d.real_path, msg.get("rel_path", ""))
+        ok, target, _ = _resolve_confined_path(d.real_path, rel_path)
         if not ok:
+            if recorder is not None:
+                recorder.record({"op": "fs_unlink", "dir": d.guest, "path": rel_path, "ok": False, "error": target})
             return {"ok": False, "error_code": target}
         try:
             os.unlink(target)
+            if recorder is not None:
+                recorder.record({"op": "fs_unlink", "dir": d.guest, "path": rel_path, "ok": True})
             return {"ok": True}
         except OSError as error:
-            return {"ok": False, "error_code": _map_fs_error(error)}
+            code = _map_fs_error(error)
+            if recorder is not None:
+                recorder.record({"op": "fs_unlink", "dir": d.guest, "path": rel_path, "ok": False, "error": code})
+            return {"ok": False, "error_code": code}
 
     return {"ok": False, "error_code": "unsupported"}
 
@@ -1278,6 +1562,7 @@ class _PreparedPythonBoxTask:
         self.agent = agent
         self.answers = answers
         self.inspection = inspection
+        self.component_sha256 = hashlib.sha256(component_bytes).hexdigest()
         self.grant = grant
         self._component_b64 = base64.b64encode(component_bytes).decode("ascii")
         self._resolved_dirs = resolved_dirs
@@ -1293,7 +1578,7 @@ class _PreparedPythonBoxTask:
 
         timeout_s = float(hooks.get("timeout", 30.0))
         try_cancel = threading.Event()
-        open_fds: Dict[int, Tuple[int, str]] = {}
+        open_fds: Dict[int, Tuple[int, str, str, str]] = {}
         next_fd_box = [1]
 
         proc = subprocess.Popen(
@@ -1349,6 +1634,7 @@ class _PreparedPythonBoxTask:
                 "grant": child_grant,
                 "max_report_bytes": self._max_report_bytes,
                 "timeout": timeout_s,
+                "record_try_inputs": hooks.get("try_recorder") is not None,
             }
             proc.stdin.write((json.dumps(start_frame, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8"))
             proc.stdin.flush()
@@ -1374,6 +1660,7 @@ class _PreparedPythonBoxTask:
                 reply = _handle_parent_rpc(
                     msg,
                     hooks=hooks,
+                    request=request,
                     grant=self.grant,
                     resolved_dirs=self._resolved_dirs,
                     open_fds=open_fds,
@@ -1402,7 +1689,7 @@ class _PreparedPythonBoxTask:
                         pipe.close()
                     except OSError:
                         pass
-            for raw_fd, _ in list(open_fds.values()):
+            for raw_fd, _, _, _ in list(open_fds.values()):
                 try:
                     os.close(raw_fd)
                 except OSError:

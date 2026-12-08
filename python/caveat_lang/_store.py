@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 CHECKPOINT_FILE = "checkpoint.json"
 ARCHIVE_FILE = "archive.jsonl"
 EVENTS_FILE = "events.jsonl"
+TRY_INPUTS_FILE = "try-inputs.jsonl"
 RUNNER_STATE_FILE = "runner.json"
 LOCK_FILE = "store.lock"
 RECLAIM_FILE = "store.lock.reclaim"
@@ -397,6 +398,7 @@ class MemoryStore:
         self._checkpoint: Optional[str] = None
         self._chunks: List[JsonObject] = []
         self._log: List[str] = []
+        self._try_inputs: List[str] = []
         self._runner_state: Optional[str] = None
         self._locked: bool = False
         self._lock = threading.Lock()
@@ -419,6 +421,12 @@ class MemoryStore:
 
     def append_log(self, line: str) -> None:
         self._log.append(str(line))
+
+    def read_try_inputs(self) -> List[str]:
+        return list(self._try_inputs)
+
+    def append_try_input(self, line: str) -> None:
+        self._try_inputs.append(str(line))
 
     def acquire_lock(self) -> Callable[[], None]:
         with self._lock:
@@ -475,6 +483,7 @@ class FileStore:
         self._checkpoint = path / CHECKPOINT_FILE
         self._archive = path / ARCHIVE_FILE
         self._events = path / EVENTS_FILE
+        self._try_inputs = path / TRY_INPUTS_FILE
         self._runner_state = path / RUNNER_STATE_FILE
         _mend_file(self._archive)
 
@@ -507,6 +516,15 @@ class FileStore:
     def append_log(self, line: str) -> None:
         _mend_file(self._events)
         _write_synced(self._events, f"{line}\n", mode="a")
+
+    def read_try_inputs(self) -> List[str]:
+        _mend_file(self._try_inputs)
+        lines, _ = _read_complete_lines(self._try_inputs)
+        return lines
+
+    def append_try_input(self, line: str) -> None:
+        _mend_file(self._try_inputs)
+        _write_synced(self._try_inputs, f"{line}\n", mode="a")
 
     def acquire_lock(self) -> Callable[[], None]:
         return _acquire_directory_lock(self.directory)

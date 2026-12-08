@@ -262,6 +262,24 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
   recorded since the backup, so those requests can start again under fresh
   idempotency keys and repeat external work; inspect the external service for
   work performed since the backup before restoring an older store.
+- **Optional per-try boxed input log (`try-inputs.jsonl`, `caveat-try-inputs/0.1`).**
+  Off by default; enabled only when the operator passes `recordTryInputs: true` /
+  `record_try_inputs=True` or `--record-try-inputs`. Because `try-inputs.jsonl`
+  lives inside the store directory, `validateProtectedDirs` / `store.lock`
+  prevent any boxed component or concurrent writer from reading or writing it,
+  and host directory paths are never written (only guest mount paths such as
+  `/docs`). To prevent a noisy or hostile boxed task from exhausting host memory
+  or disk, every try is hard-capped at 256 recorded calls (`omitted_events`
+  counts further calls), 64 KiB inline bytes per call, and 256 KiB captured
+  bytes per try (`sha256` and full byte count are still recorded). Sensitive
+  HTTP headers (`authorization`, `proxy-authorization`, `cookie`, `set-cookie`,
+  `x-api-key`, `x-auth-token`) are redacted to `"[REDACTED]"`. However,
+  `try-inputs.jsonl` intentionally captures file bytes and HTTP response bodies
+  that a boxed task reads so an auditor can inspect what a report rested on;
+  operators must protect `try-inputs.jsonl` with the same access controls as the
+  store and the granted data. Like `events.jsonl` and `runner.json`, it is not
+  cryptographically signed at rest against a host-level attacker, and neither
+  `caveat explain`, `replay` nor runner startup ever reads it.
 - **Local HTTP (`caveat run --http` and `python -m caveat_lang run --http`).**
   Both enforce loopback binding (`127.0.0.1`), 256-bit constant-time bearer
   token authentication, `Host` and `Origin` checks, and `POST /` UTF-8 JSON

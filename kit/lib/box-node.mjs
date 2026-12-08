@@ -5,6 +5,7 @@
 // capabilities. Runs every untrusted component try inside an isolated Node
 // Worker (`kit/lib/box-worker.mjs`) terminated via worker.terminate() on
 // timeout, cancellation or runner.close().
+import { createHash, randomBytes } from 'node:crypto';
 import dns from 'node:dns/promises';
 import { constants as fsConstants } from 'node:fs';
 import {
@@ -82,6 +83,52 @@ const REQUEST_TARGET = /^\/[\x21-\x7e]*$/;
 const UNVERSIONED_ALLOWED_IMPORT = /^(?:caveat:task\/host|wasi:(?:io|cli|clocks|random|filesystem|sockets|http)\/[a-z][a-z0-9-]*)$/;
 const FORBIDDEN_GLUE_PATTERN = /\bfrom\s*['"](?:node:|file:)|\bimport\s*\(|\brequire\s*\(/;
 const UTF8_ENCODER = new TextEncoder();
+const UTF8_STRICT_DECODER = new TextDecoder('utf-8', { fatal: true });
+const REDACTED_HEADERS = new Set([
+  'authorization',
+  'proxy-authorization',
+  'cookie',
+  'set-cookie',
+  'x-api-key',
+  'x-auth-token',
+]);
+
+function recordedHttpUrl(rawUrl, rawPath) {
+  const base = String(rawUrl ?? '');
+  if (typeof rawPath !== 'string' || !rawPath) return base;
+  return base.endsWith('/') && rawPath.startsWith('/') ? `${base.slice(0, -1)}${rawPath}` : `${base}${rawPath}`;
+}
+
+function redactHeaders(headers) {
+  return (headers ?? []).map(([name, value]) => [
+    String(name),
+    REDACTED_HEADERS.has(String(name).toLowerCase()) ? '[REDACTED]' : String(value),
+  ]);
+}
+
+function captureBytes(raw, recorder) {
+  const buf = raw instanceof Uint8Array ? raw : Buffer.from(raw ?? 0);
+  const sha256 = createHash('sha256').update(buf).digest('hex');
+  const take = recorder.consumeBytes(buf.byteLength);
+  const slice = take < buf.byteLength ? buf.subarray(0, take) : buf;
+  const truncated = take < buf.byteLength;
+  let hasNul = false;
+  for (let i = 0; i < slice.byteLength; i++) {
+    if (slice[i] === 0) { hasNul = true; break; }
+  }
+  if (!hasNul) {
+    try {
+      const utf8 = UTF8_STRICT_DECODER.decode(slice);
+      return { bytes: buf.byteLength, sha256, utf8, ...(truncated ? { bytes_truncated: true } : {}) };
+    } catch { /* fall through to base64 */ }
+  }
+  return {
+    bytes: buf.byteLength,
+    sha256,
+    base64: Buffer.from(slice.buffer, slice.byteOffset, slice.byteLength).toString('base64'),
+    ...(truncated ? { bytes_truncated: true } : {}),
+  };
+}
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -612,6 +659,7 @@ export function createJcoBox({
 
       // 1. Validate component header, imports and exports BEFORE calling jco.
       const inspection = validateTaskComponent(bytes, { maxComponentBytes });
+      const componentSha256 = createHash('sha256').update(bytes).digest('hex');
 
       // 2. Validate grant shape, origins and protected-path exclusions.
       const normalizedGrant = normalizeGrant(grant);
@@ -671,13 +719,14 @@ export function createJcoBox({
       async function runBoxed(mode, request, hooks) {
         if (hooks.signal?.aborted) return;
 
+        const recorder = hooks.tryRecorder ?? null;
         const sab = new SharedArrayBuffer(SAB_TOTAL_BYTES);
         const ctrl = new Int32Array(sab, 0, 4);
         const data = new Uint8Array(sab, 16);
         const { port1: hostPort, port2: workerPort } = new MessageChannel();
 
         const tryAbort = new AbortController();
-        const openFiles = new Map(); // fd -> { handle, mode }
+        const openFiles = new Map(); // fd -> { handle, mode, guestDir, relPath }
         const httpResponses = new Map(); // responseId -> { body: Buffer, offset: number }
         let nextFd = 1;
         let nextResponseId = 1;
@@ -700,6 +749,7 @@ export function createJcoBox({
             sab,
             port: workerPort,
             maxReportBytes,
+            recordTryInputs: recorder !== null,
           },
           transferList: [workerPort],
           resourceLimits: {
@@ -728,7 +778,9 @@ export function createJcoBox({
           const { op } = msg;
 
           if (op === 'waiting') {
-            writeSabReply(ctrl, data, { waiting: Boolean(hooks.waiting()) });
+            const waiting = Boolean(hooks.waiting());
+            if (recorder) recorder.record({ op: 'waiting', result: waiting });
+            writeSabReply(ctrl, data, { waiting });
             return;
           }
 
@@ -737,47 +789,115 @@ export function createJcoBox({
             try {
               parsed = JSON.parse(msg.payloadJson);
             } catch {
-              writeSabReply(ctrl, data, {
-                tag: 'refused',
-                val: { origin: 'input', code: 'payload_invalid', message: 'payload-json is not valid JSON' },
-              });
+              const rejection = { origin: 'input', code: 'payload_invalid', message: 'payload-json is not valid JSON' };
+              if (recorder) recorder.record({ op: 'report', event: msg.event, payload: null, outcome: 'refused', rejection });
+              writeSabReply(ctrl, data, { tag: 'refused', val: rejection });
               return;
             }
             if (!isObject(parsed)) {
-              writeSabReply(ctrl, data, {
-                tag: 'refused',
-                val: { origin: 'input', code: 'payload_invalid', message: 'payload-json must be a JSON object' },
-              });
+              const rejection = { origin: 'input', code: 'payload_invalid', message: 'payload-json must be a JSON object' };
+              if (recorder) recorder.record({ op: 'report', event: msg.event, payload: null, outcome: 'refused', rejection });
+              writeSabReply(ctrl, data, { tag: 'refused', val: rejection });
               return;
             }
             const res = await hooks.report(msg.event, parsed);
-            if (terminated) return;
+            const recordedPayload = Object.hasOwn(parsed, 'revision') ? parsed : { ...parsed, revision: request.revision };
             if (res.accepted) {
-              writeSabReply(ctrl, data, { tag: 'accepted' });
+              if (recorder) recorder.record({ op: 'report', event: msg.event, payload: recordedPayload, outcome: 'accepted' });
+              if (!terminated) writeSabReply(ctrl, data, { tag: 'accepted' });
             } else if (res.handled && res.rejection) {
-              writeSabReply(ctrl, data, {
-                tag: 'refused',
-                val: {
-                  origin: res.rejection.origin,
-                  code: res.rejection.code,
-                  message: res.rejection.message,
-                },
-              });
+              const rejection = {
+                origin: res.rejection.origin,
+                code: res.rejection.code,
+                message: res.rejection.message,
+              };
+              if (recorder) recorder.record({ op: 'report', event: msg.event, payload: recordedPayload, outcome: 'refused', rejection });
+              if (!terminated) writeSabReply(ctrl, data, { tag: 'refused', val: rejection });
             } else {
-              writeSabReply(ctrl, data, {
-                tag: 'refused',
-                val: {
-                  origin: 'input',
-                  code: res.error?.kind ?? 'closed',
-                  message: res.error?.message ?? 'report failed',
-                },
-              });
+              const rejection = {
+                origin: 'input',
+                code: res.error?.kind ?? 'closed',
+                message: res.error?.message ?? 'report failed',
+              };
+              if (recorder) recorder.record({ op: 'report', event: msg.event, payload: recordedPayload, outcome: 'refused', rejection });
+              if (!terminated) writeSabReply(ctrl, data, { tag: 'refused', val: rejection });
             }
             return;
           }
 
+          if (op === 'clockWall') {
+            if (!normalizedGrant.clock) {
+              writeSabReply(ctrl, data, { seconds: '0', nanoseconds: 0 });
+              return;
+            }
+            const ms = Date.now();
+            const seconds = Math.floor(ms / 1000);
+            const nanoseconds = (ms % 1000) * 1_000_000;
+            if (recorder) recorder.record({ op: 'clock_wall', seconds, nanoseconds });
+            writeSabReply(ctrl, data, { seconds: String(seconds), nanoseconds });
+            return;
+          }
+
+          if (op === 'clockMonotonic') {
+            if (!normalizedGrant.clock) {
+              writeSabReply(ctrl, data, { nanoseconds: '0' });
+              return;
+            }
+            const ns = process.hrtime.bigint().toString();
+            if (recorder) recorder.record({ op: 'clock_monotonic', nanoseconds: ns });
+            writeSabReply(ctrl, data, { nanoseconds: ns });
+            return;
+          }
+
+          if (op === 'randomBytes') {
+            if (!normalizedGrant.random) {
+              writeSabReply(ctrl, data, { ok: false, errorCode: 'not-permitted' });
+              return;
+            }
+            const len = Math.max(0, Math.min(Number(msg.length ?? 0), 65536));
+            const buf = randomBytes(len);
+            if (recorder) {
+              const sha256 = createHash('sha256').update(buf).digest('hex');
+              const take = recorder.consumeBytes(buf.byteLength);
+              const slice = take < buf.byteLength ? buf.subarray(0, take) : buf;
+              recorder.record({
+                op: 'random_bytes',
+                bytes: buf.byteLength,
+                sha256,
+                base64: slice.toString('base64'),
+                ...(take < buf.byteLength ? { bytes_truncated: true } : {}),
+              });
+            }
+            writeSabReply(ctrl, data, { ok: true }, buf);
+            return;
+          }
+
+          if (op === 'insecureSeed') {
+            if (!normalizedGrant.random) {
+              writeSabReply(ctrl, data, { low: '0', high: '0' });
+              return;
+            }
+            const buf = randomBytes(16);
+            const view = new DataView(buf.buffer, buf.byteOffset, 16);
+            const low = view.getBigUint64(0, true).toString();
+            const high = view.getBigUint64(8, true).toString();
+            if (recorder) recorder.record({ op: 'insecure_seed', low, high });
+            writeSabReply(ctrl, data, { low, high });
+            return;
+          }
+
           if (op === 'httpRequest') {
+            const fullUrl = recordedHttpUrl(msg.url, msg.path);
             if (httpResponses.size >= MAX_HTTP_RESPONSES_PER_TRY) {
+              if (recorder) {
+                recorder.record({
+                  op: 'http',
+                  method: String(msg.method ?? 'GET'),
+                  url: fullUrl,
+                  ok: false,
+                  error: 'HTTP-request-denied',
+                });
+              }
               writeSabReply(ctrl, data, { ok: false, errorTag: 'HTTP-request-denied' });
               return;
             }
@@ -788,8 +908,32 @@ export function createJcoBox({
             );
             if (terminated) return;
             if (!outcome.ok) {
+              if (recorder) {
+                recorder.record({
+                  op: 'http',
+                  method: String(msg.method ?? 'GET'),
+                  url: fullUrl,
+                  request_headers: redactHeaders(msg.headers),
+                  ok: false,
+                  error: outcome.errorTag,
+                });
+              }
               writeSabReply(ctrl, data, { ok: false, errorTag: outcome.errorTag });
               return;
+            }
+            if (recorder) {
+              const reqBody = msg.body instanceof Uint8Array ? msg.body : (msg.body ? Buffer.from(msg.body) : null);
+              recorder.record({
+                op: 'http',
+                method: String(msg.method ?? 'GET'),
+                url: fullUrl,
+                request_headers: redactHeaders(msg.headers),
+                ...(reqBody && reqBody.byteLength > 0 ? { request_body: captureBytes(reqBody, recorder) } : {}),
+                ok: true,
+                status: outcome.status,
+                response_headers: redactHeaders(outcome.headers),
+                response_body: captureBytes(outcome.body, recorder),
+              });
             }
             const responseId = nextResponseId++;
             httpResponses.set(responseId, { body: outcome.body, offset: 0 });
@@ -833,28 +977,47 @@ export function createJcoBox({
 
           if (op === 'fsStat') {
             const dir = resolvedDirs[msg.dirIndex];
-            if (!dir) { writeSabReply(ctrl, data, { ok: false, errorCode: 'bad-descriptor' }); return; }
-            const resolved = await resolveStatTarget(dir.realPath, msg.relPath ?? '', msg.noFollow === true);
-            if (!resolved.ok) { writeSabReply(ctrl, data, { ok: false, errorCode: resolved.errorCode }); return; }
+            const relPath = String(msg.relPath ?? '');
+            if (!dir) {
+              if (recorder) recorder.record({ op: 'fs_stat', dir: null, path: relPath, ok: false, error: 'bad-descriptor' });
+              writeSabReply(ctrl, data, { ok: false, errorCode: 'bad-descriptor' });
+              return;
+            }
+            const resolved = await resolveStatTarget(dir.realPath, relPath, msg.noFollow === true);
+            if (!resolved.ok) {
+              if (recorder) recorder.record({ op: 'fs_stat', dir: dir.guest, path: relPath, ok: false, error: resolved.errorCode });
+              writeSabReply(ctrl, data, { ok: false, errorCode: resolved.errorCode });
+              return;
+            }
             try {
               const info = resolved.noFollow ? await lstat(resolved.hostPath) : await stat(resolved.hostPath);
               const link = info.isSymbolicLink();
-              writeSabReply(ctrl, data, {
-                ok: true,
-                type: link ? 'symbolic-link' : (info.isDirectory() ? 'directory' : 'regular-file'),
-                size: link ? 0 : info.size,
-              });
+              const type = link ? 'symbolic-link' : (info.isDirectory() ? 'directory' : 'regular-file');
+              const size = link ? 0 : info.size;
+              if (recorder) recorder.record({ op: 'fs_stat', dir: dir.guest, path: relPath, ok: true, type, size });
+              writeSabReply(ctrl, data, { ok: true, type, size });
             } catch (error) {
-              writeSabReply(ctrl, data, { ok: false, errorCode: mapFsError(error) });
+              const errorCode = mapFsError(error);
+              if (recorder) recorder.record({ op: 'fs_stat', dir: dir.guest, path: relPath, ok: false, error: errorCode });
+              writeSabReply(ctrl, data, { ok: false, errorCode });
             }
             return;
           }
 
           if (op === 'fsReaddir') {
             const dir = resolvedDirs[msg.dirIndex];
-            if (!dir) { writeSabReply(ctrl, data, { ok: false, errorCode: 'bad-descriptor' }); return; }
-            const resolved = await resolveConfinedPath(dir.realPath, msg.relPath ?? '');
-            if (!resolved.ok) { writeSabReply(ctrl, data, { ok: false, errorCode: resolved.errorCode }); return; }
+            const relPath = String(msg.relPath ?? '');
+            if (!dir) {
+              if (recorder) recorder.record({ op: 'fs_readdir', dir: null, path: relPath, ok: false, error: 'bad-descriptor' });
+              writeSabReply(ctrl, data, { ok: false, errorCode: 'bad-descriptor' });
+              return;
+            }
+            const resolved = await resolveConfinedPath(dir.realPath, relPath);
+            if (!resolved.ok) {
+              if (recorder) recorder.record({ op: 'fs_readdir', dir: dir.guest, path: relPath, ok: false, error: resolved.errorCode });
+              writeSabReply(ctrl, data, { ok: false, errorCode: resolved.errorCode });
+              return;
+            }
             try {
               const list = await readdir(resolved.hostPath, { withFileTypes: true });
               // Name order (by UTF-8 bytes), as in the Python box, so a guest
@@ -864,37 +1027,56 @@ export function createJcoBox({
                 name: ent.name,
                 type: ent.isDirectory() ? 'directory' : (ent.isSymbolicLink() ? 'symbolic-link' : 'regular-file'),
               }));
+              if (recorder) recorder.record({ op: 'fs_readdir', dir: dir.guest, path: relPath, ok: true, entries });
               writeSabReply(ctrl, data, { ok: true, entries });
             } catch (error) {
-              writeSabReply(ctrl, data, { ok: false, errorCode: mapFsError(error) });
+              const errorCode = mapFsError(error);
+              if (recorder) recorder.record({ op: 'fs_readdir', dir: dir.guest, path: relPath, ok: false, error: errorCode });
+              writeSabReply(ctrl, data, { ok: false, errorCode });
             }
             return;
           }
 
           if (op === 'fsOpen') {
             const dir = resolvedDirs[msg.dirIndex];
-            if (!dir) { writeSabReply(ctrl, data, { ok: false, errorCode: 'bad-descriptor' }); return; }
+            const relPath = String(msg.relPath ?? '');
             const wantsWrite = Boolean(msg.write || msg.create || msg.truncate || msg.exclusive);
+            const openMode = wantsWrite ? 'rw' : 'r';
+            if (!dir) {
+              if (recorder) recorder.record({ op: 'fs_open', dir: null, path: relPath, mode: openMode, ok: false, error: 'bad-descriptor' });
+              writeSabReply(ctrl, data, { ok: false, errorCode: 'bad-descriptor' });
+              return;
+            }
             if (wantsWrite && dir.mode !== 'rw') {
+              if (recorder) recorder.record({ op: 'fs_open', dir: dir.guest, path: relPath, mode: openMode, ok: false, error: 'read-only' });
               writeSabReply(ctrl, data, { ok: false, errorCode: 'read-only' });
               return;
             }
-            const resolved = await resolveConfinedPath(dir.realPath, msg.relPath ?? '', { allowMissingLeaf: Boolean(msg.create) });
-            if (!resolved.ok) { writeSabReply(ctrl, data, { ok: false, errorCode: resolved.errorCode }); return; }
+            const resolved = await resolveConfinedPath(dir.realPath, relPath, { allowMissingLeaf: Boolean(msg.create) });
+            if (!resolved.ok) {
+              if (recorder) recorder.record({ op: 'fs_open', dir: dir.guest, path: relPath, mode: openMode, ok: false, error: resolved.errorCode });
+              writeSabReply(ctrl, data, { ok: false, errorCode: resolved.errorCode });
+              return;
+            }
             if (msg.directory) {
               try {
                 const info = await stat(resolved.hostPath);
                 if (!info.isDirectory()) {
+                  if (recorder) recorder.record({ op: 'fs_open', dir: dir.guest, path: relPath, mode: openMode, ok: false, error: 'not-directory' });
                   writeSabReply(ctrl, data, { ok: false, errorCode: 'not-directory' });
                   return;
                 }
+                if (recorder) recorder.record({ op: 'fs_open', dir: dir.guest, path: relPath, mode: openMode, ok: true, is_dir: true });
                 writeSabReply(ctrl, data, { ok: true, isDir: true, fd: null });
               } catch (error) {
-                writeSabReply(ctrl, data, { ok: false, errorCode: mapFsError(error) });
+                const errorCode = mapFsError(error);
+                if (recorder) recorder.record({ op: 'fs_open', dir: dir.guest, path: relPath, mode: openMode, ok: false, error: errorCode });
+                writeSabReply(ctrl, data, { ok: false, errorCode });
               }
               return;
             }
             if (openFiles.size >= MAX_OPEN_FILES_PER_TRY) {
+              if (recorder) recorder.record({ op: 'fs_open', dir: dir.guest, path: relPath, mode: openMode, ok: false, error: 'too-many-links' });
               writeSabReply(ctrl, data, { ok: false, errorCode: 'too-many-links' });
               return;
             }
@@ -908,46 +1090,93 @@ export function createJcoBox({
               const info = await handle.stat();
               if (info.isDirectory()) {
                 await handle.close();
+                if (recorder) recorder.record({ op: 'fs_open', dir: dir.guest, path: relPath, mode: openMode, ok: true, is_dir: true });
                 writeSabReply(ctrl, data, { ok: true, isDir: true, fd: null });
                 return;
               }
               const fd = nextFd++;
-              openFiles.set(fd, { handle, mode: dir.mode });
+              openFiles.set(fd, { handle, mode: dir.mode, guestDir: dir.guest, relPath });
+              if (recorder) recorder.record({ op: 'fs_open', dir: dir.guest, path: relPath, mode: openMode, ok: true, fd });
               writeSabReply(ctrl, data, { ok: true, isDir: false, fd });
             } catch (error) {
-              writeSabReply(ctrl, data, { ok: false, errorCode: mapFsError(error) });
+              const errorCode = mapFsError(error);
+              if (recorder) recorder.record({ op: 'fs_open', dir: dir.guest, path: relPath, mode: openMode, ok: false, error: errorCode });
+              writeSabReply(ctrl, data, { ok: false, errorCode });
             }
             return;
           }
 
           if (op === 'fsRead') {
             const item = openFiles.get(msg.fd);
-            if (!item) { writeSabReply(ctrl, data, { ok: false, errorCode: 'bad-descriptor' }); return; }
+            if (!item) {
+              if (recorder) recorder.record({ op: 'fs_read', fd: msg.fd, ok: false, error: 'bad-descriptor' });
+              writeSabReply(ctrl, data, { ok: false, errorCode: 'bad-descriptor' });
+              return;
+            }
             const len = Math.max(0, Math.min(Number(msg.length ?? 65536), 196608));
+            const offset = Number(msg.offset ?? 0);
             const buf = Buffer.allocUnsafe(len);
             try {
-              const { bytesRead } = await item.handle.read(buf, 0, len, Number(msg.offset ?? 0));
-              writeSabReply(ctrl, data, { ok: true, eof: bytesRead === 0 }, buf.subarray(0, bytesRead));
+              const { bytesRead } = await item.handle.read(buf, 0, len, offset);
+              const chunk = buf.subarray(0, bytesRead);
+              const eof = bytesRead === 0;
+              if (recorder) {
+                recorder.record({
+                  op: 'fs_read',
+                  dir: item.guestDir,
+                  path: item.relPath,
+                  offset,
+                  ok: true,
+                  eof,
+                  ...(bytesRead > 0 ? captureBytes(chunk, recorder) : { bytes: 0 }),
+                });
+              }
+              writeSabReply(ctrl, data, { ok: true, eof }, chunk);
             } catch (error) {
-              writeSabReply(ctrl, data, { ok: false, errorCode: mapFsError(error) });
+              const errorCode = mapFsError(error);
+              if (recorder) recorder.record({ op: 'fs_read', dir: item.guestDir, path: item.relPath, offset, ok: false, error: errorCode });
+              writeSabReply(ctrl, data, { ok: false, errorCode });
             }
             return;
           }
 
           if (op === 'fsWrite') {
             const item = openFiles.get(msg.fd);
-            if (!item) { writeSabReply(ctrl, data, { ok: false, errorCode: 'bad-descriptor' }); return; }
-            if (item.mode !== 'rw') { writeSabReply(ctrl, data, { ok: false, errorCode: 'read-only' }); return; }
+            if (!item) {
+              if (recorder) recorder.record({ op: 'fs_write', fd: msg.fd, ok: false, error: 'bad-descriptor' });
+              writeSabReply(ctrl, data, { ok: false, errorCode: 'bad-descriptor' });
+              return;
+            }
+            const offset = Number(msg.offset ?? 0);
+            if (item.mode !== 'rw') {
+              if (recorder) recorder.record({ op: 'fs_write', dir: item.guestDir, path: item.relPath, offset, ok: false, error: 'read-only' });
+              writeSabReply(ctrl, data, { ok: false, errorCode: 'read-only' });
+              return;
+            }
             const bytes = msg.bytes instanceof Uint8Array ? msg.bytes : new Uint8Array(msg.bytes ?? 0);
             if (bytes.byteLength > MAX_WRITE_CHUNK_BYTES) {
+              if (recorder) recorder.record({ op: 'fs_write', dir: item.guestDir, path: item.relPath, offset, ok: false, error: 'file-too-large' });
               writeSabReply(ctrl, data, { ok: false, errorCode: 'file-too-large' });
               return;
             }
             try {
-              const { bytesWritten } = await item.handle.write(bytes, 0, bytes.byteLength, Number(msg.offset ?? 0));
+              const { bytesWritten } = await item.handle.write(bytes, 0, bytes.byteLength, offset);
+              if (recorder) {
+                recorder.record({
+                  op: 'fs_write',
+                  dir: item.guestDir,
+                  path: item.relPath,
+                  offset,
+                  ok: true,
+                  written: bytesWritten,
+                  sha256: createHash('sha256').update(bytes.subarray(0, bytesWritten)).digest('hex'),
+                });
+              }
               writeSabReply(ctrl, data, { ok: true, written: bytesWritten });
             } catch (error) {
-              writeSabReply(ctrl, data, { ok: false, errorCode: mapFsError(error) });
+              const errorCode = mapFsError(error);
+              if (recorder) recorder.record({ op: 'fs_write', dir: item.guestDir, path: item.relPath, offset, ok: false, error: errorCode });
+              writeSabReply(ctrl, data, { ok: false, errorCode });
             }
             return;
           }
@@ -958,36 +1187,69 @@ export function createJcoBox({
               openFiles.delete(msg.fd);
               try { await item.handle.close(); } catch { /* ignore */ }
             }
+            if (recorder) recorder.record({ op: 'fs_close', fd: msg.fd, ok: true });
             writeSabReply(ctrl, data, { ok: true });
             return;
           }
 
           if (op === 'fsMkdir') {
             const dir = resolvedDirs[msg.dirIndex];
-            if (!dir) { writeSabReply(ctrl, data, { ok: false, errorCode: 'bad-descriptor' }); return; }
-            if (dir.mode !== 'rw') { writeSabReply(ctrl, data, { ok: false, errorCode: 'read-only' }); return; }
-            const resolved = await resolveConfinedPath(dir.realPath, msg.relPath ?? '', { allowMissingLeaf: true });
-            if (!resolved.ok) { writeSabReply(ctrl, data, { ok: false, errorCode: resolved.errorCode }); return; }
+            const relPath = String(msg.relPath ?? '');
+            if (!dir) {
+              if (recorder) recorder.record({ op: 'fs_mkdir', dir: null, path: relPath, ok: false, error: 'bad-descriptor' });
+              writeSabReply(ctrl, data, { ok: false, errorCode: 'bad-descriptor' });
+              return;
+            }
+            if (dir.mode !== 'rw') {
+              if (recorder) recorder.record({ op: 'fs_mkdir', dir: dir.guest, path: relPath, ok: false, error: 'read-only' });
+              writeSabReply(ctrl, data, { ok: false, errorCode: 'read-only' });
+              return;
+            }
+            const resolved = await resolveConfinedPath(dir.realPath, relPath, { allowMissingLeaf: true });
+            if (!resolved.ok) {
+              if (recorder) recorder.record({ op: 'fs_mkdir', dir: dir.guest, path: relPath, ok: false, error: resolved.errorCode });
+              writeSabReply(ctrl, data, { ok: false, errorCode: resolved.errorCode });
+              return;
+            }
             try {
               await mkdir(resolved.hostPath);
+              if (recorder) recorder.record({ op: 'fs_mkdir', dir: dir.guest, path: relPath, ok: true });
               writeSabReply(ctrl, data, { ok: true });
             } catch (error) {
-              writeSabReply(ctrl, data, { ok: false, errorCode: mapFsError(error) });
+              const errorCode = mapFsError(error);
+              if (recorder) recorder.record({ op: 'fs_mkdir', dir: dir.guest, path: relPath, ok: false, error: errorCode });
+              writeSabReply(ctrl, data, { ok: false, errorCode });
             }
             return;
           }
 
           if (op === 'fsUnlink') {
             const dir = resolvedDirs[msg.dirIndex];
-            if (!dir) { writeSabReply(ctrl, data, { ok: false, errorCode: 'bad-descriptor' }); return; }
-            if (dir.mode !== 'rw') { writeSabReply(ctrl, data, { ok: false, errorCode: 'read-only' }); return; }
-            const resolved = await resolveConfinedPath(dir.realPath, msg.relPath ?? '');
-            if (!resolved.ok) { writeSabReply(ctrl, data, { ok: false, errorCode: resolved.errorCode }); return; }
+            const relPath = String(msg.relPath ?? '');
+            if (!dir) {
+              if (recorder) recorder.record({ op: 'fs_unlink', dir: null, path: relPath, ok: false, error: 'bad-descriptor' });
+              writeSabReply(ctrl, data, { ok: false, errorCode: 'bad-descriptor' });
+              return;
+            }
+            if (dir.mode !== 'rw') {
+              if (recorder) recorder.record({ op: 'fs_unlink', dir: dir.guest, path: relPath, ok: false, error: 'read-only' });
+              writeSabReply(ctrl, data, { ok: false, errorCode: 'read-only' });
+              return;
+            }
+            const resolved = await resolveConfinedPath(dir.realPath, relPath);
+            if (!resolved.ok) {
+              if (recorder) recorder.record({ op: 'fs_unlink', dir: dir.guest, path: relPath, ok: false, error: resolved.errorCode });
+              writeSabReply(ctrl, data, { ok: false, errorCode: resolved.errorCode });
+              return;
+            }
             try {
               await unlink(resolved.hostPath);
+              if (recorder) recorder.record({ op: 'fs_unlink', dir: dir.guest, path: relPath, ok: true });
               writeSabReply(ctrl, data, { ok: true });
             } catch (error) {
-              writeSabReply(ctrl, data, { ok: false, errorCode: mapFsError(error) });
+              const errorCode = mapFsError(error);
+              if (recorder) recorder.record({ op: 'fs_unlink', dir: dir.guest, path: relPath, ok: false, error: errorCode });
+              writeSabReply(ctrl, data, { ok: false, errorCode });
             }
             return;
           }
@@ -995,8 +1257,9 @@ export function createJcoBox({
           writeSabReply(ctrl, data, { ok: false, errorCode: 'unsupported' });
         }
 
+        let pendingRpc = Promise.resolve();
         hostPort.on('message', msg => {
-          handleRpc(msg).catch(() => {
+          pendingRpc = handleRpc(msg).catch(() => {
             if (!terminated) {
               writeSabReply(ctrl, data, { ok: false, errorCode: 'io', errorTag: 'connection-terminated' });
             }
@@ -1044,6 +1307,7 @@ export function createJcoBox({
           }
           openFiles.clear();
           try { await worker.terminate(); } catch { /* ignore */ }
+          await pendingRpc;
         }
         if (failure && !hooks.signal?.aborted) throw failure;
       }
@@ -1052,6 +1316,7 @@ export function createJcoBox({
         agent,
         answers,
         inspection,
+        componentSha256,
         grant: normalizedGrant,
         runPerform(request, hooks) {
           return runBoxed('perform', request, hooks);

@@ -2,8 +2,9 @@
 // (caveat-lang/box, docs/design/boxed-tasks.md, spec/wit/caveat-task-0.1.0.wit).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -23,7 +24,8 @@ import {
   validateProtectedDirs,
   validateTaskComponent,
 } from '../lib/box-node.mjs';
-import { openRunner, RunnerError } from '../lib/run.mjs';
+import { openRunner, RunnerError, TRY_INPUTS_SCHEMA } from '../lib/run.mjs';
+import { memoryStore } from '../lib/starter.mjs';
 import { fileStore } from '../lib/starter-node.mjs';
 
 const cli = fileURLToPath(new URL('../bin/caveat.mjs', import.meta.url));
@@ -2261,5 +2263,517 @@ test('D125: caveat run loads @bytecodealliance/jco from the folder it runs in, a
     assert.equal(failed.ready, false);
     assert.equal(failed.error.kind, 'config');
     assert.match(failed.error.message, /^cannot load @bytecodealliance\/jco from .*api\.js: broken d125 install$/);
+  });
+});
+
+// ------------------------------------------------------------------ 10. Optional per-try boxed input log (caveat-try-inputs/0.1)
+
+test('recordTryInputs is off by default and validates options and store capability at startup', async () => {
+  const glue = `
+    export async function instantiate(_getCoreModule, imports) {
+      const host = imports['caveat:task/host@0.1.0'];
+      return {
+        perform() { host.report('refunded', JSON.stringify({ receipt: 're_no_log' })); },
+        lookup() {},
+      };
+    }
+  `;
+  const componentBytes = buildComponentBinary({ imports: [HOST_INTERFACE], tag: 'try-inputs-default-off' });
+  await withTempDir(async dir => {
+    const storeDir = path.join(dir, 'store');
+    const runner = await openRunner({
+      runtime: real,
+      source: REFUND_PROGRAM,
+      store: await fileStore(storeDir),
+      agent: 'runner',
+      box: createJcoBox({ jco: makeTestJco({ 'try-inputs-default-off': { glue } }) }),
+      tasks: [{
+        agent: 'payments',
+        answers: 'refund',
+        start: 'refund_started',
+        stop: 'refund_stopped',
+        attempts: 1,
+        timeout: 5000,
+        component: componentBytes,
+      }],
+    });
+    try {
+      await runner.send('request_refund', { order: 'TI-0', amount: 10 }, { agent: 'support' });
+      await runner.send('approve', { order: 'TI-0' }, { agent: 'manager' });
+      await runner.idle();
+      assert.equal(runner.view().bindings.refund.status, 'paid or failed');
+    } finally {
+      await runner.close();
+    }
+    await assert.rejects(() => access(path.join(storeDir, 'try-inputs.jsonl')));
+
+    // Non-boolean recordTryInputs is refused.
+    await assert.rejects(
+      () => openRunner({
+        runtime: real,
+        source: REFUND_PROGRAM,
+        store: memoryStore(),
+        agent: 'runner',
+        recordTryInputs: 'yes',
+        box: createJcoBox({ jco: makeTestJco({ 'try-inputs-default-off': { glue } }) }),
+        tasks: [{
+          agent: 'payments',
+          answers: 'refund',
+          start: 'refund_started',
+          stop: 'refund_stopped',
+          component: componentBytes,
+        }],
+      }),
+      err => err instanceof RunnerError && err.kind === 'config' && /recordTryInputs/.test(err.message),
+    );
+
+    // Custom store lacking appendTryInput is refused at startup when recordTryInputs is true.
+    const bareStore = memoryStore();
+    delete bareStore.appendTryInput;
+    await assert.rejects(
+      () => openRunner({
+        runtime: real,
+        source: REFUND_PROGRAM,
+        store: bareStore,
+        agent: 'runner',
+        recordTryInputs: true,
+        box: createJcoBox({ jco: makeTestJco({ 'try-inputs-default-off': { glue } }) }),
+        tasks: [{
+          agent: 'payments',
+          answers: 'refund',
+          start: 'refund_started',
+          stop: 'refund_stopped',
+          component: componentBytes,
+        }],
+      }),
+      err => err instanceof RunnerError && err.kind === 'store' && /appendTryInput/.test(err.message),
+    );
+  });
+});
+
+test('recordTryInputs records fs, http (with redacted headers), clock, random, waiting and reports without leaking host paths', async () => {
+  const server = await startHttpServer((req, res) => {
+    const chunks = [];
+    req.on('data', c => chunks.push(c));
+    req.on('end', () => {
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Set-Cookie': 'sid=super-secret-cookie; HttpOnly',
+        'X-Trace': 'trace-42',
+      });
+      res.end(JSON.stringify({ receipt: 're_logged_ok', echo: Buffer.concat(chunks).toString('utf8') }));
+    });
+  });
+
+  try {
+    await withTempDir(async dir => {
+      const storeDir = path.join(dir, 'store');
+      const docsDir = path.join(dir, 'secret-host-docs-dir');
+      const outDir = path.join(dir, 'secret-host-out-dir');
+      await mkdir(docsDir, { recursive: true });
+      await mkdir(outDir, { recursive: true });
+      const docText = 'Runtime dependencies: present (uses libfoo 2.1).\n';
+      const binBytes = Buffer.from([0x00, 0x01, 0x02, 0xff]);
+      await writeFile(path.join(docsDir, 'doc.txt'), docText);
+      await writeFile(path.join(docsDir, 'blob.bin'), binBytes);
+
+      const glue = `
+        export async function instantiate(_getCoreModule, imports) {
+          const host = imports['caveat:task/host@0.1.0'];
+          const preopens = imports['wasi:filesystem/preopens@0.2.2'];
+          const wall = imports['wasi:clocks/wall-clock@0.2.2'];
+          const mono = imports['wasi:clocks/monotonic-clock@0.2.2'];
+          const rand = imports['wasi:random/random@0.2.2'];
+          const seed = imports['wasi:random/insecure-seed@0.2.2'];
+          const httpTypes = imports['wasi:http/types@0.2.2'];
+          const httpOut = imports['wasi:http/outgoing-handler@0.2.2'];
+          return {
+            perform(req) {
+              if (!host.waiting()) throw new Error('expected waiting');
+              const dirs = new Map(preopens.getDirectories().map(([desc, guest]) => [guest, desc]));
+              const docs = dirs.get('/docs');
+              const out = dirs.get('/out');
+              docs.statAt({}, 'doc.txt');
+              const rd = docs.readDirectory();
+              while (rd.readDirectoryEntry()) {}
+              const f = docs.openAt({}, 'doc.txt', {}, { read: true });
+              f.read(4096n, 0n);
+              f.close();
+              const b = docs.openAt({}, 'blob.bin', {}, { read: true });
+              b.read(64n, 0n);
+              b.close();
+              const w = out.openAt({}, 'note.txt', { create: true, truncate: true }, { write: true });
+              w.write(new TextEncoder().encode('wrote-note'), 0n);
+              w.close();
+
+              const now = wall.now();
+              if (now.seconds <= 0n) throw new Error('expected real wall clock');
+              const monoNow = mono.now();
+              if (monoNow <= 0n) throw new Error('expected real monotonic clock');
+              const rb = rand.getRandomBytes(16n);
+              if (rb.length !== 16) throw new Error('expected 16 random bytes');
+              seed.insecureSeed();
+
+              const fields = httpTypes.Fields.fromList([
+                ['authorization', new TextEncoder().encode('Bearer top-secret-token')],
+                ['cookie', new TextEncoder().encode('session=abc123')],
+                ['x-api-key', new TextEncoder().encode('sk-live-secret')],
+                ['x-auth-token', new TextEncoder().encode('tok-secret')],
+                ['x-public', new TextEncoder().encode('visible-value')],
+              ]);
+              const outReq = new httpTypes.OutgoingRequest(fields);
+              outReq.setMethod({ tag: 'post' });
+              outReq.setScheme({ tag: 'HTTP' });
+              outReq.setAuthority('127.0.0.1:${server.port}');
+              outReq.setPathWithQuery('/charge?order=TI-1');
+              const body = outReq.body();
+              const stream = body.write();
+              stream.blockingWriteAndFlush(new TextEncoder().encode('{"amount":50}'));
+              const res = httpOut.handle(outReq).get().val.val;
+              const chunk = res.consume().stream().blockingRead(4096n);
+              const parsed = JSON.parse(new TextDecoder().decode(chunk));
+
+              // Intentionally send a refused report first, then fail perform so lookup settles!
+              host.report('approve', JSON.stringify({ order: 'FORGED' }));
+              if (!parsed.receipt) throw new Error('missing receipt');
+            },
+            lookup(req) {
+              host.report('refunded', JSON.stringify({ receipt: 're_lookup_' + req.revision }));
+            },
+          };
+        }
+      `;
+
+      const componentBytes = buildComponentBinary({
+        imports: [
+          HOST_INTERFACE,
+          'wasi:filesystem/preopens@0.2.2',
+          'wasi:filesystem/types@0.2.2',
+          'wasi:clocks/wall-clock@0.2.2',
+          'wasi:clocks/monotonic-clock@0.2.2',
+          'wasi:random/random@0.2.2',
+          'wasi:random/insecure-seed@0.2.2',
+          'wasi:http/types@0.2.2',
+          'wasi:http/outgoing-handler@0.2.2',
+        ],
+        tag: 'try-inputs-full',
+      });
+      const expectedCompSha = createHash('sha256').update(componentBytes).digest('hex');
+
+      const runner = await openRunner({
+        runtime: real,
+        source: REFUND_PROGRAM,
+        store: await fileStore(storeDir),
+        agent: 'runner',
+        generateKey: () => 'rk_ti_full',
+        recordTryInputs: true,
+        box: createJcoBox({ jco: makeTestJco({ 'try-inputs-full': { glue } }) }),
+        tasks: [{
+          agent: 'payments',
+          answers: 'refund',
+          start: 'refund_started',
+          stop: 'refund_stopped',
+          attempts: 1,
+          timeout: 5000,
+          component: componentBytes,
+          grant: {
+            http: [server.origin],
+            allowLoopbackHttp: true,
+            clock: true,
+            random: true,
+            dirs: [
+              { path: docsDir, guest: '/docs', mode: 'ro' },
+              { path: outDir, guest: '/out', mode: 'rw' },
+            ],
+          },
+        }],
+      });
+      try {
+        await runner.send('request_refund', { order: 'TI-1', amount: 50 }, { agent: 'support' });
+        await runner.send('approve', { order: 'TI-1' }, { agent: 'manager' });
+        await runner.idle();
+        assert.equal(runner.view().bindings.refund.status, 'paid or failed');
+      } finally {
+        await runner.close();
+      }
+
+      const raw = await readFile(path.join(storeDir, 'try-inputs.jsonl'), 'utf8');
+      // Host filesystem paths and redacted secret values must NEVER appear anywhere in try-inputs.jsonl.
+      assert.equal(raw.includes('secret-host-docs-dir'), false, 'host docs path leaked');
+      assert.equal(raw.includes('secret-host-out-dir'), false, 'host out path leaked');
+      assert.equal(raw.includes('top-secret-token'), false, 'Authorization header leaked');
+      assert.equal(raw.includes('session=abc123'), false, 'Cookie header leaked');
+      assert.equal(raw.includes('sk-live-secret'), false, 'X-Api-Key header leaked');
+      assert.equal(raw.includes('tok-secret'), false, 'X-Auth-Token header leaked');
+      assert.equal(raw.includes('super-secret-cookie'), false, 'Set-Cookie header leaked');
+
+      const records = raw.trim().split('\n').map(l => JSON.parse(l));
+      assert.equal(records.length, 2, 'expected one perform record and one lookup record');
+
+      const [perf, look] = records;
+      assert.equal(perf.schema, TRY_INPUTS_SCHEMA);
+      assert.equal(perf.id, 'refund@1');
+      assert.equal(perf.series, 'refund');
+      assert.equal(perf.revision, 1);
+      assert.equal(perf.key, 'rk_ti_full');
+      assert.equal(perf.agent, 'payments');
+      assert.equal(perf.step, 'perform');
+      assert.equal(perf.attempt, 1);
+      assert.equal(perf.component_sha256, expectedCompSha);
+      assert.equal(perf.outcome, 'returned');
+      assert.equal(perf.truncated, false);
+      assert.deepEqual(perf.grant, {
+        http: [server.origin],
+        dirs: [{ guest: '/docs', mode: 'ro' }, { guest: '/out', mode: 'rw' }],
+        clock: true,
+        random: true,
+        memory_mb: 64,
+      });
+      assert.equal(perf.request.id, 'refund@1');
+      assert.equal(perf.request.key, 'rk_ti_full');
+      assert.ok(Array.isArray(perf.request.grounds) && perf.request.grounds.length >= 1);
+
+      const byOp = op => perf.inputs.filter(e => e.op === op);
+      assert.deepEqual(byOp('waiting').map(e => e.result), [true]);
+      assert.equal(byOp('fs_stat')[0].dir, '/docs');
+      assert.equal(byOp('fs_stat')[0].path, 'doc.txt');
+      assert.equal(byOp('fs_readdir')[0].entries.map(e => e.name).join(','), 'blob.bin,doc.txt');
+
+      const reads = byOp('fs_read');
+      assert.equal(reads[0].dir, '/docs');
+      assert.equal(reads[0].path, 'doc.txt');
+      assert.equal(reads[0].utf8, docText);
+      assert.equal(reads[0].sha256, createHash('sha256').update(docText).digest('hex'));
+      assert.equal(reads[1].path, 'blob.bin');
+      assert.equal(reads[1].base64, binBytes.toString('base64'));
+      assert.equal(reads[1].utf8, undefined);
+
+      const writes = byOp('fs_write');
+      assert.equal(writes[0].dir, '/out');
+      assert.equal(writes[0].path, 'note.txt');
+      assert.equal(writes[0].written, 10);
+      assert.equal(writes[0].sha256, createHash('sha256').update('wrote-note').digest('hex'));
+
+      assert.equal(byOp('clock_wall').length, 1);
+      assert.equal(byOp('clock_monotonic').length, 1);
+      assert.equal(byOp('random_bytes')[0].bytes, 16);
+      assert.equal(byOp('insecure_seed').length, 1);
+
+      const httpCall = byOp('http')[0];
+      assert.equal(httpCall.method, 'POST');
+      assert.equal(httpCall.url, `${server.origin}/charge?order=TI-1`);
+      assert.equal(httpCall.ok, true);
+      assert.equal(httpCall.status, 200);
+      assert.equal(httpCall.request_body.utf8, '{"amount":50}');
+      assert.equal(JSON.parse(httpCall.response_body.utf8).receipt, 're_logged_ok');
+      const reqHdr = Object.fromEntries(httpCall.request_headers.map(([k, v]) => [k.toLowerCase(), v]));
+      assert.equal(reqHdr.authorization, '[REDACTED]');
+      assert.equal(reqHdr.cookie, '[REDACTED]');
+      assert.equal(reqHdr['x-api-key'], '[REDACTED]');
+      assert.equal(reqHdr['x-auth-token'], '[REDACTED]');
+      assert.equal(reqHdr['x-public'], 'visible-value');
+      const respHdr = Object.fromEntries(httpCall.response_headers.map(([k, v]) => [k.toLowerCase(), v]));
+      assert.equal(respHdr['set-cookie'], '[REDACTED]');
+      assert.equal(respHdr['x-trace'], 'trace-42');
+
+      const refusedRep = byOp('report')[0];
+      assert.equal(refusedRep.event, 'approve');
+      assert.equal(refusedRep.outcome, 'refused');
+      assert.equal(refusedRep.rejection.code, 'unknown_event');
+
+      // Lookup record has no attempt field and records its accepted report.
+      assert.equal(look.schema, TRY_INPUTS_SCHEMA);
+      assert.equal(look.step, 'lookup');
+      assert.equal('attempt' in look, false);
+      assert.equal(look.inputs.length, 1);
+      assert.equal(look.inputs[0].op, 'report');
+      assert.equal(look.inputs[0].event, 'refunded');
+      assert.equal(look.inputs[0].outcome, 'accepted');
+      assert.deepEqual(look.inputs[0].payload, { receipt: 're_lookup_1', revision: 1 });
+    });
+  } finally {
+    await server.close();
+  }
+});
+
+test('recordTryInputs enforces event and byte caps and isolates appendTryInput write failures', async () => {
+  await withTempDir(async dir => {
+    const docsDir = path.join(dir, 'docs');
+    await mkdir(docsDir, { recursive: true });
+    const bigPayload = 'A'.repeat(70 * 1024);
+    await writeFile(path.join(docsDir, 'big.txt'), bigPayload);
+
+    const glue = `
+      export async function instantiate(_getCoreModule, imports) {
+        const host = imports['caveat:task/host@0.1.0'];
+        const preopens = imports['wasi:filesystem/preopens@0.2.2'];
+        return {
+          perform() {
+            const [[docs]] = preopens.getDirectories();
+            const f = docs.openAt({}, 'big.txt', {}, { read: true });
+            f.read(80000n, 0n);
+            f.close();
+            // Trigger > 256 recorded calls.
+            for (let i = 0; i < 270; i++) host.waiting();
+            host.report('refunded', JSON.stringify({ receipt: 're_capped' }));
+          },
+          lookup() {},
+        };
+      }
+    `;
+    const componentBytes = buildComponentBinary({
+      imports: [HOST_INTERFACE, 'wasi:filesystem/preopens@0.2.2', 'wasi:filesystem/types@0.2.2'],
+      tag: 'try-inputs-caps',
+    });
+
+    // 1. Caps enforced while preserving full bytes count and full sha256.
+    const mem = memoryStore();
+    const runner = await openRunner({
+      runtime: real,
+      source: REFUND_PROGRAM,
+      store: mem,
+      agent: 'runner',
+      recordTryInputs: true,
+      box: createJcoBox({ jco: makeTestJco({ 'try-inputs-caps': { glue } }) }),
+      tasks: [{
+        agent: 'payments',
+        answers: 'refund',
+        start: 'refund_started',
+        stop: 'refund_stopped',
+        attempts: 1,
+        timeout: 5000,
+        component: componentBytes,
+        grant: { dirs: [{ path: docsDir, guest: '/docs', mode: 'ro' }] },
+      }],
+    });
+    try {
+      await runner.send('request_refund', { order: 'CAP-1', amount: 15 }, { agent: 'support' });
+      await runner.send('approve', { order: 'CAP-1' }, { agent: 'manager' });
+      await runner.idle();
+      assert.equal(runner.view().bindings.refund.status, 'paid or failed');
+    } finally {
+      await runner.close();
+    }
+
+    const lines = (await mem.readTryInputs()).map(l => JSON.parse(l));
+    assert.equal(lines.length, 1);
+    const rec = lines[0];
+    assert.equal(rec.truncated, true);
+    assert.equal(rec.inputs.length, 256);
+    assert.ok(rec.omitted_events >= 15, `expected omitted_events >= 15, got ${rec.omitted_events}`);
+    const bigRead = rec.inputs.find(e => e.op === 'fs_read');
+    assert.equal(bigRead.bytes, bigPayload.length);
+    assert.equal(bigRead.sha256, createHash('sha256').update(bigPayload).digest('hex'));
+    assert.equal(bigRead.utf8.length, 65536);
+    assert.equal(bigRead.bytes_truncated, true);
+
+    // 2. appendTryInput failure reports through onError({ step: 'try_inputs' }) without breaking settlement.
+    const failingStore = memoryStore();
+    failingStore.appendTryInput = async () => { throw new Error('disk full on try-inputs'); };
+    const errors = [];
+    const runner2 = await openRunner({
+      runtime: real,
+      source: REFUND_PROGRAM,
+      store: failingStore,
+      agent: 'runner',
+      recordTryInputs: true,
+      onError: info => { errors.push(info); },
+      box: createJcoBox({ jco: makeTestJco({ 'try-inputs-caps': { glue } }) }),
+      tasks: [{
+        agent: 'payments',
+        answers: 'refund',
+        start: 'refund_started',
+        stop: 'refund_stopped',
+        attempts: 1,
+        timeout: 5000,
+        component: componentBytes,
+        grant: { dirs: [{ path: docsDir, guest: '/docs', mode: 'ro' }] },
+      }],
+    });
+    try {
+      await runner2.send('request_refund', { order: 'CAP-2', amount: 15 }, { agent: 'support' });
+      await runner2.send('approve', { order: 'CAP-2' }, { agent: 'manager' });
+      await runner2.idle();
+      assert.equal(runner2.view().bindings.refund.status, 'paid or failed');
+    } finally {
+      await runner2.close();
+    }
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].step, 'try_inputs');
+    assert.equal(errors[0].id, 'refund@1');
+    assert.match(errors[0].error.message, /disk full on try-inputs/);
+  });
+});
+
+test('caveat run --record-try-inputs writes try-inputs.jsonl beside events.jsonl', async () => {
+  await withTempDir(async dir => {
+    const progPath = path.join(dir, 'refund.cav');
+    const compPath = path.join(dir, 'pay.wasm');
+    const storeDir = path.join(dir, 'store');
+    const tasksModulePath = path.join(dir, 'boxed-tasks.mjs');
+    await writeFile(progPath, REFUND_PROGRAM);
+    await writeFile(compPath, buildComponentBinary({ imports: [HOST_INTERFACE], tag: 'cli-try-inputs' }));
+    await writeFile(tasksModulePath, `
+      import { createJcoBox } from ${JSON.stringify(boxNodeHref)};
+      export const agent = 'runner';
+      export const box = createJcoBox({
+        jco: {
+          transpile() {
+            return {
+              files: {
+                'task.js': \`
+                  export async function instantiate(_getCoreModule, imports) {
+                    const host = imports['caveat:task/host@0.1.0'];
+                    return {
+                      perform(req) {
+                        host.waiting();
+                        host.report('refunded', JSON.stringify({ receipt: 're_cli_ti_' + req.revision }));
+                      },
+                      lookup() {},
+                    };
+                  }
+                \`,
+              },
+              imports: ['caveat:task/host@0.1.0'],
+            };
+          },
+        },
+      });
+      export const tasks = [{
+        agent: 'payments',
+        answers: 'refund',
+        start: 'refund_started',
+        stop: 'refund_stopped',
+        component: ${JSON.stringify(compPath)},
+      }];
+    `);
+
+    const ran = await new Promise((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        [cli, 'run', '--record-try-inputs', '--tasks', tasksModulePath, '--store', storeDir, progPath],
+        { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] },
+      );
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', d => { stdout += d; });
+      child.stderr.on('data', d => { stderr += d; });
+      child.on('error', reject);
+      child.on('close', code => resolve({ code, stdout, stderr }));
+      child.stdin.write(
+        `${JSON.stringify({ id: 1, op: 'dispatch', event: 'request_refund', payload: { order: 'CLITI-1', amount: 25 }, agent: 'support' })}\n`
+        + `${JSON.stringify({ id: 2, op: 'dispatch', event: 'approve', payload: { order: 'CLITI-1' }, agent: 'manager' })}\n`
+        + `${JSON.stringify({ id: 3, op: 'idle' })}\n`
+        + `${JSON.stringify({ id: 4, op: 'close' })}\n`,
+      );
+      child.stdin.end();
+    });
+    assert.equal(ran.code, 0, ran.stdout + ran.stderr);
+    const lines = (await readFile(path.join(storeDir, 'try-inputs.jsonl'), 'utf8')).trim().split('\n').map(l => JSON.parse(l));
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0].schema, TRY_INPUTS_SCHEMA);
+    assert.equal(lines[0].step, 'perform');
+    assert.deepEqual(lines[0].inputs.map(e => e.op), ['waiting', 'report']);
+    assert.equal(lines[0].inputs[1].outcome, 'accepted');
   });
 });

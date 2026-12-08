@@ -79,6 +79,10 @@ export interface StarterStore {
   readLog?(): Promise<string[]>;
   /** Appends one JSON event line (without trailing newline) and syncs it. Required when `log: true`. */
   appendLog?(line: string): Promise<void>;
+  /** Complete boxed try-input lines in append order, without trailing newlines. */
+  readTryInputs?(): Promise<string[]>;
+  /** Appends one JSON try-input line (without trailing newline) and syncs it. Required when `recordTryInputs: true`. */
+  appendTryInput?(line: string): Promise<void>;
   /** Acquires the store's single-writer lock, refusing another holder. Required when `log: true`. */
   acquireLock?(): Promise<StoreUnlock>;
   /** Reads the runner's operational state file (`runner.json`), or null if absent. Required by `openRunner`. */

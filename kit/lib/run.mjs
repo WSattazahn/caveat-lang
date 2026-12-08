@@ -8,11 +8,15 @@ import { openHost, sourceDigest, StarterError } from './starter.mjs';
 
 export const RUNNER_STATE_SCHEMA = 'caveat-runner-state/0.1';
 export const RUN_SCHEMA = 'caveat-run/0.1';
+export const TRY_INPUTS_SCHEMA = 'caveat-try-inputs/0.1';
 
 const HEX_SHA256 = /^[a-f0-9]{64}$/;
 const DEFAULT_ATTEMPTS = 1;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_FLUSH_RETRY_MS = 10;
+const MAX_RECORDED_EVENTS_PER_TRY = 256;
+const MAX_RECORDED_BYTES_PER_TRY = 262_144;
+const MAX_INLINE_BYTES_PER_CALL = 65_536;
 // Why a try or lookup ended without an answer (D122): it threw, it ran past the
 // task's timeout, or it returned without an accepted answer.
 const FAILURE_REASONS = new Set(['error', 'timed_out', 'no_answer']);
@@ -400,6 +404,52 @@ function wrapStarterError(error) {
   return error;
 }
 
+function sanitizeGrantForRecord(grant) {
+  return {
+    http: (grant?.http ?? []).map(entry => (typeof entry === 'string' ? entry : entry.origin)),
+    dirs: (grant?.dirs ?? []).map(dir => ({ guest: dir.guest, mode: dir.mode })),
+    clock: Boolean(grant?.clock),
+    random: Boolean(grant?.random),
+    memory_mb: grant?.memoryMb ?? 64,
+  };
+}
+
+function createTryInputRecorder() {
+  const inputs = [];
+  let omittedEvents = 0;
+  let remainingBytes = MAX_RECORDED_BYTES_PER_TRY;
+  let truncated = false;
+  return {
+    record(entry) {
+      if (inputs.length >= MAX_RECORDED_EVENTS_PER_TRY) {
+        omittedEvents += 1;
+        truncated = true;
+        return;
+      }
+      if (entry?.bytes_truncated || entry?.request_body?.bytes_truncated || entry?.response_body?.bytes_truncated) {
+        truncated = true;
+      }
+      inputs.push({ seq: inputs.length + 1, ...entry });
+    },
+    consumeBytes(wanted) {
+      const n = Math.max(0, Math.floor(Number(wanted) || 0));
+      const take = Math.min(n, MAX_INLINE_BYTES_PER_CALL, remainingBytes);
+      remainingBytes -= take;
+      if (take < n) truncated = true;
+      return take;
+    },
+    finish(meta) {
+      return {
+        schema: TRY_INPUTS_SCHEMA,
+        ...meta,
+        inputs,
+        truncated,
+        ...(omittedEvents > 0 ? { omitted_events: omittedEvents } : {}),
+      };
+    },
+  };
+}
+
 /**
  * Opens a Caveat task runner on `store` (with event log and single-writer lock).
  * Validates every task against `runtime.interface(source)` before touching the store.
@@ -415,6 +465,7 @@ export async function openRunner({
   flushRetryDelay = DEFAULT_FLUSH_RETRY_MS,
   box = undefined,
   protectedPaths = undefined,
+  recordTryInputs = false,
   onError = undefined,
 } = {}) {
   if (!runtime || typeof runtime.open !== 'function' || typeof runtime.interface !== 'function') {
@@ -422,6 +473,7 @@ export async function openRunner({
   }
   if (!store) throw new TypeError('store is required');
   if (typeof generateKey !== 'function') throw new TypeError('generateKey must be a function');
+  if (typeof recordTryInputs !== 'boolean') throw new RunnerError('config', 'recordTryInputs must be a boolean');
   if (onError !== undefined && typeof onError !== 'function') throw new TypeError('onError must be a function');
   if (typeof flushRetryDelay !== 'number' || !Number.isFinite(flushRetryDelay) || flushRetryDelay < 0) {
     throw new TypeError('flushRetryDelay must be a non-negative finite number');
@@ -439,6 +491,9 @@ export async function openRunner({
       'store',
       'this store does not support the task runner (missing readLog, appendLog, acquireLock, readRunnerState or writeRunnerState)',
     );
+  }
+  if (recordTryInputs && typeof store.appendTryInput !== 'function') {
+    throw new RunnerError('store', 'this store does not support recordTryInputs (missing appendTryInput)');
   }
 
   const digest = sourceDigest(source);
@@ -535,6 +590,7 @@ export async function openRunner({
   let closed = false;
   const closeController = new AbortController();
   let stateQueue = Promise.resolve();
+  let tryInputQueue = Promise.resolve();
   let schedulePromise = null;
   let schedulePending = false;
   const activeWorkers = new Map(); // id -> Promise<void>
@@ -553,6 +609,15 @@ export async function openRunner({
       runnerState = draft;
     });
     stateQueue = run.catch(() => {});
+    return run;
+  }
+
+  function appendTryInputRecord(record, meta) {
+    const line = JSON.stringify(record);
+    const run = tryInputQueue.then(() => store.appendTryInput(line)).catch(error => {
+      reportError({ step: 'try_inputs', id: meta.id, series: meta.series, revision: meta.revision, error });
+    });
+    tryInputQueue = run;
     return run;
   }
 
@@ -723,13 +788,15 @@ export async function openRunner({
     return { report, close };
   }
 
-  async function invokeWithTimeout(task, id, revision, key, fnOrMode, outcomeTracker, requireWaiting = false) {
+  async function invokeWithTimeout(task, id, revision, key, fnOrMode, outcomeTracker, requireWaiting = false, attempt = undefined) {
     const controller = new AbortController();
     let set = runningControllers.get(id);
     if (!set) { set = new Set(); runningControllers.set(id, set); }
     set.add(controller);
 
     const { report, close: closeReport } = makeTryReport(task, id, revision, outcomeTracker);
+    const tryRecorder = recordTryInputs && task.kind === 'component' ? createTryInputRecorder() : null;
+    let recordedBoxRequest = null;
 
     let timer = null;
     let onCloseAbort = null;
@@ -762,10 +829,12 @@ export async function openRunner({
           value: snapshot.commitment_bases?.[id]?.value ?? null,
           grounds: buildRequestGrounds(snapshot, id),
         });
+        recordedBoxRequest = boxRequest;
         const hooks = {
           signal: controller.signal,
           waiting: () => isRequestWaiting(task.answers, id),
           report,
+          ...(tryRecorder ? { tryRecorder } : {}),
         };
         return fnOrMode === 'lookup'
           ? task.prepared.runLookup(boxRequest, hooks)
@@ -796,6 +865,29 @@ export async function openRunner({
       closeReport();
       set.delete(controller);
       if (set.size === 0) runningControllers.delete(id);
+      if (tryRecorder && recordedBoxRequest) {
+        const step = fnOrMode === 'lookup' ? 'lookup' : 'perform';
+        const record = tryRecorder.finish({
+          id,
+          series: task.answers,
+          revision,
+          key,
+          agent: task.agent,
+          step,
+          ...(step === 'perform' ? { attempt } : {}),
+          component_sha256: task.prepared?.componentSha256 ?? null,
+          grant: sanitizeGrantForRecord(task.prepared?.grant ?? task.grant),
+          request: {
+            id: recordedBoxRequest.id,
+            revision: recordedBoxRequest.revision,
+            key: recordedBoxRequest.key,
+            value: recordedBoxRequest.value,
+            grounds: recordedBoxRequest.grounds.map(g => ({ name: g.name, value: g.value, note: g.note })),
+          },
+          outcome: result.outcome,
+        });
+        await appendTryInputRecord(record, { id, series: task.answers, revision });
+      }
     }
     return result;
   }
@@ -855,7 +947,7 @@ export async function openRunner({
       if (hasAnswer()) return true;
       if (!isRequestWaiting(task.answers, id)) break;
       const refusalsBefore = tracker.refusals ?? 0;
-      const tried = await invokeWithTimeout(task, id, revision, key, task.kind === 'component' ? 'perform' : task.perform, tracker, true);
+      const tried = await invokeWithTimeout(task, id, revision, key, task.kind === 'component' ? 'perform' : task.perform, tracker, true, attemptsSoFar + 1);
       if (hasAnswer()) return true;
       await noteFailure(task, id, revision, 'perform', attemptsSoFar + 1, tried, refusalsBefore, tracker);
       if (tracker.reportRefused) break;
@@ -1191,6 +1283,9 @@ export async function openRunner({
       }
       try {
         await stateQueue;
+      } catch { /* ignore */ }
+      try {
+        await tryInputQueue;
       } catch { /* ignore */ }
       closed = true;
       await disposePrepared();

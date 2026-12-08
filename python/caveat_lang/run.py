@@ -35,11 +35,15 @@ RUNNER_STATE_SCHEMA = "caveat-runner-state/0.1"
 # task's timeout, or it returned without an accepted answer.
 _FAILURE_REASONS = frozenset(("error", "timed_out", "no_answer"))
 RUN_SCHEMA = "caveat-run/0.1"
+TRY_INPUTS_SCHEMA = "caveat-try-inputs/0.1"
 
 _HEX_SHA256 = re.compile(r"^[a-f0-9]{64}$")
 _DEFAULT_ATTEMPTS = 1
 _DEFAULT_TIMEOUT_S = 30.0
 _DEFAULT_FLUSH_RETRY_S = 0.01
+_MAX_RECORDED_EVENTS_PER_TRY = 256
+_MAX_RECORDED_BYTES_PER_TRY = 262_144
+_MAX_INLINE_BYTES_PER_CALL = 65_536
 
 RunnerErrorKind = Literal["config", "store", "source", "agent", "fatal", "closed", "unknown"]
 JsonObject = Dict[str, Any]
@@ -580,6 +584,71 @@ class _HostActor:
             self._thread.join(timeout=5.0)
 
 
+def _sanitize_grant_for_record(grant: Any) -> JsonObject:
+    if grant is None:
+        return {"http": [], "dirs": [], "clock": False, "random": False, "memory_mb": 64}
+    if isinstance(grant, Mapping):
+        raw_http = grant.get("http") or ()
+        raw_dirs = grant.get("dirs") or ()
+        clock = bool(grant.get("clock", False))
+        rand = bool(grant.get("random", False))
+        memory_mb = int(grant.get("memory_mb", grant.get("memoryMb", 64)))
+    else:
+        raw_http = getattr(grant, "http", ()) or ()
+        raw_dirs = getattr(grant, "dirs", ()) or ()
+        clock = bool(getattr(grant, "clock", False))
+        rand = bool(getattr(grant, "random", False))
+        memory_mb = int(getattr(grant, "memory_mb", 64))
+    http_list = [h if isinstance(h, str) else getattr(h, "origin", str(h)) for h in raw_http]
+    dirs_list = [
+        {"guest": d["guest"], "mode": d["mode"]} if isinstance(d, Mapping) else {"guest": d.guest, "mode": d.mode}
+        for d in raw_dirs
+    ]
+    return {"http": http_list, "dirs": dirs_list, "clock": clock, "random": rand, "memory_mb": memory_mb}
+
+
+class _TryInputRecorder:
+    """Bounded per-try recorder for boxed task inputs (caveat-try-inputs/0.1)."""
+
+    def __init__(self) -> None:
+        self._items: List[JsonObject] = []
+        self._omitted: int = 0
+        self._remaining_bytes: int = _MAX_RECORDED_BYTES_PER_TRY
+        self._truncated: bool = False
+
+    def record(self, entry: Mapping[str, Any]) -> None:
+        if len(self._items) >= _MAX_RECORDED_EVENTS_PER_TRY:
+            self._omitted += 1
+            self._truncated = True
+            return
+        if (
+            entry.get("bytes_truncated")
+            or (isinstance(entry.get("request_body"), Mapping) and entry["request_body"].get("bytes_truncated"))
+            or (isinstance(entry.get("response_body"), Mapping) and entry["response_body"].get("bytes_truncated"))
+        ):
+            self._truncated = True
+        recorded: JsonObject = {"seq": len(self._items) + 1}
+        recorded.update(entry)
+        self._items.append(recorded)
+
+    def consume_bytes(self, wanted: int) -> int:
+        n = max(0, int(wanted))
+        take = min(n, _MAX_INLINE_BYTES_PER_CALL, self._remaining_bytes)
+        self._remaining_bytes -= take
+        if take < n:
+            self._truncated = True
+        return take
+
+    def finish(self, meta: Mapping[str, Any]) -> JsonObject:
+        out: JsonObject = {"schema": TRY_INPUTS_SCHEMA}
+        out.update(meta)
+        out["inputs"] = self._items
+        out["truncated"] = self._truncated
+        if self._omitted > 0:
+            out["omitted_events"] = self._omitted
+        return out
+
+
 class Runner:
     """Task runner backed by a log-enabled persisting host and ``runner.json``."""
 
@@ -597,10 +666,12 @@ class Runner:
         autostart: bool,
         box: Any = None,
         protected_paths: Optional[Dict[str, Any]] = None,
+        record_try_inputs: bool = False,
         on_error: Optional[ErrorHandler] = None,
     ) -> None:
         self._source = source
         self._on_error = on_error
+        self._record_try_inputs = record_try_inputs
         self._store = store
         self._agent = agent
         self._digest = source_digest(source)
@@ -649,6 +720,7 @@ class Runner:
             raise _wrap_starter_error(error) from None
 
         self._state_write_lock = threading.Lock()
+        self._try_input_lock = threading.Lock()
         self._cond = threading.Condition()
         self._close_event = threading.Event()
         self._closing = False
@@ -1065,6 +1137,7 @@ class Runner:
         tracker: Dict[str, int],
         *,
         require_waiting: bool = False,
+        attempt: Optional[int] = None,
     ) -> Tuple[str, Optional[BaseException]]:
         """Run one try or lookup; say how it ended: returned, error, timed_out or closed."""
         signal = threading.Event()
@@ -1072,6 +1145,8 @@ class Runner:
             self._running_signals.setdefault(req_id, set()).add(signal)
         ended: List[Tuple[str, Optional[BaseException]]] = []
         ended_lock = threading.Lock()
+        try_recorder = _TryInputRecorder() if (self._record_try_inputs and task.kind == "component") else None
+        recorded_box_request: Optional[JsonObject] = None
 
         def settle(outcome: str, error: Optional[BaseException] = None) -> None:
             # The first way the try ends wins, as in the JavaScript runner's race.
@@ -1104,12 +1179,15 @@ class Runner:
                         "value": value,
                         "grounds": [{"name": g.name, "value": g.value, "note": g.note} for g in grounds],
                     }
+                    recorded_box_request = box_request
                     hooks: JsonObject = {
                         "signal": signal,
                         "waiting": lambda: self._is_request_waiting(task.answers, req_id),
                         "report": report,
                         "timeout": task.timeout,
                     }
+                    if try_recorder is not None:
+                        hooks["try_recorder"] = try_recorder
 
                     def run_try() -> None:
                         try:
@@ -1173,6 +1251,36 @@ class Runner:
                 close_report()
                 with self._cond:
                     self._open_report_closers.discard(close_report)
+                if try_recorder is not None and recorded_box_request is not None:
+                    with ended_lock:
+                        outcome_name = ended[0][0] if ended else "returned"
+                    step_name = "lookup" if fn_or_mode == "lookup" else "perform"
+                    meta: JsonObject = {
+                        "id": req_id,
+                        "series": task.answers,
+                        "revision": revision,
+                        "key": key,
+                        "agent": task.agent,
+                        "step": step_name,
+                    }
+                    if step_name == "perform":
+                        meta["attempt"] = attempt
+                    meta["component_sha256"] = getattr(task.prepared, "component_sha256", None)
+                    meta["grant"] = _sanitize_grant_for_record(getattr(task.prepared, "grant", task.grant))
+                    meta["request"] = recorded_box_request
+                    meta["outcome"] = outcome_name
+                    line = json.dumps(try_recorder.finish(meta), separators=(",", ":"), ensure_ascii=False)
+                    try:
+                        with self._try_input_lock:
+                            self._store.append_try_input(line)  # type: ignore[attr-defined]
+                    except BaseException as error:  # noqa: BLE001
+                        self._report_error({
+                            "step": "try_inputs",
+                            "id": req_id,
+                            "series": task.answers,
+                            "revision": revision,
+                            "error": error,
+                        })
         finally:
             with self._cond:
                 sig_set = self._running_signals.get(req_id)
@@ -1280,7 +1388,14 @@ class Runner:
                 break
             refusals_before = tracker.get("refusals", 0)
             tried = self._invoke_with_timeout(
-                task, req_id, revision, key, "perform" if task.kind == "component" else task.perform, tracker, require_waiting=True
+                task,
+                req_id,
+                revision,
+                key,
+                "perform" if task.kind == "component" else task.perform,
+                tracker,
+                require_waiting=True,
+                attempt=attempts_so_far + 1,
             )
             if has_answer():
                 return True
@@ -1775,6 +1890,7 @@ def open_runner(
     flush_retry_delay: float = _DEFAULT_FLUSH_RETRY_S,
     box: Any = None,
     protected_paths: Optional[Mapping[str, Any]] = None,
+    record_try_inputs: bool = False,
     on_error: Optional[ErrorHandler] = None,
 ) -> Runner:
     """Open a Caveat task runner on ``store`` with the event log and single-writer lock.
@@ -1792,6 +1908,8 @@ def open_runner(
         raise TypeError("generate_key must be callable")
     if on_error is not None and not callable(on_error):
         raise TypeError("on_error must be callable")
+    if not isinstance(record_try_inputs, bool):
+        raise RunnerError("config", "record_try_inputs must be a bool")
     if (
         not isinstance(flush_retry_delay, (int, float))
         or isinstance(flush_retry_delay, bool)
@@ -1812,6 +1930,8 @@ def open_runner(
             "this store does not support the task runner "
             "(missing read_log, append_log, acquire_lock, read_runner_state or write_runner_state)",
         )
+    if record_try_inputs and not callable(getattr(resolved, "append_try_input", None)):
+        raise RunnerError("store", "this store does not support record_try_inputs (missing append_try_input)")
 
     iface = interface(source)
     iface_index = _InterfaceIndex(iface, agent)
@@ -1894,6 +2014,7 @@ def open_runner(
             autostart=tasks is not None,
             box=box,
             protected_paths=merged_protected,
+            record_try_inputs=record_try_inputs,
             on_error=on_error,
         )
     except BaseException:
