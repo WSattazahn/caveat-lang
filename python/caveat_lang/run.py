@@ -619,8 +619,15 @@ class _TryInputRecorder:
         self._truncated: bool = False
 
     @staticmethod
-    def _json_utf8_bytes(value: Any) -> int:
-        return len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    def _dump_json(value: Any) -> str:
+        try:
+            return format_payload(value, ValueError)
+        except ValueError:
+            return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+    @classmethod
+    def _json_utf8_bytes(cls, value: Any) -> int:
+        return len(cls._dump_json(value).encode("utf-8"))
 
     def record(self, entry: Mapping[str, Any]) -> None:
         self._pending_inline_bytes = 0
@@ -1293,7 +1300,7 @@ class Runner:
                     meta["grant"] = _sanitize_grant_for_record(getattr(task.prepared, "grant", task.grant))
                     meta["request"] = recorded_box_request
                     meta["outcome"] = outcome_name
-                    line = json.dumps(try_recorder.finish(meta), separators=(",", ":"), ensure_ascii=False)
+                    line = _TryInputRecorder._dump_json(try_recorder.finish(meta))
                     try:
                         with self._try_input_lock:
                             self._store.append_try_input(line)  # type: ignore[attr-defined]

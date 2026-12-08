@@ -2571,7 +2571,7 @@ def run_component(_bytes, mode, _req, bridge, _grant):
                 out_dir.mkdir()
                 doc_text = "Runtime dependencies: present (uses libfoo 2.1).\n"
                 bin_bytes = b"\x00\x01\x02\xff"
-                (docs_dir / "doc.txt").write_text(doc_text, encoding="utf-8")
+                (docs_dir / "doc.txt").write_bytes(doc_text.encode("utf-8"))
                 (docs_dir / "blob.bin").write_bytes(bin_bytes)
 
                 eng_dir = root / "eng"
