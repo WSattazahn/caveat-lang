@@ -27,6 +27,10 @@ run('kit/bin/caveat.mjs', ['validate', 'experiments/museum-record/museum.cav']);
 run('kit/bin/caveat.mjs', ['check', '--strict', 'experiments/museum-record/museum.cav']);
 run('kit/bin/caveat.mjs', ['test', 'experiments/museum-record/museum.scenarios.json']);
 run('experiments/museum-record/verify.ts');
+// The stale-test-evidence tutorial also uses typed procedure handles. Verify
+// the exact program, scenarios and real host test runs on the current kit;
+// sweep.mjs separately checks the old/current load and save behavior.
+run('scripts/test-tutorial.mjs');
 if (!process.argv.includes('--skip-sweeps')) run('experiments/departure-gate/sweep.mjs');
 copyFileSync(fixture + 'rc15-c3-measurement.json', 'test-results/c3-published-rc15.json');
 run('experiments/departure-gate/c3.mjs', ['--package=kit'], 'test-results/c3-reviewed.json');

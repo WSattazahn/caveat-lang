@@ -140,6 +140,14 @@ MCP calls above passed through the published package's local stdio server:
 the program loaded and the test report returned seven passed, zero failed.
 No request was sent to the hosted server.
 
+The same source was also tried against the exact historical rc.15 published
+package: it refuses the typed reading-stream procedure (the `sample stream`
+effect), so this modern example is not an rc.15 compatibility comparison.
+The departure gate checks that the older runtime really skips it and requires
+the current runtime to complete its 1,200-save sweep, alongside the tutorial's
+current-runtime scenarios and real tests. The existing comparison over
+programs accepted by both runtimes remains unchanged.
+
 This is a single-process demonstration of known, explicit dependencies.
 It does not discover transitive inputs, secure receipts against tampering,
 watch files continuously, enforce receipt expiry or recover the host's
