@@ -9,7 +9,8 @@ Codex reach it through the Caveat plugin (`plugins/caveat/.codex-plugin/mcp.json
 It serves the published npm package, pinned in `package.json`, not this
 checkout: its tools, schemas, argument checks, operations and WebAssembly
 runtime are the package's own files. Answers match `npx caveat-lang mcp` over
-stdio; `test/handler.test.mjs` checks that side by side, and
+stdio (with hosted-specific onboarding text and the scenario-step cap in tool descriptions);
+`test/handler.test.mjs` checks schemas and results side by side, and
 `test/worker.test.mjs` runs the bundled Worker in local workerd.
 
 ## How it differs from stdio
@@ -40,6 +41,21 @@ stdio; `test/handler.test.mjs` checks that side by side, and
   and answers 404 while it is unset.
 - Submitted source, events, saves, prompts and reports are not stored or logged. Content-free usage metrics and temporary Cloudflare request metadata logs are described below; see `web/plugin-privacy.html` and
   `web/plugin-terms.html`.
+
+## First use for agents
+
+Both MCP discovery profiles return a short explanation of when Caveat is useful
+and a copyable `caveat_explain` request. The explain tool description repeats
+it for clients that only expose tools/list. The fictional example reopens a
+museum loan decision when its catalog evidence is withdrawn, without reopening
+a cleaning decision based on independent evidence. This is a one-shot
+illustration, not a domain policy or a claim that real evidence is correct.
+Reopening requires an authored rule. See
+[`src/onboarding.mjs`](src/onboarding.mjs) for the exact example that the
+local Worker test loads and executes from the actual MCP responses.
+
+No additional tool, source fetch, dependency, telemetry dimension, or runtime
+change is introduced. The published stdio package is unchanged.
 
 ## Usage measurement
 

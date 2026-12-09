@@ -20,6 +20,8 @@ test('every tool returns the Node result from the bundled runtime', async () => 
   for (const [name, args] of [
     ['caveat_validate', { source }], ['caveat_check', { source, strict: true }], ['caveat_test', { source, scenarios }],
     ['caveat_explain', { source, events }], ['caveat_dependents', { source, subject: 'forecast', events }],
+    ['caveat_dispatch', { source, events }],
+    ['caveat_find', { source, records: [{ name: 'umbrella-run', events }], query: 'forecast' }],
   ]) {
     const response = await worker.fetch('/mcp', { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) });
@@ -37,4 +39,79 @@ test('the server identifies the published package', async () => {
   const { version } = JSON.parse(await readFile(new URL('package.json', pkg), 'utf8'));
   assert.deepEqual(result.serverInfo, { name: 'caveat-lang', version, title: 'CAVEAT Language' });
   assert.equal(result.protocolVersion, '2025-06-18');
+});
+
+// Test the exact example displayed to a new client, not a separately written
+// equivalent fixture. Exercise legacy discovery, stateless discovery, and
+// tools/list-only clients against the bundled Worker.
+test('an unfamiliar client can copy the advertised example and inspect a selective correction', async () => {
+  let id = 10;
+  async function rpc(method, params) {
+    const response = await worker.fetch('/mcp', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: id++, method, params }),
+    });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.ok(!body.error, JSON.stringify(body.error));
+    return body.result;
+  }
+  const init = await rpc('initialize', {
+    protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fresh-client', version: '1' },
+  });
+  const discover = await rpc('server/discover', { _meta: {
+    'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+    'io.modelcontextprotocol/clientCapabilities': {},
+  } });
+  const list = await rpc('tools/list', {});
+  const explain = list.tools.find(t => t.name === 'caveat_explain');
+  function extract(text) {
+    const marker = 'Example arguments: ';
+    const offset = text.indexOf(marker);
+    assert.ok(offset >= 0, 'missing copyable call');
+    return JSON.parse(text.slice(offset + marker.length));
+  }
+  const args = extract(init.instructions);
+  assert.deepEqual(extract(discover.instructions), args);
+  assert.deepEqual(extract(explain.description), args);
+  const run = async (name, args) => {
+    const result = await rpc('tools/call', { name, arguments: args });
+    assert.equal(result.isError, false, JSON.stringify(result));
+    assert.equal(result.structuredContent.exitCode, 0, JSON.stringify(result));
+    return result.structuredContent.report;
+  };
+  assert.equal((await run('caveat_validate', { source: args.source })).loads, true);
+  assert.deepEqual((await run('caveat_check', { source: args.source, strict: true })).diagnostics, []);
+  const before = await run('caveat_explain', { ...args, events: [args.events[0]] });
+  assert.ok(before.decisions.every(d => d.revisions[0].status === 'in force'));
+  const after = await run('caveat_explain', args);
+  assert.equal(after.sequence, 2);
+  assert.ok(after.events.every(e => e.outcome.outcome === 'accepted'));
+  const loan = after.decisions.find(d => d.name === 'loan').revisions[0];
+  const cleaning = after.decisions.find(d => d.name === 'cleaning').revisions[0];
+  assert.equal(loan.status, 'reopened');
+  assert.deepEqual(loan.grounds.evidence, ['catalog']);
+  assert.deepEqual(loan.history.map(h => h.change), ['committed', 'reopened']);
+  assert.equal(loan.withdrawn[0].because, 'review');
+  assert.deepEqual(cleaning, before.decisions.find(d => d.name === 'cleaning').revisions[0]);
+  const affected = await run('caveat_dependents', { ...args, subject: 'catalog' });
+  assert.deepEqual(affected.decisions.map(d => d.id), ['loan@1']);
+  const first = await run('caveat_dispatch', { source: args.source, events: [args.events[0]] });
+  assert.equal(typeof first.save, 'string');
+  const resumed = await run('caveat_dispatch', { source: args.source, save: first.save, events: [args.events[1]] });
+  assert.equal(resumed.restored, true);
+  // Dispatch reports only the current call's events. Earlier observations
+  // retain their evidence identity but their event/sequence/payload are null,
+  // as specified in kit/docs/MCP.md ("Keeping one ledger across calls").
+  const withoutObservedBy = decisions => decisions.map(d => ({
+    ...d, revisions: d.revisions.map(({ observed_by, ...revision }) => revision),
+  }));
+  assert.deepEqual(withoutObservedBy(resumed.decisions), withoutObservedBy(after.decisions));
+  for (const d of resumed.decisions) {
+    const revision = d.revisions[0];
+    assert.deepEqual(revision.observed_by, revision.grounds.evidence.map(evidence => ({
+      evidence, event: null, sequence: null, payload: null,
+    })));
+  }
+  assert.deepEqual(resumed.evidence, after.evidence);
 });
