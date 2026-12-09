@@ -13,10 +13,12 @@ import { fileStore } from 'caveat-lang/starter/node';
 const here = dirname(fileURLToPath(import.meta.url));
 const dir = await mkdtemp(join(tmpdir(), 'caveat-opaque-gate-'));
 const candidate = join(dir, 'label.json');
-const ledger = join(dir, 'ledger');
+// This decision record belongs only to the fresh demo directory, never
+// the repository's project ledger or its merge history.
+const demoStoreDir = join(dir, 'decision-record');
 const runtime = await loadRuntimeFromDirectory();
 const source = await readFile(join(here, 'gate.cav'), 'utf8');
-const host = await openHost({ runtime, source, store: await fileStore(ledger), log: true });
+const host = await openHost({ runtime, source, store: await fileStore(demoStoreDir), log: true });
 const requestPort = host.scope(['request_display', 'request_catalog']);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 // Separate, illustrative trusted inputs; not actual license checks or consent.
@@ -184,7 +186,7 @@ try {
   await tryAction('Invalid format also blocks display', suggest('display', 3), false);
   assert.deepEqual(host.history('display')[0].committed.because, oldGrounds);
 
-  const events = (await readFile(join(ledger, 'events.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+  const events = (await readFile(join(demoStoreDir, 'events.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
   assert.equal(events.length, host.sequence);
   assert.ok(events.every(e => Object.keys(e.payload).every(k => k === 'edition')));
   // Human-readable event log and decision histories are sufficient to inspect
