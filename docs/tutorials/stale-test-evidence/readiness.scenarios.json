@@ -1,0 +1,793 @@
+{
+  "schema": "caveat-scenarios/0.1",
+  "source": "readiness.cav",
+  "scenarios": [
+    {
+      "id": "S01",
+      "title": "No approval without passing reports and a separate accepted review",
+      "steps": [
+        {
+          "send": "sign_dimensions",
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "sign_labels",
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "assess_preview",
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "dimensions_reported",
+          "payload": {
+            "passed": 0
+          }
+        },
+        {
+          "send": "sign_dimensions",
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "dimensions_reported",
+          "payload": {
+            "passed": 1
+          }
+        },
+        {
+          "send": "sign_dimensions"
+        },
+        {
+          "send": "label_reported",
+          "payload": {
+            "passed": 0
+          }
+        },
+        {
+          "send": "sign_labels",
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "label_reported",
+          "payload": {
+            "passed": 1
+          }
+        },
+        {
+          "send": "sign_labels"
+        },
+        {
+          "send": "assess_preview",
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "review_reported",
+          "payload": {
+            "accepted": 0
+          }
+        },
+        {
+          "send": "assess_preview",
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "review_reported",
+          "payload": {
+            "accepted": 1
+          }
+        },
+        {
+          "send": "assess_preview"
+        },
+        {
+          "expect": {
+            "/bindings/preview/dimensions": "signed off",
+            "/bindings/preview/labels": "signed off",
+            "/bindings/preview/ready": "ready"
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/preview_ready@1": {
+              "evidence": [
+                "dimensions_runs@2",
+                "label_runs@2",
+                "reviews@2"
+              ],
+              "caveats": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "S02",
+      "title": "A changed dimensions receipt reopens only decisions resting on it",
+      "steps": [
+        {
+          "send": "dimensions_reported",
+          "payload": {
+            "passed": 1
+          }
+        },
+        {
+          "send": "sign_dimensions"
+        },
+        {
+          "send": "label_reported",
+          "payload": {
+            "passed": 1
+          }
+        },
+        {
+          "send": "sign_labels"
+        },
+        {
+          "send": "review_reported",
+          "payload": {
+            "accepted": 1
+          }
+        },
+        {
+          "send": "assess_preview"
+        },
+        {
+          "expect": {
+            "/commitment_grounds/preview_ready@1": {
+              "evidence": [
+                "dimensions_runs@1",
+                "label_runs@1",
+                "reviews@1"
+              ],
+              "caveats": []
+            }
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/labels@1": {
+              "evidence": [
+                "label_runs@1"
+              ],
+              "caveats": []
+            }
+          }
+        },
+        {
+          "send": "invalidate_dimensions",
+          "payload": {
+            "item": 1
+          }
+        },
+        {
+          "expect": {
+            "/bindings/preview/dimensions": "review",
+            "/bindings/preview/labels": "signed off",
+            "/bindings/preview/ready": "review"
+          }
+        },
+        {
+          "send": "assess_preview",
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "sign_dimensions",
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/preview_ready@1": {
+              "evidence": [
+                "dimensions_runs@1",
+                "label_runs@1",
+                "reviews@1"
+              ],
+              "caveats": []
+            }
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/labels@1": {
+              "evidence": [
+                "label_runs@1"
+              ],
+              "caveats": []
+            }
+          }
+        },
+        {
+          "expect": {
+            "/withdrawals": [
+              {
+                "evidence": "dimensions_runs@1",
+                "because": "dimensions_changed"
+              }
+            ]
+          }
+        },
+        {
+          "send": "invalidate_dimensions",
+          "payload": {
+            "item": 1
+          },
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "invalidate_dimensions",
+          "payload": {
+            "item": 8
+          },
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        }
+      ]
+    },
+    {
+      "id": "S03",
+      "title": "Failed refresh stays reopened; a new passing run permits a new revision",
+      "steps": [
+        {
+          "send": "dimensions_reported",
+          "payload": {
+            "passed": 1
+          }
+        },
+        {
+          "send": "sign_dimensions"
+        },
+        {
+          "send": "label_reported",
+          "payload": {
+            "passed": 1
+          }
+        },
+        {
+          "send": "sign_labels"
+        },
+        {
+          "send": "review_reported",
+          "payload": {
+            "accepted": 1
+          }
+        },
+        {
+          "send": "assess_preview"
+        },
+        {
+          "send": "invalidate_dimensions",
+          "payload": {
+            "item": 1
+          }
+        },
+        {
+          "send": "dimensions_reported",
+          "payload": {
+            "passed": 0
+          }
+        },
+        {
+          "send": "sign_dimensions",
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "assess_preview",
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "expect": {
+            "/bindings/preview/dimensions": "review",
+            "/bindings/preview/labels": "signed off",
+            "/bindings/preview/ready": "review"
+          }
+        },
+        {
+          "send": "invalidate_dimensions",
+          "payload": {
+            "item": 2
+          }
+        },
+        {
+          "send": "dimensions_reported",
+          "payload": {
+            "passed": 1
+          }
+        },
+        {
+          "send": "sign_dimensions"
+        },
+        {
+          "send": "assess_preview"
+        },
+        {
+          "expect": {
+            "/bindings/preview/dimensions": "signed off",
+            "/bindings/preview/labels": "signed off",
+            "/bindings/preview/ready": "ready"
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/preview_ready@1": {
+              "evidence": [
+                "dimensions_runs@1",
+                "label_runs@1",
+                "reviews@1"
+              ],
+              "caveats": []
+            }
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/preview_ready@2": {
+              "evidence": [
+                "dimensions_runs@3",
+                "label_runs@1",
+                "reviews@1"
+              ],
+              "caveats": []
+            }
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/labels@1": {
+              "evidence": [
+                "label_runs@1"
+              ],
+              "caveats": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "S04",
+      "title": "A changed label receipt reopens labels and preview, not dimensions",
+      "steps": [
+        {
+          "send": "dimensions_reported",
+          "payload": {
+            "passed": 1
+          }
+        },
+        {
+          "send": "sign_dimensions"
+        },
+        {
+          "send": "label_reported",
+          "payload": {
+            "passed": 1
+          }
+        },
+        {
+          "send": "sign_labels"
+        },
+        {
+          "send": "review_reported",
+          "payload": {
+            "accepted": 1
+          }
+        },
+        {
+          "send": "assess_preview"
+        },
+        {
+          "send": "invalidate_label",
+          "payload": {
+            "item": 1
+          }
+        },
+        {
+          "expect": {
+            "/bindings/preview/dimensions": "signed off",
+            "/bindings/preview/labels": "review",
+            "/bindings/preview/ready": "review"
+          }
+        },
+        {
+          "send": "assess_preview",
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "sign_labels",
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "label_reported",
+          "payload": {
+            "passed": 1
+          }
+        },
+        {
+          "send": "sign_labels"
+        },
+        {
+          "send": "assess_preview"
+        },
+        {
+          "expect": {
+            "/bindings/preview/dimensions": "signed off",
+            "/bindings/preview/labels": "signed off",
+            "/bindings/preview/ready": "ready"
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/preview_ready@1": {
+              "evidence": [
+                "dimensions_runs@1",
+                "label_runs@1",
+                "reviews@1"
+              ],
+              "caveats": []
+            }
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/preview_ready@2": {
+              "evidence": [
+                "dimensions_runs@1",
+                "label_runs@2",
+                "reviews@1"
+              ],
+              "caveats": []
+            }
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/dimensions@1": {
+              "evidence": [
+                "dimensions_runs@1"
+              ],
+              "caveats": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "S05",
+      "title": "A corrected review withdraws readiness without invalidating either test",
+      "steps": [
+        {
+          "send": "dimensions_reported",
+          "payload": {
+            "passed": 1
+          }
+        },
+        {
+          "send": "sign_dimensions"
+        },
+        {
+          "send": "label_reported",
+          "payload": {
+            "passed": 1
+          }
+        },
+        {
+          "send": "sign_labels"
+        },
+        {
+          "send": "review_reported",
+          "payload": {
+            "accepted": 1
+          }
+        },
+        {
+          "send": "assess_preview"
+        },
+        {
+          "send": "correct_review",
+          "payload": {
+            "item": 1
+          }
+        },
+        {
+          "expect": {
+            "/bindings/preview/dimensions": "signed off",
+            "/bindings/preview/labels": "signed off",
+            "/bindings/preview/ready": "review"
+          }
+        },
+        {
+          "send": "assess_preview",
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "correct_review",
+          "payload": {
+            "item": 1
+          },
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "correct_review",
+          "payload": {
+            "item": 8
+          },
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "review_reported",
+          "payload": {
+            "accepted": 1
+          }
+        },
+        {
+          "send": "assess_preview"
+        },
+        {
+          "expect": {
+            "/bindings/preview/dimensions": "signed off",
+            "/bindings/preview/labels": "signed off",
+            "/bindings/preview/ready": "ready"
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/preview_ready@1": {
+              "evidence": [
+                "dimensions_runs@1",
+                "label_runs@1",
+                "reviews@1"
+              ],
+              "caveats": []
+            }
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/preview_ready@2": {
+              "evidence": [
+                "dimensions_runs@1",
+                "label_runs@1",
+                "reviews@2"
+              ],
+              "caveats": []
+            }
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/dimensions@1": {
+              "evidence": [
+                "dimensions_runs@1"
+              ],
+              "caveats": []
+            }
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/labels@1": {
+              "evidence": [
+                "label_runs@1"
+              ],
+              "caveats": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "S06",
+      "title": "Replacing evidence while its sign-off is in force is refused",
+      "steps": [
+        {
+          "send": "dimensions_reported",
+          "payload": {
+            "passed": 1
+          }
+        },
+        {
+          "send": "sign_dimensions"
+        },
+        {
+          "send": "label_reported",
+          "payload": {
+            "passed": 1
+          }
+        },
+        {
+          "send": "sign_labels"
+        },
+        {
+          "send": "review_reported",
+          "payload": {
+            "accepted": 1
+          }
+        },
+        {
+          "send": "assess_preview"
+        },
+        {
+          "send": "dimensions_reported",
+          "payload": {
+            "passed": 0
+          },
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "label_reported",
+          "payload": {
+            "passed": 0
+          },
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "review_reported",
+          "payload": {
+            "accepted": 0
+          },
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "assess_preview",
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "expect": {
+            "/bindings/preview/dimensions": "signed off",
+            "/bindings/preview/labels": "signed off",
+            "/bindings/preview/ready": "ready"
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/preview_ready@1": {
+              "evidence": [
+                "dimensions_runs@1",
+                "label_runs@1",
+                "reviews@1"
+              ],
+              "caveats": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "S07",
+      "title": "Correct an older unused run without reopening the newer approval",
+      "steps": [
+        {
+          "send": "dimensions_reported",
+          "payload": {
+            "passed": 0
+          }
+        },
+        {
+          "send": "dimensions_reported",
+          "payload": {
+            "passed": 1
+          }
+        },
+        {
+          "send": "sign_dimensions"
+        },
+        {
+          "send": "label_reported",
+          "payload": {
+            "passed": 1
+          }
+        },
+        {
+          "send": "sign_labels"
+        },
+        {
+          "send": "review_reported",
+          "payload": {
+            "accepted": 1
+          }
+        },
+        {
+          "send": "assess_preview"
+        },
+        {
+          "send": "invalidate_dimensions",
+          "payload": {
+            "item": 1
+          }
+        },
+        {
+          "expect": {
+            "/bindings/preview/dimensions": "signed off",
+            "/bindings/preview/labels": "signed off",
+            "/bindings/preview/ready": "ready"
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/dimensions@1": {
+              "evidence": [
+                "dimensions_runs@2"
+              ],
+              "caveats": []
+            }
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/preview_ready@1": {
+              "evidence": [
+                "dimensions_runs@2",
+                "label_runs@1",
+                "reviews@1"
+              ],
+              "caveats": []
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

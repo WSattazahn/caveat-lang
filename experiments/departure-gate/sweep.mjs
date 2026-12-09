@@ -16,6 +16,7 @@ const originalWindows = [
   'c3-windows.cav', 'guarded-skip.cav', 'kit-explain-window.cav',
   'kit-types-window.cav', 'runtime-windows-world.cav',
 ].map(name => `experiments/departure-gate/${name}`);
+const staleTestTutorial = 'docs/tutorials/stale-test-evidence/readiness.cav';
 // Programs rc.15 cannot load have no rc.15 behavior to preserve. Each is
 // named here, and must retain the source construct that rc.15 refuses.
 const newerThanBaseline = {
@@ -37,6 +38,10 @@ const newerThanBaseline = {
   // The museum comparison uses the same post-rc.15 typed procedure handles.
   // Its current-runtime checks and TypeScript comparison run in run.mjs.
   'experiments/museum-record/museum.cav': /\bd decisions, why evidence\)/,
+  // The release's typed reading-stream procedure is not accepted by rc.15.
+  // Unlike the exact compatibility corpus, this program gets a separate
+  // baseline-load and current-runtime save sweep below.
+  [staleTestTutorial]: /\bproc report_test\(d decisions, stream readings, passed\)/,
   'experiments/model-votes/votes.cav': /\bwithdraw every\b/,
   'bench/carmack/programs/release-gate.cav': /\bunqualify\b/,
   'kit/examples/intel-betrayal/intel.cav': /\bwithdraw every\b|\bsum\s*\(\s*for\s/,
@@ -152,6 +157,7 @@ const allPrograms = [...new Set([...tracked, ...additions])].filter(path => !(pa
 assert.ok(allPrograms.length > 0, 'the tracked Caveat corpus must not be empty');
 const sourceDigest = () => digest(JSON.stringify(allPrograms.map(path => [path, digest(readFileSync(join(root, path)))])));
 const corpusDigest = sourceDigest();
+const staleTestDigest = digest(readFileSync(join(root, staleTestTutorial)));
 const noWindow = allPrograms.filter(path => !hasWindow(readFileSync(join(root, path), 'utf8')));
 const windowed = allPrograms.filter(path => hasWindow(readFileSync(join(root, path), 'utf8')));
 assert.ok(noWindow.length > 0, 'the no-window corpus must not be empty');
@@ -189,11 +195,13 @@ const sweeps = [
   ['rc16-save-sweep', executable(root, 'save_sweep'), noWindow, [8, 150]],
   ['rc15-outcome-sweep', executable(baseline, 'outcome_sweep'), windowed, [32, 400]],
   ['rc16-outcome-sweep', executable(root, 'outcome_sweep'), windowed, [32, 400]],
+  ['rc15-stale-test-tutorial-sweep', executable(baseline, 'save_sweep'), [staleTestTutorial], [8, 150]],
+  ['rc16-stale-test-tutorial-sweep', executable(root, 'save_sweep'), [staleTestTutorial], [8, 150]],
 ];
 const tasks = sweeps.map(([name, binary, programs, args]) => sweepTasks(binary, programs, args, name));
 const results = await pool(tasks.flat(), availableParallelism());
 let offset = 0;
-const [oldSave, newSave, oldOutcome, newOutcome] = sweeps.map(([name], index) => {
+const [oldSave, newSave, oldOutcome, newOutcome, oldTutorial, newTutorial] = sweeps.map(([name], index) => {
   const own = results.slice(offset, offset + tasks[index].length);
   offset += tasks[index].length;
   return record(name, own);
@@ -208,12 +216,24 @@ assert.ok(newOutcome.every((row, index) => row.startsWith(`${windowed[Math.floor
 assert.ok(newOutcome.every(row => row.includes('fatal=false')));
 assert.deepEqual(newOutcome, oldOutcome, 'windowed dispatch outcomes differ');
 assert.equal(sourceDigest(), corpusDigest, 'Caveat source bytes changed during the sweep; rerun on a stable corpus');
+// Confirm the actual baseline does not load this modern program and retain
+// the full current-runtime sweep instead of silently dropping its coverage.
+// If the baseline ever does load it, the program belongs in the comparison.
+assert.deepEqual(oldTutorial, [`${staleTestTutorial} skipped`], 'stale-test tutorial unexpectedly runs on rc.15');
+assert.equal(newTutorial.length, 1);
+assert.ok(newTutorial[0].startsWith(`${staleTestTutorial} `) &&
+  / [0-9a-f]{16} saves=1200 refused=\d+ fatal=0$/.test(newTutorial[0]),
+  'stale-test tutorial must complete all 1,200 current-runtime saves without fatal dispatches');
+assert.equal(digest(readFileSync(join(root, staleTestTutorial))), staleTestDigest,
+  'stale-test tutorial source changed during the sweep');
+
 const report = {
   passed: true, baseline_revision: baselineRevision, baseline_source: baseline,
   current_revision: run('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim(),
   platform: process.platform, architecture: process.arch,
   source_bytes: 'Both binaries read the same current checkout; no cross-platform saved digest comparison.',
   corpus_sha256: corpusDigest,
+  modern_tutorial: { path: staleTestTutorial, source_sha256: staleTestDigest, rc15: oldTutorial[0], current: newTutorial[0] },
   sweep_examples: Object.fromEntries(['save_sweep', 'outcome_sweep'].map(name => [name, digest(readFileSync(join(root, `runtime/examples/${name}.rs`)))])),
   no_window: { programs: noWindow.length, executed: newSave.filter(row => row.includes(' saves=')).length, skipped: newSave.filter(row => row.endsWith(' skipped')).length, runs: 8, events: 150, sha256: digest(newSave.join('\n') + '\n') },
   windowed: { programs: windowed.length, rows: newOutcome.length, runs: 32, events: 400, sha256: digest(newOutcome.join('\n') + '\n') },

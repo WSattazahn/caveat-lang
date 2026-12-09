@@ -1,5 +1,6 @@
-// Runs the agent undo-list tutorial against this checkout's kit: every command
-// it shows, every output line it quotes, and the exercise solutions.
+// Runs both agent tutorials against this checkout's kit. For the undo-list
+// tutorial, checks every shown command, quoted output and exercise solution;
+// for stale test evidence, runs the policy scenarios and real fixture tests.
 // Usage: node scripts/test-tutorial.mjs [KIT_DIRECTORY]
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
@@ -56,6 +57,25 @@ try {
   if (!run(process.execPath, ['solutions/save-restore.mjs']).includes('Already refunded.')) {
     failures.push('exercise 3: the restored session did not refuse a second refund');
   }
+  // Run the second tutorial in its own directory, with the same built kit.
+  const stale = join(work, 'stale-test-evidence');
+  mkdirSync(stale);
+  const staleSource = join(root, 'docs/tutorials/stale-test-evidence');
+  for (const name of ['README.md', 'readiness.cav', 'readiness.scenarios.json', 'run.mjs', 'fixture']) {
+    cpSync(join(staleSource, name), join(stale, name), { recursive: true });
+  }
+  for (const args of [
+    [cli, 'validate', 'readiness.cav'],
+    [cli, 'check', '--strict', 'readiness.cav'],
+    [cli, 'test', 'readiness.scenarios.json'],
+    ['run.mjs', '--json'],
+  ]) {
+    try {
+      execFileSync(process.execPath, args, { cwd: stale, encoding: 'utf8' });
+    } catch (error) {
+      failures.push(`stale test evidence: ${args.join(' ')} exited ${error.status}: ${error.stdout}${error.stderr}`);
+    }
+  }
 } finally {
   rmSync(work, { recursive: true, force: true });
 }
@@ -64,4 +84,4 @@ if (failures.length > 0) {
   console.error(failures.join('\n'));
   process.exit(1);
 }
-console.log('The agent undo-list tutorial runs as written.');
+console.log('Both agent tutorials run as written.');
