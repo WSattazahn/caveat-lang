@@ -32,6 +32,11 @@ The JavaScript WebAssembly package (`caveat-lang` on npm) and the Python
 native package (`caveat-lang` on PyPI) compile the same Rust runtime and
 produce identical outcomes, snapshots, views, saves and explanation reports.
 
+For a runnable example of independent host evidence gating a toy effect without
+reading an agent's private deliberation, see the [opaque action gate experiment](../experiments/opaque-action-gate/README.md).
+It uses synthetic requests and demonstrates a host-side boundary, not neuralese
+decoding or a model safety guarantee.
+
 ## One small API across surfaces
 
 The persisting host exposes the same core operations in JavaScript and Python,
