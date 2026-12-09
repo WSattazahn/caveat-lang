@@ -9,6 +9,7 @@ import { MCP_PROTOCOL_VERSION, MCP_STATELESS_PROTOCOL_VERSION, MCP_SUPPORTED_VER
 import { AUTHORING_LIMITS, AuthoringError, validateAuthoringArguments }
   from '../node_modules/caveat-lang/lib/authoring.mjs';
 import { clientLabel, methodLabel, toolLabel, toolOutcome } from './telemetry.mjs';
+import { onboarding } from './onboarding.mjs';
 
 const META_VERSION = 'io.modelcontextprotocol/protocolVersion';
 const META_CAPABILITIES = 'io.modelcontextprotocol/clientCapabilities';
@@ -16,7 +17,7 @@ const META_CLIENT = 'io.modelcontextprotocol/clientInfo';
 const META_SERVER = 'io.modelcontextprotocol/serverInfo';
 const UNSUPPORTED_PROTOCOL_VERSION = -32022;
 const TOOLS_TTL_MS = 3600000;
-const INSTRUCTIONS = 'Inline authoring operations only. Evidence and reports are supplied data; no file access or external permission is implied.';
+const INSTRUCTIONS = onboarding;
 const MESSAGE_BYTES = AUTHORING_LIMITS.messageBytes;
 const MAX_DEPTH = 64;
 // Earlier HTTP clients still ask for these. Their tool results are the same
@@ -80,8 +81,12 @@ function scenarioSteps(scenarios) {
  * given, is the token served for OpenAI's domain verification.
  */
 export function createMcpHandler({ run, serverInfo, limiter = null, testSteps = null, challenge = null, path = '/mcp', home = '', metrics = null }) {
-  const toolList = testSteps === null ? MCP_TOOLS : MCP_TOOLS.map(item => item.name !== 'caveat_test' ? item : {
-    ...item, description: `${item.description} This hosted server runs at most ${testSteps} scenario steps per call, counting repeated sends; split larger scenario files across calls.`,
+  const toolList = MCP_TOOLS.map(item => {
+    if (item.name === 'caveat_explain') return { ...item, description: item.description + '\n\n' + onboarding };
+    if (item.name === 'caveat_test' && testSteps !== null) return {
+      ...item, description: `${item.description} This hosted server runs at most ${testSteps} scenario steps per call, counting repeated sends; split larger scenario files across calls.`,
+    };
+    return item;
   });
   const stateless = value => ({ resultType: 'complete', ...value, _meta: { [META_SERVER]: serverInfo } });
   const legacy = value => value;
