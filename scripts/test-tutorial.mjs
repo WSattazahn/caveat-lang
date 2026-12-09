@@ -1,4 +1,4 @@
-// Runs both agent tutorials against this checkout's kit. For the undo-list
+// Runs both agent tutorials and the opaque-action gate against this checkout's kit. For the undo-list
 // tutorial, checks every shown command, quoted output and exercise solution;
 // for stale test evidence, runs the policy scenarios and real fixture tests.
 // Usage: node scripts/test-tutorial.mjs [KIT_DIRECTORY]
@@ -76,6 +76,26 @@ try {
       failures.push(`stale test evidence: ${args.join(' ')} exited ${error.status}: ${error.stdout}${error.stderr}`);
     }
   }
+  // Exercise the independent action boundary on the same kit, without any
+  // real agent, external service, or effect. The demo asserts every outcome.
+  const opaque = join(work, 'opaque-action-gate');
+  mkdirSync(opaque);
+  const opaqueSource = join(root, 'experiments/opaque-action-gate');
+  for (const name of ['gate.cav', 'gate.scenarios.json', 'run.mjs']) {
+    cpSync(join(opaqueSource, name), join(opaque, name));
+  }
+  for (const args of [
+    [cli, 'validate', 'gate.cav'],
+    [cli, 'check', '--strict', 'gate.cav'],
+    [cli, 'test', 'gate.scenarios.json'],
+    ['run.mjs', '--json'],
+  ]) {
+    try {
+      execFileSync(process.execPath, args, { cwd: opaque, encoding: 'utf8' });
+    } catch (error) {
+      failures.push(`opaque action gate: ${args.join(' ')} exited ${error.status}: ${error.stdout}${error.stderr}`);
+    }
+  }
 } finally {
   rmSync(work, { recursive: true, force: true });
 }
@@ -85,3 +105,4 @@ if (failures.length > 0) {
   process.exit(1);
 }
 console.log('Both agent tutorials run as written.');
+console.log('The opaque action gate experiment passed.');
