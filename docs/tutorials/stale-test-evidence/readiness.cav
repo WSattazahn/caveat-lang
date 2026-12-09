@@ -1,0 +1,98 @@
+scene "Fictional preview exporter: scoped test receipts and a separate review.";
+
+evidence dimensions_test from "host's observed dimensions test run";
+evidence label_test from "host's observed label test run";
+evidence review from "host's reported label-appearance review";
+evidence dimensions_changed from "host observed changed dimensions test inputs";
+evidence label_changed from "host observed changed label test inputs";
+evidence review_corrected from "reviewer withdrew the label-appearance review";
+
+readings dimensions_runs from dimensions_test limit 8;
+readings label_runs from label_test limit 8;
+readings reviews from review limit 8;
+renewable dimensions_changed limit 8;
+renewable label_changed limit 8;
+renewable review_corrected limit 8;
+
+decisions dimensions limit 8;
+decisions labels limit 8;
+decisions preview_ready limit 8;
+
+event dimensions_reported passed min 0 max 1;
+event label_reported passed min 0 max 1;
+event review_reported accepted min 0 max 1;
+event sign_dimensions;
+event sign_labels;
+event assess_preview;
+event invalidate_dimensions item min 1 max 8;
+event invalidate_label item min 1 max 8;
+event correct_review item min 1 max 8;
+
+proc report_test(d decisions, stream readings, passed) {
+    when committed(d) and not reopened(d) reject "Invalidate the previous sign-off before reporting another run.";
+    sample stream = passed;
+};
+on dimensions_reported call report_test(dimensions, dimensions_runs, passed);
+on label_reported call report_test(labels, label_runs, passed);
+on review_reported when committed(preview_ready) and not reopened(preview_ready) reject "Correct the previous review before replacing it.";
+on review_reported sample reviews = accepted;
+
+on sign_dimensions when not has_sample(dimensions_runs) reject "No dimensions test report.";
+on sign_dimensions when withdrawn(latest(dimensions_runs)) reject "Dimensions test report withdrawn.";
+on sign_dimensions when latest(dimensions_runs) != 1 reject "Dimensions test did not pass.";
+on sign_dimensions when committed(dimensions) and not reopened(dimensions) reject "Dimensions already signed off.";
+on sign_dimensions commit dimensions because enough citing latest(dimensions_runs);
+
+on sign_labels when not has_sample(label_runs) reject "No label test report.";
+on sign_labels when withdrawn(latest(label_runs)) reject "Label test report withdrawn.";
+on sign_labels when latest(label_runs) != 1 reject "Label test did not pass.";
+on sign_labels when committed(labels) and not reopened(labels) reject "Labels already signed off.";
+on sign_labels commit labels because enough citing latest(label_runs);
+
+# The combined decision directly rests on the two test readings and the review.
+on assess_preview when not committed(dimensions) or reopened(dimensions) reject "Dimensions require sign-off.";
+on assess_preview when not committed(labels) or reopened(labels) reject "Labels require sign-off.";
+on assess_preview when not has_sample(reviews) reject "No appearance review.";
+on assess_preview when withdrawn(latest(reviews)) reject "Appearance review withdrawn.";
+on assess_preview when latest(reviews) != 1 reject "Appearance review not accepted.";
+on assess_preview when committed(preview_ready) and not reopened(preview_ready) reject "Preview already assessed.";
+on assess_preview commit preview_ready because enough citing latest(dimensions_runs), latest(label_runs), latest(reviews);
+
+# The program does not discover changed files or corrections. The host reports
+# them. This authored reopening procedure follows the frozen evidence grounds.
+proc reconsider(d decisions, reason evidence) {
+    when committed(d) and not reopened(d) and rests_on_withdrawn(d) reopen d because reason;
+};
+
+on invalidate_dimensions when not observed(reading(dimensions_runs, item)) reject "No such dimensions report.";
+on invalidate_dimensions when withdrawn(reading(dimensions_runs, item)) reject "Dimensions report already withdrawn.";
+on invalidate_dimensions when observed(dimensions_changed) renew dimensions_changed;
+on invalidate_dimensions reveal dimensions_changed;
+on invalidate_dimensions withdraw reading(dimensions_runs, item) because dimensions_changed;
+on invalidate_dimensions call reconsider(dimensions, dimensions_changed);
+on invalidate_dimensions call reconsider(preview_ready, dimensions_changed);
+
+on invalidate_label when not observed(reading(label_runs, item)) reject "No such label report.";
+on invalidate_label when withdrawn(reading(label_runs, item)) reject "Label report already withdrawn.";
+on invalidate_label when observed(label_changed) renew label_changed;
+on invalidate_label reveal label_changed;
+on invalidate_label withdraw reading(label_runs, item) because label_changed;
+on invalidate_label call reconsider(labels, label_changed);
+on invalidate_label call reconsider(preview_ready, label_changed);
+
+on correct_review when not observed(reading(reviews, item)) reject "No such review.";
+on correct_review when withdrawn(reading(reviews, item)) reject "Review already withdrawn.";
+on correct_review when observed(review_corrected) renew review_corrected;
+on correct_review reveal review_corrected;
+on correct_review withdraw reading(reviews, item) because review_corrected;
+on correct_review call reconsider(preview_ready, review_corrected);
+
+bind preview.dimensions = "none";
+bind preview.dimensions = "signed off" when committed(dimensions) and not reopened(dimensions);
+bind preview.dimensions = "review" when reopened(dimensions);
+bind preview.labels = "none";
+bind preview.labels = "signed off" when committed(labels) and not reopened(labels);
+bind preview.labels = "review" when reopened(labels);
+bind preview.ready = "not assessed";
+bind preview.ready = "ready" when committed(preview_ready) and not reopened(preview_ready);
+bind preview.ready = "review" when reopened(preview_ready);
