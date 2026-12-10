@@ -77,6 +77,9 @@ export function compareDistribution({ version, serverJson, distTags, registry, l
   // a description or launch change on main is not live until republished.
   metadata('registry-description', server.description, serverJson.description);
   metadata('registry-launch', canonical(launch(npmPackage)), canonical(launch(serverJson.packages?.find(entry => entry.registryType === 'npm'))));
+  // Older release descriptors have no remote transport. Treat omission and an
+  // empty list alike, but require every declared remote in the published entry.
+  metadata('registry-remotes', canonical(server.remotes ?? []), canonical(serverJson.remotes ?? []));
 
   return { version, rows, ok: rows.every(row => row.status !== 'mismatch') };
 }

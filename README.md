@@ -209,7 +209,7 @@ The package includes a local MCP server, `caveat-lang mcp`, that gives an agent 
 }
 ```
 
-A free, stateless Streamable HTTP copy of the same seven tools (running published `caveat-lang@1.7.0`) is also hosted at `https://caveat-mcp.waltersattazahn.workers.dev/mcp` ([source and limits](hosted-mcp/README.md)).
+A free, stateless Streamable HTTP copy of the same seven tools (running published `caveat-lang@1.7.0`) is also hosted at `https://caveat-mcp.waltersattazahn.workers.dev/mcp` ([source, limits and privacy](hosted-mcp/README.md)). An MCP client that supports Streamable HTTP can connect to that URL without installing the npm package. The source [registry descriptor](server.json) offers both transports for the next registry publication; changes on main do not update the already-published listing. The hosted runtime is deployed independently of npm releases and has its own request and scenario limits.
 
 | Tool | Inputs | Result |
 | --- | --- | --- |
