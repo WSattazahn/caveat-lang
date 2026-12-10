@@ -17,8 +17,9 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rmdir, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CLOCK_SOURCE, assertBrowserResults, checkKitInBrowser } from './test-kit-browser.mjs';
 import { followGuide } from '../kit/test/guide.mjs';
@@ -27,6 +28,7 @@ import { runCallerTests } from '../kit/test/python.mjs';
 import { checkCliCollision, installedCommand } from './test-cli-collision.mjs';
 import { checkMcpClient, checkMcpStatelessProbe } from './test-mcp-client.mjs';
 import { checkPackageDocuments, installationCommands, packageIdentity } from './kit-docs.mjs';
+import { scanCapabilities, tarballFiles, documentedCapabilities, DECLARED_CAPABILITIES, CAPABILITIES } from './kit-capabilities.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const kit = path.join(root, 'kit');
@@ -180,6 +182,14 @@ try {
     private: manifest.private === true,
     tarball: packed.filename, size: bytes.length, sha256: sha256(bytes), files,
   });
+  // Check actual packed executable files now, not only the files already
+  // listed in the declarations. A local package test must catch new usage
+  // before the separate security audit runs.
+  const capabilities = scanCapabilities(tarballFiles(tarball));
+  assert.deepEqual(capabilities.failures, [], 'packed file capabilities must match the declared table');
+  const documented = documentedCapabilities(await readFile(path.join(root, 'docs/PACKAGE_SECURITY.md'), 'utf8'));
+  for (const name of CAPABILITIES) assert.deepEqual(documented[name], [...DECLARED_CAPABILITIES[name]].sort(), name);
+  report.checks.declaredCapabilities = { passed: true, found: capabilities.found };
   // The build that produced the packed runtime, kept beside the tarball.
   await copyFile(path.join(dist, 'build-info.json'), path.join(run, 'build-info.json'));
 } finally {
@@ -192,6 +202,22 @@ try {
 await writeFile(path.join(consumer, 'package.json'), `${JSON.stringify({ name: 'kit-consumer', private: true, type: 'module' }, null, 2)}\n`);
 npm(['install', tarball, '--offline', '--ignore-scripts', '--no-audit', '--no-fund'], consumer);
 const installed = path.join(consumer, 'node_modules', manifest.name);
+// The old package is a pinned, verified reference, never a dependency of
+// the candidate. Catch eligibility mistakes during the local package gate.
+const baseline = await mkdtemp(path.join(tmpdir(), 'caveat-package-baseline-'));
+const baselineFile = path.join(baseline, 'caveat-lang-0.1.0-rc.15.tgz');
+try {
+  const rc15 = JSON.parse(npm(['pack', 'caveat-lang@0.1.0-rc.15', '--ignore-scripts', '--json', '--pack-destination', baseline], consumer))[0];
+  assert.equal(rc15.filename, path.basename(baselineFile));
+  const eligibility = node([path.join(root, 'experiments/departure-gate/preflight.mjs'), baselineFile, installed], consumer);
+  assert.equal(eligibility.status, 0, eligibility.stdout + eligibility.stderr);
+  report.checks.compatibilityEligibility = JSON.parse(eligibility.stdout);
+  assert.equal(report.checks.compatibilityEligibility.passed, true);
+} finally {
+  // Keep the baseline out of the candidate artifact search/report.
+  if (existsSync(baselineFile)) await unlink(baselineFile);
+  await rmdir(baseline);
+}
 for (const file of ['thermostat_history.cav', 'thermostat_history.scenarios.json']) {
   await copyFile(path.join(installed, 'docs', 'reference', 'examples', file), path.join(consumer, file));
 }

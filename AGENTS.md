@@ -90,7 +90,12 @@ what a decision rests on before arguing about it in prose.
 
 Verify changed behavior and its consumers using `package.json` and the
 [runtime workflow](.github/workflows/runtime.yml). Build with `npm run build`
-before `npm run test:kit` or `npm run test:kit-package`; runtime changes also
+before `npm run test:kit` or `npm run test:kit-package`. Stage intended new
+`.cav` files before the package gate: it now checks actual rc.15/current
+load eligibility against the pinned release and scans every packed executable
+file for declared capabilities. Use the [fast compatibility preflight](experiments/departure-gate/README.md#fast-preflight-before-a-pr)
+when authoring a new example; explicitly register post-baseline syntax, never
+suppress historical behavior changes. Runtime changes also
 need the workflow's Rust and affected browser checks. Report the exact revision,
 commands and outcomes, including failures or checks not run. Before calling a
 pull request done, ask [`scripts/done-check`](scripts/done-check/README.md)

@@ -23,6 +23,7 @@ export const DECLARED_CAPABILITIES = {
     'examples/handoff/host.mjs',
     'examples/intel-betrayal/host.mjs',
     'examples/readiness/run.mjs',
+    'examples/task-runner/run.mjs',
     'lib/box-node.mjs',
     'lib/demo.mjs',
     'lib/doctor.mjs',
@@ -33,6 +34,7 @@ export const DECLARED_CAPABILITIES = {
   subprocess: [
     'examples/agent-evidence/caller.py',
     'examples/agent-evidence/test_caller.py',
+    'examples/task-runner/run.mjs',
     'lib/mcp.d.mts',
     'lib/mcp.mjs',
   ],

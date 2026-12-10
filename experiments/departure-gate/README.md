@@ -49,6 +49,28 @@ different WASM artifacts. `--skip-sweeps` reuses already observed native sweep
 files; it still reruns all current WASM measurements. It is for local receipt
 collection, not the CI default.
 
+## Fast preflight before a PR
+
+Stage the intended new `.cav` files, build the current kit, and obtain the
+exact published reference without running package scripts:
+
+```sh
+npm pack caveat-lang@0.1.0-rc.15 --ignore-scripts --pack-destination test-results
+npm run check:compatibility-preflight -- test-results/caveat-lang-0.1.0-rc.15.tgz
+```
+
+The preflight verifies the pinned tarball and loaded runtime identity, then
+checks every tracked or staged `.cav` file against the real old and current
+reactive loaders. A post-baseline construct must have an explicit, reviewed
+entry in `baseline-programs.mjs`; the preflight rejects a stale entry, a new
+unregistered difference, or a current refusal of previously accepted source.
+The installed-package test runs the same check automatically and audits the
+packed filesystem/subprocess/environment/network declarations. This is a fast
+load-eligibility check, not a substitute for the native dispatch, save and
+restore compatibility sweeps. Modern tutorial and task-runner programs also
+receive their own full current-runtime save sweep with old-loader refusal
+verified by the native gate; their authored positive scenarios remain tested.
+
 ## Published fixture provenance
 
 `fixtures/rc15-c3-save.json` is the exact 226,589-byte save produced through
