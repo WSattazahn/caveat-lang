@@ -77,11 +77,13 @@ const HANDOFF = ['README.md', 'handoff.cav', 'handoff.scenarios.json', 'host.mjs
 const INTEL = ['README.md', 'intel.cav', 'intel.scenarios.json', 'host.mjs'].map(file => `examples/intel-betrayal/${file}`);
 // The retracted-studies example (1.4): a program, its timeline and its scenarios.
 const RETRACTIONS = ['README.md', 'retraction.cav', 'retraction.events.jsonl', 'retraction.scenarios.json'].map(file => `examples/retractions/${file}`);
+// A dependency-free live JavaScript task, exercised through the installed CLI.
+const TASK_RUNNER = ['README.md', 'labels.cav', 'labels.scenarios.json', 'tasks.mjs', 'run.mjs'].map(file => `examples/task-runner/${file}`);
 // The kit's own documents link to repository files where the repository keeps
 // them, so the links work on GitHub. Packing writes each one in its packed
 // form, its links to copied files pointing into docs/reference/, and puts the
 // committed source back afterwards.
-const PACKED_KIT_DOCS = [...KIT_DOCS, ...EXAMPLE_FILES, ...READINESS, ...PROCEDURE_HANDLES, ...HANDOFF, ...INTEL, ...RETRACTIONS].filter(file => file.endsWith('.md'));
+const PACKED_KIT_DOCS = [...KIT_DOCS, ...EXAMPLE_FILES, ...READINESS, ...PROCEDURE_HANDLES, ...HANDOFF, ...INTEL, ...RETRACTIONS, ...TASK_RUNNER].filter(file => file.endsWith('.md'));
 const packedKitDoc = (file, text) => packageLinks(text, { from: `kit/${file}`, shipped });
 const kitDocSources = new Map();
 
@@ -167,7 +169,7 @@ try {
     ...LIBRARY.flatMap(name => [`lib/${name}.mjs`, `lib/${name}.d.mts`]),
     'templates/events.jsonl', 'templates/umbrella.cav', 'templates/umbrella.scenarios.json',
     'runtime/build-info.json', ...RUNTIME_FILES.map(file => `runtime/${file}`),
-    ...KIT_DOCS, ...EXAMPLE_FILES, ...SMALL_EXAMPLES, ...READINESS, ...PROCEDURE_HANDLES, ...HANDOFF, ...INTEL, ...RETRACTIONS, ...STAGED_DOCS.map(([, target]) => target),
+    ...KIT_DOCS, ...EXAMPLE_FILES, ...SMALL_EXAMPLES, ...READINESS, ...PROCEDURE_HANDLES, ...HANDOFF, ...INTEL, ...RETRACTIONS, ...TASK_RUNNER, ...STAGED_DOCS.map(([, target]) => target),
   ].sort(), 'the tarball holds exactly the library and its types, command, runtime, documentation, examples, license and notices');
   const packed = JSON.parse(npm(['pack', '--json', '--pack-destination', run], kit))[0];
   assert.equal(packed.filename, `${manifest.name}-${manifest.version}.tgz`);
@@ -474,6 +476,29 @@ const readinessReport = JSON.parse(readinessRun.stdout);
 assert.deepEqual(readinessReport.steps.map(step => step.step),
   ['approve', 'unrelated', 'restart', 'reopen', 'unchanged', 'refusal', 'storage_failure', 'new_approval', 'history']);
 report.checks.readiness = { scenarios: 4, departed: readinessReport.steps.at(-1).departed };
+
+// A fresh installed consumer runs the packaged task example. This is not a
+// replay of hand-authored answer events: the real JavaScript task calculates
+// both answers, and the example verifies the stored record and restart.
+const taskRunner = path.join(installed, 'examples', 'task-runner');
+const taskScenarios = node([path.join(installed, 'bin', 'caveat.mjs'), 'test', path.join(taskRunner, 'labels.scenarios.json')], consumer);
+assert.equal(taskScenarios.status, 0, taskScenarios.stdout + taskScenarios.stderr);
+assert.match(taskScenarios.stdout, /2 passed, 0 failed/);
+const taskRuns = [];
+for (const [labels, sheets] of [[11, 3], [16, 4]]) {
+  const result = node([path.join(taskRunner, 'run.mjs'), `task-runner-${labels}`, String(labels)], consumer);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const observed = JSON.parse(result.stdout);
+  assert.deepEqual(observed, {
+    labels, sheets, events: 3, attempts: 1,
+    decisionGround: 'label_counts@1', outcomeGround: 'sheet_counts@1',
+    restartUnchanged: true, replayMatches: true,
+    runtime: commandReports.caveat.health.runtime.identity,
+  });
+  taskRuns.push(observed);
+}
+report.checks.taskRunner = { scenarios: 2, runs: taskRuns };
+
 
 // The handoff example as its README runs it: the folder copied out of the
 // installed package, its scenarios, then host.mjs on caveat-lang/handoff.

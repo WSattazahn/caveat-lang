@@ -202,6 +202,9 @@ Background:
   and `caveat run`, running caller-supplied tasks for waiting decision requests
   over the log-backed starter host with retries, idempotency keys, `lookup` and
   human handoff.
+- [A first real task](../examples/task-runner/README.md): an installed CLI
+  runs a local JavaScript calculation, records its answer, and resumes the
+  store without repeating finished work.
 - [Agent evidence](../examples/agent-evidence/README.md): a Python caller for
   `caveat serve` that sends evidence, withdraws it and judges each attempt by
   the current assessment.

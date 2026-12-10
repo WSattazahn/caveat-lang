@@ -1,0 +1,32 @@
+{
+  "schema": "caveat-scenarios/0.1",
+  "source": "labels.cav",
+  "scenarios": [
+    {
+      "id": "record-result",
+      "title": "The requested count and the task answer are separate records",
+      "steps": [
+        {"send": "request_layout", "agent": "curator_ui", "payload": {"count": 11}},
+        {"expect": {"/bindings/layout/status": "waiting"}},
+        {"send": "layout_started", "agent": "runner", "payload": {"revision": 1, "key": "test-key"}},
+        {"send": "layout_counted", "agent": "layout_calculator", "payload": {"revision": 1, "sheets": 3}},
+        {"expect": {
+          "/bindings/layout": {"status": "counted", "sheets": 3},
+          "/commitment_grounds/layout@1/evidence": ["label_counts@1"],
+          "/decision_series/layout/revisions/0/outcome/value": 3,
+          "/decision_series/layout/revisions/0/outcome/because": ["sheet_counts@1"]
+        }}
+      ]
+    },
+    {
+      "id": "no-answer-yet",
+      "title": "A request is not itself a completed result",
+      "steps": [
+        {"send": "request_layout", "agent": "curator_ui", "payload": {"count": 16}},
+        {"send": "layout_started", "agent": "runner", "payload": {"revision": 1, "key": "test-key"}},
+        {"send": "layout_stopped", "agent": "runner", "payload": {"revision": 1}},
+        {"expect": {"/bindings/layout": {"status": "needs a person", "sheets": 0}}}
+      ]
+    }
+  ]
+}

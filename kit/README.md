@@ -574,7 +574,9 @@ time, so a payment service that checks the key is not charged twice. When
 retries run out, it records a stop so your program can hand the request
 to a person. The
 answer comes back as an ordinary event, so it is checked and recorded like
-any other. Task code you do not trust can run in a box (`caveat-lang/box`): a
+any other. Start with the [small JavaScript task example](https://github.com/WSattazahn/caveat-lang/blob/main/kit/examples/task-runner/README.md),
+which runs a real local calculation and verifies the record after a restart,
+without any other task engine. Task code you do not trust can run in a box (`caveat-lang/box`): a
 WebAssembly component that reaches only the files, clock, randomness and web
 origins it is granted. The
 [task runner examples](https://github.com/WSattazahn/caveat-lang/blob/main/examples/tasks/README.md)
