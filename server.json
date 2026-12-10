@@ -19,5 +19,11 @@
         { "type": "positional", "value": "mcp" }
       ]
     }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://caveat-mcp.waltersattazahn.workers.dev/mcp"
+    }
   ]
 }
