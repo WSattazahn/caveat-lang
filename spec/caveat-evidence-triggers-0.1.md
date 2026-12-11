@@ -1,6 +1,6 @@
 # CAVEAT Evidence Triggers 0.1 — reopen a decision when new evidence on its claim arrives
 
-**Status:** not part of the [compatibility commitment](../docs/COMPATIBILITY.md#what-is-not-stable); it may change in any release. Draft for 1.8: it becomes stable when a 1.x release ships it. It adds to
+**Status:** stable from 1.8.0 under the [compatibility commitment](../docs/COMPATIBILITY.md); drafted for 1.8. It adds to
 [Reopening Triggers 0.1](caveat-reopening-triggers-0.1.md) and
 [Changed Triggers 0.1](caveat-changed-triggers-0.1.md); it changes no
 program that loads today.
