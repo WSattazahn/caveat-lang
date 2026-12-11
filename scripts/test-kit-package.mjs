@@ -4,11 +4,12 @@
 // session library in a browser, the packaged getting-started guide and worked
 // example followed step by step from an empty directory, and the packaged
 // agent-evidence example's Python tests, which need Python 3.9 or later. Run
-// after `npm run build`. The pinned CLI collision check also needs npm registry
-// access (or a primed cache); third-party lifecycle scripts are disabled.
+// after `npm run build`. The rc.15 reference can be supplied as a local
+// tarball; the separately pinned CLI collision check needs npm registry
+// access (or a primed cache). Third-party lifecycle scripts are disabled.
 //
 //   node scripts/test-kit-package.mjs            PLAYWRIGHT_CHANNEL=chrome uses an installed Chrome
-//   node scripts/test-kit-package.mjs --no-browser
+//   node scripts/test-kit-package.mjs --no-browser --rc15-tarball /path/to/caveat-lang-0.1.0-rc.15.tgz
 //
 // In CI the runtime comes from the Linux build, and the job keeps the tested
 // tarball with this report, build-info.json and SHA256SUMS. Publishing it is
@@ -21,6 +22,7 @@ import { copyFile, mkdir, mkdtemp, readFile, readdir, rmdir, unlink, writeFile }
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
 import { CLOCK_SOURCE, assertBrowserResults, checkKitInBrowser } from './test-kit-browser.mjs';
 import { followGuide } from '../kit/test/guide.mjs';
 import { isRelative, markdownLinks, packageLinkPath, packageLinks, rewriteLinks } from '../kit/test/links.mjs';
@@ -29,6 +31,14 @@ import { checkCliCollision, installedCommand } from './test-cli-collision.mjs';
 import { checkMcpClient, checkMcpStatelessProbe } from './test-mcp-client.mjs';
 import { checkPackageDocuments, installationCommands, packageIdentity } from './kit-docs.mjs';
 import { scanCapabilities, tarballFiles, documentedCapabilities, DECLARED_CAPABILITIES, CAPABILITIES } from './kit-capabilities.mjs';
+
+const { values: options } = parseArgs({
+  options: { 'no-browser': { type: 'boolean' }, 'rc15-tarball': { type: 'string' } },
+});
+const rc15Tarball = options['rc15-tarball'];
+assert.notEqual(rc15Tarball, '', '--rc15-tarball requires a file path');
+// Resolve before launching the preflight from the isolated consumer.
+const localBaseline = rc15Tarball === undefined ? undefined : path.resolve(rc15Tarball);
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const kit = path.join(root, 'kit');
@@ -204,19 +214,30 @@ npm(['install', tarball, '--offline', '--ignore-scripts', '--no-audit', '--no-fu
 const installed = path.join(consumer, 'node_modules', manifest.name);
 // The old package is a pinned, verified reference, never a dependency of
 // the candidate. Catch eligibility mistakes during the local package gate.
-const baseline = await mkdtemp(path.join(tmpdir(), 'caveat-package-baseline-'));
-const baselineFile = path.join(baseline, 'caveat-lang-0.1.0-rc.15.tgz');
-try {
-  const rc15 = JSON.parse(npm(['pack', 'caveat-lang@0.1.0-rc.15', '--ignore-scripts', '--json', '--pack-destination', baseline], consumer))[0];
-  assert.equal(rc15.filename, path.basename(baselineFile));
+function checkCompatibilityEligibility(baselineFile, baselineSource) {
   const eligibility = node([path.join(root, 'experiments/departure-gate/preflight.mjs'), baselineFile, installed], consumer);
   assert.equal(eligibility.status, 0, eligibility.stdout + eligibility.stderr);
-  report.checks.compatibilityEligibility = JSON.parse(eligibility.stdout);
-  assert.equal(report.checks.compatibilityEligibility.passed, true);
-} finally {
-  // Keep the baseline out of the candidate artifact search/report.
-  if (existsSync(baselineFile)) await unlink(baselineFile);
-  await rmdir(baseline);
+  const result = JSON.parse(eligibility.stdout);
+  assert.equal(result.passed, true);
+  report.checks.compatibilityEligibility = { ...result, baselineSource };
+}
+
+if (localBaseline !== undefined) {
+  // Use the same hash, runtime identity and eligibility checks. A bad local
+  // reference fails; do not fall back to a download or touch the supplied file.
+  checkCompatibilityEligibility(localBaseline, 'local-tarball');
+} else {
+  const baseline = await mkdtemp(path.join(tmpdir(), 'caveat-package-baseline-'));
+  const baselineFile = path.join(baseline, 'caveat-lang-0.1.0-rc.15.tgz');
+  try {
+    const rc15 = JSON.parse(npm(['pack', 'caveat-lang@0.1.0-rc.15', '--ignore-scripts', '--json', '--pack-destination', baseline], consumer))[0];
+    assert.equal(rc15.filename, path.basename(baselineFile));
+    checkCompatibilityEligibility(baselineFile, 'npm');
+  } finally {
+    // Keep the baseline out of the candidate artifact search/report.
+    if (existsSync(baselineFile)) await unlink(baselineFile);
+    await rmdir(baseline);
+  }
 }
 for (const file of ['thermostat_history.cav', 'thermostat_history.scenarios.json']) {
   await copyFile(path.join(installed, 'docs', 'reference', 'examples', file), path.join(consumer, file));
@@ -678,7 +699,7 @@ report.checks.agentEvidenceRc7 = { python: rc7Called.python, tests: Number(/^Ran
 
 
 // The session library and runner in a browser, loaded from the installed package.
-if (!process.argv.includes('--no-browser')) {
+if (!options['no-browser']) {
   const outcome = await checkKitInBrowser({ root: consumer, kit: `/node_modules/${manifest.name}/lib/`, runtime: `/node_modules/${manifest.name}/runtime/`, examples: '/' });
   assertBrowserResults(outcome);
   report.checks.browser = outcome.browser;

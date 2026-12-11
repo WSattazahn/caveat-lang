@@ -65,8 +65,18 @@ reactive loaders. A post-baseline construct must have an explicit, reviewed
 entry in `baseline-programs.mjs`; the preflight rejects a stale entry, a new
 unregistered difference, or a current refusal of previously accepted source.
 The installed-package test runs the same check automatically and audits the
-packed filesystem/subprocess/environment/network declarations. This is a fast
-load-eligibility check, not a substitute for the native dispatch, save and
+packed filesystem/subprocess/environment/network declarations. To use the
+reference saved above instead of fetching it again, run:
+
+```sh
+npm run test:kit-package -- --rc15-tarball test-results/caveat-lang-0.1.0-rc.15.tgz
+```
+
+Both routes verify the same pinned hash and runtime identity. A missing or
+wrong local file fails the test without falling back to npm. The separate
+[CLI collision fixture](../../scripts/fixtures/cli-collision/README.md) still
+requires its locked dependencies to be in the npm cache when offline. This is
+a fast load-eligibility check, not a substitute for the native dispatch, save and
 restore compatibility sweeps. Modern tutorial and task-runner programs also
 receive their own full current-runtime save sweep with old-loader refusal
 verified by the native gate; their authored positive scenarios remain tested.
