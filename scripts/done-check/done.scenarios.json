@@ -69,6 +69,19 @@
        {"send": "ledger", "payload": {"owed": 0}},
        {"send": "decide"},
        {"expect": {"/bindings/pr/verdict": "not ready", "/bindings/pr/checks": "no check runs on the head"}}
+     ]},
+    {"id": "D07", "title": "An unavailable required check invalidates a previous approval",
+     "steps": [
+       {"send": "head", "payload": {"contains_main": 1}},
+       {"send": "check", "payload": {"outcome": "passed", "sweep": 1}},
+       {"send": "files", "payload": {"runtime": 1}},
+       {"send": "ledger", "payload": {"owed": 0}},
+       {"send": "decide"},
+       {"expect": {"/bindings/pr/verdict": "ready"}},
+       {"send": "check", "payload": {"outcome": "unavailable", "sweep": 1}},
+       {"expect": {"/bindings/pr/verdict": "not decided"}},
+       {"send": "decide"},
+       {"expect": {"/bindings/pr/verdict": "not ready", "/bindings/pr/sweep": "needed, and not green on this head"}}
      ]}
   ]
 }

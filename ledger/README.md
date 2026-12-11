@@ -162,7 +162,7 @@ of the ledger is to find them on the project's own decisions.
 - **The record fills at its limits.** Each merged PR adds one `ci` run and
   one approval. `ci` holds at most 1024 runs and `approvals` at most 256
   readings, the runtime's largest limits for a renewable and a stream;
-  after #532 they hold 227 and 209 (leaving 47 approval slots). `findings`
+  after #578 they hold 265 and 248 (leaving 8 approval slots). `findings`
   holds at most 256 too, raised from 64 when D100 was the 65th finding filed
   (78 recorded). The event past a
   limit is refused (`limit/renewal_limit` or `limit/history_limit`), so a
