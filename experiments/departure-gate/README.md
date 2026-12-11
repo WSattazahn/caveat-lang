@@ -73,7 +73,10 @@ npm run test:kit-package -- --rc15-tarball test-results/caveat-lang-0.1.0-rc.15.
 ```
 
 Both routes verify the same pinned hash and runtime identity. A missing or
-wrong local file fails the test without falling back to npm. The separate
+wrong local file fails the test without falling back to npm. The package gate
+also exercises these cases automatically: it checks that a supplied relative
+path with spaces reproduces the same corpus results without npm, and rejects
+both a missing file and a wrong hash. The separate
 [CLI collision fixture](../../scripts/fixtures/cli-collision/README.md) still
 requires its locked dependencies to be in the npm cache when offline. This is
 a fast load-eligibility check, not a substitute for the native dispatch, save and
