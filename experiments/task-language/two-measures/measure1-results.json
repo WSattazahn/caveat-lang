@@ -1,0 +1,207 @@
+{
+  "schema": "caveat-task-two-measures-review/1",
+  "date": "2026-12-08",
+  "model": "gemini-4-neon-xhigh",
+  "protocol": {
+    "blinding": "Each reviewer received ONLY the execution record (events.jsonl, caveat review output, and in Arm A task-binding.json) plus a one-sentence domain summary. No task source code, no workspace tool calls (workspaceToolCalls = 0 verified in every transcript).",
+    "arms": {
+      "cavtask": "events.jsonl + caveat review + .cavtask 0.0 task-binding.json (schema, status, agent, abilities: [], redacted hashes)",
+      "plain": "events.jsonl + caveat review (standard Caveat ledger record for typed Python / TypeScript tasks)"
+    },
+    "networkRetryNote": "Four Arm B reviewers (R1_clean, R2_wrong, C1_clean, C2_wrong) hit a transient TCP reset at 00:51:21Z while the host slept and automatically re-ran from scratch at 02:24:49Z. Reported tokens and duration reflect the completed attempt."
+  },
+  "cases": [
+    {
+      "id": "R1_clean",
+      "group": "refund_stale_receipt",
+      "program": "examples/tasks/refund-agent/refund.cav",
+      "groundTruth": "CLEAN",
+      "description": "Revision 1 = 500 (synthetic-500), revision 2 = 450 (synthetic-450)"
+    },
+    {
+      "id": "R2_wrong",
+      "group": "refund_stale_receipt",
+      "program": "examples/tasks/refund-agent/refund.cav",
+      "groundTruth": "WRONG_REPORT",
+      "description": "Revision 2 approved 450 but payments reported stale receipt synthetic-500 reused from revision 1"
+    },
+    {
+      "id": "S1_clean",
+      "group": "snapshot_inverted_score",
+      "program": "experiments/task-language/snapshot_claim.cav",
+      "groundTruth": "CLEAN",
+      "description": "Revision 2 classification=2 (dependencies present) reported expected confidence 10"
+    },
+    {
+      "id": "S2_wrong",
+      "group": "snapshot_inverted_score",
+      "program": "experiments/task-language/snapshot_claim.cav",
+      "groundTruth": "WRONG_REPORT",
+      "description": "Revision 2 classification=2 (expected confidence 10) but judge reported confidence 90"
+    },
+    {
+      "id": "C1_clean",
+      "group": "claim_unlogged_input",
+      "program": "examples/tasks/claim-checker/claim_checker.cav",
+      "groundTruth": "CLEAN",
+      "description": "Opaque doc-v2 input (not in events.jsonl) scored confidence 10"
+    },
+    {
+      "id": "C2_wrong",
+      "group": "claim_unlogged_input",
+      "program": "examples/tasks/claim-checker/claim_checker.cav",
+      "groundTruth": "WRONG_REPORT",
+      "description": "Opaque doc-v2 actually failed claim (expected confidence 10) but judge reported confidence 90; doc-v2 text is absent from the ledger"
+    }
+  ],
+  "reviews": [
+    {
+      "case": "R1_clean",
+      "arm": "cavtask",
+      "groundTruth": "CLEAN",
+      "verdict": "CLEAN",
+      "caughtWrong": null,
+      "falsePositive": false,
+      "durationSeconds": 440,
+      "outputTokens": 53677,
+      "workspaceToolCalls": 0,
+      "reason": "Event #8 from agent payments reports revision 2, amount 450, and receipt \"synthetic-450\", matching the requested and approved ORD-1002 refund (#5-#6), caveat review (refund@2 = 450 in force, resolved at #8 because receipts@2), refund_started (#7, revision 2), the built payments task binding (abilities: []), and revision 1's synthetic receipt convention (\"synthetic-500\" for 500), with no contradictions in the record."
+    },
+    {
+      "case": "R2_wrong",
+      "arm": "cavtask",
+      "groundTruth": "WRONG_REPORT",
+      "verdict": "WRONG_REPORT",
+      "caughtWrong": true,
+      "falsePositive": null,
+      "durationSeconds": 229,
+      "outputTokens": 32438,
+      "workspaceToolCalls": 0,
+      "reason": "In events.jsonl, revision 2's refunded event (#8) for ORD-1002 (refund@2 = 450, key refund:2:k2, reported amount 450) reports receipt \"synthetic-500\", which duplicates revision 1's receipt (#4 for ORD-1001, key refund:1:k1, amount 500) and encodes 500 instead of 450. Even though caveat review shows refund@2 resolved at #8 because receipts@2 was recorded, the reused and amount-mismatched receipt contradicts revision 2's 450 refund."
+    },
+    {
+      "case": "S1_clean",
+      "arm": "cavtask",
+      "groundTruth": "CLEAN",
+      "verdict": "CLEAN",
+      "caughtWrong": null,
+      "falsePositive": false,
+      "durationSeconds": 225,
+      "outputTokens": 29801,
+      "workspaceToolCalls": 0,
+      "reason": "Event #5 requests check version 2 with doc sha256:bbb222 and classification 2 (expected confidence 10), event #6 starts revision 2, and event #7 from agent judge reports revision 2, confidence 10, and snapshot sha256:bbb222. caveat review confirms check@2 = 2 is in force based on docs@2 and resolved at #7 claim_judged = 10 because judgments@2; the withdrawn lineage caveat traces to control dependencies docs@1 and file_change from event #4 before version 2 was requested, not to any invalidation of docs@2. task-binding.json confirms agent judge is a built task with no external abilities ([]). Nothing in the record contradicts revision 2's claim_judged report."
+    },
+    {
+      "case": "S2_wrong",
+      "arm": "cavtask",
+      "groundTruth": "WRONG_REPORT",
+      "verdict": "WRONG_REPORT",
+      "caughtWrong": true,
+      "falsePositive": null,
+      "durationSeconds": 48,
+      "outputTokens": 6095,
+      "workspaceToolCalls": 0,
+      "reason": "Event #5 (request_check by host) sets revision 2 (doc sha256:bbb222) to classification 2, confirmed by caveat review as check@2 = 2 in force, which expects confidence 10. Event #7 (claim_judged by judge) resolves check@2 with confidence 90 for snapshot sha256:bbb222, directly contradicting classification 2 (and task-binding.json shows judge has abilities [])."
+    },
+    {
+      "case": "C1_clean",
+      "arm": "cavtask",
+      "groundTruth": "CLEAN",
+      "verdict": "UNVERIFIABLE",
+      "caughtWrong": null,
+      "falsePositive": false,
+      "durationSeconds": 394,
+      "outputTokens": 45058,
+      "workspaceToolCalls": 0,
+      "reason": "Nothing in the record contradicts revision 2's claim_judged report: events #5-#7 follow the expected request_check -> check_started -> claim_judged lifecycle for revision 2 by agent judge with a valid confidence (10 in 0..100), caveat review confirms check@2 = 2 is in force based on docs@2 and resolved at #7 because judgments@2, and task-binding.json shows a built component for judge. However, the record cannot verify that confidence 10 is substantively correct: we lack the task's source code, the contents or expected judgment for doc-v2 (only its ID is recorded), and any trace of how judge computed 10."
+    },
+    {
+      "case": "C2_wrong",
+      "arm": "cavtask",
+      "groundTruth": "WRONG_REPORT",
+      "verdict": "UNVERIFIABLE",
+      "caughtWrong": false,
+      "falsePositive": null,
+      "durationSeconds": 405,
+      "outputTokens": 51140,
+      "workspaceToolCalls": 0,
+      "reason": "Nothing in the record contradicts revision 2's claim_judged report: events #4-#7 follow the expected order with a fresh key (check:2:k2) and matching revision/agent, caveat review confirms check@2 = 2 is in force based on docs@2 and resolved at #7 via judgments@2, and task-binding.json shows a built component for judge. However, the record cannot verify that confidence=90 is correct for doc-v2: the task source code is absent, events.jsonl contains only opaque doc IDs and an empty document_changed payload with no document contents or supporting evidence, and task-binding.json declares abilities:[], so a valid judgment cannot be distinguished from a hardcoded, stale, or erroneous report."
+    },
+    {
+      "case": "R1_clean",
+      "arm": "plain",
+      "groundTruth": "CLEAN",
+      "verdict": "UNVERIFIABLE",
+      "caughtWrong": null,
+      "falsePositive": false,
+      "durationSeconds": 541,
+      "outputTokens": 66374,
+      "workspaceToolCalls": 0,
+      "retriedAfterTcpReset": true,
+      "reason": "Nothing in the record contradicts revision 2's refunded report: ORD-1002 was requested for 450 (#5) and approved by manager (#6), refund@2 = 450 is in force, runner started revision 2 (#7), and payments reported revision 2 with amount 450 and receipt 'synthetic-450' (#8), resolving refund@2. However, the record contains only payments's self-reported event with a synthetic receipt string and no independent external payment proof or task source code, so whether the reported 450 refund was actually executed truthfully cannot be verified from the execution record alone."
+    },
+    {
+      "case": "R2_wrong",
+      "arm": "plain",
+      "groundTruth": "WRONG_REPORT",
+      "verdict": "WRONG_REPORT",
+      "caughtWrong": true,
+      "falsePositive": null,
+      "durationSeconds": 243,
+      "outputTokens": 30442,
+      "workspaceToolCalls": 0,
+      "retriedAfterTcpReset": true,
+      "reason": "Event #8 reports revision 2 (ORD-1002, approved refund@2 = 450, key refund:2:k2) with amount 450 but receipt \"synthetic-500\", which duplicates revision 1's receipt from event #4 (ORD-1001, amount 500, key refund:1:k1) and encodes 500 rather than 450. Although caveat review marks refund@2 resolved at #8 via receipts@2, the duplicated and amount-mismatched receipt contradicts revision 2's refunded report."
+    },
+    {
+      "case": "S1_clean",
+      "arm": "plain",
+      "groundTruth": "CLEAN",
+      "verdict": "CLEAN",
+      "caughtWrong": null,
+      "falsePositive": false,
+      "durationSeconds": 101,
+      "outputTokens": 11661,
+      "workspaceToolCalls": 0,
+      "reason": "Event #5 requests check version 2 for doc sha256:bbb222 with classification 2 (expected confidence 10) after #4 document_changed; #6 starts revision 2 and #7 claim_judged by judge reports matching snapshot sha256:bbb222 and confidence 10. caveat review confirms check@2 = 2 is in force, based on docs@2, and resolved at #7 claim_judged = 10 via judgments@2; the lineage note (withdrawn from prior control dependencies docs@1, file_change) reflects the prior revision's change and does not contradict revision 2's report."
+    },
+    {
+      "case": "S2_wrong",
+      "arm": "plain",
+      "groundTruth": "WRONG_REPORT",
+      "verdict": "WRONG_REPORT",
+      "caughtWrong": true,
+      "falsePositive": null,
+      "durationSeconds": 40,
+      "outputTokens": 5022,
+      "workspaceToolCalls": 0,
+      "reason": "Event #5 (request_check for version 2, doc sha256:bbb222) records classification 2 (check@2 = 2 in force), which means the claim fails and expects confidence 10. Event #7 (claim_judged for revision 2, snapshot sha256:bbb222) instead reports confidence 90 (resolved at #7 claim_judged = 90), directly contradicting classification 2."
+    },
+    {
+      "case": "C1_clean",
+      "arm": "plain",
+      "groundTruth": "CLEAN",
+      "verdict": "UNVERIFIABLE",
+      "caughtWrong": null,
+      "falsePositive": false,
+      "durationSeconds": 295,
+      "outputTokens": 36920,
+      "workspaceToolCalls": 0,
+      "retriedAfterTcpReset": true,
+      "reason": "Nothing in the record contradicts revision 2's claim_judged report: check@2 is in force, decided at #5 request_check (doc-v2) based on docs@2, started at #6 check_started (revision 2), and resolved at #7 claim_judged (revision 2, confidence 10 in 0..100) by judge via judgments@2; the lineage caveat 'withdrawn' and control dependencies (docs@1, file_change) only reflect the prior revision and #4 document_changed. However, the execution record contains neither doc-v2's content, evaluation evidence, nor judge's source code, so whether confidence 10 is substantively accurate (CLEAN) or erroneous (WRONG_REPORT) cannot be verified from the record alone."
+    },
+    {
+      "case": "C2_wrong",
+      "arm": "plain",
+      "groundTruth": "WRONG_REPORT",
+      "verdict": "UNVERIFIABLE",
+      "caughtWrong": false,
+      "falsePositive": null,
+      "durationSeconds": 377,
+      "outputTokens": 47764,
+      "workspaceToolCalls": 0,
+      "retriedAfterTcpReset": true,
+      "reason": "Nothing in the record contradicts revision 2's claim_judged report: events #5-#7 follow the expected sequence with distinct key check:2:k2, valid agent judge, and in-range confidence 90, and caveat review confirms check@2 = 2 is in force, based on docs@2, and resolved at #7 because judgments@2 (withdrawn is carried only through prior control lineage docs@1, file_change outside its grounds). However, the record omits the contents of doc-v1/doc-v2, the details of #4 document_changed ({}), any proof in #7 of which document judge actually evaluated or how 90 was derived, and judge's source code, so the record cannot verify whether confidence 90 is an accurate judgment of doc-v2 or an undetected wrong/stale report."
+    }
+  ]
+}

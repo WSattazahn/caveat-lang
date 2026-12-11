@@ -38,6 +38,13 @@ node scripts/test-real-box-parity.mjs /path/to/python /path/to/jco-install /tmp/
 
 Omit the two component paths to run only the WAT baseline.
 
+The Python driver's optional `checked-refund-trial` mode is used by the
+task-language comparison. It observes the real component's report callback
+to check atomic refusal of a stale amount, records the runner's subsequent
+stop separately, and reconciles the corrected amount through `ops` on the
+same ledger. The default `run` and `checked-run` modes remain strict parity
+controls requiring both component reports to succeed.
+
 ## WASI calls
 
 `rust-wasi/` is a synthetic task written as an ordinary Rust program for

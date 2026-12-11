@@ -111,6 +111,8 @@ records to check that the provider's stored data remains intact.
 
 This is verification by the host adapter before dispatch. The trusted input
 is the provider's by-key read; this in-memory provider is a synthetic example.
+The direct-session and boxed [three-language trial](../../../experiments/task-language/refund-trial/README.md)
+measures the program's own checks and its independent receipt comparison.
 Real provider authentication and payment confirmation require a real provider
 integration at this boundary.
 

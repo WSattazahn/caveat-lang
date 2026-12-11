@@ -1,0 +1,12 @@
+# This reports a synthetic receipt. It never transfers money.
+program "refund.cav";
+agent payments;
+abilities none;
+perform {
+  require whole request.value between 0 and 10000;
+  require waiting;
+  report refunded { amount: request.value, receipt: "synthetic-" + text(request.value) };
+}
+lookup {
+  fail "no lookup";
+}
