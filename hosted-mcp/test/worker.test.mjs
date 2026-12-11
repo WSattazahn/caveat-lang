@@ -115,3 +115,37 @@ test('an unfamiliar client can copy the advertised example and inspect a selecti
   }
   assert.deepEqual(resumed.evidence, after.evidence);
 });
+
+test('the bundled kit handles evidence triggers according to its advertised version', async () => {
+  const { version } = JSON.parse(await readFile(new URL('package.json', pkg), 'utf8'));
+  const [major, minor] = version.split('.').map(Number);
+  const source = [
+    'claim fit;', 'evidence original from "first review";', 'evidence new_finding from "second review";',
+    'decisions display limit 2 reopened by any evidence opposing fit;',
+    'decisions catalog limit 2;', 'event record;', 'event inspect;',
+    'on record reveal original supports fit;',
+    'on record commit display because enough citing qualified(1, original);',
+    'on record commit catalog because enough citing qualified(1, original);',
+    'on inspect reveal new_finding opposes fit;',
+  ].join('\n');
+  const args = { source, events: [{ event: 'record' }, { event: 'inspect' }, { event: 'inspect' }] };
+  const response = await worker.fetch('/mcp', { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'caveat_explain', arguments: args } }) });
+  assert.equal(response.status, 200);
+  const { result } = await response.json();
+  assert.deepEqual(result.structuredContent, await runAuthoringOperation('caveat_explain', args));
+  if (major === 1 && minor < 8) {
+    assert.notEqual(result.structuredContent.exitCode, 0);
+    return;
+  }
+  assert.equal(result.isError, false);
+  const report = result.structuredContent.report;
+  assert.equal(report.sequence, 3);
+  assert.ok(report.events.every(event => event.outcome.outcome === 'accepted'));
+  const revision = name => report.decisions.find(d => d.name === name).revisions[0];
+  assert.equal(revision('display').status, 'reopened');
+  assert.deepEqual(revision('display').grounds.evidence, ['original']);
+  assert.deepEqual(revision('display').history.map(h => h.change), ['committed', 'reopened']);
+  assert.deepEqual(revision('display').history[1].because, ['new_finding']);
+  assert.equal(revision('catalog').status, 'in force');
+});

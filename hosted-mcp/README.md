@@ -136,5 +136,12 @@ npm run check       # bundle without deploying
 npx wrangler deploy # needs wrangler login on the owner's account
 ```
 
-To serve a new release, change the `caveat-lang` version in `package.json`,
-run `npm install`, `npm test` and deploy.
+After publication, run `npm run sync:runtime` here to align the two Worker
+manifests with the verified npm receipt for the checkout's kit version.
+The command checks the version, tag, registry URL and SHA-512 integrity.
+It stops before editing either pin if the receipt is missing or the package
+dependency metadata changed. Review the diff, run `npm ci`, `npm test`
+and `npm run check`. The local Worker test exercises selective reopening
+through `caveat_explain` for versions from 1.8.0. Deployment is separate.
+After deployment, verify the hosted version and all seven advertised tools
+as described in the [release procedure](../docs/CONSOLIDATION_PLAN.md).

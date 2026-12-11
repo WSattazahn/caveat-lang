@@ -4,6 +4,7 @@
   "type": "module",
   "description": "The caveat-lang MCP tools over Streamable HTTP, as a Cloudflare Worker.",
   "scripts": {
+    "sync:runtime": "node scripts/sync-runtime.mjs",
     "pretest": "node scripts/runtime-factory.mjs",
     "test": "node --test test/*.test.mjs",
     "measure": "node scripts/measure.mjs",
