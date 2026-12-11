@@ -31,6 +31,9 @@ run('experiments/museum-record/verify.ts');
 // the exact program, scenarios and real host test runs on the current kit;
 // sweep.mjs separately checks the old/current load and save behavior.
 run('scripts/test-tutorial.mjs');
+// The modern task example requires agent-scoped events. Its actual CLI task
+// lifecycle is tested by the package gate, and these are its authored scenarios.
+run('kit/bin/caveat.mjs', ['test', 'kit/examples/task-runner/labels.scenarios.json']);
 if (!process.argv.includes('--skip-sweeps')) run('experiments/departure-gate/sweep.mjs');
 copyFileSync(fixture + 'rc15-c3-measurement.json', 'test-results/c3-published-rc15.json');
 run('experiments/departure-gate/c3.mjs', ['--package=kit'], 'test-results/c3-reviewed.json');

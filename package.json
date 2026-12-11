@@ -45,6 +45,7 @@
     "test:tutorial": "node scripts/test-tutorial.mjs",
     "test:kit-browser": "node scripts/test-kit-browser.mjs",
     "test:kit-package": "node scripts/test-kit-package.mjs",
+    "check:compatibility-preflight": "node experiments/departure-gate/preflight.mjs",
     "check:notices": "node scripts/third-party-notices.mjs --check",
     "check:python-notices": "node scripts/third-party-notices.mjs --python --check",
     "test:scenario-conversion": "node experiments/scenario-conversion/convert.mjs --check",
