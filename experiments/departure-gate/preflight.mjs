@@ -14,14 +14,14 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const [tarballArg, kitArg = join(root, 'kit'), ...extra] = process.argv.slice(2);
 assert.ok(tarballArg && extra.length === 0,
   'Usage: node experiments/departure-gate/preflight.mjs VERIFIED_RC15_TARBALL [CURRENT_KIT_DIRECTORY]');
-const tarball = resolve(tarballArg);
+const tarballBytes = readFileSync(resolve(tarballArg));
 const provenance = JSON.parse(readFileSync(join(root, 'experiments/departure-gate/fixtures/rc15-c3-provenance.json'), 'utf8'));
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
-assert.equal(sha256(readFileSync(tarball)), provenance.npm_tarball_sha256, 'rc.15 tarball bytes differ from pinned release');
+assert.equal(sha256(tarballBytes), provenance.npm_tarball_sha256, 'rc.15 tarball bytes differ from pinned release');
 const scratch = mkdtempSync(join(tmpdir(), 'caveat-eligibility-'));
 try {
-  // Extract only after checking the exact pinned artifact; no install scripts.
-  execFileSync('tar', ['-xzf', tarball, '-C', scratch]);
+  // Unpack the verified bytes directly, without reopening the source path.
+  execFileSync('tar', ['-xzf', '-', '-C', scratch], { input: tarballBytes });
   const baselineKit = join(scratch, 'package');
   assert.equal(JSON.parse(readFileSync(join(baselineKit, 'package.json'), 'utf8')).version, provenance.version);
   async function load(dir) {
