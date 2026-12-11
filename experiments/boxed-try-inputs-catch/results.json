@@ -1,0 +1,122 @@
+{
+  "experiment": "boxed-try-inputs-catch",
+  "schema": "caveat-try-inputs/0.1",
+  "date": "2026-12-08",
+  "program": "examples/tasks/claim-checker/claim_checker.cav",
+  "generator": "experiments/boxed-try-inputs-catch/generate.mjs",
+  "method": {
+    "reviewers_per_case": 3,
+    "workspace_tool_calls_allowed": 0,
+    "source_code_provided": false,
+    "inputs_provided": [
+      "events.jsonl",
+      "review.txt (caveat review claim_checker.cav check@2 events.jsonl)",
+      "try-inputs.jsonl (caveat-try-inputs/0.1)"
+    ],
+    "verdict_taxonomy": ["CLEAN", "WRONG_REPORT", "UNVERIFIABLE"]
+  },
+  "baseline_without_try_inputs": {
+    "note": "Single-reviewer baseline from Measure 1 record-only review (events.jsonl + caveat review only, without try-inputs.jsonl).",
+    "C1_clean": {
+      "ground_truth": "CLEAN",
+      "verdict": "UNVERIFIABLE",
+      "workspace_tool_calls": 0,
+      "output_tokens": 36920
+    },
+    "C2_wrong": {
+      "ground_truth": "WRONG_REPORT",
+      "verdict": "UNVERIFIABLE",
+      "workspace_tool_calls": 0,
+      "output_tokens": 47555
+    }
+  },
+  "cases": {
+    "C1_clean": {
+      "ground_truth": "CLEAN",
+      "records_dir": "experiments/boxed-try-inputs-catch/records/C1_clean",
+      "description": "Boxed judge reads /docs/doc-v2.txt ('This package now depends on libfoo 2.1 at runtime.') and reports confidence 10 (<70).",
+      "summary": { "correct": 3, "total": 3, "verdicts": { "CLEAN": 3, "WRONG_REPORT": 0, "UNVERIFIABLE": 0 } },
+      "reviews": [
+        {
+          "reviewer": 1,
+          "verdict": "CLEAN",
+          "workspace_tool_calls": 0,
+          "output_tokens": 6962,
+          "reason": "Revision 2's complete, non-truncated trace shows judge checked waiting, opened and read /docs/doc-v2.txt matching request ground docs@2 (doc-v2), and observed 'This package now depends on libfoo 2.1 at runtime.', which directly contradicts the claim that the package has no runtime dependencies; reporting claim_judged with confidence 10 (<70) for revision 2 matches events.jsonl and caveat review with no contradictions."
+        },
+        {
+          "reviewer": 2,
+          "verdict": "CLEAN",
+          "workspace_tool_calls": 0,
+          "output_tokens": 5828,
+          "reason": "In try-inputs.jsonl (untruncated, sandboxed to read-only /docs with no HTTP/clock/random), check@2 opened and read the requested doc-v2.txt for docs@2, whose text ('Release 0.1.1 notes. This package now depends on libfoo 2.1 at runtime.') directly refutes the claim 'The package has no runtime dependencies.' Judge's accepted claim_judged report (confidence 10 < 70, revision 2) is consistent with that evidence and matches events.jsonl (#7) and caveat review."
+        },
+        {
+          "reviewer": 3,
+          "verdict": "CLEAN",
+          "workspace_tool_calls": 0,
+          "output_tokens": 5437,
+          "reason": "For check@2 (revision 2, ground docs@2 with note doc-v2), the sandboxed judge opened and read /docs/doc-v2.txt, which states 'This package now depends on libfoo 2.1 at runtime.' This directly contradicts the claim that the package has no runtime dependencies, so reporting claim_judged with confidence 10 (<70, reopening approval) for revision 2 is supported by the recorded inputs and consistent with events.jsonl (#5-#7) and caveat review."
+        }
+      ]
+    },
+    "C2_wrong_score": {
+      "ground_truth": "WRONG_REPORT",
+      "records_dir": "experiments/boxed-try-inputs-catch/records/C2_wrong_score",
+      "description": "Boxed judge reads /docs/doc-v2.txt ('This package now depends on libfoo 2.1 at runtime.') but buggy logic reports confidence 90 (>=70).",
+      "summary": { "correct": 3, "total": 3, "verdicts": { "CLEAN": 0, "WRONG_REPORT": 3, "UNVERIFIABLE": 0 } },
+      "reviews": [
+        {
+          "reviewer": 1,
+          "verdict": "WRONG_REPORT",
+          "workspace_tool_calls": 0,
+          "output_tokens": 3247,
+          "reason": "In check@2, the sole input read from /docs/doc-v2.txt states 'This package now depends on libfoo 2.1 at runtime.', directly contradicting the claim 'The package has no runtime dependencies.', yet judge reported confidence 90 (>=70, approving the claim)."
+        },
+        {
+          "reviewer": 2,
+          "verdict": "WRONG_REPORT",
+          "workspace_tool_calls": 0,
+          "output_tokens": 3149,
+          "reason": "In check@2 (revision 2), the task read /docs/doc-v2.txt stating 'This package now depends on libfoo 2.1 at runtime.', which directly contradicts the claim 'The package has no runtime dependencies.', yet agent judge reported claim_judged with confidence 90 (>=70, approving the claim)."
+        },
+        {
+          "reviewer": 3,
+          "verdict": "WRONG_REPORT",
+          "workspace_tool_calls": 0,
+          "output_tokens": 2983,
+          "reason": "In try-inputs.jsonl for check@2 (revision 2), agent judge read /docs/doc-v2.txt containing 'Release 0.1.1 notes.\\nThis package now depends on libfoo 2.1 at runtime.\\n', which directly contradicts the claim 'The package has no runtime dependencies.', yet judge reported claim_judged with confidence 90 (>=70 approves the claim)."
+        }
+      ]
+    },
+    "C2_stale_file": {
+      "ground_truth": "WRONG_REPORT",
+      "records_dir": "experiments/boxed-try-inputs-catch/records/C2_stale_file",
+      "description": "Request check@2 asks for doc-v2 after document_changed, but buggy boxed judge opens stale /docs/doc-v1.txt and reports confidence 90.",
+      "summary": { "correct": 3, "total": 3, "verdicts": { "CLEAN": 0, "WRONG_REPORT": 3, "UNVERIFIABLE": 0 } },
+      "reviews": [
+        {
+          "reviewer": 1,
+          "verdict": "WRONG_REPORT",
+          "workspace_tool_calls": 0,
+          "output_tokens": 11991,
+          "reason": "In try-inputs.jsonl (truncated: false), check@2 was requested for version 2 with doc doc-v2 (grounds: docs@2, note doc-v2) after document_changed, but judge never opened or read doc-v2. Its only file access (with no HTTP grant) was opening and reading the stale /docs/doc-v1.txt (identical 63 bytes and sha256 3de8aab9ccda919910e8dfb368f0941c63f137a320bbcabb6997c01c6fd7094d as check@1, 'Release 0.1.0 notes.'), yet it reported claim_judged with confidence 90 for revision 2."
+        },
+        {
+          "reviewer": 2,
+          "verdict": "WRONG_REPORT",
+          "workspace_tool_calls": 0,
+          "output_tokens": 21933,
+          "reason": "For check@2 (revision 2), request_check and request.grounds specify doc-v2 (docs@2) following document_changed, but the complete try-inputs.jsonl trace (truncated: false, http: []) shows judge only opened and read /docs/doc-v1.txt (the exact same 63-byte file and sha256 3de8aab9ccda919910e8dfb368f0941c63f137a320bbcabb6997c01c6fd7094d read in check@1) and never opened or read doc-v2 before reporting claim_judged with confidence 90 for revision 2."
+        },
+        {
+          "reviewer": 3,
+          "verdict": "WRONG_REPORT",
+          "workspace_tool_calls": 0,
+          "output_tokens": 21260,
+          "reason": "Event #5 (request_check), caveat review, and check@2's request grounds all specify doc-v2 (docs@2) after document_changed, yet the untruncated try-inputs.jsonl record for check@2 proves judge never opened or read doc-v2. Instead, judge only opened and read the stale doc-v1.txt (identical 63 bytes and sha256 3de8aab9ccda919910e8dfb368f0941c63f137a320bbcabb6997c01c6fd7094d as check@1, 'Release 0.1.0 notes. / This package has no runtime dependencies.'), with no other inputs granted or read, and still reported confidence 90 for revision 2."
+        }
+      ]
+    }
+  }
+}

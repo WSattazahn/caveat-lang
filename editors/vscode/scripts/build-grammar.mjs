@@ -435,6 +435,17 @@ export const grammar = {
         { name: 'keyword.other.caveat', match: String.raw`${notProperty}work[ \t]+skips[ \t]+other[ \t]+routes(?=[ \t]*;)` },
         // `reopened by changed STREAM`: a stream may itself be named `changed`.
         { name: 'keyword.other.caveat', match: String.raw`${notProperty}changed\b(?=[ \t]+[A-Za-z_]\w*[ \t]*(?:[,;]|supporting\b|opposing\b))` },
+        // `reopened by any evidence supporting|opposing|on CLAIM`
+        // (spec/caveat-evidence-triggers-0.1.md): `any` is not reserved, so a
+        // stream may still be named `any`.
+        {
+          match: String.raw`${notProperty}(any)[ \t]+(evidence)[ \t]+(supporting|opposing|on)\b(?=[ \t]+[A-Za-z_$][\w:$]*)`,
+          captures: {
+            1: { name: 'keyword.other.caveat' },
+            2: { name: 'keyword.other.caveat' },
+            3: { name: 'keyword.other.caveat' },
+          },
+        },
       ],
     },
     // `min 0 max 100` declares a range; elsewhere min and max are functions.

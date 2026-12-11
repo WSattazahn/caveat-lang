@@ -158,6 +158,18 @@ export const groups = [
     notKeyword: ['state @ = 1;', 'set x = @;', 'decisions d limit 2 reopened by @;', 'decisions d limit 2 reopened by @ supporting c;'],
   },
   {
+    name: 'evidence triggers',
+    words: ['any'],
+    probe: [
+      'decisions d limit 2 reopened by @ evidence supporting c;',
+      'decisions d limit 2 reopened by @ evidence opposing c;',
+      'decisions d limit 2 reopened by @ evidence on c;',
+    ],
+    scope: 'keyword.other',
+    // A stream may be named `any`.
+    notKeyword: ['state @ = 1;', 'set x = @;', 'decisions d limit 2 reopened by @;', 'decisions d limit 2 reopened by @ supporting c;'],
+  },
+  {
     name: 'holds',
     words: ['hold', 'release'],
     probe: ['on e @ d because t;', 'on e when x @ d because latest(s);', 'proc p(e evidence) {\n  when true @ d because e;\n};'],

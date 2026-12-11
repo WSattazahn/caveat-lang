@@ -8,6 +8,8 @@ Most programs and agents act on evidence, then lose track of *why*. Later a tool
 
 Caveat is an embeddable rules language and WebAssembly runtime (Node.js, browser, MCP, Python, no npm dependencies, no Rust needed to install) built for decisions that may need taking back. Every value carries the evidence and caveats it was computed from; every committed decision freezes its exact grounds; and when evidence is withdrawn or qualified later, rules you write reopen the affected decisions without erasing history.
 
+If you know these fields: Caveat addresses a problem shared by truth maintenance, belief revision, and decision provenance (decision lineage): what should be reconsidered when evidence is corrected? Unlike a general-purpose truth-maintenance or inference engine, Caveat keeps a committed decision separately from current evidence and uses authored policy to determine what reopens. See [Related work](docs/RELATED_WORK.md) for the connections to classical truth-maintenance systems and provenance-aware computation.
+
 [Limits](docs/LIMITS.md) states up front what Caveat does **not** do (verify that evidence is true, sign saves, or authenticate who sent an event) and what it costs.
 
 > **Published release: `caveat-lang@1.7.0`** (the seventh minor release of 1.x; stable under the [1.x compatibility commitment](docs/COMPATIBILITY.md)).
@@ -21,7 +23,7 @@ Use Caveat when decisions get revisited and someone — a user, a reviewer, or a
 | Use case | What Caveat gives you | Example |
 | --- | --- | --- |
 | **Agent undo lists & tool corrections** | Withdraw a bad tool output; reopen only the actions whose frozen grounds depended on it, keeping every original reason intact | [15-minute agent undo-list tutorial](docs/tutorials/agent-undo-list/README.md) |
-| **Release, deploy & approval gates** | Record test readings, named thresholds, caveats, and explicit grants (`permitted by`) separately from grounds; reopen when a check is withdrawn or ages | [Engineering readiness](kit/examples/readiness/README.md) · [PR ledger Action](actions/pr-ledger/README.md) |
+| **Release, deploy & approval gates** | Record test readings, named thresholds, caveats, and explicit grants (`permitted by`) separately from grounds; reopen when a check is withdrawn or ages | [Engineering readiness](kit/examples/readiness/README.md) · [PR ledger Action](actions/pr-ledger/README.md) · [Stale test evidence](docs/tutorials/stale-test-evidence/README.md) |
 | **Multi-agent handoffs** | Pass a compact save to a sub-agent, enforce foreclosures (`irreversible forecloses`), hold changes mid-task, and keep sub-agent caveats on return | [Handoff example](kit/examples/handoff/README.md) |
 | **Doing the work a decision asks for** (from 1.7.0) | The task runner starts your own code for each decision waiting on work, retries it with the same key each time (so a payment service that checks the key is not charged twice), and, when retries run out, records a stop so your program can hand the request to a person; untrusted task code can run in a box that reaches only the files, clock, randomness and web sites you grant | [Task runner examples](examples/tasks/README.md) · [Runner 0.1](spec/caveat-runner-0.1.md) |
 | **Auditable decision memory** | Inspect decisions with `caveat explain`, trace forward impact with `caveat dependents`, search past ledgers with `caveat find`, or step a ledger over MCP (`caveat_dispatch`, `caveat_find`) | [Project's own ledger](ledger/README.md) · [Retracted studies](kit/examples/retractions/README.md) |
@@ -92,6 +94,7 @@ npx --no-install caveat-lang explain umbrella.cav events.jsonl
 | If you want to… | Start here |
 | --- | --- |
 | **Understand the value in 2 minutes** | [What Caveat is for](https://wsattazahn.github.io/caveat-lang/about.html) · [Why Caveat](docs/WHY_CAVEAT.md) |
+| **Compare evidence correction with TypeScript** | [Museum decision record](experiments/museum-record/README.md) |
 | **Give an agent an undo list in 15 minutes** | [An agent with an undo list (tutorial)](docs/tutorials/agent-undo-list/README.md) |
 | **Walk through Caveat step by step** | [Getting started](kit/docs/GETTING_STARTED.md) · [Worked example](kit/docs/WORKED_EXAMPLE.md) |
 | **Connect an agent over MCP (local or hosted)** | [MCP server](#mcp-server) · [MCP setup & limits](kit/docs/MCP.md) |
@@ -206,7 +209,7 @@ The package includes a local MCP server, `caveat-lang mcp`, that gives an agent 
 }
 ```
 
-A free, stateless Streamable HTTP copy of the same seven tools (running published `caveat-lang@1.7.0`) is also hosted at `https://caveat-mcp.waltersattazahn.workers.dev/mcp` ([source and limits](hosted-mcp/README.md)).
+A free, stateless Streamable HTTP copy of the same seven tools (running published `caveat-lang@1.7.0`) is also hosted at `https://caveat-mcp.waltersattazahn.workers.dev/mcp` ([source, limits and privacy](hosted-mcp/README.md)). An MCP client that supports Streamable HTTP can connect to that URL without installing the npm package. The source [registry descriptor](server.json) offers both transports for the next registry publication; changes on main do not update the already-published listing. The hosted runtime is deployed independently of npm releases and has its own request and scenario limits.
 
 | Tool | Inputs | Result |
 | --- | --- | --- |

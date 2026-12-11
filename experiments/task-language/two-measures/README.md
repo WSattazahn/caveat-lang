@@ -18,9 +18,8 @@ on its two open human/agent measures:
 >   already catch for Python and TypeScript. Both arms caught the two
 >   ledger-contradicted bugs (`R2_wrong`, `S2_wrong`) from `events.jsonl` itself,
 >   and **both arms missed `C2_wrong`** (wrong score on an unlogged external
->   document) because `.cavtask` 0.0 has not yet implemented Step 4 item 18's
->   per-try input log beside the store.
-> - **Measure 2 (Agent authoring cost on `abilities none;` tasks): decisive `.cavtask` win.**
+>   document). The reviewers did not receive per-try input logs.
+> - **Measure 2 (Agent authoring cost on `abilities none;` tasks): lower observed time and token counts for `.cavtask`.**
 >   All 9 blind first drafts passed static checks and real Caveat ledger
 >   execution on the first try (3/3 per language). Within `.cavtask` 0.0's
 >   declarative subset, `.cavtask` used **6.0×–7.6× less wall-clock time**
@@ -29,7 +28,7 @@ on its two open human/agent measures:
 >   101.7 TS / 107.3 Python).
 > - **Scope limit:** `.cavtask` 0.0 currently supports only `abilities none;`
 >   (pure request-to-report tasks without external I/O or provider reconciliation)
->   and omits per-try input provenance. Under Step 4 item 19's rule (*"recommend
+>   in this study. Under Step 4 item 19's rule (*"recommend
 >   the Caveat task language only where this shows it does better"*), `.cavtask`
 >   earns its keep today **only for compact, zero-ability declarative reporting
 >   tasks authored by agents** — not yet for auditability over plain Caveat
@@ -76,10 +75,11 @@ scratch; reported durations and output tokens are for the completed attempt.
 - **Why both arms missed `C2_wrong`:** `claim_checker.cav` records only the
   opaque identifier `"doc-v2"` in `events.jsonl`. Neither `task-binding.json`
   nor `events.jsonl` records what bytes the task actually read or how `90` was
-  derived. Solving this class of fault requires Step 4 item 18's **per-try
-  recorded inputs beside the store** — a runner-level property that would help
-  all boxed languages (Rust, C, Python, TypeScript, and `.cavtask`), not only
-  `.cavtask`.
+  derived. The 1.8 [optional input log](../../../spec/caveat-runner-0.1.md#5a-optional-per-try-boxed-input-log-try-inputsjsonl)
+  can record a boxed task's observed reads. The refund parity check compares
+  both engines' input logs, including the component digest, amounts and reports.
+  It does not reconstruct the missing document or change these historical scores.
+  A follow-up would need to provide actual input records to both review arms.
 - **One qualitative nuance (`R1_clean`):** On the clean refund control, seeing
   `abilities: []` in `task-binding.json` reassured the Arm A reviewer that
   `synthetic-450` was an intentional zero-ability mock (`CLEAN`), whereas Arm B
@@ -130,17 +130,12 @@ scratch; reported durations and output tokens are for the completed attempt.
 | **Mean (3 tasks)** | **Typed TypeScript** | **217.0s (6.0×)** | **30,438 (6.5×)** | **31,312 (6.5×)** | **101.7** | **2,893** | **3/3 (100%)** |
 | **Mean (3 tasks)** | **Typed Python** | **277.3s (7.6×)** | **35,836 (7.7×)** | **36,673 (7.6×)** | **107.3** | **2,893** | **3/3 (100%)** |
 
-### Why `.cavtask` was 6×–8× cheaper to author
-Inspecting the author transcripts explains the gap cleanly:
-- **`.cavtask` authors** spent almost no reasoning budget on host plumbing —
-  the checker enforces bounds, waiting-before-report, sender permission, and
-  payload shape directly from the `.cav` interface, so the entire solution is
-  10–11 lines.
-- **Typed TypeScript and Typed Python authors** spent 25k–41k reasoning tokens
-  defending against host-language edge cases: `Protocol` / `TypedDict` variance,
-  `Omit<P, 'revision'>` wiring, `nodenext` + `verbatimModuleSyntax` rules,
-  Python `bool`-is-a-subclass-of-`int`, `NaN`/`Infinity`, and whitespace-only
-  ground notes.
+### Interpreting the authoring observations
+
+Each submission used a different interface. The declarative checker handles
+bounds, waiting, sender permission and payload shape. The typed hosts also
+implement input validation and report plumbing. The observations do not
+isolate a cause or predict the cost of another agent or task.
 
 ### Crucial limitations to keep in mind
 1. **Single-model, `n = 1` per cell:** All runs used one strong reasoning model

@@ -86,6 +86,7 @@
     "spec/caveat-unset-states-0.1.md",
     "spec/caveat-choices-0.1.md",
     "spec/caveat-decision-windows-0.1.md",
+    "spec/caveat-evidence-triggers-0.1.md",
     "spec/caveat-runner-0.1.md",
     "docs/design/withdrawal-collector-draft.md",
     "experiments/departure-gate/WITHDRAWAL-ROOT-INVENTORY.md"

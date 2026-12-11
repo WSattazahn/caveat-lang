@@ -2,6 +2,7 @@
 // Run from any directory: node experiments/departure-gate/sweep.mjs
 import assert from 'node:assert/strict';
 import { reviewedSaveChanges, comparableSave } from './reviewed-save-changes.mjs';
+import { newerThanBaseline, modernSavePrograms, staleTestTutorial } from './baseline-programs.mjs';
 import { createHash } from 'node:crypto';
 import { copyFileSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
@@ -16,47 +17,7 @@ const originalWindows = [
   'c3-windows.cav', 'guarded-skip.cav', 'kit-explain-window.cav',
   'kit-types-window.cav', 'runtime-windows-world.cav',
 ].map(name => `experiments/departure-gate/${name}`);
-// Programs rc.15 cannot load have no rc.15 behavior to preserve. Each is
-// named here, and must retain the source construct that rc.15 refuses.
-const newerThanBaseline = {
-  'experiments/take-back-sweep/programs/guarded.cav': /\bunqualify\b/,
-  'experiments/take-back-sweep/programs/round8.cav': /\bunqualify\b/,
-  'experiments/take-back-sweep/programs/windowed.cav': /\bunqualify\b/,
-  'experiments/stabilization-trial/trial.cav': /\bunqualify\b/,
-  'docs/releases/v1.0.1-d012.cav': /\bunqualify\b/,
-  'docs/releases/v1.0.3-d020.cav': /\bunqualify\b/,
-  'kit/examples/procedure-handles/handles.cav': /\bs readings\)/,
-  'kit/examples/handoff/handoff.cav': /\birreversible\b/,
-  'experiments/false-completion-delivery/delivery.cav': /\bnoting\b/,
-  'experiments/narrowed-test-gates/required.cav': /\bnoting\b/,
-  'kit/examples/retractions/retraction.cav': /\brests_on_withdrawn\(revision\(/,
-  'experiments/prompt-injection/inbox-agent.cav': /\birreversible\b/,
-  'experiments/prompt-injection/inbox-agent-recipients.cav': /\birreversible\b/,
-  'docs/tutorials/agent-undo-list/support.cav': /\bd decisions, why evidence\)/,
-  'docs/tutorials/agent-undo-list/solutions/order-correction.cav': /\bd decisions, why evidence\)/,
-  'experiments/model-votes/votes.cav': /\bwithdraw every\b/,
-  'bench/carmack/programs/release-gate.cav': /\bunqualify\b/,
-  'kit/examples/intel-betrayal/intel.cav': /\bwithdraw every\b|\bsum\s*\(\s*for\s/,
-  'python/tests/fixtures/agents.cav': /^agent \w+ sends\b/m,
-  'kit/type-tests/senders.cav': /^agent \w+ sends\b/m,
-  'web/agents.cav': /^agent \w+ sends\b/m,
-  'scripts/review-shortlist/fixture.cav': /\bunqualify\b/,
-  'scripts/done-check/done.cav': /\bciting\b/,
-  'scripts/release-gate/release-gate.cav': /\bin_basis\b/,
-  'examples/lean-bridge/grounds.cav': /\bunqualify\b/,
-  'examples/tasks/claim-checker/claim_checker.cav': /^agent \w+ sends\b/m,
-  'examples/tasks/refund-agent/refund.cav': /^agent \w+ sends\b/m,
-  'experiments/task-language/snapshot_claim.cav': /^agent \w+ sends\b/m,
-  'experiments/task-language/two-measures/programs/grant_disbursement.cav': /^agent \w+ sends\b/m,
-  'experiments/task-language/two-measures/programs/policy_snapshot.cav': /^agent \w+ sends\b/m,
-  'experiments/task-language/two-measures/programs/tier_audit.cav': /^agent \w+ sends\b/m,
-  'examples/tasks/selective-pipeline/pipeline.cav': /^agent \w+ sends\b/m,
-  // rc.15 treats only_if as an authored numeric function and refuses the
-  // boolean argument. 1.4 began accepting this unused body through intrinsic
-  // inference; its genuine 1.4.1 save has a dedicated restore regression.
-  // The three numeric-call 1.0 fixtures remain in the exact rc.15 sweep.
-  'runtime/tests/fixtures/only-if-functions/v1.4.1-unused.cav': /\bfn only_if\(x, y\) = x \+ y;\s*fn unused\(x\) = only_if\(x > 0, 1\);/,
-};
+
 
 
 function run(command, args, options = {}) {
@@ -153,6 +114,7 @@ const allPrograms = [...new Set([...tracked, ...additions])].filter(path => !(pa
 assert.ok(allPrograms.length > 0, 'the tracked Caveat corpus must not be empty');
 const sourceDigest = () => digest(JSON.stringify(allPrograms.map(path => [path, digest(readFileSync(join(root, path)))])));
 const corpusDigest = sourceDigest();
+const modernDigests = Object.fromEntries(modernSavePrograms.map(path => [path, digest(readFileSync(join(root, path)))]));
 const noWindow = allPrograms.filter(path => !hasWindow(readFileSync(join(root, path), 'utf8')));
 const windowed = allPrograms.filter(path => hasWindow(readFileSync(join(root, path), 'utf8')));
 assert.ok(noWindow.length > 0, 'the no-window corpus must not be empty');
@@ -190,11 +152,13 @@ const sweeps = [
   ['rc16-save-sweep', executable(root, 'save_sweep'), noWindow, [8, 150]],
   ['rc15-outcome-sweep', executable(baseline, 'outcome_sweep'), windowed, [32, 400]],
   ['rc16-outcome-sweep', executable(root, 'outcome_sweep'), windowed, [32, 400]],
+  ['rc15-modern-sweep', executable(baseline, 'save_sweep'), modernSavePrograms, [8, 150]],
+  ['rc16-modern-sweep', executable(root, 'save_sweep'), modernSavePrograms, [8, 150]],
 ];
 const tasks = sweeps.map(([name, binary, programs, args]) => sweepTasks(binary, programs, args, name));
 const results = await pool(tasks.flat(), availableParallelism());
 let offset = 0;
-const [oldSave, newSave, oldOutcome, newOutcome] = sweeps.map(([name], index) => {
+const [oldSave, newSave, oldOutcome, newOutcome, oldModern, newModern] = sweeps.map(([name], index) => {
   const own = results.slice(offset, offset + tasks[index].length);
   offset += tasks[index].length;
   return record(name, own);
@@ -209,12 +173,27 @@ assert.ok(newOutcome.every((row, index) => row.startsWith(`${windowed[Math.floor
 assert.ok(newOutcome.every(row => row.includes('fatal=false')));
 assert.deepEqual(newOutcome, oldOutcome, 'windowed dispatch outcomes differ');
 assert.equal(sourceDigest(), corpusDigest, 'Caveat source bytes changed during the sweep; rerun on a stable corpus');
+// A named post-baseline example does not disappear from coverage: the
+// actual old native loader must refuse it; the current runtime completes
+// the same full save sweep. Earlier comparable rows remain unchanged.
+assert.deepEqual(oldModern, modernSavePrograms.map(path => `${path} skipped`), 'modern program unexpectedly runs on rc.15');
+assert.equal(newModern.length, modernSavePrograms.length);
+const modern = modernSavePrograms.map((path, index) => {
+  const row = newModern[index];
+  assert.ok(row.startsWith(`${path} `) && / [0-9a-f]{16} saves=1200 refused=\d+ fatal=0$/.test(row),
+    `${path}: must complete all 1,200 current-runtime saves without fatal dispatches`);
+  assert.equal(digest(readFileSync(join(root, path))), modernDigests[path], `${path}: source changed during the sweep`);
+  return { path, source_sha256: modernDigests[path], rc15: oldModern[index], current: row };
+});
+
 const report = {
   passed: true, baseline_revision: baselineRevision, baseline_source: baseline,
   current_revision: run('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim(),
   platform: process.platform, architecture: process.arch,
   source_bytes: 'Both binaries read the same current checkout; no cross-platform saved digest comparison.',
   corpus_sha256: corpusDigest,
+  modern_tutorial: modern.find(row => row.path === staleTestTutorial),
+  modern_programs: modern,
   sweep_examples: Object.fromEntries(['save_sweep', 'outcome_sweep'].map(name => [name, digest(readFileSync(join(root, `runtime/examples/${name}.rs`)))])),
   no_window: { programs: noWindow.length, executed: newSave.filter(row => row.includes(' saves=')).length, skipped: newSave.filter(row => row.endsWith(' skipped')).length, runs: 8, events: 150, sha256: digest(newSave.join('\n') + '\n') },
   windowed: { programs: windowed.length, rows: newOutcome.length, runs: 32, events: 400, sha256: digest(newOutcome.join('\n') + '\n') },

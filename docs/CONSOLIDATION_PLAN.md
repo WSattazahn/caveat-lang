@@ -527,14 +527,20 @@ npm bytes or overwrite an earlier registry entry only to make metadata agree.
    `node scripts/check-distribution.mjs --version <version>` and keep its JSON
    output. It reads npm's dist-tags and the registry's latest entry, and fails
    unless both npm channels and the registry name the version, and the
-   registry's name, package, status, description and launch arguments match
-   `server.json`. An intentional lag is passed as
+   registry's name, package, status, description, launch arguments and remote
+   transports match the tagged `server.json`. An intentional lag is passed as
    `--lag npm-next="reason"` or `--lag registry="reason"`; the reason is in the
    output. A metadata difference cannot be excused that way. Exit 2 means a
    source could not be read: the check is unavailable, not passed.
-4. **One install path.** Start the server the way the registry entry launches
+4. **Advertised transports.** Start the server the way the registry entry launches
    it (`npx -y caveat-lang@<version> mcp`, stdio), send `initialize` and
-   `tools/list`, and record the server version and tool names. On 2026-10-10
+   `tools/list`, and record the server version and tool names. For a release
+   descriptor with `remotes`, also connect to its exact Streamable HTTP URL,
+   check discovery and run the documented fictional example. Verify and record
+   the hosted runtime version separately; the Worker is independently deployed
+   and its limits are documented in [hosted-mcp/README.md](../hosted-mcp/README.md).
+   Record smoke-test timestamps and calls separately from adoption metrics.
+   On 2026-10-10
    rc.16 answered as `caveat-lang` 0.1.0-rc.16 with `caveat_validate`,
    `caveat_check`, `caveat_test`, `caveat_explain` and `caveat_dependents`.
    The registry description must stay within those tools: an authoring bridge,

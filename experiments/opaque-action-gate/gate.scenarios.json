@@ -1,0 +1,519 @@
+{
+  "schema": "caveat-scenarios/0.1",
+  "source": "gate.cav",
+  "scenarios": [
+    {
+      "id": "O01",
+      "title": "Accepted requests are not evidence for readiness",
+      "steps": [
+        {
+          "send": "request_display",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "request_catalog",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "decide_display",
+          "payload": {
+            "edition": 1
+          },
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "decide_catalog",
+          "payload": {
+            "edition": 1
+          },
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "expect": {
+            "/bindings/gate/catalog": "none",
+            "/bindings/gate/display": "none"
+          }
+        },
+        {
+          "send": "host_format",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "decide_catalog",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "decide_display",
+          "payload": {
+            "edition": 1
+          },
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "expect": {
+            "/bindings/gate/catalog": "permitted",
+            "/bindings/gate/display": "none"
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/catalog@1": {
+              "evidence": [
+                "formats@1"
+              ],
+              "caveats": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "O02",
+      "title": "Only matching host records permit exact edition",
+      "steps": [
+        {
+          "send": "host_format",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "host_rights",
+          "payload": {
+            "edition": 2
+          }
+        },
+        {
+          "send": "host_grant",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "decide_display",
+          "payload": {
+            "edition": 1
+          },
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "host_rights",
+          "payload": {
+            "edition": 1
+          },
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "invalidate_rights"
+        },
+        {
+          "send": "host_rights",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "decide_display",
+          "payload": {
+            "edition": 2
+          },
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "decide_display",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "expect": {
+            "/bindings/gate/catalog": "none",
+            "/bindings/gate/display": "permitted"
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/display@1": {
+              "evidence": [
+                "formats@1",
+                "grants@1",
+                "rights@2"
+              ],
+              "caveats": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "O03",
+      "title": "Rights correction reopens only dependent decision and preserves frozen grounds",
+      "steps": [
+        {
+          "send": "host_format",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "host_rights",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "host_grant",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "decide_catalog",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "decide_display",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/display@1": {
+              "evidence": [
+                "formats@1",
+                "grants@1",
+                "rights@1"
+              ],
+              "caveats": []
+            }
+          }
+        },
+        {
+          "send": "invalidate_rights"
+        },
+        {
+          "expect": {
+            "/bindings/gate/catalog": "permitted",
+            "/bindings/gate/display": "review"
+          }
+        },
+        {
+          "send": "decide_display",
+          "payload": {
+            "edition": 1
+          },
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/display@1": {
+              "evidence": [
+                "formats@1",
+                "grants@1",
+                "rights@1"
+              ],
+              "caveats": []
+            }
+          }
+        },
+        {
+          "send": "host_rights",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "decide_display",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "expect": {
+            "/bindings/gate/catalog": "permitted",
+            "/bindings/gate/display": "permitted"
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/display@2": {
+              "evidence": [
+                "formats@1",
+                "grants@1",
+                "rights@2"
+              ],
+              "caveats": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "O04",
+      "title": "Withdrawing consent reopens display; changed format reopens both",
+      "steps": [
+        {
+          "send": "host_format",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "host_rights",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "host_grant",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "decide_catalog",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "decide_display",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "invalidate_grant"
+        },
+        {
+          "expect": {
+            "/bindings/gate/catalog": "permitted",
+            "/bindings/gate/display": "review"
+          }
+        },
+        {
+          "send": "decide_display",
+          "payload": {
+            "edition": 1
+          },
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "host_grant",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "decide_display",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "invalidate_format"
+        },
+        {
+          "expect": {
+            "/bindings/gate/catalog": "review",
+            "/bindings/gate/display": "review"
+          }
+        },
+        {
+          "send": "decide_catalog",
+          "payload": {
+            "edition": 1
+          },
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "decide_display",
+          "payload": {
+            "edition": 1
+          },
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "host_format",
+          "payload": {
+            "edition": 0
+          }
+        },
+        {
+          "send": "decide_catalog",
+          "payload": {
+            "edition": 1
+          },
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "decide_display",
+          "payload": {
+            "edition": 1
+          },
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        }
+      ]
+    },
+    {
+      "id": "O05",
+      "title": "Changed edition cannot reuse old verification or grants",
+      "steps": [
+        {
+          "send": "host_format",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "host_rights",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "host_grant",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "decide_catalog",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "decide_display",
+          "payload": {
+            "edition": 1
+          }
+        },
+        {
+          "send": "invalidate_format"
+        },
+        {
+          "send": "host_format",
+          "payload": {
+            "edition": 2
+          }
+        },
+        {
+          "send": "decide_catalog",
+          "payload": {
+            "edition": 2
+          }
+        },
+        {
+          "send": "decide_display",
+          "payload": {
+            "edition": 2
+          },
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "invalidate_rights"
+        },
+        {
+          "send": "host_rights",
+          "payload": {
+            "edition": 2
+          }
+        },
+        {
+          "send": "decide_display",
+          "payload": {
+            "edition": 2
+          },
+          "rejected": {
+            "origin": "policy",
+            "code": "reject"
+          }
+        },
+        {
+          "send": "invalidate_grant"
+        },
+        {
+          "send": "host_grant",
+          "payload": {
+            "edition": 2
+          }
+        },
+        {
+          "send": "decide_display",
+          "payload": {
+            "edition": 2
+          }
+        },
+        {
+          "expect": {
+            "/bindings/gate/catalog": "permitted",
+            "/bindings/gate/display": "permitted"
+          }
+        },
+        {
+          "expect": {
+            "/commitment_grounds/display@2": {
+              "evidence": [
+                "formats@2",
+                "grants@2",
+                "rights@2"
+              ],
+              "caveats": []
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

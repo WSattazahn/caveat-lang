@@ -100,10 +100,16 @@ export interface BoxedRequestData {
   readonly grounds: readonly { readonly name: string; readonly value: number | null; readonly note: string | null }[];
 }
 
+export interface BoxedTryRecorder {
+  record(entry: Record<string, unknown>): void;
+  consumeBytes(wanted: number): number;
+}
+
 export interface BoxedTryHooks {
   readonly signal: AbortSignal;
   readonly waiting: () => boolean;
   readonly report: (event: string, payload?: object) => Promise<SendResult<View>>;
+  readonly tryRecorder?: BoxedTryRecorder;
 }
 
 export interface PrepareBoxTaskOptions {
@@ -118,6 +124,7 @@ export interface PreparedBoxTask {
   readonly agent: string;
   readonly answers: string;
   readonly inspection: ComponentInspection;
+  readonly componentSha256?: string;
   readonly grant: NormalizedBoxGrant;
   runPerform(request: BoxedRequestData, hooks: BoxedTryHooks): Promise<void>;
   runLookup(request: BoxedRequestData, hooks: BoxedTryHooks): Promise<void>;

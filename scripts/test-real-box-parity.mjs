@@ -148,6 +148,61 @@ async function testSecondMemoryRefused(dir) {
   console.log('D119: Jco and Wasmtime both refuse a second linear memory in one try.');
 }
 
+// Optional per-try boxed input log (caveat-try-inputs/0.1): Jco and Wasmtime
+// must write the exact same try-inputs.jsonl bytes alongside events.jsonl and
+// runner.json when recordTryInputs / record_try_inputs is enabled.
+async function testTryInputsParity(dir, component, taskSha = null) {
+  const storeDirectory = join(dir, 'try-inputs');
+  const program = await readUtf8(source);
+  const guest = taskSha ? await checkedComponent(component, program, 'payments') : component;
+  const runner = await openRunner({
+    runtime: await loadRuntimeFromDirectory(process.env.CAVEAT_TEST_RUNTIME),
+    source: program,
+    store: await fileStore(storeDirectory),
+    agent: 'runner', generateKey: request => 'real-' + request.id,
+    recordTryInputs: true,
+    box: createJcoBox({ jco }),
+    tasks: [{
+      agent: 'payments', answers: 'refund', start: 'refund_started', stop: 'refund_stopped',
+      attempts: 1, timeout: 15000, component: guest, grant: {},
+    }],
+  });
+  let result;
+  try {
+    for (const [order, amount] of [['T-1', 500], ['T-1-corrected', 450]]) {
+      assert.equal((await runner.send('request_refund', { order, amount }, { agent: 'support' })).accepted, true);
+      assert.equal((await runner.send('approve', { order }, { agent: 'manager' })).accepted, true);
+      await runner.idle();
+      assert.equal(runner.view().bindings.refund.status, 'paid or failed', 'Jco must settle with recordTryInputs');
+    }
+    result = { view: runner.view(), explain: await runner.explain() };
+  } finally {
+    await runner.close();
+  }
+  for (const filename of ['events.jsonl', 'runner.json', 'try-inputs.jsonl']) {
+    result[filename] = (await readFile(join(storeDirectory, filename))).toString('hex');
+  }
+  const pythonResult = JSON.parse(runPython(taskSha ? 'checked-try-inputs' : 'try-inputs', source, component));
+  assert.deepEqual(pythonResult, result, 'try-inputs.jsonl: Jco and Wasmtime must write the exact same bytes');
+  const records = Buffer.from(result['try-inputs.jsonl'], 'hex').toString('utf8').trim().split('\n').map(l => JSON.parse(l));
+  assert.equal(records.length, 2);
+  for (const [index, record] of records.entries()) {
+    assert.equal(record.schema, 'caveat-try-inputs/0.1');
+    assert.equal(record.truncated, false);
+    if (taskSha) {
+      const amount = [500, 450][index];
+      assert.equal(record.component_sha256, taskSha);
+      assert.equal(record.request.value, amount);
+      const reports = record.inputs.filter(entry => entry.op === 'report');
+      assert.equal(reports.length, 1);
+      assert.equal(reports[0].event, 'refunded');
+      assert.equal(reports[0].outcome, 'accepted');
+      assert.deepEqual(reports[0].payload, { revision: index + 1, receipt: 'synthetic-' + amount, amount });
+    }
+  }
+  console.log('try-inputs.jsonl: Jco and Wasmtime write the exact same bytes.');
+}
+
 // The WASI guest (fixtures/real-box-parity/rust-wasi) under a grant of a
 // read-only and a read-write folder, the clock, random numbers and three web
 // origins. Both engines start from the same folders and must write the same
@@ -273,6 +328,7 @@ try {
     runPython('compile', join(fixtures, 'receipt.wat'), component);
     await testGuest(dir, component, 'WAT', ['real-engine-fixture', 'real-engine-fixture']);
     await testSecondMemoryRefused(dir);
+    await testTryInputsParity(dir, component);
   } else {
     const receipts = ['synthetic-500', 'synthetic-450'];
     const rust = await testGuest(dir, resolve(guests[0]), 'Rust', receipts);
@@ -283,6 +339,7 @@ try {
       const task = await testGuest(dir, resolve(guests[2]), 'Task-language', receipts);
       assert(![rust.sha256, c.sha256].includes(task.sha256), 'task interpreter must be a separate component');
       assert.deepEqual(task.result, rust.result, 'all six runs must agree');
+      await testTryInputsParity(dir, resolve(guests[2]), task.sha256);
       console.log('Caveat task, Rust and C x Jco and Wasmtime: 6/6 agree on records and explanations.');
     }
     console.log('Rust and C × Jco and Wasmtime: 4/4 agree on events.jsonl, runner.json, view and explain.');

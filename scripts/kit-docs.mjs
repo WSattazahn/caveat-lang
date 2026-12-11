@@ -10,7 +10,7 @@ export const KIT_DOCUMENTS = [
   'README.md', 'docs/README.md', 'docs/GETTING_STARTED.md', 'docs/REFERENCE.md',
   'docs/WORKED_EXAMPLE.md', 'docs/NAMES.md', 'docs/AGENT_START.md', 'docs/AUTHORING_CARD.md', 'docs/MCP.md', 'docs/HISTORY.md',
   'docs/STARTER.md', 'examples/agent-evidence/README.md', 'examples/agent-evidence/QUALIFICATION.md',
-  'examples/agent-evidence/BRANCHING.md', 'examples/readiness/README.md',
+  'examples/agent-evidence/BRANCHING.md', 'examples/readiness/README.md', 'examples/task-runner/README.md',
 ];
 
 const BLOCKS = {
@@ -167,6 +167,17 @@ export function checkRegistryIdentity(manifest, server) {
   return { name: MCP_SERVER_NAME, version };
 }
 
+// Current descriptors advertise both transports. Keep the hosted endpoint in
+// sync with the already shipped Codex plugin, and keep the local identity check
+// usable for historical, stdio-only release descriptors.
+export function checkHostedRegistryTransport(server, plugin) {
+  const url = 'https://caveat-mcp.waltersattazahn.workers.dev/mcp';
+  assert.deepEqual(server.remotes, [{ type: 'streamable-http', url }],
+    'server.json: expected exactly the public Streamable HTTP endpoint');
+  assert.equal(plugin.mcpServers?.['caveat-lang']?.url, url,
+    'Codex MCP configuration must use the same hosted endpoint');
+}
+
 export async function checkPackageDocuments(directory, { write = false } = {}) {
   const manifest = JSON.parse(await readFile(path.join(directory, 'package.json'), 'utf8'));
   const reports = [];
@@ -190,5 +201,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   console.log(`Checked ${links.length} README links against the files tracked in the repository.`);
   const server = JSON.parse(await readFile(path.join(kit, '..', 'server.json'), 'utf8'));
   const registry = checkRegistryIdentity(JSON.parse(await readFile(path.join(kit, 'package.json'), 'utf8')), server);
-  console.log(`Checked the MCP server name ${registry.name} and version ${registry.version} in kit/package.json and server.json.`);
+  const plugin = JSON.parse(await readFile(path.join(kit, '..', 'plugins', 'caveat', '.codex-plugin', 'mcp.json'), 'utf8'));
+  checkHostedRegistryTransport(server, plugin);
+  console.log(`Checked the MCP server name ${registry.name}, version ${registry.version}, and hosted endpoint.`);
 }

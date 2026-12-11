@@ -30,6 +30,7 @@ Usage:
                             [--grant-dir <agent>=<ro|rw>:<host_dir>:<guest_dir>]...
                             [--grant-clock <agent>]... [--grant-random <agent>]...
                             [--allow-loopback-http <agent>]...
+                            [--record-try-inputs]
                             --store <dir> [--agent <name>] [--http <port>] [--allow-close] <program.cav>
 """
 
@@ -79,6 +80,7 @@ def _parse_args(argv: Sequence[str]) -> Dict[str, Any]:
         "grant_clock": [],
         "grant_random": [],
         "allow_loopback_http": [],
+        "record_try_inputs": False,
         "store": None,
         "agent": None,
         "http": None,
@@ -126,6 +128,9 @@ def _parse_args(argv: Sequence[str]) -> Dict[str, Any]:
                 raise ValueError("--allow-loopback-http requires an agent name")
             options["allow_loopback_http"].append(argv[index + 1])
             index += 2
+        elif arg == "--record-try-inputs":
+            options["record_try_inputs"] = True
+            index += 1
         elif arg == "--store":
             if index + 1 >= len(argv):
                 raise ValueError("--store requires a directory path")
@@ -332,6 +337,7 @@ def run_cli(argv: Optional[Sequence[str]] = None) -> int:
                 generate_key=generate_key,
                 box=box,
                 protected_paths=protected_paths,
+                record_try_inputs=bool(options["record_try_inputs"]),
                 on_error=_write_run_failure,
             )
         else:
@@ -343,6 +349,7 @@ def run_cli(argv: Optional[Sequence[str]] = None) -> int:
                 generate_key=generate_key,
                 box=box,
                 protected_paths=protected_paths,
+                record_try_inputs=bool(options["record_try_inputs"]),
                 on_error=_write_run_failure,
             )
             try:

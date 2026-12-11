@@ -1,6 +1,6 @@
 # CAVEAT Evidence Triggers 0.1 — reopen a decision when new evidence on its claim arrives
 
-**Status:** not part of the [compatibility commitment](../docs/COMPATIBILITY.md#what-is-not-stable); it may change in any release. Proposed for 1.5 and not implemented: it becomes stable when a 1.x release ships it. It adds to
+**Status:** not part of the [compatibility commitment](../docs/COMPATIBILITY.md#what-is-not-stable); it may change in any release. Draft for 1.8: it becomes stable when a 1.x release ships it. It adds to
 [Reopening Triggers 0.1](caveat-reopening-triggers-0.1.md) and
 [Changed Triggers 0.1](caveat-changed-triggers-0.1.md); it changes no
 program that loads today.
@@ -116,14 +116,36 @@ have triggered the reopening is still refused.
   carries, not what it rests on. [Late Qualification 0.1](caveat-late-qualification-0.1.md)
   already shows it on current values.
 
-## Implementation (when scheduled)
+## Implementation
 
-- The runtime trigger table gains claim-keyed entries for reveals, beside
-  the stream-keyed ones, and the restore check gains the reveal case.
-- A corpus sweep confirms that no tracked program changes. A save sweep over
-  all tracked programs gives the same digest before and after.
-- Scenario cases named after this profile: supporting, opposing and `on`;
-  a repeated reveal; a renewed occurrence; a neutral reveal; a trigger inside
-  a procedure; restore of a triggered reopening.
-- The kit reference, the authoring guide and the VS Code grammar name the
-  form.
+- `runtime/src/reactive.rs` adds `ReopeningTrigger::Evidence` and claim-keyed
+  trigger indexing (`reopening_triggers_by_claim`), running matching triggers
+  after a first-observation `Effect::Reveal` in series name order with the
+  reveal's guard; `runtime/src/link.rs` keeps `any` bare only where it leads an
+  evidence trigger (preserving UTF-8 byte offsets and module-local streams
+  named `any`); `runtime/src/reactive_check.rs` updates C002;
+  `runtime/src/reactive_reach.rs`, `runtime/src/reactive_releases.rs` and
+  `runtime/src/reactive_save.rs` update history reach, release bounds and
+  restore validation.
+- `runtime/tests/evidence_triggers.rs` and `runtime/tests/modules.rs` cover the
+  `brenodil_stroke` example, `supporting`/`opposing`/`on`, deduplication,
+  repeated/neutral/declared/second-claim reveals, renewed occurrences,
+  procedures and guard inheritance, holds and `journal window`, `work_limit`
+  atomic rollback, C002, module linking with shadowed `any`, and save/restore
+  including forged-save refusals.
+- `kit/test/evidence-triggers.test.mjs` runs scenario cases (`ET01`–`ET06`)
+  covering supporting/opposing/`on`, repeated reveals, renewed occurrences,
+  neutral reveals, procedure triggers, and save/restore (`resume: true`), plus
+  `explain`, `dependents` and `check` C002 over WebAssembly.
+- `kit/docs/REFERENCE.md`, `kit/docs/README.md`, `docs/AI_AUTHORING.md` and
+  `editors/vscode/scripts/build-grammar.mjs` document and highlight the form.
+- Corpus and save sweeps confirmed no existing tracked program changed: CI's
+  `rc.15 compatibility and departure gates` passed on PR #567 and the review
+  sweep across all 228 tracked `.cav` programs (check output, seeded runs,
+  saves/restores and final snapshots) was byte-for-byte identical.
+
+## Changes
+
+- 2026-10-31: proposed as a draft specification.
+- 2026-12-08 (draft, implemented for 1.8): implemented across `runtime/`,
+  `kit/test/` and `editors/vscode/`.

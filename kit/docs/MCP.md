@@ -153,10 +153,17 @@ covers only this call.
 
 A save binds its exact source: with any other source, or text that is not a
 save, the call returns `exitCode: 2` with `restored: false` and the restore
-error. Restoring never repairs a save or checks its history; to change the
-program, replay the events against the new source instead. A fatal event stops
-the step with `exitCode: 1` and returns the explanation and save of the last
-good state. A save is limited to 2 MiB in both directions.
+error. Restoring never repairs a save. A successful restore (`restored: true`)
+means the restore checks passed, not that the recorded events or decisions
+actually happened. Keep the original save text in host-controlled storage
+and retain an independently protected event log when you need to audit
+the history. The source digest is not a signature; restore does not
+authenticate the history or grant permission to act. See the
+[restore trust boundary](https://github.com/WSattazahn/caveat-lang/blob/main/docs/RESTORE_TRUST_BOUNDARY.md).
+
+To change the program, replay the events against the new source instead.
+A fatal event stops the step with `exitCode: 1` and returns the explanation
+and save of the last good state. A save is limited to 2 MiB in both directions.
 
 A save that a release wrote of a bundle whose modules use `hold` or
 `release` may need its history named: where releases before 1.2.0 and

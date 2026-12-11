@@ -272,6 +272,68 @@ Restoring a store from an older backup forgets starts recorded since that
 backup; a person restores one only after checking external services for work
 done since the backup.
 
+### 5a. Optional per-try boxed input log (`try-inputs.jsonl`)
+
+When opened with `recordTryInputs: true` (JavaScript), `record_try_inputs=True`
+(Python), or `--record-try-inputs` on `caveat run` / `python -m caveat_lang run`,
+the runner keeps an append-only JSONL record of every boxed WebAssembly try
+(`perform` and `lookup`) in `try-inputs.jsonl` beside `events.jsonl` and
+`runner.json` (via `store.appendTryInput` / `store.append_try_input`). When the
+option is off (the default), no `try-inputs.jsonl` file is created and existing
+store bytes are unchanged.
+
+Each completed or terminated boxed try appends one compact JSON line:
+
+```json
+{
+  "schema": "caveat-try-inputs/0.1",
+  "id": "check@2",
+  "series": "check",
+  "revision": 2,
+  "key": "check:2:k2",
+  "agent": "judge",
+  "step": "perform",
+  "attempt": 1,
+  "component_sha256": "<64-char lowercase hex or null>",
+  "grant": { "http": [], "dirs": [{ "guest": "/docs", "mode": "ro" }], "clock": false, "random": false, "memory_mb": 64 },
+  "request": { "id": "check@2", "revision": 2, "key": "check:2:k2", "value": 2, "grounds": [] },
+  "outcome": "returned",
+  "inputs": [
+    { "seq": 1, "op": "waiting", "result": true },
+    { "seq": 2, "op": "fs_open", "dir": "/docs", "path": "doc-v2.txt", "mode": "r", "ok": true, "fd": 1 },
+    { "seq": 3, "op": "fs_read", "dir": "/docs", "path": "doc-v2.txt", "offset": 0, "ok": true, "eof": false, "bytes": 49, "sha256": "...", "utf8": "..." },
+    { "seq": 4, "op": "report", "event": "claim_judged", "payload": { "revision": 2, "confidence": 10 }, "outcome": "accepted" }
+  ],
+  "truncated": false
+}
+```
+
+- **Recorded operations:** `waiting`, `report` (with stamped `revision` and
+  `accepted` / `refused` + rejection), granted filesystem calls (`fs_stat`,
+  `fs_readdir`, `fs_open`, `fs_read`, `fs_write`, `fs_close`, `fs_mkdir`,
+  `fs_unlink` — naming only guest mount paths, never host paths), granted HTTP
+  calls (`http`, with sensitive HTTP headers such as `Authorization`,
+  `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `*Api-Key*` including
+  `X-Goog-Api-Key`, `*Token*`, `*Secret*`, `*Password*`, `*Credential*`,
+  `*Signature*`, `*Session*`, URL userinfo, and sensitive URL query/fragment
+  parameters such as `key`, `api_key`, `access_token`, `token`, `secret`,
+  `password`, `sig`, `signature`, `credential`, `session` redacted to
+  `"[REDACTED]"`), and granted clock/random calls (`clock_wall`,
+  `clock_monotonic`, `random_bytes`, `insecure_seed`).
+- **Byte encoding and hard bounds:** Captured byte payloads always record the
+  full byte count (`bytes`) and SHA-256 of the full bytes (`sha256`), plus
+  inline `utf8` (for valid UTF-8 without NUL bytes) or `base64` capped at
+  64 KiB per call (`bytes_truncated: true` when clipped). Every field of every
+  recorded entry (URLs, headers, file paths, directory entries, reports,
+  captured bodies, and JSON framing) counts against a hard 256 KiB total UTF-8
+  line budget per try, and each try records at most 256 calls; calls that
+  exceed either bound are omitted and counted in `omitted_events` with
+  `truncated: true`.
+- **Replay and failure isolation:** Neither the Caveat runtime, `caveat explain`
+  nor `openRunner` startup ever reads `try-inputs.jsonl`. A failed append to
+  `try-inputs.jsonl` is reported via `onError` / `on_error` (`step: 'try_inputs'`)
+  and does not alter `events.jsonl` or `runner.json`.
+
 ## 6. Library APIs (`caveat-lang/run` and `caveat_lang.run`)
 
 ### JavaScript (`caveat-lang/run`)
@@ -280,6 +342,7 @@ Exports of `caveat-lang/run` (`kit/lib/run.mjs`, `kit/lib/run.d.mts`):
 
 - `RUNNER_STATE_SCHEMA = 'caveat-runner-state/0.1'`
 - `RUN_SCHEMA = 'caveat-run/0.1'`
+- `TRY_INPUTS_SCHEMA = 'caveat-try-inputs/0.1'`
 - `RunnerError` (`kind`: `'config' | 'store' | 'source' | 'agent' | 'fatal' | 'closed' | 'unknown'`)
 - `openRunner(options): Promise<CaveatRunner>` (accepts optional `box` from
   `caveat-lang/box` and `protectedPaths` when any task supplies `component` +

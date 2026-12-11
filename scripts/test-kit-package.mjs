@@ -4,11 +4,12 @@
 // session library in a browser, the packaged getting-started guide and worked
 // example followed step by step from an empty directory, and the packaged
 // agent-evidence example's Python tests, which need Python 3.9 or later. Run
-// after `npm run build`. The pinned CLI collision check also needs npm registry
-// access (or a primed cache); third-party lifecycle scripts are disabled.
+// after `npm run build`. The rc.15 reference can be supplied as a local
+// tarball; the separately pinned CLI collision check needs npm registry
+// access (or a primed cache). Third-party lifecycle scripts are disabled.
 //
 //   node scripts/test-kit-package.mjs            PLAYWRIGHT_CHANNEL=chrome uses an installed Chrome
-//   node scripts/test-kit-package.mjs --no-browser
+//   node scripts/test-kit-package.mjs --no-browser --rc15-tarball /path/to/caveat-lang-0.1.0-rc.15.tgz
 //
 // In CI the runtime comes from the Linux build, and the job keeps the tested
 // tarball with this report, build-info.json and SHA256SUMS. Publishing it is
@@ -27,6 +28,11 @@ import { runCallerTests } from '../kit/test/python.mjs';
 import { checkCliCollision, installedCommand } from './test-cli-collision.mjs';
 import { checkMcpClient, checkMcpStatelessProbe } from './test-mcp-client.mjs';
 import { checkPackageDocuments, installationCommands, packageIdentity } from './kit-docs.mjs';
+import { scanCapabilities, tarballFiles, documentedCapabilities, DECLARED_CAPABILITIES, CAPABILITIES } from './kit-capabilities.mjs';
+
+import { checkKitCompatibility, kitPackageOptions } from './kit-compatibility.mjs';
+
+const options = kitPackageOptions(process.argv.slice(2));
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const kit = path.join(root, 'kit');
@@ -77,11 +83,13 @@ const HANDOFF = ['README.md', 'handoff.cav', 'handoff.scenarios.json', 'host.mjs
 const INTEL = ['README.md', 'intel.cav', 'intel.scenarios.json', 'host.mjs'].map(file => `examples/intel-betrayal/${file}`);
 // The retracted-studies example (1.4): a program, its timeline and its scenarios.
 const RETRACTIONS = ['README.md', 'retraction.cav', 'retraction.events.jsonl', 'retraction.scenarios.json'].map(file => `examples/retractions/${file}`);
+// A dependency-free live JavaScript task, exercised through the installed CLI.
+const TASK_RUNNER = ['README.md', 'labels.cav', 'labels.scenarios.json', 'tasks.mjs', 'run.mjs'].map(file => `examples/task-runner/${file}`);
 // The kit's own documents link to repository files where the repository keeps
 // them, so the links work on GitHub. Packing writes each one in its packed
 // form, its links to copied files pointing into docs/reference/, and puts the
 // committed source back afterwards.
-const PACKED_KIT_DOCS = [...KIT_DOCS, ...EXAMPLE_FILES, ...READINESS, ...PROCEDURE_HANDLES, ...HANDOFF, ...INTEL, ...RETRACTIONS].filter(file => file.endsWith('.md'));
+const PACKED_KIT_DOCS = [...KIT_DOCS, ...EXAMPLE_FILES, ...READINESS, ...PROCEDURE_HANDLES, ...HANDOFF, ...INTEL, ...RETRACTIONS, ...TASK_RUNNER].filter(file => file.endsWith('.md'));
 const packedKitDoc = (file, text) => packageLinks(text, { from: `kit/${file}`, shipped });
 const kitDocSources = new Map();
 
@@ -167,7 +175,7 @@ try {
     ...LIBRARY.flatMap(name => [`lib/${name}.mjs`, `lib/${name}.d.mts`]),
     'templates/events.jsonl', 'templates/umbrella.cav', 'templates/umbrella.scenarios.json',
     'runtime/build-info.json', ...RUNTIME_FILES.map(file => `runtime/${file}`),
-    ...KIT_DOCS, ...EXAMPLE_FILES, ...SMALL_EXAMPLES, ...READINESS, ...PROCEDURE_HANDLES, ...HANDOFF, ...INTEL, ...RETRACTIONS, ...STAGED_DOCS.map(([, target]) => target),
+    ...KIT_DOCS, ...EXAMPLE_FILES, ...SMALL_EXAMPLES, ...READINESS, ...PROCEDURE_HANDLES, ...HANDOFF, ...INTEL, ...RETRACTIONS, ...TASK_RUNNER, ...STAGED_DOCS.map(([, target]) => target),
   ].sort(), 'the tarball holds exactly the library and its types, command, runtime, documentation, examples, license and notices');
   const packed = JSON.parse(npm(['pack', '--json', '--pack-destination', run], kit))[0];
   assert.equal(packed.filename, `${manifest.name}-${manifest.version}.tgz`);
@@ -178,6 +186,14 @@ try {
     private: manifest.private === true,
     tarball: packed.filename, size: bytes.length, sha256: sha256(bytes), files,
   });
+  // Check actual packed executable files now, not only the files already
+  // listed in the declarations. A local package test must catch new usage
+  // before the separate security audit runs.
+  const capabilities = scanCapabilities(tarballFiles(tarball));
+  assert.deepEqual(capabilities.failures, [], 'packed file capabilities must match the declared table');
+  const documented = documentedCapabilities(await readFile(path.join(root, 'docs/PACKAGE_SECURITY.md'), 'utf8'));
+  for (const name of CAPABILITIES) assert.deepEqual(documented[name], [...DECLARED_CAPABILITIES[name]].sort(), name);
+  report.checks.declaredCapabilities = { passed: true, found: capabilities.found };
   // The build that produced the packed runtime, kept beside the tarball.
   await copyFile(path.join(dist, 'build-info.json'), path.join(run, 'build-info.json'));
 } finally {
@@ -190,6 +206,11 @@ try {
 await writeFile(path.join(consumer, 'package.json'), `${JSON.stringify({ name: 'kit-consumer', private: true, type: 'module' }, null, 2)}\n`);
 npm(['install', tarball, '--offline', '--ignore-scripts', '--no-audit', '--no-fund'], consumer);
 const installed = path.join(consumer, 'node_modules', manifest.name);
+// The old package is a pinned, verified reference, never a dependency of
+// the candidate. Catch eligibility mistakes during the local package gate.
+Object.assign(report.checks, await checkKitCompatibility({
+  root, consumer, installed, localBaseline: options.localBaseline, npm,
+}));
 for (const file of ['thermostat_history.cav', 'thermostat_history.scenarios.json']) {
   await copyFile(path.join(installed, 'docs', 'reference', 'examples', file), path.join(consumer, file));
 }
@@ -475,6 +496,29 @@ assert.deepEqual(readinessReport.steps.map(step => step.step),
   ['approve', 'unrelated', 'restart', 'reopen', 'unchanged', 'refusal', 'storage_failure', 'new_approval', 'history']);
 report.checks.readiness = { scenarios: 4, departed: readinessReport.steps.at(-1).departed };
 
+// A fresh installed consumer runs the packaged task example. This is not a
+// replay of hand-authored answer events: the real JavaScript task calculates
+// both answers, and the example verifies the stored record and restart.
+const taskRunner = path.join(installed, 'examples', 'task-runner');
+const taskScenarios = node([path.join(installed, 'bin', 'caveat.mjs'), 'test', path.join(taskRunner, 'labels.scenarios.json')], consumer);
+assert.equal(taskScenarios.status, 0, taskScenarios.stdout + taskScenarios.stderr);
+assert.match(taskScenarios.stdout, /2 passed, 0 failed/);
+const taskRuns = [];
+for (const [labels, sheets] of [[11, 3], [16, 4]]) {
+  const result = node([path.join(taskRunner, 'run.mjs'), `task-runner-${labels}`, String(labels)], consumer);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const observed = JSON.parse(result.stdout);
+  assert.deepEqual(observed, {
+    labels, sheets, events: 3, attempts: 1,
+    decisionGround: 'label_counts@1', outcomeGround: 'sheet_counts@1',
+    restartUnchanged: true, replayMatches: true,
+    runtime: commandReports.caveat.health.runtime.identity,
+  });
+  taskRuns.push(observed);
+}
+report.checks.taskRunner = { scenarios: 2, runs: taskRuns };
+
+
 // The handoff example as its README runs it: the folder copied out of the
 // installed package, its scenarios, then host.mjs on caveat-lang/handoff.
 const handoff = path.join(consumer, 'handoff');
@@ -627,7 +671,7 @@ report.checks.agentEvidenceRc7 = { python: rc7Called.python, tests: Number(/^Ran
 
 
 // The session library and runner in a browser, loaded from the installed package.
-if (!process.argv.includes('--no-browser')) {
+if (!options.noBrowser) {
   const outcome = await checkKitInBrowser({ root: consumer, kit: `/node_modules/${manifest.name}/lib/`, runtime: `/node_modules/${manifest.name}/runtime/`, examples: '/' });
   assertBrowserResults(outcome);
   report.checks.browser = outcome.browser;

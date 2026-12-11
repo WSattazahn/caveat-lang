@@ -1,0 +1,7 @@
+{"event":"request_check","payload":{"version":1,"doc":"doc-v1"},"agent":"host"}
+{"event":"check_started","payload":{"revision":1,"key":"check:1:k1"},"agent":"runner"}
+{"event":"claim_judged","payload":{"confidence":90,"revision":1},"agent":"judge"}
+{"event":"document_changed","payload":{},"agent":"host"}
+{"event":"request_check","payload":{"version":2,"doc":"doc-v2"},"agent":"host"}
+{"event":"check_started","payload":{"revision":2,"key":"check:2:k2"},"agent":"runner"}
+{"event":"claim_judged","payload":{"confidence":90,"revision":2},"agent":"judge"}

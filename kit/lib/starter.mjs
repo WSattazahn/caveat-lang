@@ -654,6 +654,7 @@ export function memoryStore() {
   let checkpoint = null;
   const chunks = [];
   const log = [];
+  const tryInputs = [];
   let runnerState = null;
   let locked = false;
   return {
@@ -664,6 +665,8 @@ export function memoryStore() {
     async appendChunks(list) { for (const chunk of list) chunks.push(structuredClone(chunk)); },
     async readLog() { return [...log]; },
     async appendLog(line) { log.push(String(line)); },
+    async readTryInputs() { return [...tryInputs]; },
+    async appendTryInput(line) { tryInputs.push(String(line)); },
     async readRunnerState() { return runnerState; },
     async writeRunnerState(text) { runnerState = text; },
     async acquireLock() {

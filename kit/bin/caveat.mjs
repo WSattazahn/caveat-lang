@@ -59,6 +59,7 @@ Usage:
                   [--grant-dir <agent>=<ro|rw>:<host_dir>:<guest_dir>]...
                   [--grant-clock <agent>]... [--grant-random <agent>]...
                   [--allow-loopback-http <agent>]...
+                  [--record-try-inputs]
                   --store <dir> [--agent <name>] [--http <port>] [--allow-close] <program.cav>
   caveat-lang init [<directory>]
   caveat-lang doctor [--runtime <dir>] [--json]
@@ -232,6 +233,8 @@ into a directory (default: the current one). It refuses to overwrite a file.
                    (run, repeatable) grant wasi:random to a boxed component
   --allow-loopback-http <agent>
                    (run, repeatable) allow explicit 127.0.0.1 / [::1] plain HTTP origins for a boxed component
+  --record-try-inputs
+                   (run) record each boxed try's request, ability inputs, waiting checks and reports in try-inputs.jsonl beside the store
   --store <dir>    (run) directory for the log-backed store and runner state
   --agent <name>   (run) override or supply the runner's declared agent name
   --json           print the machine report instead of text
@@ -275,13 +278,13 @@ const COMMANDS = {
 };
 
 // Which command takes each option, as parseArguments reads them.
-const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--log', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--tasks', '--component', '--grant-http', '--grant-dir', '--grant-clock', '--grant-random', '--allow-loopback-http', '--store', '--agent', '--runtime', '--withdrawals', '--later-caveats', '--lineage-notes'];
+const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--log', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--tasks', '--component', '--grant-http', '--grant-dir', '--grant-clock', '--grant-random', '--allow-loopback-http', '--record-try-inputs', '--store', '--agent', '--runtime', '--withdrawals', '--later-caveats', '--lineage-notes'];
 function optionFor(option, command) {
   return ({
     '--json': !['replay', 'serve', 'run', 'init', 'mcp'].includes(command),
     '--python': command === 'types',
     '--all': command === 'review', '--summary': command === 'review', '--strict': command === 'check', '--unused': command === 'check', '--names': command === 'check', '--records': command === 'check', '--save': command === 'check',
-    '--from': command === 'types', '--state': command === 'serve', '--log': command === 'serve', '--restore-module-bindings': command === 'serve', '--http': command === 'serve' || command === 'run', '--allow-restore': command === 'serve', '--allow-drain-archive': command === 'serve', '--allow-close': command === 'serve' || command === 'run', '--tasks': command === 'run', '--component': command === 'run', '--grant-http': command === 'run', '--grant-dir': command === 'run', '--grant-clock': command === 'run', '--grant-random': command === 'run', '--allow-loopback-http': command === 'run', '--store': command === 'run', '--agent': command === 'run', '--runtime': command !== 'init',
+    '--from': command === 'types', '--state': command === 'serve', '--log': command === 'serve', '--restore-module-bindings': command === 'serve', '--http': command === 'serve' || command === 'run', '--allow-restore': command === 'serve', '--allow-drain-archive': command === 'serve', '--allow-close': command === 'serve' || command === 'run', '--tasks': command === 'run', '--component': command === 'run', '--grant-http': command === 'run', '--grant-dir': command === 'run', '--grant-clock': command === 'run', '--grant-random': command === 'run', '--allow-loopback-http': command === 'run', '--record-try-inputs': command === 'run', '--store': command === 'run', '--agent': command === 'run', '--runtime': command !== 'init',
     '--withdrawals': command === 'check', '--later-caveats': command === 'explain', '--lineage-notes': command === 'explain',
   })[option];
 }
@@ -308,7 +311,7 @@ function parseArguments(argv) {
   if ((command === '--version' || command === '-v' || command === 'version') && rest.length === 0) return { command: 'version' };
   if (!command || command === 'help' || command === '--help' || command === '-h') return { command: 'help' };
   if (!Object.hasOwn(COMMANDS, command)) return { error: `unknown command ${command}${nearest(command, [...Object.keys(COMMANDS), 'help', 'version'])}` };
-  const options = { command, files: [], all: false, summary: false, json: false, python: false, strict: false, unused: false, names: false, records: false, withdrawals: false, laterCaveats: false, lineageNotes: false, save: null, runtime: null, from: null, state: null, log: null, restoreModuleBindings: null, http: null, httpAllow: [], tasks: null, components: [], grantHttp: [], grantDirs: [], grantClock: [], grantRandom: [], allowLoopbackHttp: [], store: null, agent: null };
+  const options = { command, files: [], all: false, summary: false, json: false, python: false, strict: false, unused: false, names: false, records: false, withdrawals: false, laterCaveats: false, lineageNotes: false, save: null, runtime: null, from: null, state: null, log: null, restoreModuleBindings: null, http: null, httpAllow: [], tasks: null, components: [], grantHttp: [], grantDirs: [], grantClock: [], grantRandom: [], allowLoopbackHttp: [], recordTryInputs: false, store: null, agent: null };
   for (let index = 0; index < rest.length; index++) {
     const argument = rest[index];
     if (argument === '--json' && !['replay', 'serve', 'run', 'init', 'mcp'].includes(command)) options.json = true;
@@ -387,6 +390,9 @@ function parseArguments(argv) {
       const value = rest[++index];
       if (!value) return { error: '--allow-loopback-http needs an agent name' };
       options.allowLoopbackHttp.push(value);
+    }
+    else if (argument === '--record-try-inputs' && command === 'run') {
+      options.recordTryInputs = true;
     }
     else if (argument === '--store' && command === 'run') {
       options.store = rest[++index];
@@ -1282,6 +1288,7 @@ async function runProgram(options) {
         program: path.resolve(program),
         ...(options.tasks ? { tasks: path.resolve(options.tasks) } : {}),
       },
+      recordTryInputs: options.recordTryInputs,
       ...(typeof exported?.generateKey === 'function' ? { generateKey: exported.generateKey } : {}),
       onError: writeRunFailure,
     });

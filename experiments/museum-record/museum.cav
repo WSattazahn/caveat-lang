@@ -1,0 +1,52 @@
+scene "A museum's decisions retain their original evidence.";
+
+evidence catalog from "the artifact catalog";
+evidence condition from "the conservator's report";
+evidence review from "the catalog review";
+
+readings catalog_rec from catalog limit 8;
+readings condition_rec from condition limit 8;
+renewable review limit 8;
+decisions lending limit 4;
+decisions cleaning_plan limit 4;
+
+event inspect_catalog;
+event inspect_condition;
+event approve_loan;
+event schedule_cleaning;
+event correct_catalog item min 1 max 8;
+
+on inspect_catalog when history_count(catalog_rec) >= 8 reject "Catalog history is full.";
+on inspect_catalog sample catalog_rec = 1;
+on inspect_condition when history_count(condition_rec) >= 8 reject "Condition history is full.";
+on inspect_condition sample condition_rec = 1;
+
+on approve_loan when not has_sample(catalog_rec) reject "Inspect the catalog first.";
+on approve_loan when withdrawn(latest(catalog_rec)) reject "Inspect the corrected catalog first.";
+on approve_loan when committed(lending) and not reopened(lending) reject "Loan already approved.";
+on approve_loan when history_count(lending) >= 4 reject "Lending history is full.";
+on approve_loan commit lending because enough using latest(catalog_rec);
+
+on schedule_cleaning when not has_sample(condition_rec) reject "Inspect the condition first.";
+on schedule_cleaning when committed(cleaning_plan) and not reopened(cleaning_plan) reject "Cleaning already scheduled.";
+on schedule_cleaning when history_count(cleaning_plan) >= 4 reject "Cleaning history is full.";
+on schedule_cleaning commit cleaning_plan because enough using latest(condition_rec);
+
+proc reconsider(d decisions, why evidence) {
+    when committed(d) and not reopened(d) and rests_on_withdrawn(d) reopen d because why;
+};
+
+on correct_catalog when not observed(reading(catalog_rec, item)) reject "No such catalog reading.";
+on correct_catalog when withdrawn(reading(catalog_rec, item)) reject "Catalog reading already corrected.";
+on correct_catalog when observed(review) renew review;
+on correct_catalog reveal review;
+on correct_catalog withdraw reading(catalog_rec, item) because review;
+on correct_catalog call reconsider(lending, review);
+on correct_catalog call reconsider(cleaning_plan, review);
+
+bind museum.loan = "not approved";
+bind museum.loan = "approved" when committed(lending) and not reopened(lending);
+bind museum.loan = "review" when reopened(lending);
+bind museum.cleaning = "not scheduled";
+bind museum.cleaning = "scheduled" when committed(cleaning_plan) and not reopened(cleaning_plan);
+bind museum.cleaning = "review" when reopened(cleaning_plan);

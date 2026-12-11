@@ -7,11 +7,11 @@
   <meta name="theme-color" content="#111a24" media="(prefers-color-scheme: dark)">
   <link rel="icon" href="data:,">
   <title>CAVEAT Language — A decision ledger for agents.</title>
-  <meta name="description" content="CAVEAT Language, a decision ledger for agents: an embeddable decision runtime with a small rules language (npm 1.7.0). Withdraw a piece of evidence and the decisions that rested on it reopen, while each keeps the grounds it was made on.">
+  <meta name="description" content="Caveat keeps an AI's reasons in a record you can check. An embeddable rules runtime for decision provenance: it tracks evidence, keeps each decision's grounds, and reopens affected decisions under rules you write.">
   <link rel="canonical" href="https://wsattazahn.github.io/caveat-lang/about.html">
   <meta property="og:type" content="website">
   <meta property="og:title" content="CAVEAT Language — A decision ledger for agents.">
-  <meta property="og:description" content="CAVEAT Language, a decision ledger for agents: an embeddable decision runtime with a small rules language (npm 1.7.0). Withdraw a piece of evidence and the decisions that rested on it reopen, while each keeps the grounds it was made on.">
+  <meta property="og:description" content="Caveat keeps an AI's reasons in a record you can check. An embeddable rules runtime for decision provenance: it tracks evidence, keeps each decision's grounds, and reopens affected decisions under rules you write.">
   <meta property="og:url" content="https://wsattazahn.github.io/caveat-lang/about.html">
   <style>
     :root{color-scheme:light dark;--ink:#1d2329;--muted:#555f69;--bg:#fbfaf7;--code:#f0eee8;--line:#d8d4cb;--link:#1f5f8b}
@@ -38,8 +38,13 @@
   <h1>CAVEAT Language</h1>
   <p class="lede"><strong>A decision ledger for agents: Caveat keeps an AI's reasons in a record you can check.</strong> An embeddable
   decision runtime with a small rules language. When a piece of evidence turns
-  out to be wrong, withdraw it: the decisions that rested on it reopen, and
-  each one keeps the grounds it was originally made on.</p>
+  out to be wrong, withdraw it: authored policies can reopen decisions that
+  rested on it, while each keeps the grounds it was originally made on.</p>
+  <p>If you know these fields: Caveat addresses problems shared by truth maintenance,
+  belief revision, and decision provenance (decision lineage).
+  It records committed decisions separately from current evidence and uses
+  authored policies to reopen them. It is not a general-purpose truth-maintenance
+  or inference engine. See <a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/RELATED_WORK.md">related work</a>.</p>
   <p>For teams that govern their agents, it is also an audit trail for agent
   decisions: <code>caveat explain</code> shows what each decision rested on,
   the permission it needed and why it was reopened, and withdrawing evidence
@@ -98,6 +103,8 @@ language, or through the seven-tool MCP server (locally via
 <code>npx -y caveat-lang@1.7.0 mcp</code> or hosted at
 <code>https://caveat-mcp.waltersattazahn.workers.dev/mcp</code>), and acts on
 what the program decides.</p>
+
+<p>For a concrete comparison, see the <a href="https://github.com/WSattazahn/caveat-lang/blob/main/experiments/museum-record/README.md">museum decision record</a>, which exercises evidence withdrawal and retained decision grounds in Caveat and TypeScript.</p>
 
 <h2 id="when">When it pays off</h2>
 <p>For decisions that get revisited: agent undo lists when a tool result turns

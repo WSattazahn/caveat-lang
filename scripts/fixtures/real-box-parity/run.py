@@ -48,7 +48,7 @@ def main():
         wat = pathlib.Path(source).read_text(encoding="utf-8")
         pathlib.Path(target).write_bytes(wasmtime.wat2wasm(wat))
         return
-    if mode not in ("run", "checked-run", "checked-refund-trial", "stopped", "wasi"):
+    if mode not in ("run", "checked-run", "checked-try-inputs", "checked-refund-trial", "stopped", "wasi", "try-inputs"):
         raise ValueError(f"unknown test mode: {mode}")
     # "stopped" runs one order whose every try must fail (D119's second memory).
     # "wasi" runs one order of the WASI guest under the grant given as JSON.
@@ -56,8 +56,9 @@ def main():
     expected = "needs a person" if mode == "stopped" else "paid or failed"
     grant = json.loads(rest[0]) if mode == "wasi" else {}
 
+    record_try_inputs = mode in ("try-inputs", "checked-try-inputs")
     trial = mode == "checked-refund-trial"
-    if mode in ("checked-run", "checked-refund-trial"):
+    if mode in ("checked-run", "checked-try-inputs", "checked-refund-trial"):
         sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "experiments" / "task-language"))
         from checked_task import checked_component, read_utf8
         program = read_utf8(source)
@@ -100,6 +101,7 @@ def main():
             directory,
             agent="runner",
             generate_key=lambda request: "real-" + request["id"],
+            record_try_inputs=record_try_inputs,
             box=box,
             tasks=[{
                 "agent": "payments", "answers": "refund", "start": "refund_started",
@@ -138,7 +140,8 @@ def main():
             result = {"view": runner.view(), "explain": runner.explain()}
             if trial:
                 result["observations"] = observations
-        for filename in ("events.jsonl", "runner.json"):
+        filenames = ("events.jsonl", "runner.json", "try-inputs.jsonl") if record_try_inputs else ("events.jsonl", "runner.json")
+        for filename in filenames:
             result[filename] = (pathlib.Path(directory) / filename).read_bytes().hex()
         print(json.dumps(result, ensure_ascii=True))
 

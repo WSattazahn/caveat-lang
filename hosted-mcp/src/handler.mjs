@@ -1,5 +1,5 @@
 // Streamable HTTP for the hosted Caveat MCP server. Each POST carries one
-// JSON-RPC message and gets one JSON response; nothing is kept between
+// JSON-RPC message and gets one JSON response; no submitted content is kept between
 // requests, so there is no session ID and no server-to-client stream.
 // The tools, their schemas, argument checks and protocol versions are the
 // published package's own (lib/mcp.mjs and lib/authoring.mjs), so the hosted
@@ -8,6 +8,8 @@ import { MCP_PROTOCOL_VERSION, MCP_STATELESS_PROTOCOL_VERSION, MCP_SUPPORTED_VER
   from '../node_modules/caveat-lang/lib/mcp.mjs';
 import { AUTHORING_LIMITS, AuthoringError, validateAuthoringArguments }
   from '../node_modules/caveat-lang/lib/authoring.mjs';
+import { clientLabel, methodLabel, toolLabel, toolOutcome } from './telemetry.mjs';
+import { onboarding } from './onboarding.mjs';
 
 const META_VERSION = 'io.modelcontextprotocol/protocolVersion';
 const META_CAPABILITIES = 'io.modelcontextprotocol/clientCapabilities';
@@ -15,7 +17,7 @@ const META_CLIENT = 'io.modelcontextprotocol/clientInfo';
 const META_SERVER = 'io.modelcontextprotocol/serverInfo';
 const UNSUPPORTED_PROTOCOL_VERSION = -32022;
 const TOOLS_TTL_MS = 3600000;
-const INSTRUCTIONS = 'Inline authoring operations only. Evidence and reports are supplied data; no file access or external permission is implied.';
+const INSTRUCTIONS = onboarding;
 const MESSAGE_BYTES = AUTHORING_LIMITS.messageBytes;
 const MAX_DEPTH = 64;
 // Earlier HTTP clients still ask for these. Their tool results are the same
@@ -78,12 +80,19 @@ function scenarioSteps(scenarios) {
  * within a CPU budget, and caveat_test's description says so. challenge, when
  * given, is the token served for OpenAI's domain verification.
  */
-export function createMcpHandler({ run, serverInfo, limiter = null, testSteps = null, challenge = null, path = '/mcp', home = '' }) {
-  const toolList = testSteps === null ? MCP_TOOLS : MCP_TOOLS.map(item => item.name !== 'caveat_test' ? item : {
-    ...item, description: `${item.description} This hosted server runs at most ${testSteps} scenario steps per call, counting repeated sends; split larger scenario files across calls.`,
+export function createMcpHandler({ run, serverInfo, limiter = null, testSteps = null, challenge = null, path = '/mcp', home = '', metrics = null }) {
+  const toolList = MCP_TOOLS.map(item => {
+    if (item.name === 'caveat_explain') return { ...item, description: item.description + '\n\n' + onboarding };
+    if (item.name === 'caveat_test' && testSteps !== null) return {
+      ...item, description: `${item.description} This hosted server runs at most ${testSteps} scenario steps per call, counting repeated sends; split larger scenario files across calls.`,
+    };
+    return item;
   });
   const stateless = value => ({ resultType: 'complete', ...value, _meta: { [META_SERVER]: serverInfo } });
   const legacy = value => value;
+  // The sink sees only fixed labels and a status code. A sink failure must
+  // not modify a response, including when injected for local tests.
+  const emit = metric => { try { metrics?.({ ...metric }); } catch { /* best effort */ } };
 
   async function call(name, args) {
     try { validateAuthoringArguments(name, args); }
@@ -100,35 +109,53 @@ export function createMcpHandler({ run, serverInfo, limiter = null, testSteps = 
     }
   }
 
-  async function tools(id, method, params, finish) {
+  async function tools(id, method, params, finish, metric) {
     if (method === 'tools/list') {
       if (!paramsEmpty(params)) return rpcError(200, id, -32602, 'tools/list takes no cursor or other parameters');
+      metric.outcome = 'accepted';
       return json(200, { jsonrpc: '2.0', id, result: finish === stateless
         ? stateless({ tools: toolList, ttlMs: TOOLS_TTL_MS, cacheScope: 'public' }) : { tools: toolList } });
     }
     if (!hasOnly(params, ['name', 'arguments', '_meta']) || !toolNames.has(params.name) || !object(params.arguments)) {
       return rpcError(200, id, -32602, 'tools/call requires a supported name and arguments object');
     }
-    let response = JSON.stringify({ jsonrpc: '2.0', id, result: finish(await call(params.name, params.arguments)) });
+    // Count an admitted call before executing it. A hard termination may
+    // prevent the completed request event from being written.
+    emit({ ...metric, phase: 'tool_attempt', outcome: 'attempted' });
+    let result = await call(params.name, params.arguments);
+    let response = JSON.stringify({ jsonrpc: '2.0', id, result: finish(result) });
     if (byteLength(response) > MESSAGE_BYTES) {
-      response = JSON.stringify({ jsonrpc: '2.0', id, result: finish(toolResult(bridgeError('output_limit', 'Serialized response exceeds 4 MiB'), true)) });
+      result = toolResult(bridgeError('output_limit', 'Serialized response exceeds 4 MiB'), true);
+      response = JSON.stringify({ jsonrpc: '2.0', id, result: finish(result) });
     }
+    metric.outcome = toolOutcome(result);
     return respond(200, response, { 'content-type': 'application/json' });
   }
 
-  async function message(request) {
+  async function message(request, metric) {
+    metric.method = 'invalid_request';
+    metric.outcome = 'protocol_error';
     const notification = object(request) && request.jsonrpc === '2.0' && typeof request.method === 'string' && !Object.hasOwn(request, 'id');
     if (!hasOnly(request, ['jsonrpc', 'id', 'method', 'params']) || request.jsonrpc !== '2.0'
       || typeof request.method !== 'string' || (Object.hasOwn(request, 'params') && !object(request.params))
       || (!notification && !idValid(request.id))) {
       // Responses from the client (to requests this server never sends) are accepted and ignored.
       if (object(request) && request.jsonrpc === '2.0' && !Object.hasOwn(request, 'method')
-        && (Object.hasOwn(request, 'result') || Object.hasOwn(request, 'error'))) return respond(202, null);
+        && (Object.hasOwn(request, 'result') || Object.hasOwn(request, 'error'))) {
+        metric.method = 'client_response';
+        metric.outcome = 'accepted';
+        return respond(202, null);
+      }
       return rpcError(400, null, -32600, 'Expected one JSON-RPC request object with a string or safe integer ID');
     }
     // Nothing runs between requests, so there is nothing to initialize or cancel.
-    if (notification) return respond(202, null);
+    metric.method = methodLabel(request.method, notification);
+    if (notification) {
+      metric.outcome = 'accepted';
+      return respond(202, null);
+    }
     const { id, method, params } = request;
+    if (method === 'tools/call') metric.tool = toolLabel(params?.name);
     // A request naming its protocol version in _meta is served statelessly
     // (2026-07-28); initialize, and requests without it, keep 2025-11-25.
     if (method === 'server/discover'
@@ -147,6 +174,7 @@ export function createMcpHandler({ run, serverInfo, limiter = null, testSteps = 
       }
       if (method === 'server/discover') {
         if (!paramsEmpty(params)) return rpcError(200, id, -32602, 'server/discover takes only _meta');
+        metric.outcome = 'accepted';
         return json(200, { jsonrpc: '2.0', id, result: stateless({
           supportedVersions: [...MCP_SUPPORTED_VERSIONS], capabilities: { tools: {} }, instructions: INSTRUCTIONS,
           ttlMs: TOOLS_TTL_MS, cacheScope: 'public',
@@ -156,10 +184,11 @@ export function createMcpHandler({ run, serverInfo, limiter = null, testSteps = 
         return rpcError(200, id, -32602, `Protocol version ${version} begins with initialize; requests carrying _meta use ${MCP_STATELESS_PROTOCOL_VERSION}`);
       }
       if (!['tools/list', 'tools/call'].includes(method)) return rpcError(200, id, -32601, 'Method not found');
-      return tools(id, method, params, stateless);
+      return tools(id, method, params, stateless, metric);
     }
     if (method === 'ping') {
       if (!paramsEmpty(params)) return rpcError(200, id, -32602, 'ping takes no parameters');
+      metric.outcome = 'accepted';
       return json(200, { jsonrpc: '2.0', id, result: {} });
     }
     if (method === 'initialize') {
@@ -170,12 +199,13 @@ export function createMcpHandler({ run, serverInfo, limiter = null, testSteps = 
         return rpcError(200, id, -32602, 'initialize requires protocolVersion, capabilities, and clientInfo');
       }
       const protocolVersion = HTTP_PROTOCOL_VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : MCP_PROTOCOL_VERSION;
+      metric.outcome = 'accepted';
       return json(200, { jsonrpc: '2.0', id, result: {
         protocolVersion, capabilities: { tools: {} }, serverInfo, instructions: INSTRUCTIONS,
       } });
     }
     if (!['tools/list', 'tools/call'].includes(method)) return rpcError(200, id, -32601, 'Method not found');
-    return tools(id, method, params, legacy);
+    return tools(id, method, params, legacy, metric);
   }
 
   async function readBody(request) {
@@ -198,8 +228,7 @@ export function createMcpHandler({ run, serverInfo, limiter = null, testSteps = 
     return bytes;
   }
 
-  return async function fetch(request) {
-    const url = new URL(request.url);
+  async function handle(request, url, metric) {
     if (url.pathname === '/' && request.method === 'GET' && home) {
       return respond(200, home, { 'content-type': 'text/plain; charset=utf-8' });
     }
@@ -231,6 +260,28 @@ export function createMcpHandler({ run, serverInfo, limiter = null, testSteps = 
     try { parsed = JSON.parse(text); }
     catch { return rpcError(400, null, -32700, 'Invalid JSON'); }
     if (Array.isArray(parsed)) return rpcError(400, null, -32600, 'Batches are not supported; send one message per request');
-    return message(parsed);
+    return message(parsed, metric);
+  }
+
+  return async function fetch(request) {
+    const url = new URL(request.url);
+    // Only /mcp traffic belongs in this dataset; exclude the home page,
+    // domain-verification path and unrelated URLs.
+    const metric = {
+      phase: 'request', method: request.method === 'POST' ? 'unparsed' : 'http_other',
+      tool: 'none', outcome: 'http_rejected',
+      client: clientLabel(request.headers.get('user-agent')), status: 0,
+    };
+    try {
+      const response = await handle(request, url, metric);
+      metric.status = response.status;
+      if (metric.method === 'http_other' && response.status < 400) metric.outcome = 'accepted';
+      return response;
+    } catch (error) {
+      metric.outcome = 'server_exception';
+      throw error;
+    } finally {
+      if (url.pathname === path) emit(metric);
+    }
   };
 }

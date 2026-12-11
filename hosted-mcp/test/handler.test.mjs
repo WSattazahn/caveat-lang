@@ -8,6 +8,7 @@ import { runAuthoringOperation } from '../node_modules/caveat-lang/lib/authoring
 import { MCP_TOOLS } from '../node_modules/caveat-lang/lib/mcp.mjs';
 import { loadRuntimeFromDirectory } from '../node_modules/caveat-lang/lib/node.mjs';
 import { createMcpHandler } from '../src/handler.mjs';
+import { onboarding } from '../src/onboarding.mjs';
 import { runtimeIdentity } from '../src/identity.mjs';
 
 const pkg = new URL('../node_modules/caveat-lang/', import.meta.url);
@@ -22,6 +23,8 @@ const CALLS = [
   ['caveat_test', { source: SOURCE, scenarios: SCENARIOS }],
   ['caveat_explain', { source: SOURCE, events: EVENTS }],
   ['caveat_dependents', { source: SOURCE, subject: 'forecast', events: EVENTS }],
+  ['caveat_dispatch', { source: SOURCE, events: EVENTS }],
+  ['caveat_find', { source: SOURCE, records: [{ name: 'umbrella-run', events: EVENTS }], query: 'forecast' }],
   ['caveat_validate', { source: 'event a {}\n' }],
   ['caveat_explain', { source: 'event refuse; on refuse reject "no";', events: [{ event: 'refuse' }] }],
   ['caveat_dependents', { source: SOURCE, subject: 'umbrella' }],
@@ -62,7 +65,7 @@ async function stdio(messages) {
   return out;
 }
 
-test('tools/list and every tool answer as the published stdio server does', async () => {
+test('tool schemas and responses match published stdio, with hosted onboarding descriptions', async () => {
   const fetch = handler();
   const messages = [{ jsonrpc: '2.0', method: 'tools/list' }, ...CALLS.map(([name, args]) => call(0, name, args))];
   const expected = await stdio(messages);
@@ -70,10 +73,17 @@ test('tools/list and every tool answer as the published stdio server does', asyn
     const response = await post(fetch, { ...value, id: index + 1 });
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('content-type'), 'application/json');
-    assert.deepEqual(await response.json(), expected[index], value.params?.name ?? value.method);
+    const actual = await response.json();
+    if (value.method === 'tools/list') {
+      const explain = actual.result.tools.find(tool => tool.name === 'caveat_explain');
+      const original = MCP_TOOLS.find(tool => tool.name === 'caveat_explain');
+      assert.equal(explain.description, original.description + '\n\n' + onboarding);
+      explain.description = original.description;
+    }
+    assert.deepEqual(actual, expected[index], value.params?.name ?? value.method);
   }
   assert.deepEqual(expected[0].result.tools, MCP_TOOLS);
-  assert.deepEqual(expected.slice(1, 6).map(reply => reply.result.structuredContent.exitCode), [0, 0, 0, 0, 0]);
+  assert.deepEqual(expected.slice(1, 8).map(reply => reply.result.structuredContent.exitCode), [0, 0, 0, 0, 0, 0, 0]);
 });
 
 test('initialize answers without a session and keeps versions HTTP clients ask for', async () => {
@@ -85,6 +95,7 @@ test('initialize answers without a session and keeps versions HTTP clients ask f
     assert.equal(result.protocolVersion, answered);
     assert.deepEqual(result.serverInfo, serverInfo);
     assert.deepEqual(result.capabilities, { tools: {} });
+    assert.equal(result.instructions, onboarding);
   }
   const initialized = await post(fetch, { jsonrpc: '2.0', method: 'notifications/initialized' });
   assert.equal(initialized.status, 202);
@@ -96,10 +107,11 @@ test('2026-07-28 requests carry their version in _meta, as over stdio', async ()
   const fetch = handler();
   const list = await (await post(fetch, { jsonrpc: '2.0', id: 1, method: 'tools/list', params: { _meta: statelessMeta } })).json();
   assert.equal(list.result.resultType, 'complete');
-  assert.deepEqual(list.result.tools, MCP_TOOLS);
+  assert.deepEqual(list.result.tools, MCP_TOOLS.map(tool => tool.name === 'caveat_explain' ? { ...tool, description: tool.description + '\n\n' + onboarding } : tool));
   assert.deepEqual(list.result._meta, { 'io.modelcontextprotocol/serverInfo': serverInfo });
   const discover = await (await post(fetch, { jsonrpc: '2.0', id: 2, method: 'server/discover', params: { _meta: statelessMeta } })).json();
   assert.deepEqual(discover.result.supportedVersions, ['2026-07-28', '2025-11-25']);
+  assert.equal(discover.result.instructions, onboarding);
   const old = await (await post(fetch, { jsonrpc: '2.0', id: 3, method: 'tools/list', params: { _meta: { ...statelessMeta, 'io.modelcontextprotocol/protocolVersion': '2099-01-01' } } })).json();
   assert.equal(old.error.code, -32022);
   const called = await (await post(fetch, { ...call(4, 'caveat_validate', { source: SOURCE }), params: { name: 'caveat_validate', arguments: { source: SOURCE }, _meta: statelessMeta } })).json();
@@ -139,6 +151,7 @@ test('a step budget bounds caveat_test only', async () => {
   const { result } = await (await post(fetch, { jsonrpc: '2.0', id: 4, method: 'tools/list' })).json();
   for (const [index, item] of result.tools.entries()) {
     if (item.name === 'caveat_test') assert.equal(item.description, `${MCP_TOOLS[index].description} This hosted server runs at most 12 scenario steps per call, counting repeated sends; split larger scenario files across calls.`);
+    else if (item.name === 'caveat_explain') assert.deepEqual(item, { ...MCP_TOOLS[index], description: MCP_TOOLS[index].description + '\n\n' + onboarding });
     else assert.deepEqual(item, MCP_TOOLS[index]);
   }
   const explain = await (await post(fetch, call(3, 'caveat_explain', { source: SOURCE, events: Array.from({ length: 40 }, () => ({ event: 'leave' })) }))).json();

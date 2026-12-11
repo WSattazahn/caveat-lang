@@ -23,16 +23,16 @@ integrity check, not a signature or certification. The runner still owns
 revision stamping, authority and resource restrictions.
 
 See [draft rules](../../spec/caveat-task-draft.md). Defer ability-bearing tasks
-until grant review can be tested end to end. Per-input provenance and playback
-of recorded task inputs are future work, distinct from the ledger replay
-exercised here. The [three-language authoring trial](../../experiments/task-language/refund-trial/README.md)
+until grant review can be tested end to end. The 1.8 runner can record boxed inputs. The refund parity test
+checks the compiled task's two inputs and reports on Jco and Wasmtime.
+Playing back recorded task inputs remains separate from ledger replay. The [three-language authoring trial](../../experiments/task-language/refund-trial/README.md)
 now measures detection of four seeded refund mistakes. Its original
 receipt comparison is extended with a separate reported amount, checked
 against the exact approved revision, and a corrected report after refusal.
 The [two-measure evaluation](../../experiments/task-language/two-measures/README.md)
 adds blind record-only wrong-report review and blind agent authoring cost
 (tokens, time, size, and first-time pass) on three unseen `abilities none;`
-tasks; ability-bearing tasks and per-try recorded inputs remain open.
+tasks. The historical review predates input logging.
 
 The trial's result gate requires the two stale-report cases to pass their
 source checkers and actually execute. A static rejection in either case fails
