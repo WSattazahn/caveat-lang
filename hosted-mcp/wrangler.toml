@@ -32,14 +32,15 @@ namespace_id = "4021"
 binding = "MCP_USAGE"
 dataset = "caveat_mcp_usage"
 
-# Keep existing request metadata logs until December 15, 2026 to compare
-# counts. Disable invocation logs on that date and update the privacy notice.
-# Never log submitted programs, events, tool responses, or prompts.
+# Invocation logs (request URL, headers and client IP) are off: they ran only
+# for the count check that ended December 15, 2026 (web/plugin-privacy.html).
+# Workers Logs stays on so server errors are still recorded. Never log
+# submitted programs, events, tool responses, or prompts.
 [observability]
 enabled = true
 [observability.logs]
 enabled = true
-invocation_logs = true
+invocation_logs = false
 head_sampling_rate = 1
 [observability.traces]
 enabled = false
