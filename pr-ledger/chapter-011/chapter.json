@@ -1,0 +1,3569 @@
+{
+ "schema": "caveat-pr-ledger/0.1",
+ "chapter": 11,
+ "sources": [
+  {
+   "id": "check_boxed_refund_parity_jco_wasmtime",
+   "role": "check",
+   "name": "Boxed refund parity (Jco + Wasmtime)"
+  },
+  {
+   "id": "check_evidence_games_browser_qa",
+   "role": "check",
+   "name": "Evidence games browser QA"
+  },
+  {
+   "id": "check_lean_runtime_comparison",
+   "role": "check",
+   "name": "Lean runtime comparison"
+  },
+  {
+   "id": "check_light_the_way_chromium",
+   "role": "check",
+   "name": "Light the Way (chromium)"
+  },
+  {
+   "id": "check_light_the_way_webkit",
+   "role": "check",
+   "name": "Light the Way (webkit)"
+  },
+  {
+   "id": "check_mcp_worker_ubuntu_24_04",
+   "role": "check",
+   "name": "MCP worker / ubuntu-24.04"
+  },
+  {
+   "id": "check_mcp_worker_windows_latest",
+   "role": "check",
+   "name": "MCP worker / windows-latest"
+  },
+  {
+   "id": "check_moon_garden_2d_qa",
+   "role": "check",
+   "name": "Moon Garden 2D QA"
+  },
+  {
+   "id": "check_moon_garden_3d_qa",
+   "role": "check",
+   "name": "Moon Garden 3D QA"
+  },
+  {
+   "id": "check_mr_caveat_iphone_qa",
+   "role": "check",
+   "name": "Mr. Caveat iPhone QA"
+  },
+  {
+   "id": "check_the_last_beacon_browser_qa",
+   "role": "check",
+   "name": "The Last Beacon browser QA"
+  },
+  {
+   "id": "check_vs_code_extension",
+   "role": "check",
+   "name": "VS Code extension"
+  },
+  {
+   "id": "check_core_semantics",
+   "role": "check",
+   "name": "core semantics"
+  },
+  {
+   "id": "check_hosted_mcp_server",
+   "role": "check",
+   "name": "hosted MCP server"
+  },
+  {
+   "id": "check_native_runtime",
+   "role": "check",
+   "name": "native runtime"
+  },
+  {
+   "id": "check_native_runtime_optimized_builds",
+   "role": "check",
+   "name": "native runtime, optimized builds"
+  },
+  {
+   "id": "check_native_runtime_reactive_only_and_d",
+   "role": "check",
+   "name": "native runtime, reactive-only and diagnostic features"
+  },
+  {
+   "id": "check_packed_kit_dependency_security",
+   "role": "check",
+   "name": "packed kit dependency security"
+  },
+  {
+   "id": "check_proofs",
+   "role": "check",
+   "name": "proofs"
+  },
+  {
+   "id": "check_rc_15_compatibility_and_departure",
+   "role": "check",
+   "name": "rc.15 compatibility and departure gates"
+  },
+  {
+   "id": "check_regression_scope",
+   "role": "check",
+   "name": "regression scope"
+  },
+  {
+   "id": "check_reproducible_webassembly",
+   "role": "check",
+   "name": "reproducible WebAssembly"
+  },
+  {
+   "id": "check_rustfmt",
+   "role": "check",
+   "name": "rustfmt"
+  },
+  {
+   "id": "check_same_bytes_as_the_npm_kit",
+   "role": "check",
+   "name": "same bytes as the npm kit"
+  },
+  {
+   "id": "check_source_distribution_builds_from_it",
+   "role": "check",
+   "name": "source distribution builds from itself"
+  },
+  {
+   "id": "check_wheel_linux_aarch64",
+   "role": "check",
+   "name": "wheel, Linux aarch64"
+  },
+  {
+   "id": "check_wheel_linux_x86_64",
+   "role": "check",
+   "name": "wheel, Linux x86_64"
+  },
+  {
+   "id": "check_wheel_windows_x86_64",
+   "role": "check",
+   "name": "wheel, Windows x86_64"
+  },
+  {
+   "id": "check_wheel_macos_arm64_and_x86_64",
+   "role": "check",
+   "name": "wheel, macOS (arm64 and x86_64)"
+  },
+  {
+   "id": "author_claude_code",
+   "role": "author",
+   "name": "Claude Code"
+  },
+  {
+   "id": "check_build_the_runtime",
+   "role": "check",
+   "name": "build the runtime"
+  },
+  {
+   "id": "check_profile_footprint_and_target",
+   "role": "check",
+   "name": "profile, footprint and target"
+  },
+  {
+   "id": "check_replay_macos_latest",
+   "role": "check",
+   "name": "replay / macos-latest"
+  },
+  {
+   "id": "check_replay_ubuntu_24_04",
+   "role": "check",
+   "name": "replay / ubuntu-24.04"
+  },
+  {
+   "id": "check_replay_windows_latest",
+   "role": "check",
+   "name": "replay / windows-latest"
+  },
+  {
+   "id": "check_replay_is_byte_identical_everywher",
+   "role": "check",
+   "name": "replay is byte-identical everywhere"
+  },
+  {
+   "id": "author_wsattazahn",
+   "role": "author",
+   "name": "WSattazahn"
+  },
+  {
+   "id": "check_legacy_door_3d_qa",
+   "role": "check",
+   "name": "Legacy Door 3D QA"
+  }
+ ],
+ "entries": [
+  {
+   "type": "merge",
+   "pr": 555,
+   "title": "Bring public docs up to date for 1.7.0",
+   "merged_at": "2026-12-06T06:21:35Z",
+   "head": "fc46ae0dd762eda3c47e95fac9cb4673cf089cef",
+   "merge_commit": "7a1e79884306636f6f0a36e5adfc93dd1128daa0",
+   "agent": true,
+   "facts": [
+    {
+     "source": "check_boxed_refund_parity_jco_wasmtime",
+     "ok": 1
+    },
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "check_same_bytes_as_the_npm_kit",
+     "ok": 1
+    },
+    {
+     "source": "check_source_distribution_builds_from_it",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_aarch64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_windows_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_macos_arm64_and_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "author_claude_code",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 556,
+   "title": "Check declared event senders in generated TypeScript sessions",
+   "merged_at": "2026-12-06T17:20:25Z",
+   "head": "b0f465f60ac504ae4912875803eb1711d33d15f8",
+   "merge_commit": "7e4a4d5cc7ff1c8f20e2884278179c7727e38489",
+   "agent": false,
+   "facts": [
+    {
+     "source": "check_boxed_refund_parity_jco_wasmtime",
+     "ok": 1
+    },
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_build_the_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_profile_footprint_and_target",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_macos_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_is_byte_identical_everywher",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "check_same_bytes_as_the_npm_kit",
+     "ok": 1
+    },
+    {
+     "source": "check_source_distribution_builds_from_it",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_aarch64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_windows_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_macos_arm64_and_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "author_wsattazahn",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 557,
+   "title": "Check reported refund amounts and verify provider records in refund example",
+   "merged_at": "2026-12-06T17:20:30Z",
+   "head": "a60e8be24db25bad4f3a8ca3c58b6ed4e1035f22",
+   "merge_commit": "9e54b8ff79a6ddd6d277cd073103416c19263e82",
+   "agent": false,
+   "facts": [
+    {
+     "source": "check_boxed_refund_parity_jco_wasmtime",
+     "ok": 1
+    },
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "check_same_bytes_as_the_npm_kit",
+     "ok": 1
+    },
+    {
+     "source": "check_source_distribution_builds_from_it",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_aarch64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_windows_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_macos_arm64_and_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "author_wsattazahn",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 561,
+   "title": "D089: close save-checking blind spots, keeping every bundle 1.7.0 loads",
+   "merged_at": "2026-12-07T06:59:26Z",
+   "head": "070e0f06644561590e2c2a6890c99a0f2bbe0867",
+   "merge_commit": "38c2c26a3b529d3720c9b450dc51d3f8bd6ff405",
+   "agent": true,
+   "facts": [
+    {
+     "source": "check_boxed_refund_parity_jco_wasmtime",
+     "ok": 1
+    },
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_legacy_door_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_build_the_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_profile_footprint_and_target",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_macos_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_is_byte_identical_everywher",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "check_same_bytes_as_the_npm_kit",
+     "ok": 1
+    },
+    {
+     "source": "check_source_distribution_builds_from_it",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_aarch64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_windows_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_macos_arm64_and_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "author_claude_code",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 559,
+   "title": "runtime: close D089 save-checking classification blind spots",
+   "merged_at": "2026-12-07T06:59:27Z",
+   "head": "d4cfe82dd680293bcbad96c103c8cfb605cdd01f",
+   "merge_commit": "d4cfe82dd680293bcbad96c103c8cfb605cdd01f",
+   "agent": false,
+   "facts": [
+    {
+     "source": "check_boxed_refund_parity_jco_wasmtime",
+     "ok": 1
+    },
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_legacy_door_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_build_the_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_profile_footprint_and_target",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_macos_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_is_byte_identical_everywher",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "check_same_bytes_as_the_npm_kit",
+     "ok": 1
+    },
+    {
+     "source": "check_source_distribution_builds_from_it",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_aarch64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_windows_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_macos_arm64_and_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "author_wsattazahn",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 562,
+   "title": "security: update serde_json to 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650)",
+   "merged_at": "2026-12-07T22:26:48Z",
+   "head": "bd492acb0f0dc35a5775bf2ba8aec8c85e36eeb0",
+   "merge_commit": "aca7b0ec3ae67a9d69e8d8956f7056f1e60da577",
+   "agent": false,
+   "facts": [
+    {
+     "source": "check_boxed_refund_parity_jco_wasmtime",
+     "ok": 1
+    },
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_legacy_door_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_build_the_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_profile_footprint_and_target",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_macos_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_is_byte_identical_everywher",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "check_same_bytes_as_the_npm_kit",
+     "ok": 1
+    },
+    {
+     "source": "check_source_distribution_builds_from_it",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_aarch64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_windows_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_macos_arm64_and_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "author_wsattazahn",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 558,
+   "title": "ledger: record merged PRs #554-#557, #561, and #562",
+   "merged_at": "2026-12-07T22:51:12Z",
+   "head": "2677f8bdf38ea02ae3a08da94c60e4cae59c9aa7",
+   "merge_commit": "5e53adad1950abd0bc934fb5a303a49a156a529b",
+   "agent": false,
+   "facts": [
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_build_the_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_profile_footprint_and_target",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_macos_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_is_byte_identical_everywher",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "author_wsattazahn",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 560,
+   "title": "bench(carmack): reset 1.x footprint baseline and speed guard; defer 11 us target to 2.0",
+   "merged_at": "2026-12-07T23:57:01Z",
+   "head": "89719585b94594f2235c4faa4e1688e56e0eb4b5",
+   "merge_commit": "4c2d0776daf85168513ac021995751909958691a",
+   "agent": false,
+   "facts": [
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_build_the_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_profile_footprint_and_target",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_macos_latest",
+     "ok": 0
+    },
+    {
+     "source": "check_replay_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "author_wsattazahn",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 563,
+   "title": "feat(serve): add optional --log event log so caveat review works on starter and serve histories",
+   "merged_at": "2026-12-08T03:06:16Z",
+   "head": "d2b1b4a6709a81dcc682a870dd3ad503f2d1f979",
+   "merge_commit": "0f1e29b1b95eb9213814bf86bea2f8e905c9a060",
+   "agent": false,
+   "facts": [
+    {
+     "source": "check_boxed_refund_parity_jco_wasmtime",
+     "ok": 1
+    },
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_build_the_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_profile_footprint_and_target",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_macos_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_is_byte_identical_everywher",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "check_same_bytes_as_the_npm_kit",
+     "ok": 1
+    },
+    {
+     "source": "check_source_distribution_builds_from_it",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_aarch64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_windows_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_macos_arm64_and_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "author_wsattazahn",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 564,
+   "title": "ledger: record merged PRs #560 and #563",
+   "merged_at": "2026-12-08T06:39:38Z",
+   "head": "6e4edf7eb21e128918c04016e3dbd01ff7e498eb",
+   "merge_commit": "6f3f8b183bfc9833c24f6869b898f50bf7872dff",
+   "agent": false,
+   "facts": [
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_build_the_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_profile_footprint_and_target",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_macos_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_is_byte_identical_everywher",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "author_wsattazahn",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 565,
+   "title": "feat(box,run): add optional per-try boxed input log (try-inputs.jsonl)",
+   "merged_at": "2026-12-08T15:41:39Z",
+   "head": "e02da6d80ed4ddb61f0ad5d22cf35a92be586bed",
+   "merge_commit": "21086ec9587261dae1b80be2c3c46f485ff09262",
+   "agent": false,
+   "facts": [
+    {
+     "source": "check_boxed_refund_parity_jco_wasmtime",
+     "ok": 1
+    },
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_build_the_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_profile_footprint_and_target",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_macos_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_is_byte_identical_everywher",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "check_same_bytes_as_the_npm_kit",
+     "ok": 1
+    },
+    {
+     "source": "check_source_distribution_builds_from_it",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_aarch64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_windows_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_macos_arm64_and_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "author_wsattazahn",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 566,
+   "title": "ledger: record merged PR #565",
+   "merged_at": "2026-12-08T17:14:00Z",
+   "head": "91702fe90ec7b9e615902df9e65a43d010f61777",
+   "merge_commit": "1e81d848da51de793a890b04985e2c4392a3f70e",
+   "agent": false,
+   "facts": [
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_build_the_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_profile_footprint_and_target",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_macos_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_is_byte_identical_everywher",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "author_wsattazahn",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 567,
+   "title": "feat(runtime): implement Evidence Triggers 0.1 (1.8 draft)",
+   "merged_at": "2026-12-08T21:42:04Z",
+   "head": "62590e8f405678272ab83e1e98f03895a924ee43",
+   "merge_commit": "682212c35b8e53a35332bdb57faf51652884b421",
+   "agent": false,
+   "facts": [
+    {
+     "source": "check_boxed_refund_parity_jco_wasmtime",
+     "ok": 1
+    },
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_legacy_door_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_build_the_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_profile_footprint_and_target",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_macos_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_is_byte_identical_everywher",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "check_same_bytes_as_the_npm_kit",
+     "ok": 1
+    },
+    {
+     "source": "check_source_distribution_builds_from_it",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_aarch64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_windows_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_macos_arm64_and_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "author_wsattazahn",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 568,
+   "title": "chore(ledger): record merged PR #567 and apply Evidence Triggers cleanups",
+   "merged_at": "2026-12-08T22:45:39Z",
+   "head": "755f632c9d02b335d5b769c7d6749bbea17e4d97",
+   "merge_commit": "c015767f6208e42096ac74ee365fa014adf65ed8",
+   "agent": false,
+   "facts": [
+    {
+     "source": "check_boxed_refund_parity_jco_wasmtime",
+     "ok": 1
+    },
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_legacy_door_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_build_the_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_profile_footprint_and_target",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_macos_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_is_byte_identical_everywher",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "check_same_bytes_as_the_npm_kit",
+     "ok": 1
+    },
+    {
+     "source": "check_source_distribution_builds_from_it",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_aarch64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_windows_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_macos_arm64_and_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "author_wsattazahn",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 571,
+   "title": "Count real hosted MCP tool usage without collecting submitted content",
+   "merged_at": "2026-12-08T23:19:29Z",
+   "head": "fcebf1a906a4f0dbd295c53de6df26b1343e7020",
+   "merge_commit": "80ab5aefa619d4e91e2c40db277e3304bb7627d5",
+   "agent": false,
+   "facts": [
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "author_wsattazahn",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 569,
+   "title": "Clarify evidence-correction discoverability and add a tested decision-record comparison",
+   "merged_at": "2026-12-08T23:21:45Z",
+   "head": "4a3037f868e7de8ec45cdea64c6970664452313b",
+   "merge_commit": "5102b791f57886a879690da0f75cfb06bd16209f",
+   "agent": true,
+   "facts": [
+    {
+     "source": "check_boxed_refund_parity_jco_wasmtime",
+     "ok": 1
+    },
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "check_same_bytes_as_the_npm_kit",
+     "ok": 1
+    },
+    {
+     "source": "check_source_distribution_builds_from_it",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_aarch64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_windows_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_macos_arm64_and_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "author_claude_code",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 572,
+   "title": "Help first-time MCP clients use Caveat with a runnable example",
+   "merged_at": "2026-12-09T18:16:15Z",
+   "head": "f78278ae19179bcb1ea61c0a3675dac653a48c5b",
+   "merge_commit": "88e4e9cc747f80f952edee0f5b80a7cf03c4879e",
+   "agent": false,
+   "facts": [
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "author_wsattazahn",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 573,
+   "title": "Document a runnable stale-test-evidence case study",
+   "merged_at": "2026-12-09T21:25:55Z",
+   "head": "39e11079f4c1ebf59fc8b07cd4e664fc599c1c56",
+   "merge_commit": "0deda43e7d3660c2206b41ebe1e601eaf4c2b9ed",
+   "agent": false,
+   "facts": [
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "author_wsattazahn",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 574,
+   "title": "Reconcile the project ledger with four merged PRs",
+   "merged_at": "2026-12-09T21:46:48Z",
+   "head": "5d489e17d3a228f8f73172bc171320905fc8aaf8",
+   "merge_commit": "a9fcade73c1617029c0eb76333dec937746b87ee",
+   "agent": false,
+   "facts": [
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_build_the_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_profile_footprint_and_target",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_macos_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_is_byte_identical_everywher",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "author_wsattazahn",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 575,
+   "title": "Demonstrate independent action evidence when recommendations are opaque",
+   "merged_at": "2026-12-09T22:27:17Z",
+   "head": "3f79321df118c1826ff4234ab78692039639b455",
+   "merge_commit": "d77ea38e34166157c692352f68ff0a5cf57ab5c7",
+   "agent": false,
+   "facts": [
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "author_wsattazahn",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 576,
+   "title": "Prepare the official MCP Registry listing for local and hosted access",
+   "merged_at": "2026-12-10T18:49:01Z",
+   "head": "a25a31a549595843fae5215ef2b9e22c67e59bed",
+   "merge_commit": "94e7020219215095eefc7554c5bb8edf469dfdeb",
+   "agent": false,
+   "facts": [
+    {
+     "source": "check_boxed_refund_parity_jco_wasmtime",
+     "ok": 1
+    },
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "check_same_bytes_as_the_npm_kit",
+     "ok": 1
+    },
+    {
+     "source": "check_source_distribution_builds_from_it",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_aarch64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_windows_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_macos_arm64_and_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "author_wsattazahn",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 577,
+   "title": "Ship a runnable Task Runner example and verify the installed CLI",
+   "merged_at": "2026-12-11T20:19:00Z",
+   "head": "38727164efbd057caa63de15a4b16cb69afeb9a9",
+   "merge_commit": "27f4858713d7d74a373ca6f814e6f0c634506f41",
+   "agent": false,
+   "facts": [
+    {
+     "source": "check_boxed_refund_parity_jco_wasmtime",
+     "ok": 1
+    },
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "check_same_bytes_as_the_npm_kit",
+     "ok": 1
+    },
+    {
+     "source": "check_source_distribution_builds_from_it",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_aarch64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_windows_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_macos_arm64_and_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "author_wsattazahn",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 578,
+   "title": "Prepare Caveat 1.8.0 release",
+   "merged_at": "2026-12-11T23:06:06Z",
+   "head": "2cc3a58e9c988f56c549941885e4df2f4d7c156d",
+   "merge_commit": "a703f02d9dd9435a99a021c4162f426aa6a9d5a7",
+   "agent": false,
+   "facts": [
+    {
+     "source": "check_boxed_refund_parity_jco_wasmtime",
+     "ok": 1
+    },
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "check_same_bytes_as_the_npm_kit",
+     "ok": 1
+    },
+    {
+     "source": "check_source_distribution_builds_from_it",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_aarch64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_windows_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_macos_arm64_and_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "author_wsattazahn",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 580,
+   "title": "Verify current PR checks and keep the project ledger working past 256 approvals",
+   "merged_at": "2026-12-12T04:16:44Z",
+   "head": "7c55fbd14e80b3cdc61b288df3786edf1ce9a685",
+   "merge_commit": "0aa36ad21faa78abdef471053d0c973e42a1143f",
+   "agent": false,
+   "facts": [
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_build_the_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_profile_footprint_and_target",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_macos_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_is_byte_identical_everywher",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "author_wsattazahn",
+     "ok": 1
+    }
+   ]
+  },
+  {
+   "type": "merge",
+   "pr": 581,
+   "title": "Record verified Caveat 1.8.0 release",
+   "merged_at": "2026-12-12T06:23:31Z",
+   "head": "93299ba0878cbad3847dfb5f41ad666f14b90e75",
+   "merge_commit": "ac30d0bdb203ceafdee35af79c18fe9488ab228e",
+   "agent": false,
+   "facts": [
+    {
+     "source": "check_boxed_refund_parity_jco_wasmtime",
+     "ok": 1
+    },
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_light_the_way_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_2d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_moon_garden_3d_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_mr_caveat_iphone_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_the_last_beacon_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_build_the_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_profile_footprint_and_target",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_macos_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_is_byte_identical_everywher",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "check_same_bytes_as_the_npm_kit",
+     "ok": 1
+    },
+    {
+     "source": "check_source_distribution_builds_from_it",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_aarch64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_linux_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_windows_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "check_wheel_macos_arm64_and_x86_64",
+     "ok": 1
+    },
+    {
+     "source": "author_wsattazahn",
+     "ok": 1
+    }
+   ]
+  }
+ ]
+}
