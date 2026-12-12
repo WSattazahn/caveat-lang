@@ -101,6 +101,7 @@ npx --no-install caveat-lang explain umbrella.cav events.jsonl
 | **Write `.cav` programs cleanly** | [Authoring card](kit/docs/AUTHORING_CARD.md) · [Caveat on one page](kit/docs/REFERENCE.md) · [Authoring guide](docs/AI_AUTHORING.md) |
 | **Use Caveat from your program (JS, Python, HTTP, MCP)** | [Use Caveat from your program](docs/USE_FROM_YOUR_PROGRAM.md) · [Integration starter](kit/docs/STARTER.md) · [Python native package](python/README.md) · [Python `caveat serve` example](kit/examples/agent-evidence/README.md) · [Agent quickstart](kit/docs/AGENT_START.md) |
 | **Use Caveat in a game** | [Caveat in a game](kit/docs/GAMES.md) · [Intel betrayal example](kit/examples/intel-betrayal/README.md) |
+| **Find merges that relied on a disputed test result** | [Explore 311 real merges in a read-only simulation](https://wsattazahn.github.io/caveat-lang/pr-impact.html) |
 | **See three agents share one ledger in your browser** | [Three agents, one record](https://wsattazahn.github.io/caveat-lang/agents.html) |
 | **Test withdrawal guarantees in your browser** | [Try to break this](https://wsattazahn.github.io/caveat-lang/break.html) |
 | **Check what is proved, tested, and promised** | [What is checked, and how](docs/VERIFICATION.md) · [Compatibility commitment](docs/COMPATIBILITY.md) · [Limits](docs/LIMITS.md) |

@@ -16,6 +16,42 @@ withdraws the readings it covers. It never rewrites a merge's grounds, so
 Caveat's `dependents` report can still name every merge whose grounds hold a
 withdrawn reading.
 
+## Try a finding without changing the ledger
+
+[What if a CI check was wrong?](https://wsattazahn.github.io/caveat-lang/pr-impact.html)
+opens a read-only example. Suppose the macOS replay tested the wrong build
+for PRs #557 through #561. Switch between **Original** and **What if?**, then
+select a PR for its recorded grounds. Only #558, #559 and #561 relied on that
+check. #557 has no recorded result. [GitHub cancelled the job for #560](https://github.com/WSattazahn/caveat-lang/actions/runs/47940325790/job/147063713021).
+The disputed check is hypothetical. You can try all 38 checks on all 311 merges.
+
+The page uses the [December 12, 2026 snapshot](https://github.com/WSattazahn/caveat-lang/tree/f0de57f8ac71fdc6cbc1281a76ec6cb79f83a759/pr-ledger).
+Caveat 1.8.0 replayed each chapter at export time. The browser looks up
+each exact reading in the original grounds. It never calls `wrong` or writes
+a finding. The export includes 309 merges into main and two into release/1.5.x.
+Recovered checks reflect what was available at recovery time.
+
+Open `web/pr-impact.html` directly or run `node scripts/pack-pr-impact.mjs`
+to create `dist/Caveat-Merge-Impact.html` for offline use. Run
+`npm run test:pr-impact-page` with Playwright and Chromium installed.
+Pass the standalone path after `--` to test that file too.
+
+To reproduce the export from the repository root, use a separate checkout
+of the ledger at the linked commit and the unpacked
+[1.8.0 npm release](../../docs/releases/v1.8.0.md). Set
+`CAVEAT_PR_LEDGER_KIT` to the absolute path of its `package` directory.
+
+```sh
+node scripts/export-pr-impact.mjs /path/to/ledger-checkout/pr-ledger --check
+node scripts/test-pr-impact.mjs --verify /path/to/ledger-checkout/pr-ledger
+```
+
+The first command verifies the pinned input and compares the regenerated
+snapshot byte for byte. Omit `--check` to rebuild it. The second compares
+every merge with its replay and checks a hypothetical finding across two
+chapters in memory. Updating the snapshot requires reviewing the pinned
+revision, hashes, coverage, example and explanatory text together.
+
 ## Use it
 
 On each push to `main`, record any missing pull requests among the last 64
