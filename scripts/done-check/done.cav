@@ -11,7 +11,7 @@ caveat ledger_owed consequence low;   # PRs merged since main's ledger last chan
 evidence comparison from "GitHub's comparison of current main with the pull request head";
 readings heads from comparison limit 4;       # value: 1 when the head contains current main
 evidence check_report from "a check run on the pull request head, the newest of its name";
-readings checks from check_report limit 256;  # value: 1 passed, 0 failed, 2 still running
+readings checks from check_report limit 256;  # value: 1 passed, 0 failed, 2 running, 3 required evidence unavailable
 evidence sweep_report from "the corpus and save sweep (rc.15 compatibility and departure gates) on the head";
 readings sweeps from sweep_report limit 4;    # value: as for checks
 evidence diff from "the files the pull request changes";
@@ -22,9 +22,10 @@ ledger_owed qualifies ledger_history;
 
 fn add_failed(count, outcome) = count + if(outcome == 0, 1, 0);
 fn add_running(count, outcome) = count + if(outcome == 2, 1, 0);
+fn add_unavailable(count, outcome) = count + if(outcome == 3, 1, 0);
 
 event head contains_main min 0 max 1;
-event check outcome in failed passed running, sweep min 0 max 1;
+event check outcome in failed passed running unavailable, sweep min 0 max 1;
 event files runtime min 0 max 1;
 event ledger owed min 0 max 999;
 event decide;
@@ -41,25 +42,28 @@ on check when outcome == outcome.running sample checks = 2 opposes ready;
 on check when sweep == 1 and outcome == outcome.passed sample sweeps = 1 supports ready;
 on check when sweep == 1 and outcome == outcome.failed sample sweeps = 0 opposes ready;
 on check when sweep == 1 and outcome == outcome.running sample sweeps = 2 opposes ready;
+on check when outcome == outcome.unavailable sample checks = 3 opposes ready;
+on check when sweep == 1 and outcome == outcome.unavailable sample sweeps = 3 opposes ready;
 on files sample runtime_touched = runtime;
 on ledger sample owed = owed;
 
 define failing = if(has_sample(checks), fold_history(checks, 0, add_failed), 0);
 define running = if(has_sample(checks), fold_history(checks, 0, add_running), 0);
+define unavailable = if(has_sample(checks), fold_history(checks, 0, add_unavailable), 0);
 define on_main = has_sample(heads) and latest(heads) == 1;
 define needs_sweep = has_sample(runtime_touched) and latest(runtime_touched) == 1;
 define sweep_green = has_sample(sweeps) and latest(sweeps) == 1;
-define checks_green = has_sample(checks) and failing == 0 and running == 0;
+define checks_green = has_sample(checks) and failing == 0 and running == 0 and unavailable == 0;
 define all_green = on_main and checks_green and (not needs_sweep or sweep_green);
 
 on decide when not has_sample(heads) or not has_sample(runtime_touched) or not has_sample(owed)
     reject "Send head, files and ledger before deciding.";
 on decide when committed(done) and not reopened(done) reject "Already decided ready.";
 on decide when committed(not_done) and not reopened(not_done) reject "Already decided not ready.";
-on decide when all_green and needs_sweep commit done because enough citing latest(heads), failing, running, latest(sweeps), latest(owed);
-on decide when all_green and not needs_sweep commit done because enough citing latest(heads), failing, running, latest(runtime_touched), latest(owed);
+on decide when all_green and needs_sweep commit done because enough citing latest(heads), failing, running, unavailable, latest(sweeps), latest(owed);
+on decide when all_green and not needs_sweep commit done because enough citing latest(heads), failing, running, unavailable, latest(runtime_touched), latest(owed);
 on decide when not all_green and has_sample(checks)
-    commit not_done because enough citing latest(heads), failing, running, latest(runtime_touched);
+    commit not_done because enough citing latest(heads), failing, running, unavailable, latest(runtime_touched);
 on decide when not all_green and not has_sample(checks)
     commit not_done because enough citing latest(heads), latest(runtime_touched);
 
@@ -72,9 +76,12 @@ bind pr.main = "no comparison yet";
 bind pr.main = "the head contains current main" when on_main;
 bind pr.main = "the head does not contain current main: merge main in" when has_sample(heads) and not on_main;
 bind pr.checks = "no check runs on the head" when not has_sample(checks);
-bind pr.checks = "all " + number_text(history_count(checks)) + " check runs passed" when checks_green;
+bind pr.checks = "1 check run passed" when checks_green and history_count(checks) == 1;
+bind pr.checks = "all " + number_text(history_count(checks)) + " check runs passed" when checks_green and history_count(checks) > 1;
 bind pr.checks = number_text(failing) + " failed, " + number_text(running) + " still running, of "
-    + number_text(history_count(checks)) when has_sample(checks) and not checks_green;
+    + number_text(history_count(checks)) when has_sample(checks) and not checks_green and unavailable == 0;
+bind pr.checks = number_text(unavailable) + " required checks unavailable, " + number_text(failing)
+    + " failed, " + number_text(running) + " still running" when unavailable > 0;
 bind pr.sweep = "not needed: the PR does not touch runtime/ or spec/";
 bind pr.sweep = "needed, and green" when needs_sweep and sweep_green;
 bind pr.sweep = "needed, and not green on this head" when needs_sweep and not sweep_green;
