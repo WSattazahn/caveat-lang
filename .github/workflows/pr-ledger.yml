@@ -1,21 +1,21 @@
 name: PR ledger
 
 # This repository's own record of what each merge rested on, kept by
-# actions/pr-ledger on the caveat-pr-ledger branch. A merge records itself; a
-# manual run records a finding, lists the merges that rested on anything
-# found wrong, or backfills.
+# actions/pr-ledger on the caveat-pr-ledger branch. On a push to main, look
+# for recent merges missing from the record. Manual runs can still query or
+# update the record.
 
 on:
-  pull_request_target:
-    types: [closed]
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       command:
-        description: "backfill, wrong, affected, rested-on or show"
+        description: "record, backfill, wrong, affected, rested-on or show"
         required: true
         default: affected
       pr:
-        description: "A pull request number (show, wrong, rested-on)"
+        description: "A pull request number (record, show, wrong, rested-on)"
       check:
         description: "A check name (wrong, rested-on)"
       review:
@@ -39,14 +39,13 @@ permissions:
 
 concurrency:
   group: pr-ledger
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   ledger:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged
     runs-on: ubuntu-24.04
     steps:
-      # The base branch's copy of the Action; the pull request's code is never checked out.
+      # Use the default branch's copy of the Action, including for manual runs.
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.repository.default_branch }}
@@ -54,12 +53,13 @@ jobs:
           sparse-checkout: actions/pr-ledger
       - uses: ./actions/pr-ledger
         with:
-          command: ${{ github.event_name == 'workflow_dispatch' && inputs.command || 'record' }}
-          pr: ${{ github.event_name == 'workflow_dispatch' && inputs.pr || github.event.pull_request.number }}
+          command: ${{ github.event_name == 'push' && 'backfill' || inputs.command }}
+          base: main
+          pr: ${{ inputs.pr }}
           check: ${{ inputs.check }}
           review: ${{ inputs.review }}
           author: ${{ inputs.author }}
           from: ${{ inputs.from }}
           to: ${{ inputs.to }}
           note: ${{ inputs.note }}
-          last: ${{ inputs.last }}
+          last: ${{ github.event_name == 'push' && '64' || inputs.last }}

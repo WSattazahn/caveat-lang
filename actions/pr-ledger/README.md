@@ -18,14 +18,15 @@ withdrawn reading.
 
 ## Use it
 
-Record every merge. The record lives on its own branch (`caveat-pr-ledger` by
-default), so nothing is pushed to the branch you merge into.
+On each push to `main`, record any missing pull requests among the last 64
+merges into `main`. The Action writes to a separate branch (`caveat-pr-ledger`
+by default), so recording a merge does not trigger another run.
 
 ```yaml
 name: PR ledger
 on:
-  pull_request_target:
-    types: [closed]
+  push:
+    branches: [main]
 permissions:
   contents: write        # push the record to its branch
   pull-requests: read
@@ -33,18 +34,26 @@ permissions:
   statuses: read
 concurrency:
   group: pr-ledger
-  cancel-in-progress: false
+  queue: max
 jobs:
   record:
-    if: github.event.pull_request.merged
     runs-on: ubuntu-latest
     steps:
       - uses: WSattazahn/caveat-lang/actions/pr-ledger@<commit sha>
+        with:
+          command: backfill
+          base: main
+          last: '64'
 ```
 
-`pull_request_target` gives a token that can push for pull requests from
-forks too. The Action never checks out or runs the pull request's code; it
-reads what GitHub says about it.
+Set both `branches` and `base` to the branch you merge into. The Action reads
+merged pull requests from GitHub, including those from forks. It skips PRs
+already recorded and leaves their original grounds intact. A direct push
+can recover a missed merge but never creates a PR entry for the push itself.
+
+For a longer gap, use this repository's [manual workflow](../../.github/workflows/pr-ledger.yml)
+with `command=backfill` and a larger `last`, or `command=record` and a specific
+`pr`. Check the run summary for the PR numbers recorded.
 
 When something turns out wrong, record the finding and get the merges that
 rested on it, from a `workflow_dispatch` job or a terminal:
@@ -102,9 +111,9 @@ new chapter; queries read them all.
 
 ## What it does not do
 
-- It records what GitHub says when it runs. `record` on the merge event sees
-  the checks as they stood at merge; `backfill` sees them as they stand now,
-  after any re-runs.
+- A backfill uses the checks and reviews available when it runs. They may
+  have changed since the merge. The automatic window covers the most recent
+  64 merges into `main` only.
 - It does not tell a check that ran on the head from one that carried round
   1's result over to it ([round-1 carry](../../scripts/ci-reuse/README.md)).
   A merge that rested on carried results also rests on the head's
