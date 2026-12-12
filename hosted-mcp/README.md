@@ -115,7 +115,7 @@ sampling is a reason to review usage and limits.
 
 The free plan allows 3 MB compressed script and 10 ms CPU per request.
 
-- Bundle: 5,337 KiB, 1,401 KiB gzip (`npm run check` / `wrangler deploy` on `caveat-lang@1.7.0`).
+- Bundle: 5,353 KiB, 1,410 KiB gzip (`npm run check` dry run on `caveat-lang@1.8.0`).
 - CPU (`npm run measure`, Node, one runtime per process as in the Worker):
   once warm, validate, check, explain and dependents take under 1 ms each for
   the starter program, and `caveat_test` with the starter's two scenarios
