@@ -159,14 +159,20 @@ of the ledger is to find them on the project's own decisions.
   item code, checked by `permitted by latest(approvals) for CODE`. It works,
   and `explain` shows `permitted by approvals@3 for 101`, but a code table is
   a convention the program cannot check.
-- **The record fills at its limits.** Each merged PR adds one `ci` run and
-  one approval. `ci` holds at most 1024 runs and `approvals` at most 256
-  readings, the runtime's largest limits for a renewable and a stream;
-  after #578 they hold 265 and 248 (leaving 8 approval slots). `findings`
-  holds at most 256 too, raised from 64 when D100 was the 65th finding filed
-  (78 recorded). The event past a
-  limit is refused (`limit/renewal_limit` or `limit/history_limit`), so a
-  fuller record then needs a second renewable or stream.
+- **Approval history.** `approvals` keeps a [window](../spec/caveat-windows-0.1.md)
+  of 256 live readings. Approval 257 retires the oldest reading and takes a
+  new number. Only the latest item code can authorize a decision. Each
+  committed decision keeps its original grant and scope, including when that
+  grant has retired. The event log remains append-only. Replay it with
+  `project.cav` to reconstruct the history. A host keeping a long-lived
+  session should also [retain its archive](../kit/docs/HISTORY.md).
+  If upgrading from the old fixed limit, replay the log from the start.
+  Saves are tied to the exact program source.
+- **Other limits.** After #578, `ci` holds 265 of 1,024 runs and `findings`
+  holds 100 of 256 readings. These still use fixed limits. An event past a
+  limit is refused with `limit/renewal_limit` or `limit/history_limit`.
+  Neither limit counts approvals. The replay check validates one snapshot at
+  a time so the full CLI output need not fit in a single buffer.
 - **A patch from main is a `ship_minor`, and one from a release branch a
   `ship_patch`.** 1.4.1 was cut from `main`, so it is recorded as
   `ship_minor` 141 on main's Runtime run, which supersedes 1.4.0 in

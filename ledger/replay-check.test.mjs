@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verifyReplay } from './replay-check.mjs';
+import { readFileSync } from 'node:fs';
+import { loadRuntimeFromDirectory } from '../kit/lib/node.mjs';
+import { replayChecker } from './replay-check.mjs';
+
+function verifyReplay(result, text) {
+  const check = replayChecker(text);
+  for (const line of result.stdout.split('\n')) {
+    if (line) check.accept(JSON.parse(line));
+  }
+  return check.finish(result);
+}
 
 const snapshot = sequence => ({ sequence, bindings: { ledger: { release: 'none yet' } } });
 const initial = { record: 'initial', sequence: 0, snapshot: snapshot(0) };
@@ -35,7 +45,7 @@ test('a refused or fatal event fails even if the subprocess exits successfully',
 });
 
 test('every input event must have an accepted replay record', () => {
-  assert.deepEqual(verifyReplay(output(initial, accepted, second), twoEvents), [accepted, second]);
+  assert.deepEqual(verifyReplay(output(initial, accepted, second), twoEvents), { count: 2, ledger: second.snapshot.bindings.ledger });
 });
 
 test('same-count duplicates, reordered events and changed identities cannot pass', () => {
@@ -62,8 +72,54 @@ test('expected events use the CLI parser, physical lines and default payload', (
   const defaultPayload = { ...accepted, line: 2, event: 'reproduce', payload: {} };
   const afterBlank = { ...second, line: 4, payload: { item: 393, nested: { a: 1, b: 2 } } };
   const text = '\r\n{"event":"reproduce"}\r\n \r\n{"event":"approve","payload":{"nested":{"b":2,"a":1},"item":393}}\r\n';
-  assert.deepEqual(verifyReplay(output(initial, defaultPayload, afterBlank), text), [defaultPayload, afterBlank]);
+  assert.deepEqual(verifyReplay(output(initial, defaultPayload, afterBlank), text), { count: 2, ledger: afterBlank.snapshot.bindings.ledger });
   assert.throws(() => verifyReplay(output(initial, { ...defaultPayload, line: 1 }, afterBlank), text), /does not match recorded line 2/);
   assert.throws(() => verifyReplay(output(initial, accepted), '{"event":"ci_run","unknown":1}'), /unknown field/);
   assert.throws(() => verifyReplay(output(initial, accepted), '{'), /not JSON/);
+});
+
+test('approval windows keep the original grant through rollover, refusal and restore', async () => {
+  const runtime = await loadRuntimeFromDirectory();
+  const source = readFileSync(new URL('project.cav', import.meta.url), 'utf8');
+  let session = runtime.open(source);
+  function send(event, payload) {
+    const result = session.dispatchView(event, payload);
+    assert.equal(result.outcome, 'accepted', result.message);
+  }
+  try {
+    send('main_run', { green: 1 });
+    send('approve', { item: 110 });
+    send('ship_minor', { version: 110 });
+    const first = session.snapshot();
+    for (let i = 2; i <= 256; i++) send('approve', { item: 120 });
+    assert.equal(session.snapshot().reading_streams.approvals.current, 'approvals@256');
+    send('approve', { item: 121 });
+    const before = session.snapshot();
+    assert.equal(before.reading_streams.approvals.current, 'approvals@257');
+    const denied = session.dispatch('ship_minor', { version: 120 });
+    assert.equal(denied.outcome, 'rejected');
+    assert.equal(denied.code, 'not_permitted');
+    assert.deepEqual(session.snapshot(), before);
+    for (let i = 258; i <= 512; i++) send('approve', { item: 121 });
+    const departed = session.drainArchive();
+    assert.ok(departed.some(row => row.record === 'approvals@2' && row.reading?.value === 120));
+    assert.ok(!departed.some(row => row.record === 'approvals@1'));
+    const saved = session.save();
+    session.close();
+    session = runtime.restore(source, saved);
+    send('approve', { item: 120 });
+    send('ship_minor', { version: 120 });
+    const after = session.snapshot();
+    assert.equal(after.reading_streams.approvals.current, 'approvals@513');
+    assert.deepEqual(after.commitment_grounds['minor_release@1'], first.commitment_grounds['minor_release@1']);
+    assert.deepEqual(after.commitment_permissions['minor_release@1'], {
+      grant: 'approvals@1', scope: { granted: 110, required: 110 },
+    });
+    assert.deepEqual(after.commitment_permissions['minor_release@2'], {
+      grant: 'approvals@513', scope: { granted: 120, required: 120 },
+    });
+    assert.deepEqual(after.decision_journal[0], first.decision_journal[0]);
+  } finally {
+    session.close();
+  }
 });
