@@ -129,6 +129,25 @@ test('source names become distinct identifiers', () => {
   assert.equal(sourceId('check', '!!!', new Set()), 'check');
 });
 
+test('push backfill catches missed merges in order and preserves the first reading on retries', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'pr-ledger-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const pulls = [pull(5, { runs: [run('unit')] })];
+  const api = github(pulls);
+  const args = ['backfill', '--base', 'main', '--last', '64', '--repo', repository, '--dir', dir];
+  const sync = () => main(args, { api, kit, log: () => {} });
+  await sync();
+  const [first] = await loadRecord(dir);
+  pulls[0].runs = [run('unit', 'failure')];
+  pulls.unshift(pull(6, { merged_at: '2026-10-10T00:00:00Z' }), pull(7), pull(8, { merged_at: null }));
+  await sync();
+  const chapters = await loadRecord(dir);
+  assert.deepEqual(chapters[0].entries.map(entry => entry.pr), [5, 7, 6]);
+  assert.deepEqual(chapters[0].entries[0], first.entries[0]);
+  await sync();
+  assert.deepEqual(await loadRecord(dir), chapters);
+});
+
 test('the command line records, finds wrong and reports, and the record replays by hand', async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'pr-ledger-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
