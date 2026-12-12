@@ -1,0 +1,139 @@
+{
+  "status": "verified",
+  "version": "1.8.0",
+  "transport": "streamable-http",
+  "target": "https://caveat-mcp.waltersattazahn.workers.dev/mcp",
+  "deployedFrom": "5cf4c724873f7326b3efd3b70a0bf176b4e13acd",
+  "runtimeRevision": "a703f02d9dd9435a99a021c4162f426aa6a9d5a7",
+  "startedAt": "2026-12-12T07:03:11.006Z",
+  "finishedAt": "2026-12-12T07:03:12.323Z",
+  "requests": 13,
+  "passed": true,
+  "tools": [
+    "caveat_validate",
+    "caveat_check",
+    "caveat_test",
+    "caveat_explain",
+    "caveat_dependents",
+    "caveat_dispatch",
+    "caveat_find"
+  ],
+  "scenariosPassed": 2,
+  "museum": {
+    "loan": "reopened",
+    "cleaning": "in force",
+    "saveRestored": true
+  },
+  "evidenceTrigger": {
+    "display": "reopened once",
+    "grounds": "original",
+    "catalog": "in force"
+  },
+  "calls": [
+    {
+      "id": 1,
+      "at": "2026-12-12T07:03:11.007Z",
+      "method": "initialize",
+      "label": "initialize",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 2,
+      "at": "2026-12-12T07:03:11.589Z",
+      "method": "server/discover",
+      "label": "server/discover",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 3,
+      "at": "2026-12-12T07:03:11.636Z",
+      "method": "tools/list",
+      "label": "tools/list",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 4,
+      "at": "2026-12-12T07:03:11.672Z",
+      "method": "tools/call",
+      "label": "caveat_validate",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 5,
+      "at": "2026-12-12T07:03:11.789Z",
+      "method": "tools/call",
+      "label": "caveat_check",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 6,
+      "at": "2026-12-12T07:03:11.872Z",
+      "method": "tools/call",
+      "label": "caveat_explain",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 7,
+      "at": "2026-12-12T07:03:11.922Z",
+      "method": "tools/call",
+      "label": "caveat_explain",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 8,
+      "at": "2026-12-12T07:03:11.957Z",
+      "method": "tools/call",
+      "label": "caveat_dependents",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 9,
+      "at": "2026-12-12T07:03:11.990Z",
+      "method": "tools/call",
+      "label": "caveat_dispatch",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 10,
+      "at": "2026-12-12T07:03:12.024Z",
+      "method": "tools/call",
+      "label": "caveat_dispatch",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 11,
+      "at": "2026-12-12T07:03:12.061Z",
+      "method": "tools/call",
+      "label": "caveat_find",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 12,
+      "at": "2026-12-12T07:03:12.145Z",
+      "method": "tools/call",
+      "label": "caveat_explain",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 13,
+      "at": "2026-12-12T07:03:12.195Z",
+      "method": "tools/call",
+      "label": "caveat_test",
+      "http": 200,
+      "ok": true
+    }
+  ],
+  "note": "These were deliberate release verification requests using public examples. Exclude them from adoption counts. The deployment revision comes from the release checkout. The server reported its package version."
+}
