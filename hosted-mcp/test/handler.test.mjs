@@ -167,16 +167,33 @@ test('the OpenAI domain challenge is served only when set', async () => {
   assert.equal(await response.text(), 'token-123');
 });
 
+test('browser preflights allow the MCP headers for listing and calling tools', async () => {
+  const fetch = handler();
+  for (const method of ['tools/list', 'tools/call']) {
+    const requested = ['content-type', 'mcp-protocol-version', 'mcp-method'];
+    if (method === 'tools/call') requested.push('mcp-name');
+    const response = await fetch(new Request('https://caveat.example/mcp', {
+      method: 'OPTIONS',
+      headers: {
+        origin: 'https://client.example',
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': requested.join(', '),
+      },
+    }));
+    assert.equal(response.status, 204);
+    assert.equal(response.headers.get('access-control-allow-origin'), '*');
+    assert.ok(response.headers.get('access-control-allow-methods').split(/,\s*/).includes('POST'));
+    const allowed = response.headers.get('access-control-allow-headers').toLowerCase().split(/,\s*/);
+    for (const header of requested) assert.ok(allowed.includes(header), method + ' needs ' + header);
+  }
+});
+
 test('HTTP edges: methods, paths, headers, size and rate limit', async () => {
   const fetch = handler();
   const get = await fetch(new Request('https://caveat.example/mcp'));
   assert.equal(get.status, 405);
   assert.equal(get.headers.get('allow'), 'POST, OPTIONS');
   assert.equal((await fetch(new Request('https://caveat.example/mcp', { method: 'DELETE' }))).status, 405);
-  const preflight = await fetch(new Request('https://caveat.example/mcp', { method: 'OPTIONS' }));
-  assert.equal(preflight.status, 204);
-  assert.equal(preflight.headers.get('access-control-allow-origin'), '*');
-  assert.match(preflight.headers.get('access-control-allow-headers'), /mcp-protocol-version/);
   assert.equal((await fetch(new Request('https://caveat.example/other'))).status, 404);
   assert.equal(await (await fetch(new Request('https://caveat.example/'))).text(), 'hello\n');
   assert.equal((await post(fetch, { jsonrpc: '2.0', id: 1, method: 'ping' }, { 'content-type': 'text/plain' })).status, 415);
