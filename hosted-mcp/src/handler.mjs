@@ -54,7 +54,7 @@ function withinDepth(text) {
 const CORS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'POST, OPTIONS',
-  'access-control-allow-headers': 'content-type, accept, mcp-protocol-version, mcp-session-id, last-event-id, authorization',
+  'access-control-allow-headers': 'content-type, accept, mcp-protocol-version, mcp-method, mcp-name, mcp-session-id, last-event-id, authorization',
   'access-control-max-age': '86400',
 };
 const respond = (status, body, headers = {}) => new Response(body, { status, headers: { ...CORS, ...headers } });
