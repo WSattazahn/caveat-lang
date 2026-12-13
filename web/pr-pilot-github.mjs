@@ -60,10 +60,15 @@ function consider(latest, run, row) {
     throw new Error('Incomplete or mismatched check data.');
   }
   const merge = Date.parse(row.merged_at);
-  if (completed && started_at && Date.parse(started_at) > Date.parse(completed_at)) {
+  // Skipped jobs never executed. GitHub can stamp their nominal start a
+  // second after completion. Both timestamps must still precede the cutoff
+  // to show a skip, and a skip can never supply a passing result.
+  const skipped = completed && conclusion === 'skipped';
+  if (completed && !skipped && started_at && Date.parse(started_at) > Date.parse(completed_at)) {
     throw new Error('Inconsistent GitHub check times.');
   }
-  const atMerge = completed && Date.parse(completed_at) <= merge;
+  const atMerge = completed && Date.parse(completed_at) <= merge &&
+    (!skipped || !started_at || Date.parse(started_at) <= merge);
   if (!atMerge && (!started_at || Date.parse(started_at) > merge)) return;
 
   const key = JSON.stringify([app.id, name]);

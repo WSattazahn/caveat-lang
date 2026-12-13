@@ -175,6 +175,16 @@ test('page three can supersede a result on page one', async () => {
   assert.deepEqual(calls.slice(1).map(call => new URL(call.url).searchParams.get('page')), ['1', '2', '3']);
 });
 
+test('reversed timestamps on skipped jobs do not erase unrelated checks or create passes', async () => {
+  const skipped = { conclusion: 'skipped', started_at: '2026-01-01T09:00:01Z' };
+  const row = await checkRow(page([
+    run(1), run(2, { ...skipped, name: 'unused' }),
+    run(3, { ...skipped, name: 'post', started_at: later, completed_at: merged }),
+  ]));
+  assert.equal(row.error, null);
+  assert.deepEqual(row.checks.map(c => [c.name, c.conclusion]), [['build', 'success'], ['unused', 'skipped']]);
+});
+
 test('incomplete or inconsistent check history never leaves an apparent pass', async () => {
   for (const pages of [
     [null], [{}], [page([run(1)], 2)], [page(hundred(), 301)], [page(hundred(), 101), page([run(101)], 100)],
