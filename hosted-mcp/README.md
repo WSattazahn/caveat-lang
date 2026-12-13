@@ -100,13 +100,14 @@ ORDER BY day DESC, phase, method, tool, outcome
   smoke tests, record the time window and known calls separately; an unlabelled
   call cannot be reliably attributed to an independent user. These counts do
   not estimate unique people, active installations, or intent.
-- Invocation logs, which carry request URLs, headers and client IPs, ran only
-  for the initial count check, which ended December 15, 2026; `wrangler.toml`
-  now sets `invocation_logs = false`. Workers Logs stays enabled so uncaught
-  errors are still recorded (kept up to seven days). Turning invocation logs
-  back on needs a PR that changes `wrangler.toml` and `web/plugin-privacy.html`
-  together; a dashboard-only change is undone by the next deploy. Analytics
-  Engine stays enabled independently.
+- We kept existing invocation logs for the December 8–15, 2026 count check.
+  These logs can include request URLs, headers and client IPs.
+  `wrangler.toml` now sets `invocation_logs = false`. Workers Logs stays
+  enabled for uncaught errors, which Cloudflare keeps for up to seven days.
+  To turn invocation logs back on, change `wrangler.toml` and
+  `web/plugin-privacy.html` in the same PR. The next deploy overwrites
+  changes made only in the dashboard. Analytics Engine stays enabled
+  independently.
 
 See [Cloudflare Analytics Engine](https://developers.cloudflare.com/analytics/analytics-engine/get-started/)
 and its [sampling guidance](https://developers.cloudflare.com/analytics/analytics-engine/sampling/).
