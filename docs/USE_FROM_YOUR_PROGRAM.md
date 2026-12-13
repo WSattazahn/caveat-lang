@@ -247,11 +247,11 @@ Regenerate the file whenever the `.cav` program changes.
 Use MCP when an AI agent or IDE tool host needs Caveat without custom host
 glue ([MCP setup and limits](../kit/docs/MCP.md)):
 
-- **Local stdio:** `npx -y caveat-lang@1.7.0 mcp` (or
+- **Local stdio:** `npx -y caveat-lang@1.8.0 mcp` (or
   `node /path/to/node_modules/caveat-lang/bin/caveat.mjs mcp`), speaking MCP
   `2026-07-28` and `2025-11-25`.
 - **Hosted Streamable HTTP:** `https://caveat-mcp.waltersattazahn.workers.dev/mcp`
-  ([source and limits](../hosted-mcp/README.md)).
+  ([source and limits](../hosted-mcp/README.md), [1.8.0 live check](releases/v1.8.0-mcp-hosted.json)).
 
 The seven tools are:
 
@@ -287,7 +287,7 @@ for an external side effect ([Threat model](THREAT_MODEL.md)).
 Check which version you have installed (`caveat-lang --version` or
 `python -c "from importlib.metadata import version; print(version('caveat-lang'))"`)
 against the [compatibility commitment](COMPATIBILITY.md) and the latest
-release record ([1.7.0](releases/v1.7.0.md)):
+release record ([1.8.0](releases/v1.8.0.md)):
 
 - **1.5.1** ships the npm CLI, JS/TS session and starter libraries, `caveat
   serve` (stdio and `--state`), `caveat types` (TypeScript), all seven MCP
@@ -302,6 +302,9 @@ release record ([1.7.0](releases/v1.7.0.md)):
   `caveat_lang.run`, `python -m caveat_lang run`), capability-boxed
   WebAssembly tasks (`caveat-lang/box`, `caveat_lang.create_wasmtime_box`),
   and Decision Series Windows 0.1 (`decisions NAME window N`).
+- **1.8.0** adds [evidence triggers](../spec/caveat-evidence-triggers-0.1.md),
+  optional event logging with `caveat serve --log`, and the
+  `--record-try-inputs` option for boxed tasks.
 
 ## Further reading
 

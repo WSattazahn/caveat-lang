@@ -4,7 +4,7 @@ caveat-lang's decisions about caveat-lang, kept in Caveat. `project.cav` is
 the program, `events.jsonl` the record of what happened in the order it
 happened, `project.scenarios.json` the tests of what the ledger must say,
 and `replay-check.mjs` the check that the record still replays. It loads and
-passes across the published 1.x runtimes (from 1.0.0 through 1.7.0) as well as
+passes across the published 1.x runtimes (from 1.0.0 through 1.8.0) as well as
 on `main`, so every thread that has `caveat` installed can ask it.
 
 This exists because the language's claim is that a decision should carry
@@ -184,8 +184,8 @@ of the ledger is to find them on the project's own decisions.
   series name says minor because no patch had shipped from main when it was
   written. `minor_release`, `main_tree` and `branch_tree` were raised from 8
   to 64 after 1.6.0 filled `minor_release` at 8 of 8 (still in 1.0 syntax,
-  with total declared history capacity 632 of 1,024); after 1.7.0 they hold
-  9, 8 and 1 of 64.
+  with total declared history capacity 632 of 1,024); after 1.8.0 they hold
+  10, 9 and 1 of 64.
 - **A 1.0 sample needs a stance.** `sample approvals = item` must say what
   claim it bears on; `approved_by_owner` exists for that alone.
 

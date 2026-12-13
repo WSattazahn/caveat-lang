@@ -728,6 +728,11 @@ jobs:
         run: .github/ci/retry-once.sh 4 npm run test:trail-rescue-page
       - name: Play the three-agent shared-record demo on desktop and mobile
         run: .github/ci/retry-once.sh 4 npm run test:agents-page
+      - name: Test the PR impact preview from the browser build and the standalone file
+        run: |
+          .github/ci/retry-once.sh 4 npm run test:pr-impact-page -- dist/pr-impact.html
+          node scripts/pack-pr-impact.mjs
+          .github/ci/retry-once.sh 4 npm run test:pr-impact-page -- dist/Caveat-Merge-Impact.html
       - name: Developer kit session library and runner in Chromium
         run: npm run test:kit-browser
       - name: Pack the developer kit and use it from a fresh install

@@ -16,16 +16,53 @@ withdraws the readings it covers. It never rewrites a merge's grounds, so
 Caveat's `dependents` report can still name every merge whose grounds hold a
 withdrawn reading.
 
+## Try a finding without changing the ledger
+
+[What if a CI check was wrong?](https://wsattazahn.github.io/caveat-lang/pr-impact.html)
+opens a read-only example. Suppose the macOS replay tested the wrong build
+for PRs #557 through #561. Switch between **Original** and **What if?**, then
+select a PR for its recorded grounds. Only #558, #559 and #561 relied on that
+check. #557 has no recorded result. [GitHub cancelled the job for #560](https://github.com/WSattazahn/caveat-lang/actions/runs/47940325790/job/147063713021).
+The disputed check is hypothetical. You can try all 38 checks on all 311 merges.
+
+The page uses the [December 12, 2026 snapshot](https://github.com/WSattazahn/caveat-lang/tree/f0de57f8ac71fdc6cbc1281a76ec6cb79f83a759/pr-ledger).
+Caveat 1.8.0 replayed each chapter at export time. The browser looks up
+each exact reading in the original grounds. It never calls `wrong` or writes
+a finding. The export includes 309 merges into main and two into release/1.5.x.
+Recovered checks reflect what was available at recovery time.
+
+Open `web/pr-impact.html` directly or run `node scripts/pack-pr-impact.mjs`
+to create `dist/Caveat-Merge-Impact.html` for offline use. Run
+`npm run test:pr-impact-page` with Playwright and Chromium installed.
+Pass the standalone path after `--` to test that file too.
+
+To reproduce the export from the repository root, use a separate checkout
+of the ledger at the linked commit and the unpacked
+[1.8.0 npm release](../../docs/releases/v1.8.0.md). Set
+`CAVEAT_PR_LEDGER_KIT` to the absolute path of its `package` directory.
+
+```sh
+node scripts/export-pr-impact.mjs /path/to/ledger-checkout/pr-ledger --check
+node scripts/test-pr-impact.mjs --verify /path/to/ledger-checkout/pr-ledger
+```
+
+The first command verifies the pinned input and compares the regenerated
+snapshot byte for byte. Omit `--check` to rebuild it. The second compares
+every merge with its replay and checks a hypothetical finding across two
+chapters in memory. Updating the snapshot requires reviewing the pinned
+revision, hashes, coverage, example and explanatory text together.
+
 ## Use it
 
-Record every merge. The record lives on its own branch (`caveat-pr-ledger` by
-default), so nothing is pushed to the branch you merge into.
+On each push to `main`, record any missing pull requests among the last 64
+merges into `main`. The Action writes to a separate branch (`caveat-pr-ledger`
+by default), so recording a merge does not trigger another run.
 
 ```yaml
 name: PR ledger
 on:
-  pull_request_target:
-    types: [closed]
+  push:
+    branches: [main]
 permissions:
   contents: write        # push the record to its branch
   pull-requests: read
@@ -33,18 +70,26 @@ permissions:
   statuses: read
 concurrency:
   group: pr-ledger
-  cancel-in-progress: false
+  queue: max
 jobs:
   record:
-    if: github.event.pull_request.merged
     runs-on: ubuntu-latest
     steps:
       - uses: WSattazahn/caveat-lang/actions/pr-ledger@<commit sha>
+        with:
+          command: backfill
+          base: main
+          last: '64'
 ```
 
-`pull_request_target` gives a token that can push for pull requests from
-forks too. The Action never checks out or runs the pull request's code; it
-reads what GitHub says about it.
+Set both `branches` and `base` to the branch you merge into. The Action reads
+merged pull requests from GitHub, including those from forks. It skips PRs
+already recorded and leaves their original grounds intact. A direct push
+can recover a missed merge but never creates a PR entry for the push itself.
+
+For a longer gap, use this repository's [manual workflow](../../.github/workflows/pr-ledger.yml)
+with `command=backfill` and a larger `last`, or `command=record` and a specific
+`pr`. Check the run summary for the PR numbers recorded.
 
 When something turns out wrong, record the finding and get the merges that
 rested on it, from a `workflow_dispatch` job or a terminal:
@@ -102,9 +147,9 @@ new chapter; queries read them all.
 
 ## What it does not do
 
-- It records what GitHub says when it runs. `record` on the merge event sees
-  the checks as they stood at merge; `backfill` sees them as they stand now,
-  after any re-runs.
+- A backfill uses the checks and reviews available when it runs. They may
+  have changed since the merge. The automatic window covers the most recent
+  64 merges into `main` only.
 - It does not tell a check that ran on the head from one that carried round
   1's result over to it ([round-1 carry](../../scripts/ci-reuse/README.md)).
   A merge that rested on carried results also rests on the head's
