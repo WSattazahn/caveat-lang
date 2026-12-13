@@ -1,93 +1,93 @@
 # Engineering readiness pilot
 
-Status: draft for the owner's review. Nothing here has been sent to anyone.
-The pilot runs only on a published candidate carrying the integration
-starter (planned for rc.17), and only after the owner approves the target and
-the message ([Path to 1.0](../releases/path-to-1.0.md), B2 and B3). No
-customer, user or result is claimed here.
+If a CI check passed with the wrong configuration, which merged PRs would
+you review? Ask one developer outside Caveat to try that question on a public
+repository they maintain. The first pilot is free, including the optional
+integration. Ask for feedback and let the volunteer decide what to share.
 
-## The brief (one page)
+## First 15 minutes
 
-**The problem.** A release or deploy approval rests on evidence: a test run,
-an audit, a sign-off. When that evidence turns out to be wrong, such as a test
-that ran under the wrong configuration, most systems either forget why the
-approval was given or revoke everything nearby. A team then has to
-reconstruct by hand which approvals rested on the bad evidence and which did
-not.
+After GitHub Pages deploys the [pilot page](../../web/pr-pilot.html), verify
+the [live pilot](https://wsattazahn.github.io/caveat-lang/pr-pilot.html)
+before inviting anyone. The developer needs no install or GitHub sign-in.
 
-**What Caveat offers.** A small program states what an approval rests on and
-what should happen when that evidence is qualified. The runtime records each
-decision with its grounds. When evidence is qualified, only the policy the
-program states can reopen a decision; decisions that do not rest on that
-evidence stay in force. The original grounds stay readable after a restart
-and after old records move to the host's archive. The
-[integration starter](../../kit/docs/STARTER.md) keeps that state in a
-directory or in IndexedDB and answers each event with separate facts: handled,
-accepted, durable, archived.
+1. **Try the demo (3 minutes).** Replay PRs #557–#561. Withdrawing trust in
+   the demo check should flag #558, #559 and #561 for review. PR #557 lacks a
+   recorded result and the job for #560 was cancelled.
+2. **Try your project (7 minutes).** Enter a public `owner/repo`. For a known
+   incident, enter 1–10 comma-separated merged PR numbers. Otherwise, sample
+   up to 10 merged PRs from the 100 most recently updated closed PRs across
+   all target branches. Start the import and choose one check by its exact
+   name and GitHub App.
+3. **Compare the result (5 minutes).** Before withdrawing trust, predict
+   which PRs you would revisit. Keep only the suspect passes checked, then
+   choose **Dispute selected**. Use **Before** to compare. Which result surprised you?
+   What evidence would you still need before acting? Would the list change
+   what you review first?
 
-**What the pilot is.** One developer or team integrates the starter with one
-real approval step of their own, such as a release gate in CI, using the
-[readiness example](../../kit/examples/readiness/README.md) as the starting
-point. They keep their own systems as the place actions happen; Caveat records
-the decision and its reasons.
+The importer makes read-only GET requests to GitHub only when the developer
+starts it. It reconstructs available GitHub Checks results on each exact PR
+head before merge. Legacy commit statuses are outside its scope. **Missing
+evidence leaves the PR unresolved.** An empty list cannot establish safety.
 
-**What it is not.** Caveat records the evidence it is given. It does not
-authenticate that evidence, and the source digest identifies a program's text
-without authenticating a save. It does not authorize or take external
-actions. It is a candidate release whose interfaces may change before 1.0. It
-is not a hosted service.
+Caveat runs in the browser. The replay assumes a passing result for the
+selected check supported the merge, then asks what happens if that evidence
+is withdrawn. The list identifies candidates for human review. It cannot
+establish why a maintainer merged a PR or change anything on GitHub.
 
-**What we want to learn.** Whether an outside developer can install and
-integrate it correctly, whether the recorded grounds and the authored
-reopening are useful for their approval step, whether they use it again, and
-whether they would pay for help doing it. Each is measured separately.
+For a standalone review copy, run `npm run build`, then
+`node scripts/pack-pr-pilot.mjs`. Open `dist/Caveat-PR-Pilot.html` in a
+current browser. The saved demo works offline. Only importing a public
+repository or following a link needs a connection. With Chromium installed
+for Playwright, `npm run test:pr-pilot-page` exercises both page formats.
 
-## Acceptance criteria
+## Invitation draft
 
-The pilot package (this document and the example) is ready when all of these
-hold on the candidate's packed tarball. Each names the check that shows it.
+Get the owner's approval for the recipient and exact message before sending.
 
-| # | Criterion | Shown by |
+> Would you try a free 15-minute experiment on a public repo you maintain?
+> Pick a CI check and see which merged PRs you might revisit if it ran with
+> the wrong settings. [Try the demo](https://wsattazahn.github.io/caveat-lang/pr-pilot.html)
+> first, then try your repo. No install or sign-in. I'd like to hear what
+> you would review, what the replay missed and where you got stuck.
+
+## What to record with permission
+
+The page has no telemetry. The developer can review and manually copy a
+sanitized feedback summary generated in the browser. Keep project details
+with the volunteer. Ask separately before quoting them or filing an issue.
+
+- **Own project.** Did they import their own PRs, pick a check and finish
+  the replay? If they stopped, where?
+- **Usefulness.** Did the result change or confirm a review decision? Which
+  PRs were missing or unexpected?
+- **Repeat use.** At follow-up, did they run it again on later PRs without
+  help? Ask what prompted the second run.
+- **Paid interest.** Would they pay a fixed fee for the integration below?
+  If so, how much? Record an unanswered question as unknown.
+
+## Optional two-week integration
+
+If the developer opts in, use the [published 1.8.0 release](../releases/v1.8.0.md).
+Ask them to run the [readiness example](../../kit/examples/readiness/README.md)
+with `caveat-lang@1.8.0`. Together, write one policy for one real approval
+step, integrate the [starter](../../kit/docs/STARTER.md) in their environment
+and review the outcome once. Record installation and correct integration
+separately. Hosting and ongoing support are outside the pilot.
+
+The team authenticates evidence and controls external actions. Verify
+that their host checks acceptance, durability and current permission before
+acting. In the example, release requires `host.permits('release')` to be true.
+
+### Readiness checks for the packaged example
+
+| ID | Expected behavior | Verify with |
 | --- | --- | --- |
-| P1 | Approval of revision A rests on test result T for that exact revision; a result for another revision, or a failing one, is refused | Scenario P01 |
-| P2 | Qualifying T with `wrong_configuration` reopens the approval only through the authored policy, and the reopening names the caveat | Scenarios P02, P04; `run.mjs` step 3 |
-| P3 | A caveat with no policy reopens nothing | Scenario P03 |
-| P4 | The unrelated decision on U is unchanged | Scenario P02; `run.mjs` step 4 |
-| P5 | The original grounds are readable after the reopening, after a restart and through the host archive | Scenario P02 (resume); `run.mjs` step 5 |
-| P6 | A refused event changes nothing; an accepted event whose checkpoint write fails reads as not durable until flushed | `run.mjs` refusal and storage-failure steps |
-| P7 | Application revision, Caveat source digest, runtime identity and evidence identity are reported as separate things | Example README, "Four identities"; `run.mjs --json` |
-| P8 | Every input is illustrative; no lending, clinical or personal data | Review of the example's files |
-
-The pilot run itself (B3) is measured on five separate questions, none of
-which is required to pass for 1.0:
-
-1. **Install:** did they install the candidate and run the example?
-2. **Correct integration:** does their integration act only on `accepted` and
-   `durable` sends and only while `permits` is true?
-3. **Useful behavior:** did the recorded grounds or the authored reopening
-   change or confirm a decision they cared about?
-4. **Repeat use:** did they run it again, on later revisions, without help?
-5. **Willingness to pay:** would they pay for the offer below, and how much?
-
-Defects they find are triaged in the open, as issues, with their permission
-for anything they share.
-
-## Scoped offer
-
-**Price: the first pilot is free** (owner's decision, 2026-10-10), in exchange
-for the measurements above. Whether a team would pay for the same scope is
-asked during the pilot, not assumed.
-
-| | |
-| --- | --- |
-| Scope | One approval step, one program written with the pilot team, the starter integrated into their environment, and one review of the result |
-| Out of scope | Hosting, authentication of evidence, actions taken on the team's systems, other approval steps, support after the pilot |
-| Duration | Two weeks of elapsed time (hypothesis) |
-| Price for the first pilot | Free, in exchange for the measurements above |
-| Price question to test | Whether a team would pay a fixed fee for the same scope, and how much; asked, not assumed |
-| Data | The team's own data stays with them; anything shared with the project is sanitized and shared only with their permission |
-
-## Before outreach
-
-- rc.17, carrying the starter, is published and its record verified.
-- The owner approves the named target and the exact message.
+| P1 | Approval requires a passing test for the exact revision. | P01 |
+| P2 | The authored policy reopens approval and names `wrong_configuration`. | P02, P04 and `run.mjs` |
+| P3 | A caveat without a matching policy reopens nothing. | P03 |
+| P4 | The unrelated dependency sign-off stays in force. | P02 and `run.mjs` |
+| P5 | Original grounds remain readable after reopening, restart and archival. | P02 and `run.mjs` with the archive |
+| P6 | Refusal changes nothing. After a checkpoint write fails, an accepted event becomes durable only when `flush()` succeeds. | `run.mjs` |
+| P7 | The application revision, policy source digest, runtime and evidence have separate identities. The digest alone cannot authenticate a save. | Example README and `run.mjs --json` |
+| P8 | All example inputs are illustrative and exclude personal, clinical and lending data. | Review the example files |
