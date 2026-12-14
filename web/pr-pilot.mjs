@@ -1,6 +1,6 @@
 import { loadRuntime } from './caveat-session.js';
 import { collect } from './pr-pilot-github.mjs';
-import { demo, choices, parseNumbers, replay } from './pr-pilot-model.mjs';
+import { demo, choices, formatterReplay, parseNumbers, replay } from './pr-pilot-model.mjs';
 
 const el = id => document.getElementById(id);
 const node = (type, text, className) => {
@@ -27,6 +27,30 @@ function link(url, label) {
   a.target = '_blank';
   a.rel = 'noopener noreferrer';
   return a;
+}
+
+// Keep this replay independent of the visitor's form, import and check scope.
+function showExample(dispute) {
+  const results = formatterReplay(runtime, dispute);
+  const reopened = results.find(r => r.status === 'review');
+  el('example-runs').replaceChildren(...results.map(({ row, status }) => {
+    const line = node('div', '', 'case-line');
+    const record = node('div');
+    const job = link(row.log, '#' + row.pr);
+    job.setAttribute('aria-label', 'Open the original job log for Cline PR #' + row.pr);
+    record.append(job, node('span', 'Passed', 'pass'));
+    const files = node('span', row.files.toLocaleString('en-US'), 'files');
+    files.append(node('span', ' files checked', 'visually-hidden'));
+    line.append(record, files, node('span', status === 'review' ? 'Review' : 'Supported', 'decision ' + status));
+    return line;
+  }));
+  el('case').classList.toggle('disputed', !!reopened);
+  el('case-result').textContent = reopened ? 'Review #' + reopened.row.pr + ' only' : 'Both approvals stand';
+  el('case-detail').textContent = reopened
+    ? 'Caveat reopened the first approval and kept the original pass on record. The pass on #15566 still stands.'
+    : 'Assume each approval relied on its own passing check. Dispute the first pass to see what changes.';
+  el('dispute-run').textContent = reopened ? 'Reset example' : 'Dispute the pass on #15520';
+  el('dispute-run').onclick = () => showExample(!reopened);
 }
 
 function resultRow({ row, check, status, journal, grounds }, expanded) {
@@ -97,7 +121,7 @@ function render() {
   el('all').indeterminate = selected.size > 0 && selected.size < passes;
   el('all').disabled = passes === 0;
   el('scopeLabel').textContent = selected.size + ' of ' + passes + ' passes selected';
-  el('after').disabled = !passes;
+  el('after').disabled = !selected.size;
   el('before').setAttribute('aria-pressed', String(!simulating));
   el('after').setAttribute('aria-pressed', String(simulating));
   el('summary').classList.toggle('active', simulating);
@@ -137,7 +161,7 @@ function show(source) {
   el('mode').textContent = data.demo ? 'Saved demo' : 'GitHub import';
   el('project').textContent = data.repo;
   el('sample').textContent = data.demo
-    ? 'Five real merges from the Caveat ledger. Try disputing the macOS check, then load your own repo above.'
+    ? 'Five real merges from the Caveat ledger. Suppose the macOS job tested the wrong build. Dispute the selected passes to see what changes.'
     : (data.explicit ? plural(data.rows.length, 'requested merge') : data.rows.length + ' merges sampled from ' +
       data.scanned + ' recently updated closed PRs') + ' · ' + plural(data.requests, 'GitHub request') +
       ' · Reconstructed from PR head checks. Expand rows for timing and errors.';
@@ -154,8 +178,8 @@ function show(source) {
 function busy(active) {
   el('load').hidden = active;
   el('cancel').hidden = !active;
-  el('repo').disabled = el('numbers').disabled = active;
-  el('work').hidden = active;
+  el('repo').disabled = el('numbers').disabled = el('saved').disabled = active;
+  el('work').hidden = active || !data;
 }
 
 el('import').onsubmit = async event => {
@@ -165,6 +189,7 @@ el('import').onsubmit = async event => {
   busy(true);
   el('error').textContent = '';
   el('progress').textContent = 'Reading public pull requests…';
+  let loaded = false;
   try {
     const numbers = parseNumbers(el('numbers').value);
     const imported = await collect(el('repo').value, {
@@ -172,20 +197,23 @@ el('import').onsubmit = async event => {
       progress: (done, total) => { el('progress').textContent = 'Checked ' + done + ' of ' + total + ' PRs…'; },
     });
     show({ ...imported, explicit: !!numbers });
+    loaded = true;
   } catch (err) {
     el('error').textContent = (controller.signal.aborted ? 'Import cancelled.' : err.message) +
-      ' Still showing ' + (data.demo ? 'the saved demo.' : 'the previous import.');
+      (data ? ' Still showing ' + (data.demo ? 'the saved demo.' : 'the previous import.') : '');
   } finally {
     el('progress').textContent = '';
     busy(false);
     controller = null;
   }
+  if (loaded) el('project').focus();
 };
 el('cancel').onclick = () => controller?.abort();
-el('reset').onclick = () => {
-  el('import').reset();
+el('saved').onclick = el('reset').onclick = event => {
+  if (event.currentTarget === el('reset')) el('import').reset();
   el('error').textContent = '';
   show(demo(globalThis.PR_IMPACT_DATA));
+  el('project').focus();
 };
 el('check').onchange = () => { simulating = false; resetScope(); };
 el('all').onchange = () => resetScope(el('all').checked);
@@ -207,10 +235,11 @@ try {
     module: new URL('./pkg-reactive/caveat_runtime.js', import.meta.url),
     wasm: new URL('./pkg-reactive/caveat_runtime_bg.wasm', import.meta.url),
   });
-  show(demo(globalThis.PR_IMPACT_DATA));
-  el('load').disabled = false;
+  showExample(false);
+  el('dispute-run').disabled = el('saved').disabled = el('load').disabled = false;
 } catch {
-  el('error').textContent = 'Caveat could not load. Use the hosted pilot or open the complete standalone HTML file in a current browser.';
+  el('case-result').textContent = 'Replay unavailable';
+  el('startup-error').textContent = 'Caveat could not load. Use the hosted pilot or open the complete standalone HTML file in a current browser.';
 } finally {
   el('progress').textContent = '';
 }
