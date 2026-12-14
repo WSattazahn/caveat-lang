@@ -14,6 +14,22 @@ on dispute withdraw latest(passed) because finding;
 on dispute when committed(approval) and not reopened(approval) and rests_on_withdrawn(approval) reopen approval because finding;
 `;
 
+// Two public Quality Checks runs. The file counts come from the formatter
+// lines in the linked logs. They are context for the viewer, never a rule
+// for inferring a failed check. Only the viewer can withdraw the first pass.
+const formatter = [
+  { pr: 15520, files: 0, run: 42035120986, job: 127459956215 },
+  { pr: 15566, files: 1325, run: 42637133985, job: 129228259974 },
+].map(({ pr, files, run, job }) => ({
+  pr, files, log: 'https://github.com/cline/cline/actions/runs/' + run + '/job/' + job,
+  checks: [{ key: 'Quality Checks', conclusion: 'success' }],
+}));
+
+export function formatterReplay(runtime, dispute) {
+  const scope = dispute ? new Set([formatter[0].pr]) : new Set();
+  return replay(runtime, formatter, 'Quality Checks', scope);
+}
+
 export function demo(data) {
   const name = 'replay / macos-latest';
   const source = data.sources.find(s => s.role === 'check' && s.name === name);

@@ -2,13 +2,26 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadKit } from '../actions/pr-ledger/pr-ledger.mjs';
 import '../web/pr-impact-data.js';
-import { choices, demo, parseNumbers, replay } from '../web/pr-pilot-model.mjs';
+import { choices, demo, formatterReplay, parseNumbers, replay } from '../web/pr-pilot-model.mjs';
 
 const { runtime } = await loadKit();
 const sample = demo(globalThis.PR_IMPACT_DATA);
 const mac = 'replay / macos-latest';
 const check = (appId, name, conclusion = 'success') => ({
   key: JSON.stringify([appId, name]), app: 'CI', appId, name, conclusion,
+});
+
+test('the real formatter counts stay fixed as the viewer disputes and restores the earlier pass', () => {
+  const original = formatterReplay(runtime, false);
+  const after = formatterReplay(runtime, true);
+  assert.deepEqual(original.map(r => [r.row.pr, r.row.files, r.check.conclusion, r.status]), [
+    [15520, 0, 'success', 'retained'], [15566, 1325, 'success', 'retained'],
+  ]);
+  assert.deepEqual(after[0].journal.map(j => j.change), ['committed', 'reopened']);
+  assert.deepEqual(after[0].grounds, original[0].grounds);
+  assert.deepEqual(after[0].row, original[0].row);
+  assert.deepEqual(after[1], original[1]);
+  assert.deepEqual(formatterReplay(runtime, false), original);
 });
 
 test('the saved example uses the ledger evidence for exactly five merges', () => {

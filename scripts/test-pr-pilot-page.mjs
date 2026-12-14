@@ -53,7 +53,42 @@ async function exercise(browser, url) {
   const at = selector => page.locator(selector);
   const text = selector => at(selector).textContent();
   const badges = () => at('li .badge').allTextContents();
+  await at('#dispute-run:enabled').waitFor();
+  const decisions = () => at('#example-runs .decision').allTextContents();
+  assert.equal(await at('#work').isVisible(), false);
+  assert.deepEqual(await decisions(), ['Supported', 'Supported']);
+  assert.equal(await at('.source-link').getAttribute('href'),
+    'https://github.com/WSattazahn/caveat-lang/blob/main/web/pr-pilot.mjs');
+  assert.deepEqual(await at('#example-runs a').evaluateAll(links => links.map(a => a.href)), [
+    'https://github.com/cline/cline/actions/runs/42035120986/job/127459956215',
+    'https://github.com/cline/cline/actions/runs/42637133985/job/129228259974',
+  ]);
+  for (const width of [1280, 768, 360, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const box = async selector => (await at(selector).boundingBox());
+    const action = await box('#dispute-run');
+    assert.ok(action.y + action.height < (await box('#repo')).y);
+    assert.ok(await at('.source-link').isVisible());
+    await at('#dispute-run').click();
+    assert.deepEqual(await decisions(), ['Review', 'Supported']);
+    assert.equal(await text('#case-result'), 'Review #15520 only');
+    assert.deepEqual(await at('#example-runs .pass').allTextContents(), ['Passed', 'Passed']);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await at('#dispute-run').click();
+    assert.deepEqual(await decisions(), ['Supported', 'Supported']);
+  }
+  await at('.privacy summary').click();
+  assert.match(await at('.privacy').innerText(), /api\.github\.com/);
+  await at('.privacy summary').click();
+  await at('#repo').fill('acme/demo');
+  await at('#numbers').fill('1, 1');
+  await at('#load').click();
+  assert.match(await text('#error'), /unique/);
+  assert.equal(await at('#work').isVisible(), false);
+  await at('#saved').click();
+  assert.equal(await at('#numbers').inputValue(), '1, 1');
   await at('#work').waitFor();
+  await page.setViewportSize({ width: 1280, height: 860 });
   assert.deepEqual(calls, []);
   assert.equal(await text('#headline'), '3 of 5 with a passing result');
   await at('#after').click();
@@ -76,6 +111,12 @@ async function exercise(browser, url) {
   await at('li[data-pr="2"] input').uncheck();
   await at('#after').click();
   assert.deepEqual(await badges(), ['Review', 'Still supported']);
+  await at('#dispute-run').click();
+  assert.deepEqual(await decisions(), ['Review', 'Supported']);
+  assert.deepEqual(await badges(), ['Review', 'Still supported']);
+  assert.equal(await at('#numbers').inputValue(), '#1, 2');
+  assert.equal(await at('#check').inputValue(), format);
+  assert.equal(calls.length, 4);
   await at('li summary').first().click();
   assert.match(await text('li:first-child'), /committed → reopened.*passed@1/);
   assert.doesNotMatch(await at('#feedback').inputValue(), /acme|demo|Format|Question|#1|#2/);
@@ -88,6 +129,7 @@ async function exercise(browser, url) {
   assert.deepEqual(await badges(), ['No pass', 'No pass']);
   await at('#reset').click();
   assert.equal(await text('#mode'), 'Saved demo');
+  assert.deepEqual(await decisions(), ['Review', 'Supported']);
   assert.equal(await at('#repo').inputValue(), '');
   assert.equal(calls.length, 4);
   assert.deepEqual(errors, []);

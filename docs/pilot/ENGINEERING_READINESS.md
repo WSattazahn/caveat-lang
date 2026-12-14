@@ -11,9 +11,16 @@ After GitHub Pages deploys the [pilot page](../../web/pr-pilot.html), verify
 the [live pilot](https://wsattazahn.github.io/caveat-lang/pr-pilot.html)
 before inviting anyone. The developer needs no install or GitHub sign-in.
 
-1. **Try the demo (3 minutes).** Replay PRs #557–#561. Withdrawing trust in
-   the demo check should flag #558, #559 and #561 for review. PR #557 lacks a
-   recorded result and the job for #560 was cancelled.
+1. **Try the demo (3 minutes).** Both Cline jobs passed. The formatter checked
+   [zero files on #15520](https://github.com/cline/cline/actions/runs/42035120986/job/127459956215)
+   and [1,325 on #15566](https://github.com/cline/cline/actions/runs/42637133985/job/129228259974)
+   after [the fix](https://github.com/cline/cline/pull/15566). Choose
+   **Dispute the pass on #15520**. Only the first simulated approval should
+   reopen. The file counts come from the linked logs. The decision to
+   question the pass comes from the visitor. For an example with missing
+   and cancelled checks, choose **Explore five saved Caveat PRs**. Disputing
+   the three macOS passes flags #558, #559 and #561. PR #557 lacks a recorded
+   result and the job for #560 was cancelled.
 2. **Try your project (7 minutes).** Enter a public `owner/repo`. For a known
    incident, enter 1–10 comma-separated merged PR numbers. Otherwise, sample
    up to 10 merged PRs from the 100 most recently updated closed PRs across
@@ -25,8 +32,10 @@ before inviting anyone. The developer needs no install or GitHub sign-in.
    What evidence would you still need before acting? Would the list change
    what you review first?
 
-The importer makes read-only GET requests to GitHub only when the developer
-starts it. It reconstructs available GitHub Checks results on each exact PR
+The hosted page loads from GitHub Pages. Both saved examples run locally.
+Choosing **Load PRs** sends the public repository name, PR numbers and
+commit IDs directly to GitHub via read-only GET requests. The importer
+reconstructs available GitHub Checks results on each exact PR
 head before merge. Legacy commit statuses are outside its scope. **Missing
 evidence leaves the PR unresolved.** An empty list cannot establish safety.
 
