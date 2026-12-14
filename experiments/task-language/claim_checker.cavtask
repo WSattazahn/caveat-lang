@@ -1,0 +1,12 @@
+# Deterministic scores for two test documents. This does not read documents.
+program "claim_checker.cav";
+agent judge;
+abilities none;
+perform {
+  require whole request.value between 1 and 2;
+  require waiting;
+  report claim_judged { confidence: if(request.value == 1, 90, 10) };
+}
+lookup {
+  fail "no lookup";
+}

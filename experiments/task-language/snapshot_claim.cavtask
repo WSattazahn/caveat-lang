@@ -1,0 +1,10 @@
+program "snapshot_claim.cav";
+agent judge;
+abilities none;
+perform {
+  require waiting;
+  report claim_judged { confidence: score(snapshot), snapshot: snapshot.id };
+}
+lookup {
+  fail "no lookup";
+}

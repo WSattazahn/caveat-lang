@@ -1,0 +1,119 @@
+{
+  "schema": "caveat-task-two-measures-authoring/1",
+  "date": "2026-12-08",
+  "model": "gemini-4-neon-xhigh",
+  "protocol": {
+    "blinding": "Each author was an isolated fresh subagent given ONLY the task specification, the one-page reference for its language, the generated type declarations (for TypeScript and Python), and the target Caveat program's interface excerpt. Zero workspace tool calls (workspaceToolCalls = 0 verified in every transcript). Graded strictly on first draft with zero retries.",
+    "scopeNote": "All 3 tasks fit within .cavtask 0.0's declarative abilities-none subset (pure request-to-report tasks without external I/O or provider reconciliation)."
+  },
+  "runs": [
+    {
+      "task": "grant_disbursement",
+      "language": "cavtask",
+      "submission": "submissions/t1_cavtask.cavtask",
+      "durationSeconds": 22,
+      "step1OutputTokens": 2800,
+      "totalOutputTokens": 2921,
+      "lines": 11,
+      "bytes": 276,
+      "workspaceToolCalls": 0,
+      "firstTimePass": true
+    },
+    {
+      "task": "grant_disbursement",
+      "language": "typescript",
+      "submission": "submissions/t1_ts.mts",
+      "durationSeconds": 215,
+      "step1OutputTokens": 32290,
+      "totalOutputTokens": 33310,
+      "lines": 120,
+      "bytes": 3299,
+      "workspaceToolCalls": 0,
+      "firstTimePass": true
+    },
+    {
+      "task": "grant_disbursement",
+      "language": "python",
+      "submission": "submissions/t1_py.py",
+      "durationSeconds": 232,
+      "step1OutputTokens": 30745,
+      "totalOutputTokens": 31581,
+      "lines": 108,
+      "bytes": 2881,
+      "workspaceToolCalls": 0,
+      "firstTimePass": true
+    },
+    {
+      "task": "tier_audit",
+      "language": "cavtask",
+      "submission": "submissions/t2_cavtask.cavtask",
+      "durationSeconds": 35,
+      "step1OutputTokens": 4676,
+      "totalOutputTokens": 4806,
+      "lines": 11,
+      "bytes": 272,
+      "workspaceToolCalls": 0,
+      "firstTimePass": true
+    },
+    {
+      "task": "tier_audit",
+      "language": "typescript",
+      "submission": "submissions/t2_ts.mts",
+      "durationSeconds": 195,
+      "step1OutputTokens": 25923,
+      "totalOutputTokens": 26596,
+      "lines": 73,
+      "bytes": 2185,
+      "workspaceToolCalls": 0,
+      "firstTimePass": true
+    },
+    {
+      "task": "tier_audit",
+      "language": "python",
+      "submission": "submissions/t2_py.py",
+      "durationSeconds": 283,
+      "step1OutputTokens": 36024,
+      "totalOutputTokens": 36775,
+      "lines": 92,
+      "bytes": 2569,
+      "workspaceToolCalls": 0,
+      "firstTimePass": true
+    },
+    {
+      "task": "policy_snapshot",
+      "language": "cavtask",
+      "submission": "submissions/t3_cavtask.cavtask",
+      "durationSeconds": 52,
+      "step1OutputTokens": 6576,
+      "totalOutputTokens": 6655,
+      "lines": 10,
+      "bytes": 204,
+      "workspaceToolCalls": 0,
+      "firstTimePass": true
+    },
+    {
+      "task": "policy_snapshot",
+      "language": "typescript",
+      "submission": "submissions/t3_ts.mts",
+      "durationSeconds": 241,
+      "step1OutputTokens": 33102,
+      "totalOutputTokens": 34029,
+      "lines": 112,
+      "bytes": 3195,
+      "workspaceToolCalls": 0,
+      "firstTimePass": true
+    },
+    {
+      "task": "policy_snapshot",
+      "language": "python",
+      "submission": "submissions/t3_py.py",
+      "durationSeconds": 317,
+      "step1OutputTokens": 40739,
+      "totalOutputTokens": 41664,
+      "lines": 122,
+      "bytes": 3229,
+      "workspaceToolCalls": 0,
+      "firstTimePass": true
+    }
+  ]
+}

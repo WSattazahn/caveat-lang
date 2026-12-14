@@ -1,0 +1,11 @@
+program "grant_disbursement.cav";
+agent treasury;
+abilities none;
+perform {
+  require whole request.value between 10 and 5000;
+  require waiting;
+  report disbursement_sent { amount: request.value, voucher: "voucher-" + text(request.value) };
+}
+lookup {
+  fail "no lookup";
+}

@@ -1,0 +1,18 @@
+[
+  {
+    "version": 1,
+    "text": "Runtime dependencies: none."
+  },
+  {
+    "version": 2,
+    "text": "Runtime dependencies: present."
+  },
+  {
+    "version": 3,
+    "text": "The old release note said 'no runtime dependencies', but that claim was withdrawn."
+  },
+  {
+    "version": 4,
+    "text": "This line does not use the dependency record format."
+  }
+]

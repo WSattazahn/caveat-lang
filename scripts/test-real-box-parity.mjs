@@ -2,6 +2,7 @@
 // Rust component that uses WASI, on both real boxes.
 // Optional engines belong to the test environment, not the published packages.
 import assert from 'node:assert/strict';
+import { checkedComponent, readUtf8 } from '../experiments/task-language/checked-task.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
@@ -17,8 +18,8 @@ import { fileStore } from '../kit/lib/starter-node.mjs';
 
 const [python, jcoRoot, ...guests] = process.argv.slice(2);
 const wasiGuest = guests[0] === '--wasi' && guests.length === 2 ? guests[1] : null;
-assert(python && jcoRoot && (wasiGuest || [0, 2].includes(guests.length)),
-  'usage: node scripts/test-real-box-parity.mjs <python> <jco-install-directory> [<rust.wasm> <c.wasm> | --wasi <wasi.wasm>]');
+assert(python && jcoRoot && (wasiGuest || [0, 2, 3].includes(guests.length)),
+  'usage: node scripts/test-real-box-parity.mjs <python> <jco-install-directory> [<rust.wasm> <c.wasm> [<task.wasm>] | --wasi <wasi.wasm>]');
 const jcoRequire = createRequire(join(resolve(jcoRoot), 'package.json'));
 const jco = await import(pathToFileURL(jcoRequire.resolve('@bytecodealliance/jco')).href);
 const fixtures = fileURLToPath(new URL('./fixtures/real-box-parity/', import.meta.url));
@@ -56,15 +57,17 @@ async function testGuest(dir, component, label, expectedReceipts) {
   const storeDirectory = join(dir, label);
   const digest = () => readFile(component).then(bytes => createHash('sha256').update(bytes).digest('hex'));
   const sha256 = await digest();
+  const sourceText = label === 'Task-language' ? await readUtf8(source) : await readFile(source, 'utf8');
+  const guest = label === 'Task-language' ? await checkedComponent(component, sourceText, 'payments') : component;
   const runner = await openRunner({
     runtime: await loadRuntimeFromDirectory(process.env.CAVEAT_TEST_RUNTIME),
-    source: await readFile(source, 'utf8'),
+    source: sourceText,
     store: await fileStore(storeDirectory),
     agent: 'runner', generateKey: request => 'real-' + request.id,
     box: createJcoBox({ jco }),
     tasks: [{
       agent: 'payments', answers: 'refund', start: 'refund_started', stop: 'refund_stopped',
-      attempts: 1, timeout: 15000, component, grant: {},
+      attempts: 1, timeout: 15000, component: guest, grant: {},
     }],
   });
   let result;
@@ -82,7 +85,7 @@ async function testGuest(dir, component, label, expectedReceipts) {
   for (const filename of ['events.jsonl', 'runner.json']) {
     result[filename] = (await readFile(join(storeDirectory, filename))).toString('hex');
   }
-  const pythonResult = JSON.parse(runPython('run', source, component));
+  const pythonResult = JSON.parse(runPython(label === 'Task-language' ? 'checked-run' : 'run', source, component));
   assert.equal(await digest(), sha256, 'both engines must read an unchanged component');
   assert.deepEqual(pythonResult, result, label + ': real engines must agree on records and explanations');
   const [first, second] = result.explain.decisions.find(series => series.name === 'refund').revisions;
@@ -148,18 +151,20 @@ async function testSecondMemoryRefused(dir) {
 // Optional per-try boxed input log (caveat-try-inputs/0.1): Jco and Wasmtime
 // must write the exact same try-inputs.jsonl bytes alongside events.jsonl and
 // runner.json when recordTryInputs / record_try_inputs is enabled.
-async function testTryInputsParity(dir, component) {
+async function testTryInputsParity(dir, component, taskSha = null) {
   const storeDirectory = join(dir, 'try-inputs');
+  const program = await readUtf8(source);
+  const guest = taskSha ? await checkedComponent(component, program, 'payments') : component;
   const runner = await openRunner({
     runtime: await loadRuntimeFromDirectory(process.env.CAVEAT_TEST_RUNTIME),
-    source: await readFile(source, 'utf8'),
+    source: program,
     store: await fileStore(storeDirectory),
     agent: 'runner', generateKey: request => 'real-' + request.id,
     recordTryInputs: true,
     box: createJcoBox({ jco }),
     tasks: [{
       agent: 'payments', answers: 'refund', start: 'refund_started', stop: 'refund_stopped',
-      attempts: 1, timeout: 15000, component, grant: {},
+      attempts: 1, timeout: 15000, component: guest, grant: {},
     }],
   });
   let result;
@@ -177,12 +182,24 @@ async function testTryInputsParity(dir, component) {
   for (const filename of ['events.jsonl', 'runner.json', 'try-inputs.jsonl']) {
     result[filename] = (await readFile(join(storeDirectory, filename))).toString('hex');
   }
-  const pythonResult = JSON.parse(runPython('try-inputs', source, component));
+  const pythonResult = JSON.parse(runPython(taskSha ? 'checked-try-inputs' : 'try-inputs', source, component));
   assert.deepEqual(pythonResult, result, 'try-inputs.jsonl: Jco and Wasmtime must write the exact same bytes');
   const records = Buffer.from(result['try-inputs.jsonl'], 'hex').toString('utf8').trim().split('\n').map(l => JSON.parse(l));
   assert.equal(records.length, 2);
-  assert.equal(records[0].schema, 'caveat-try-inputs/0.1');
-  assert.equal(records[0].truncated, false);
+  for (const [index, record] of records.entries()) {
+    assert.equal(record.schema, 'caveat-try-inputs/0.1');
+    assert.equal(record.truncated, false);
+    if (taskSha) {
+      const amount = [500, 450][index];
+      assert.equal(record.component_sha256, taskSha);
+      assert.equal(record.request.value, amount);
+      const reports = record.inputs.filter(entry => entry.op === 'report');
+      assert.equal(reports.length, 1);
+      assert.equal(reports[0].event, 'refunded');
+      assert.equal(reports[0].outcome, 'accepted');
+      assert.deepEqual(reports[0].payload, { revision: index + 1, receipt: 'synthetic-' + amount, amount });
+    }
+  }
   console.log('try-inputs.jsonl: Jco and Wasmtime write the exact same bytes.');
 }
 
@@ -318,6 +335,13 @@ try {
     const c = await testGuest(dir, resolve(guests[1]), 'C', receipts);
     assert.notEqual(rust.sha256, c.sha256, 'the two languages must supply different component bytes');
     assert.deepEqual(rust.result, c.result, 'all four runs must agree');
+    if (guests[2]) {
+      const task = await testGuest(dir, resolve(guests[2]), 'Task-language', receipts);
+      assert(![rust.sha256, c.sha256].includes(task.sha256), 'task interpreter must be a separate component');
+      assert.deepEqual(task.result, rust.result, 'all six runs must agree');
+      await testTryInputsParity(dir, resolve(guests[2]), task.sha256);
+      console.log('Caveat task, Rust and C x Jco and Wasmtime: 6/6 agree on records and explanations.');
+    }
     console.log('Rust and C × Jco and Wasmtime: 4/4 agree on events.jsonl, runner.json, view and explain.');
   }
 } finally {

@@ -1,0 +1,39 @@
+[
+  {
+    "event": "request_check",
+    "payload": {
+      "version": 1,
+      "doc": "notes-0.1.0"
+    },
+    "status": "judged",
+    "verdict": "approved",
+    "confidence": 90
+  },
+  {
+    "event": "document_changed",
+    "payload": {},
+    "status": "reopened",
+    "verdict": "reopened",
+    "confidence": 90
+  },
+  {
+    "event": "request_check",
+    "payload": {
+      "version": 2,
+      "doc": "notes-0.1.1"
+    },
+    "status": "judged",
+    "verdict": "reopened",
+    "confidence": 10
+  },
+  {
+    "event": "request_check",
+    "payload": {
+      "version": 3,
+      "doc": "unknown"
+    },
+    "status": "needs a person",
+    "verdict": "reopened",
+    "confidence": 10
+  }
+]

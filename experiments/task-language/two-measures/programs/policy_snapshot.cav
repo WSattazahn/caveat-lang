@@ -1,0 +1,93 @@
+scene "Check a policy claim against a frozen document classification snapshot.";
+
+claim policy_compliant;
+
+evidence policy_doc from "the frozen policy document classification";
+evidence runner_log from "the task runner";
+evidence policy_judge from "the structured policy snapshot task";
+evidence doc_update from "the host's policy update notice";
+
+readings docs from policy_doc limit 16;
+readings starts from runner_log limit 16;
+readings stops from runner_log limit 16;
+readings judgments from policy_judge limit 16;
+
+decisions check limit 16;
+decisions compliance limit 16;
+identifiers limit 256;
+
+state pending_doc = 0;
+state started = 0;
+state stopped = 0;
+
+agent host sends request_policy_check, policy_changed;
+agent runner sends check_started, check_stopped;
+agent checker sends policy_checked;
+
+event request_policy_check version min 1 max 1000, doc id, classification min 0 max 2;
+event policy_changed;
+event check_started revision min 1 max 16, key id;
+event check_stopped revision min 1 max 16;
+event policy_checked revision min 1 max 16, confidence min 0 max 100, snapshot id;
+
+on request_policy_check when committed(check) and not reopened(check) and not resolved(check)
+    reject "A policy check is still waiting.";
+on request_policy_check set pending_doc = doc;
+on request_policy_check sample docs = classification noting doc;
+on request_policy_check when committed(check) and not reopened(check)
+    reopen check because latest(docs);
+on request_policy_check when not withdrawn(latest(docs))
+    commit check because enough using latest(docs);
+
+on check_started when not committed(check) or reopened(check) or resolved(check)
+    reject "No policy check is waiting.";
+on check_started when revision != history_count(check)
+    reject "This is not the current policy check.";
+on check_started when started == revision
+    reject "This policy check has already started.";
+on check_started sample starts = revision noting key;
+on check_started set started = revision;
+
+on check_stopped when resolved(revision(check, revision))
+    reject "This policy check is already answered.";
+on check_stopped sample stops = revision;
+on check_stopped when revision == history_count(check)
+    set stopped = revision;
+
+on policy_checked when revision != history_count(check) or reopened(check)
+    reject "This policy check is no longer current.";
+on policy_checked when snapshot != pending_doc
+    reject "The report did not name the requested snapshot.";
+on policy_checked when confidence >= 70
+    sample judgments = confidence supports policy_compliant noting snapshot;
+on policy_checked when confidence < 70
+    sample judgments = confidence opposes policy_compliant noting snapshot;
+on policy_checked resolve revision(check, revision) = confidence because latest(judgments);
+on policy_checked when revision == history_count(check) and not reopened(check)
+    and not withdrawn(latest(docs)) and confidence >= 70
+    and committed(compliance) and not reopened(compliance)
+    reopen compliance because latest(judgments);
+on policy_checked when revision == history_count(check) and not reopened(check)
+    and not withdrawn(latest(docs)) and confidence >= 70
+    commit compliance because enough citing latest(docs), latest(judgments);
+on policy_checked when revision == history_count(check) and not reopened(check)
+    and confidence < 70
+    and committed(compliance) and not reopened(compliance)
+    reopen compliance because latest(judgments);
+
+on policy_changed when not has_sample(docs)
+    reject "No policy document has been read yet.";
+on policy_changed when withdrawn(latest(docs))
+    reject "The latest policy reading was already withdrawn.";
+on policy_changed reveal doc_update opposes policy_compliant;
+on policy_changed withdraw latest(docs) because doc_update;
+on policy_changed when committed(check) and not reopened(check) and rests_on_withdrawn(check)
+    reopen check because doc_update;
+on policy_changed when committed(compliance) and not reopened(compliance) and rests_on_withdrawn(compliance)
+    reopen compliance because doc_update;
+
+bind check.status = if(not committed(check), "none",
+    if(reopened(check), "reopened", if(resolved(check), "checked",
+        if(stopped == history_count(check), "needs a person", "waiting"))));
+bind compliance.verdict = if(not committed(compliance), "none",
+    if(reopened(compliance), "reopened", "compliant"));

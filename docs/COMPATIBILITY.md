@@ -67,6 +67,7 @@ checks that the two agree.
 - Drafts: `caveat-0.2-draft.md`, `caveat-0.3-draft.md`, `caveat-0.4-draft.md`,
   `caveat-0.5-draft.md`, `caveat-member-symbols-0.1.md` and
   `caveat-reinstatement-0.1.md`, which nothing implements yet.
+- Experimental task language: `caveat-task-draft.md`, not shipped or stable.
 - Games and presentation: `game-session-0.1.md`, `caveat3d-0.1.md`,
   `caveat3d-0.2.md` and `presentation.md`.
 - Native only: `caveat-rs-0.1.md`, `source-library-0.1.md` and

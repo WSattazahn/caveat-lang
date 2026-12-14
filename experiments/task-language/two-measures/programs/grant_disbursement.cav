@@ -1,0 +1,63 @@
+scene "Approve a grant disbursement and record the synthetic voucher reported by treasury.";
+
+claim grant_approved;
+
+evidence proposal from "the grant proposal";
+evidence runner_log from "the task runner";
+evidence disbursement_receipt from "the treasury disbursement report";
+
+readings proposals from proposal limit 16;
+readings starts from runner_log limit 16;
+readings stops from runner_log limit 16;
+readings vouchers from disbursement_receipt limit 16;
+
+decisions grant limit 16;
+identifiers limit 256;
+
+state started = 0;
+state stopped = 0;
+
+agent board sends approve_grant;
+agent runner sends disbursement_started, disbursement_stopped;
+agent treasury sends disbursement_sent;
+agent ops sends disbursement_sent;
+
+event approve_grant amount min 10 max 5000;
+event disbursement_started revision min 1 max 16, key id;
+event disbursement_stopped revision min 1 max 16;
+event disbursement_sent revision min 1 max 16, amount min 10 max 5000, voucher id;
+
+on approve_grant when committed(grant) and not reopened(grant) and not resolved(grant)
+    reject "A grant disbursement is already waiting.";
+on approve_grant sample proposals = amount supports grant_approved;
+on approve_grant when committed(grant) and not reopened(grant)
+    reopen grant because latest(proposals);
+on approve_grant commit grant because enough using latest(proposals);
+
+on disbursement_started when not committed(grant) or reopened(grant) or resolved(grant)
+    reject "No grant disbursement is waiting.";
+on disbursement_started when revision != history_count(grant)
+    reject "This is not the current grant disbursement.";
+on disbursement_started when started == revision
+    reject "This grant disbursement has already started.";
+on disbursement_started sample starts = revision noting key;
+on disbursement_started set started = revision;
+
+on disbursement_stopped when resolved(revision(grant, revision))
+    reject "This grant disbursement is already resolved.";
+on disbursement_stopped sample stops = revision;
+on disbursement_stopped when revision == history_count(grant)
+    set stopped = revision;
+
+on disbursement_sent when revision > history_count(grant)
+    reject "No such grant revision.";
+on disbursement_sent when resolved(revision(grant, revision))
+    reject "This grant disbursement is already resolved.";
+on disbursement_sent when amount != history_at(grant, revision - 1)
+    reject "The reported amount does not match this grant's approval.";
+on disbursement_sent sample vouchers = amount supports grant_approved noting voucher;
+on disbursement_sent resolve revision(grant, revision) = amount because latest(vouchers);
+
+bind grant.status = if(not committed(grant), "none",
+    if(reopened(grant), "reopened", if(resolved(grant), "disbursed",
+        if(stopped == history_count(grant), "needs a person", "waiting"))));
