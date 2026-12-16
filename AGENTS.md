@@ -23,9 +23,9 @@ says what the proofs and tests cover and where they stop.
   and `caveat test` against the program, and use `explain` or `dependents` to
   inspect what its decisions rest on.
 
-Identify the package version before following commands. The published 1.7.0 release provides `caveat-lang`
+Identify the package version before following commands. The published 1.8.0 release provides `caveat-lang`
 (with `caveat` supported shorthand), `doctor` and `demo agent`, on both npm and PyPI.
-The [verified publication record](docs/releases/v1.7.0.md) identifies its exact
+The [verified publication record](docs/releases/v1.8.0.md) identifies its exact
 tested artifacts. Do not infer publication from a checkout's version.
 In a checkout with doctor support, after building, `node kit/bin/caveat.mjs doctor --json`
 checks the runtime and `node kit/bin/caveat.mjs demo agent` demonstrates the
@@ -90,7 +90,12 @@ what a decision rests on before arguing about it in prose.
 
 Verify changed behavior and its consumers using `package.json` and the
 [runtime workflow](.github/workflows/runtime.yml). Build with `npm run build`
-before `npm run test:kit` or `npm run test:kit-package`; runtime changes also
+before `npm run test:kit` or `npm run test:kit-package`. Stage intended new
+`.cav` files before the package gate: it now checks actual rc.15/current
+load eligibility against the pinned release and scans every packed executable
+file for declared capabilities. Use the [fast compatibility preflight](experiments/departure-gate/README.md#fast-preflight-before-a-pr)
+when authoring a new example; explicitly register post-baseline syntax, never
+suppress historical behavior changes. Runtime changes also
 need the workflow's Rust and affected browser checks. Report the exact revision,
 commands and outcomes, including failures or checks not run. Before calling a
 pull request done, ask [`scripts/done-check`](scripts/done-check/README.md)

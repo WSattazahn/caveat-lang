@@ -8671,7 +8671,8 @@ impl ReactiveSession {
                 let from = self.symbols[&occurrence];
                 let to = self.symbols[claim];
                 if !self.graph.related(from, *relation, to) {
-                    let newly_observed = !self.predicate("observed", &occurrence)?;
+                    let newly_observed = self.reopening_triggers_by_claim.contains_key(claim)
+                        && !self.predicate("observed", &occurrence)?;
                     self.clear_predicate_dependency("observed", &occurrence);
                     let mut observed_guard = guard.clone();
                     self.freeze_observation(&mut observed_guard);

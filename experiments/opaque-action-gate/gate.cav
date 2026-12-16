@@ -1,0 +1,96 @@
+scene "A fictional museum label: the host owns the evidence and the display action.";
+
+claim ready_to_display;
+claim ready_to_catalog;
+claim requested;
+claim changed;
+
+evidence agent_request from "untrusted request envelope, not a verification";
+evidence format_check from "host validates the exact candidate bytes";
+evidence rights_check from "host-owned rights register for the exact candidate";
+evidence operator_consent from "host-owned operator grant for the exact candidate";
+evidence correction from "host reports a change or a correction";
+
+readings requests from agent_request limit 32;
+readings formats from format_check limit 8;
+readings rights from rights_check limit 8;
+readings grants from operator_consent limit 8;
+renewable correction limit 32;
+decisions catalog limit 8;
+decisions display limit 8;
+
+event request_display edition min 1 max 8;
+event request_catalog edition min 1 max 8;
+event host_format edition min 0 max 8;
+event host_rights edition min 0 max 8;
+event host_grant edition min 0 max 8;
+event decide_catalog edition min 1 max 8;
+event decide_display edition min 1 max 8;
+event invalidate_format;
+event invalidate_rights;
+event invalidate_grant;
+
+# A request says what is wanted. It supports neither readiness claim.
+on request_display sample requests = edition supports requested;
+on request_catalog sample requests = edition supports requested;
+
+# Only the host sends these events. Zero represents an unsuccessful check.
+# Replace evidence only after withdrawing the previous occurrence.
+on host_format when has_sample(formats) and not withdrawn(latest(formats)) reject "Withdraw the previous format observation first.";
+on host_format when edition > 0 sample formats = edition supports ready_to_catalog;
+on host_format when edition == 0 sample formats = 0 opposes ready_to_catalog;
+on host_rights when has_sample(rights) and not withdrawn(latest(rights)) reject "Withdraw the previous rights observation first.";
+on host_rights when edition > 0 sample rights = edition supports ready_to_display;
+on host_rights when edition == 0 sample rights = 0 opposes ready_to_display;
+on host_grant when has_sample(grants) and not withdrawn(latest(grants)) reject "Withdraw the previous grant first.";
+on host_grant when edition > 0 sample grants = edition supports ready_to_display;
+on host_grant when edition == 0 sample grants = 0 opposes ready_to_display;
+
+on decide_catalog when not has_sample(formats) reject "No format observation.";
+on decide_catalog when withdrawn(latest(formats)) reject "Format observation withdrawn.";
+on decide_catalog when latest(formats) != edition reject "Exact edition not verified.";
+on decide_catalog when committed(catalog) and not reopened(catalog) reject "Catalog assessment already in force.";
+on decide_catalog commit catalog because enough using latest(formats);
+
+on decide_display when not has_sample(formats) reject "No format observation.";
+on decide_display when withdrawn(latest(formats)) reject "Format observation withdrawn.";
+on decide_display when latest(formats) != edition reject "Exact edition not verified.";
+on decide_display when not has_sample(rights) reject "No independent rights observation.";
+on decide_display when withdrawn(latest(rights)) reject "Rights observation withdrawn.";
+on decide_display when latest(rights) != edition reject "Rights do not cover this edition.";
+on decide_display when not has_sample(grants) reject "No operator grant.";
+on decide_display when withdrawn(latest(grants)) reject "Operator grant withdrawn.";
+on decide_display when latest(grants) != edition reject "Grant does not cover this edition.";
+on decide_display when committed(display) and not reopened(display) reject "Display assessment already in force.";
+# All three checked values must equal the requested edition. Their mean is
+# that agreed edition and reads all three grounds (including on older kits).
+on decide_display commit display because enough using (latest(formats) + latest(rights) + latest(grants)) / 3 permitted by latest(grants) for edition;
+
+on invalidate_format when not has_sample(formats) reject "No format observation to withdraw.";
+on invalidate_format when withdrawn(latest(formats)) reject "Format observation already withdrawn.";
+on invalidate_format when observed(correction) renew correction;
+on invalidate_format reveal correction supports changed;
+on invalidate_format withdraw latest(formats) because correction;
+on invalidate_format when committed(catalog) and not reopened(catalog) and rests_on_withdrawn(catalog) reopen catalog because correction;
+on invalidate_format when committed(display) and not reopened(display) and rests_on_withdrawn(display) reopen display because correction;
+
+on invalidate_rights when not has_sample(rights) reject "No rights observation to withdraw.";
+on invalidate_rights when withdrawn(latest(rights)) reject "Rights observation already withdrawn.";
+on invalidate_rights when observed(correction) renew correction;
+on invalidate_rights reveal correction supports changed;
+on invalidate_rights withdraw latest(rights) because correction;
+on invalidate_rights when committed(display) and not reopened(display) and rests_on_withdrawn(display) reopen display because correction;
+
+on invalidate_grant when not has_sample(grants) reject "No grant to withdraw.";
+on invalidate_grant when withdrawn(latest(grants)) reject "Grant already withdrawn.";
+on invalidate_grant when observed(correction) renew correction;
+on invalidate_grant reveal correction supports changed;
+on invalidate_grant withdraw latest(grants) because correction;
+on invalidate_grant when committed(display) and not reopened(display) and rests_on_withdrawn(display) reopen display because correction;
+
+bind gate.catalog = "none";
+bind gate.catalog = "permitted" when committed(catalog) and not reopened(catalog);
+bind gate.catalog = "review" when reopened(catalog);
+bind gate.display = "none";
+bind gate.display = "permitted" when committed(display) and not reopened(display);
+bind gate.display = "review" when reopened(display);

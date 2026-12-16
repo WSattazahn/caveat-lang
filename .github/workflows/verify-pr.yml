@@ -1,0 +1,39 @@
+name: Verify PR evidence
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        type: number
+        required: true
+      extra:
+        description: Optional additional check name to require
+        type: string
+        required: false
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+jobs:
+  verify:
+    # Use the trusted base. Never run a contributor's code with a token.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: ./actions/verify-pr
+        id: decision
+        with:
+          pr: ${{ inputs.pr }}
+          required-checks: ${{ inputs.extra }}
+      - uses: ./.github/actions/upload-artifact
+        with:
+          name: pr-evidence
+          path: ${{ steps.decision.outputs.report }}
+          if-no-files-found: error

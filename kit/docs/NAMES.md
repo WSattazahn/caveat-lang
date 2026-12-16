@@ -1,7 +1,7 @@
 # Project names and CLI commands
 
 <!-- caveat-package:identity -->
-Package: **`caveat-lang@1.7.0`**.
+Package: **`caveat-lang@1.8.0`**.
 <!-- /caveat-package:identity -->
 
 **CAVEAT Language — Programs that remember why.** The npm package is

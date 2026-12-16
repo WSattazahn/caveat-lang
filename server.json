@@ -1,23 +1,29 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.WSattazahn/caveat-lang",
-  "description": "Caveat authoring bridge: validate, check, test, step saves, explain, search and trace decisions.",
+  "description": "Caveat authoring bridge for decision provenance: validate, check, test, explain and trace.",
   "repository": {
     "url": "https://github.com/WSattazahn/caveat-lang",
     "source": "github"
   },
-  "version": "1.7.0",
+  "version": "1.8.0",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "caveat-lang",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "runtimeHint": "npx",
       "transport": { "type": "stdio" },
       "packageArguments": [
         { "type": "positional", "value": "mcp" }
       ]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://caveat-mcp.waltersattazahn.workers.dev/mcp"
     }
   ]
 }

@@ -39,6 +39,11 @@ export const reviewedSaveChanges = new Set([
   'experiments/agent-decisions/001-departure-reason-mechanism/ledger-item4.cav',
   'experiments/agent-decisions/retest-rc19/d001-undeclared.cav',
   'experiments/agent-ledger/ledger-identifiers.cav',
+  // D026: reopening on corrected rights/grants/format adds the withdrawn
+  // caveat to predicate/decision lineage, not to frozen authorizing grounds.
+  // The fixture-local compare-published.mjs checks rc.15 vs 1.7.0 over
+  // 1,255 structured outcome/save/restore pairs, only this reviewed drift.
+  'experiments/opaque-action-gate/gate.cav',
   'kit/examples/agent-evidence/assessment.cav',
   'kit/examples/agent-evidence/grounded_assessment.cav',
   'kit/examples/agent-evidence/qualification.cav',

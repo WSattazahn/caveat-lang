@@ -1,7 +1,7 @@
 # CAVEAT Language (`caveat-lang`)
 
 <!-- caveat-package:identity -->
-Package: **`caveat-lang@1.7.0`**.
+Package: **`caveat-lang@1.8.0`**.
 <!-- /caveat-package:identity -->
 
 ![Mr. Caveat holding a fortune ticket whose fine print runs off the card](https://raw.githubusercontent.com/WSattazahn/caveat-lang/main/caveatism/character/mr-caveat-hero.png)
@@ -12,6 +12,8 @@ caveats it was computed from, and a committed decision keeps that basis. When
 evidence is later corrected or withdrawn, a rule you write can reopen the
 decision, and the original basis stays on record. `caveat explain` prints
 what each decision rested on.
+
+If you know these fields: Caveat addresses a problem shared by truth maintenance, belief revision, and decision provenance (decision lineage): what should be reconsidered when evidence is corrected? It records committed decisions separately from current evidence and uses authored policies to reopen them; it is not a general-purpose truth-maintenance or inference engine. [Related work](https://github.com/WSattazahn/caveat-lang/blob/main/docs/RELATED_WORK.md) describes the distinctions.
 
 This package holds the runtime (a prebuilt 3.6 MB WebAssembly file), a
 Node and browser library and the CLI. It has no npm dependencies and needs
@@ -24,7 +26,7 @@ In an empty directory with Node 20 or later, install the package:
 <!-- caveat-package:install -->
 ```sh
 npm init -y
-npm install caveat-lang@1.7.0
+npm install caveat-lang@1.8.0
 ```
 <!-- /caveat-package:install -->
 
@@ -109,7 +111,7 @@ installation check, agent demo and starter:
 <!-- caveat-package:starter -->
 ```sh
 npm init -y
-npm install caveat-lang@1.7.0
+npm install caveat-lang@1.8.0
 npx --no-install caveat-lang --version
 npx --no-install caveat-lang doctor
 npx --no-install caveat-lang demo agent
@@ -572,7 +574,9 @@ time, so a payment service that checks the key is not charged twice. When
 retries run out, it records a stop so your program can hand the request
 to a person. The
 answer comes back as an ordinary event, so it is checked and recorded like
-any other. Task code you do not trust can run in a box (`caveat-lang/box`): a
+any other. Start with the [small JavaScript task example](https://github.com/WSattazahn/caveat-lang/blob/main/kit/examples/task-runner/README.md),
+which runs a real local calculation and verifies the record after a restart,
+without any other task engine. Task code you do not trust can run in a box (`caveat-lang/box`): a
 WebAssembly component that reaches only the files, clock, randomness and web
 origins it is granted. The
 [task runner examples](https://github.com/WSattazahn/caveat-lang/blob/main/examples/tasks/README.md)

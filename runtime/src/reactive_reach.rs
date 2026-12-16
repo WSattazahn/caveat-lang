@@ -1490,8 +1490,9 @@ impl ReactiveSession {
     /// a save of it may be that old and ground a procedure's parameter as
     /// those releases did (F268). Not when the program declares a window, a
     /// threshold, an agent, `work skips other routes`, an irreversible
-    /// series, one that forecloses, an integer clock, a state `unset`, or a
-    /// reopening `changed` trigger, and not when a rule, a procedure or
+    /// series, one that forecloses, an integer clock, a state `unset`, a
+    /// reopening `changed` trigger or an evidence reopening trigger, and not
+    /// when a rule, a procedure or
     /// procedure template (specialized or not), a binding, a define, a state
     /// initial value or a function body (called or not) holds an effect or an
     /// expression that no such release reads (`effect_after_rc11`,

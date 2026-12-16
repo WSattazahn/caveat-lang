@@ -1,0 +1,95 @@
+{
+  "schema": "caveat-pypi-publication-record/0.1",
+  "status": "verified",
+  "verifiedAt": "2026-12-12T04:38:07.842Z",
+  "project": "caveat-lang",
+  "version": "1.8.0",
+  "index": "https://pypi.org",
+  "page": "https://pypi.org/project/caveat-lang/1.8.0/",
+  "tag": "v1.8.0",
+  "tagObject": "5d0c7210cc9a090534d52c5f15a0f9c894dff8b5",
+  "revision": "a703f02d9dd9435a99a021c4162f426aa6a9d5a7",
+  "branch": "main",
+  "releaseTag": "v1.8.0",
+  "releaseRevision": "a703f02d9dd9435a99a021c4162f426aa6a9d5a7",
+  "files": [
+    {
+      "file": "caveat_lang-1.8.0-cp39-abi3-manylinux_2_28_x86_64.whl",
+      "platform": "Linux x86_64",
+      "bytes": 2561095,
+      "sha256": "b22c311176a9d90734b3f2f3538b4a7783bbd977ccc0508c1033cf5546ad89bd",
+      "url": "https://files.pythonhosted.org/packages/d4/b9/36ee7254e1b48346f3a190ee9a23225f6ecfc666e2642dc06ba13fc693e9/caveat_lang-1.8.0-cp39-abi3-manylinux_2_28_x86_64.whl",
+      "uploadTime": "2026-12-12T04:37:51.109985Z",
+      "attestations": 1
+    },
+    {
+      "file": "caveat_lang-1.8.0-cp39-abi3-manylinux_2_28_aarch64.whl",
+      "platform": "Linux aarch64",
+      "bytes": 2301462,
+      "sha256": "0ab54f8be9bdbc7b79e49cdf5d72399b6268738e9ef318ccbe776c12c689e756",
+      "url": "https://files.pythonhosted.org/packages/03/af/7f098bfe078abef10651eccbe044811e4501dcd0c8d799b43203ebd8cdc1/caveat_lang-1.8.0-cp39-abi3-manylinux_2_28_aarch64.whl",
+      "uploadTime": "2026-12-12T04:37:49.596764Z",
+      "attestations": 1
+    },
+    {
+      "file": "caveat_lang-1.8.0-cp39-abi3-macosx_10_12_x86_64.macosx_11_0_arm64.macosx_10_12_universal2.whl",
+      "platform": "macOS",
+      "bytes": 4622997,
+      "sha256": "91712b3379b3e897b114fd8efef9696a007eeeb5accec18dab8c20a4ef3307e6",
+      "url": "https://files.pythonhosted.org/packages/66/cf/c6597e66211500290358aa59fe58e8d7753dd73a6aa347b397e509bbdf95/caveat_lang-1.8.0-cp39-abi3-macosx_10_12_x86_64.macosx_11_0_arm64.macosx_10_12_universal2.whl",
+      "uploadTime": "2026-12-12T04:37:47.401806Z",
+      "attestations": 1
+    },
+    {
+      "file": "caveat_lang-1.8.0-cp39-abi3-win_amd64.whl",
+      "platform": "Windows x86_64",
+      "bytes": 2636931,
+      "sha256": "f6a8ca2c6a24df3e7f6c0ddc75b5ec1bd2bf6b76f5373daef47f4000348717e9",
+      "url": "https://files.pythonhosted.org/packages/d0/bc/4caa053bb7244fa3a8209f8d04db8bbc48da14b28fe6ffb3b40de7101149/caveat_lang-1.8.0-cp39-abi3-win_amd64.whl",
+      "uploadTime": "2026-12-12T04:37:52.751504Z",
+      "attestations": 1
+    },
+    {
+      "file": "caveat_lang-1.8.0.tar.gz",
+      "platform": "source",
+      "bytes": 1475855,
+      "sha256": "5321357f932f33c836a17dca84fe4caa64f4acfd870be1d58048bd200dfe5003",
+      "url": "https://files.pythonhosted.org/packages/7c/4d/4c0c393e03c940605dba195fd9e5446e4723c343080675a51cb1e5e4b09b/caveat_lang-1.8.0.tar.gz",
+      "uploadTime": "2026-12-12T04:37:54.337990Z",
+      "attestations": 1
+    }
+  ],
+  "publication": {
+    "method": "workflow",
+    "workflow": ".github/workflows/publish-pypi.yml",
+    "run": "https://github.com/WSattazahn/caveat-lang/actions/runs/48931580303",
+    "runAttempt": 1,
+    "authentication": "PyPI trusted publishing (OIDC), environment pypi-publish",
+    "approval": "WSattazahn approved pypi-publish on GitHub.",
+    "provenance": true
+  },
+  "verificationArtifact": {
+    "name": "pypi-publication-verification",
+    "id": 16598212960,
+    "run": "https://github.com/WSattazahn/caveat-lang/actions/runs/48931580303",
+    "runAttempt": 1,
+    "digest": "sha256:6cc60fdc50976dc942b293ac41294b633e2b3dbee2f972a816aa9646a53c7632",
+    "file": "verification.json",
+    "fileSha256": "6fe7a256335eac19dd4f82bf376d8e929b4849ddb5cc45a885da768c9a6b00e4"
+  },
+  "checks": {
+    "approvedBytesRechecked": true,
+    "pypiListsExactlyTheApprovedFiles": true,
+    "servedBytesMatch": true,
+    "notYanked": true,
+    "attestationsNameThePublisher": true,
+    "attestationSubjectsAreTheFiles": true,
+    "freshInstall": {
+      "from": "https://pypi.org/simple",
+      "onlyBinary": true,
+      "wheel": "caveat_lang-1.8.0-cp39-abi3-manylinux_2_28_x86_64.whl",
+      "version": "1.8.0",
+      "sessionTests": 38
+    }
+  }
+}

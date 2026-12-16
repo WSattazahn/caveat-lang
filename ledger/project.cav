@@ -50,7 +50,9 @@ evidence next_report from "a report that a fresh author lacked a freeze construc
 evidence restore_size_report from "D070: restore refused state saves longer than 16 MiB that a session writes";
 evidence openai_review from "OpenAI's review of the Caveat plugin 1.1.1 with the hosted MCP server";
 evidence owner from "the owner's answer to a card";
-readings approvals from owner limit 256;            # value: the item code approved
+# Only the latest approval may permit a new decision. The event log keeps
+# the full sequence, and a committed permission pins its original grant.
+readings approvals from owner window 256;           # value: the item code approved
 
 # ---- Decisions, as series: each may be reopened and revised ----------------
 

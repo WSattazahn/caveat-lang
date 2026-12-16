@@ -8,11 +8,13 @@ Most programs and agents act on evidence, then lose track of *why*. Later a tool
 
 Caveat is an embeddable rules language and WebAssembly runtime (Node.js, browser, MCP, Python, no npm dependencies, no Rust needed to install) built for decisions that may need taking back. Every value carries the evidence and caveats it was computed from; every committed decision freezes its exact grounds; and when evidence is withdrawn or qualified later, rules you write reopen the affected decisions without erasing history.
 
+If you know these fields: Caveat addresses a problem shared by truth maintenance, belief revision, and decision provenance (decision lineage): what should be reconsidered when evidence is corrected? Unlike a general-purpose truth-maintenance or inference engine, Caveat keeps a committed decision separately from current evidence and uses authored policy to determine what reopens. See [Related work](docs/RELATED_WORK.md) for the connections to classical truth-maintenance systems and provenance-aware computation.
+
 [Limits](docs/LIMITS.md) states up front what Caveat does **not** do (verify that evidence is true, sign saves, or authenticate who sent an event) and what it costs.
 
-> **Published release: `caveat-lang@1.7.0`** (the seventh minor release of 1.x; stable under the [1.x compatibility commitment](docs/COMPATIBILITY.md)).
-> npm publication verified `2026-12-06T04:00:29.134Z` (tested Linux tarball SHA-256 `fe3e85ee9983a18327108325f159f66b1a845eba2564aaf1c0e3ab8e648bb0ec`, published by `publish-npm.yml` from tag `v1.7.0` with npm provenance) and PyPI publication verified `2026-12-06T04:27:24.166Z` (four wheels + sdist with PEP 740 attestations from the same `v1.7.0` tag). npm `latest` and `next`, PyPI, and the MCP Registry (`io.github.WSattazahn/caveat-lang`) are all verified at `1.7.0`.
-> [1.7.0 release record](docs/releases/v1.7.0.md) · [npm receipt](docs/releases/v1.7.0-npm-publication.json) · [PyPI receipt](docs/releases/v1.7.0-pypi-publication.json) · [What Caveat is for (one page)](https://wsattazahn.github.io/caveat-lang/about.html)
+> **Published release `caveat-lang@1.8.0`** · [1.x compatibility commitment](docs/COMPATIBILITY.md)
+> Evidence triggers let a decision reopen when new evidence supports or opposes a claim. Both npm tags (`latest` and `next`), PyPI and the [MCP Registry listing](docs/releases/v1.8.0-distribution.json) point to 1.8.0.
+> [1.8.0 release record](docs/releases/v1.8.0.md) · [npm receipt](docs/releases/v1.8.0-npm-publication.json) · [PyPI receipt](docs/releases/v1.8.0-pypi-publication.json) · [What Caveat is for (one page)](https://wsattazahn.github.io/caveat-lang/about.html)
 
 ## When Caveat is useful
 
@@ -21,7 +23,7 @@ Use Caveat when decisions get revisited and someone — a user, a reviewer, or a
 | Use case | What Caveat gives you | Example |
 | --- | --- | --- |
 | **Agent undo lists & tool corrections** | Withdraw a bad tool output; reopen only the actions whose frozen grounds depended on it, keeping every original reason intact | [15-minute agent undo-list tutorial](docs/tutorials/agent-undo-list/README.md) |
-| **Release, deploy & approval gates** | Record test readings, named thresholds, caveats, and explicit grants (`permitted by`) separately from grounds; reopen when a check is withdrawn or ages | [Engineering readiness](kit/examples/readiness/README.md) · [PR ledger Action](actions/pr-ledger/README.md) |
+| **Release, deploy & approval gates** | Record test readings, named thresholds, caveats, and explicit grants (`permitted by`) separately from grounds; reopen when a check is withdrawn or ages | [Engineering readiness](kit/examples/readiness/README.md) · [Verify a PR before merge](actions/verify-pr/README.md) · [PR ledger Action](actions/pr-ledger/README.md) · [Stale test evidence](docs/tutorials/stale-test-evidence/README.md) |
 | **Multi-agent handoffs** | Pass a compact save to a sub-agent, enforce foreclosures (`irreversible forecloses`), hold changes mid-task, and keep sub-agent caveats on return | [Handoff example](kit/examples/handoff/README.md) |
 | **Doing the work a decision asks for** (from 1.7.0) | The task runner starts your own code for each decision waiting on work, retries it with the same key each time (so a payment service that checks the key is not charged twice), and, when retries run out, records a stop so your program can hand the request to a person; untrusted task code can run in a box that reaches only the files, clock, randomness and web sites you grant | [Task runner examples](examples/tasks/README.md) · [Runner 0.1](spec/caveat-runner-0.1.md) |
 | **Auditable decision memory** | Inspect decisions with `caveat explain`, trace forward impact with `caveat dependents`, search past ledgers with `caveat find`, or step a ledger over MCP (`caveat_dispatch`, `caveat_find`) | [Project's own ledger](ledger/README.md) · [Retracted studies](kit/examples/retractions/README.md) |
@@ -34,7 +36,7 @@ In an empty directory with Node 20 or later (no Rust installation needed):
 
 ```sh
 npm init -y
-npm install caveat-lang@1.7.0
+npm install caveat-lang@1.8.0
 ```
 
 From Python 3.9 or later, `pip install caveat-lang` installs the same runtime at the same version ([Python guide](python/README.md)).
@@ -92,12 +94,15 @@ npx --no-install caveat-lang explain umbrella.cav events.jsonl
 | If you want to… | Start here |
 | --- | --- |
 | **Understand the value in 2 minutes** | [What Caveat is for](https://wsattazahn.github.io/caveat-lang/about.html) · [Why Caveat](docs/WHY_CAVEAT.md) |
+| **Compare evidence correction with TypeScript** | [Museum decision record](experiments/museum-record/README.md) |
 | **Give an agent an undo list in 15 minutes** | [An agent with an undo list (tutorial)](docs/tutorials/agent-undo-list/README.md) |
 | **Walk through Caveat step by step** | [Getting started](kit/docs/GETTING_STARTED.md) · [Worked example](kit/docs/WORKED_EXAMPLE.md) |
 | **Connect an agent over MCP (local or hosted)** | [MCP server](#mcp-server) · [MCP setup & limits](kit/docs/MCP.md) |
 | **Write `.cav` programs cleanly** | [Authoring card](kit/docs/AUTHORING_CARD.md) · [Caveat on one page](kit/docs/REFERENCE.md) · [Authoring guide](docs/AI_AUTHORING.md) |
 | **Use Caveat from your program (JS, Python, HTTP, MCP)** | [Use Caveat from your program](docs/USE_FROM_YOUR_PROGRAM.md) · [Integration starter](kit/docs/STARTER.md) · [Python native package](python/README.md) · [Python `caveat serve` example](kit/examples/agent-evidence/README.md) · [Agent quickstart](kit/docs/AGENT_START.md) |
 | **Use Caveat in a game** | [Caveat in a game](kit/docs/GAMES.md) · [Intel betrayal example](kit/examples/intel-betrayal/README.md) |
+| **Find merges that relied on a disputed test result** | [Explore 311 real merges in a read-only simulation](https://wsattazahn.github.io/caveat-lang/pr-impact.html) |
+| **Try the simulation on a public repository** | [Choose a CI check and dispute individual passes](https://wsattazahn.github.io/caveat-lang/pr-pilot.html) · [15-minute pilot guide](docs/pilot/ENGINEERING_READINESS.md) |
 | **See three agents share one ledger in your browser** | [Three agents, one record](https://wsattazahn.github.io/caveat-lang/agents.html) |
 | **Test withdrawal guarantees in your browser** | [Try to break this](https://wsattazahn.github.io/caveat-lang/break.html) |
 | **Check what is proved, tested, and promised** | [What is checked, and how](docs/VERIFICATION.md) · [Compatibility commitment](docs/COMPATIBILITY.md) · [Limits](docs/LIMITS.md) |
@@ -200,13 +205,13 @@ The package includes a local MCP server, `caveat-lang mcp`, that gives an agent 
   "mcpServers": {
     "caveat-language": {
       "command": "npx",
-      "args": ["-y", "caveat-lang@1.7.0", "mcp"]
+      "args": ["-y", "caveat-lang@1.8.0", "mcp"]
     }
   }
 }
 ```
 
-A free, stateless Streamable HTTP copy of the same seven tools (running published `caveat-lang@1.7.0`) is also hosted at `https://caveat-mcp.waltersattazahn.workers.dev/mcp` ([source and limits](hosted-mcp/README.md)).
+The [MCP Registry entry](docs/releases/v1.8.0-distribution.json) offers both local stdio and Streamable HTTP. To use the hosted service, connect to `https://caveat-mcp.waltersattazahn.workers.dev/mcp`. It exposes the same seven tools and has [its own limits and privacy terms](hosted-mcp/README.md). The Worker deploys independently of npm. Check the server version during initialization if your program requires a particular runtime.
 
 | Tool | Inputs | Result |
 | --- | --- | --- |
@@ -273,6 +278,7 @@ Run `npm run build` before the Node and Playwright suites (`npm run test:kit`, `
 
 All 1.x releases honor the [compatibility commitment](docs/COMPATIBILITY.md): 1.x minors only add, and earlier 1.x saves continue restoring. Full verification receipts and checksums live in [`docs/releases/`](docs/releases/).
 
+- **1.8.0** ([release record](docs/releases/v1.8.0.md)) adds [Evidence Triggers 0.1](spec/caveat-evidence-triggers-0.1.md), optional event logging for `caveat serve`, optional input records for boxed tasks and a [task runner example](kit/examples/task-runner/README.md).
 - **1.7.0** ([release record](docs/releases/v1.7.0.md)): adds the task runner (`caveat-lang/run`, `caveat run`, `caveat_lang.run`, `python -m caveat_lang run`), which runs caller-supplied tasks for waiting decision requests with retries, idempotency keys, `lookup` and handoff to a person; boxed WebAssembly tasks (`caveat-lang/box`, `caveat run --component`, `create_wasmtime_box`) that run untrusted task code with only the files, clock, randomness and web origins they are granted; and **Decision Series Windows 0.1** (`decisions NAME window N`), so a decision series keeps taking revisions while old ones retire and depart. Includes the review fixes D117–D138.
 - **1.6.0** ([release record](docs/releases/v1.6.0.md)): promotes **Choices 0.1** (`choose`, `lowest`, `highest`) to stable; adds starter host `agent` / `scope` / `waitingRequest` / `dependents` and opt-in `events.jsonl` logging with loopback `store.lock`; adds loopback HTTP mode (`caveat serve --http PORT`), Python typing declarations (`caveat types --python`), optional `agent` on MCP event inputs, full Python package parity (`what_if`, `explain`, `dependents`, `undo_list`, `open_host`, `file_store`, `memory_store`, `scope_session`, `replay_onto` sharing Node's disk format and lock), and the [Use Caveat from your program](docs/USE_FROM_YOUR_PROGRAM.md) guide; includes all four 1.5.1 fixes (D113–D116).
 - **1.5.1** ([release record](docs/releases/v1.5.1.md)): a reused view keeps a leading U+FEFF, rounds an examine cost of 2^56 or more as `JSON.parse` does, and gives each empty list its own array (D113–D115). Under `work skips other routes;`, a `true` ends a guard's route, as Routed Work 0.1 says, and saves 1.5.0 wrote keep 1.5.0's count (D116).

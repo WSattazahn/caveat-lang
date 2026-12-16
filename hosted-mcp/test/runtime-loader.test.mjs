@@ -1,7 +1,9 @@
 // The Worker replaces a runtime instance that trapped instead of refusing
 // every later call until Cloudflare recycles the isolate.
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { readFile, stat } from 'node:fs/promises';
 import { test } from 'node:test';
 import { loadRuntime } from '../node_modules/caveat-lang/lib/session.mjs';
 import { factorySource } from '../scripts/runtime-factory.mjs';
@@ -21,6 +23,13 @@ function sequenceAfterOneEvent(runtime) {
     return { loads: true, event, sequence: session.snapshot().sequence };
   } finally { session.close(); }
 }
+
+test('running the generator again leaves unchanged bindings alone', async () => {
+  const bindings = new URL('../src/generated/runtime-factory.mjs', import.meta.url);
+  const before = await stat(bindings, { bigint: true });
+  execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/runtime-factory.mjs', import.meta.url))]);
+  assert.equal((await stat(bindings, { bigint: true })).mtimeNs, before.mtimeNs);
+});
 
 test('each factory call gives bindings with their own instance', () => {
   const first = createBindings();

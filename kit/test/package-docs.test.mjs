@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
-import { checkPackageDocuments, checkReadmeLinks, checkRegistryIdentity, packageBlock, renderPackageDocument, trackedFiles, validatePackageDocument } from '../../scripts/kit-docs.mjs';
+import { checkPackageDocuments, checkReadmeLinks, checkRegistryIdentity, checkHostedRegistryTransport, packageBlock, renderPackageDocument, trackedFiles, validatePackageDocument } from '../../scripts/kit-docs.mjs';
 
 const previous = { name: 'caveat-lang', version: '0.1.0-rc.8' };
 const candidate = { name: 'caveat-lang', version: '0.1.0-rc.9' };
@@ -136,4 +136,17 @@ test('the MCP server name matches the GitHub login exactly and the versions agre
   const current = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const declared = JSON.parse(await readFile(new URL('../../server.json', import.meta.url), 'utf8'));
   checkRegistryIdentity(current, declared);
+});
+
+test('the current registry descriptor and Codex plugin agree on the hosted transport', async () => {
+  const server = JSON.parse(await readFile(new URL('../../server.json', import.meta.url), 'utf8'));
+  const plugin = JSON.parse(await readFile(new URL('../../plugins/caveat/.codex-plugin/mcp.json', import.meta.url), 'utf8'));
+  checkHostedRegistryTransport(server, plugin);
+  for (const remotes of [
+    undefined, [], [{ type: 'sse', url: server.remotes[0].url }],
+    [{ type: 'streamable-http', url: 'https://example.test/mcp' }],
+    [{ ...server.remotes[0], headers: [{ name: 'Authorization', isRequired: true }] }],
+    [...server.remotes, ...server.remotes],
+  ]) assert.throws(() => checkHostedRegistryTransport({ ...server, remotes }, plugin), /expected exactly/);
+  assert.throws(() => checkHostedRegistryTransport(server, { mcpServers: {} }), /same hosted endpoint/);
 });

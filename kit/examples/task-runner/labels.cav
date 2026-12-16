@@ -1,0 +1,44 @@
+# One fictional museum display: calculate how many sheets its labels need.
+claim layout_needed;
+evidence curator from "the curator's label count";
+evidence runner_log from "the local task runner";
+evidence calculator from "the label layout task";
+readings label_counts from curator limit 1;
+readings starts from runner_log limit 1;
+readings stops from runner_log limit 1;
+readings sheet_counts from calculator limit 1;
+# One display per store; this one-shot calculation does not reopen.
+# caveat check: allow no-reopening-path
+decisions layout limit 1;
+identifiers limit 16;
+
+agent curator_ui sends request_layout;
+agent runner sends layout_started, layout_stopped;
+agent layout_calculator sends layout_counted;
+
+event request_layout count min 1 max 1000;
+event layout_started revision min 1 max 1, key id;
+event layout_stopped revision min 1 max 1;
+event layout_counted revision min 1 max 1, sheets min 1 max 250;
+
+on request_layout when count != floor(count) reject "Use a whole number of labels.";
+on request_layout when committed(layout) reject "A layout was already requested.";
+on request_layout sample label_counts = count supports layout_needed;
+on request_layout commit layout because enough using latest(label_counts);
+
+on layout_started when not committed(layout) or resolved(layout)
+    reject "No layout is waiting.";
+on layout_started sample starts = revision noting key;
+on layout_stopped when resolved(layout) reject "The layout is already answered.";
+on layout_stopped sample stops = revision;
+
+on layout_counted when not committed(layout) or history_count(starts) == 0
+    reject "The layout has not started.";
+on layout_counted when sheets != ceil(history_at(layout, revision - 1) / 4)
+    reject "The sheet count does not match the request.";
+on layout_counted sample sheet_counts = sheets;
+on layout_counted resolve revision(layout, revision) = latest(sheet_counts) because latest(sheet_counts);
+
+bind layout.status = if(not committed(layout), "none",
+    if(resolved(layout), "counted", if(history_count(stops) > 0, "needs a person", "waiting")));
+bind layout.sheets = if(resolved(layout), outcome(layout), 0);

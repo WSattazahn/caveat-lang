@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f7f8f6">
+  <title>Merge impact · Caveat PR ledger</title>
+  <meta name="description" content="Simulate a disputed CI check across 311 real pull requests. Inspect the original evidence behind each merge without changing the ledger.">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="pr-impact.css">
+</head>
+<body>
+  <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .8a11.5 11.5 0 0 0-3.63 22.41c.58.1.79-.25.79-.55V20.5c-3.22.7-3.9-1.36-3.9-1.36-.52-1.34-1.28-1.69-1.28-1.69-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.19 1.77 1.19 1.04 1.78 2.73 1.27 3.4.97.1-.75.41-1.27.74-1.56-2.57-.29-5.27-1.28-5.27-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.47.11-3.06 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.77.11 3.06.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.4-5.28 5.69.42.36.79 1.06.79 2.13v3.2c0 .31.21.66.8.55A11.5 11.5 0 0 0 12 .8Z"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.7"/><circle cx="6" cy="19" r="2.7"/><circle cx="18" cy="19" r="2.7"/><path d="M6 8v8m0-8q1 5 7 5t5 3"/></symbol>
+    <symbol id="i-out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 4v6h6M3.5 10a9 9 0 1 1 2 8"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.4"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 4v3"/></symbol>
+    <symbol id="i-ok" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+    <symbol id="i-none" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></symbol>
+    <symbol id="i-cancel" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M6 18 18 6"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24"><path d="M10 4a2.3 2.3 0 0 1 4 0l8 14a2 2 0 0 1-2 3H4a2 2 0 0 1-2-3Z"/><path d="M12 9v5m0 3v.2"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+
+  </svg>
+  <header class="bar"><div class="wrap">
+    <div class="brand">
+      <svg width="31" height="32" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"><path d="m25 7-9-5-12 7v14l12 7 9-5M25 14l-9-5-6 3.5v7L16 23l9-5"/><circle cx="26" cy="7.5" r="3.2" fill="currentColor" stroke="none"/><circle cx="26" cy="24.5" r="3.2" fill="currentColor" stroke="none"/></svg>
+      Caveat<span>PR ledger</span>
+    </div>
+    <nav><button id="help"><svg class="icon"><use href="#i-info"/></svg>How it works</button>
+      <a class="repo" href="https://github.com/WSattazahn/caveat-lang" target="_blank" rel="noopener" aria-label="Caveat repository on GitHub"><svg class="icon"><use href="#i-github"/></svg><span>WSattazahn/caveat-lang</span><svg class="icon small"><use href="#i-out"/></svg></a>
+    </nav>
+  </div></header>
+  <main class="wrap">
+    <section class="intro">
+      <div><h1>What if a CI check was wrong?</h1>
+        <p>Suppose a test passed on the wrong build. Which merges relied on that result?</p></div>
+      <span class="readonly"><svg class="icon"><use href="#i-lock"/></svg>Read-only simulation</span>
+    </section>
+    <noscript>Enable JavaScript to explore this offline ledger.</noscript>
+    <div id="problem" hidden role="alert"></div>
+    <div class="workbench">
+      <section class="card controls" aria-label="Scenario settings">
+        <div class="between"><h2>Scenario</h2><button id="reset" class="text"><svg class="icon"><use href="#i-reset"/></svg>Reset</button></div>
+        <label for="source">CI check</label>
+        <div class="select-wrap"><select id="source"></select><svg class="icon"><use href="#i-down"/></svg></div>
+        <div class="between range-title"><span>Pull request range</span><button class="text" id="all">All 311</button></div>
+        <div class="inputs">
+          <label><span aria-hidden="true">#</span><input id="from" type="text" inputmode="numeric" maxlength="6" value="557" aria-label="First PR number" autocomplete="off" aria-describedby="hint"></label>
+          <span class="to">to</span>
+          <label><span aria-hidden="true">#</span><input id="to" type="text" inputmode="numeric" maxlength="6" value="561" aria-label="Last PR number" autocomplete="off" aria-describedby="hint"></label>
+        </div>
+        <div id="hint" aria-live="polite"></div>
+      </section>
+      <section class="map" aria-label="Merge impact">
+        <div class="between map-head">
+          <h2 aria-live="polite" id="headline"></h2>
+          <div class="switch" role="group" aria-label="Compare the record with the simulation">
+            <button id="original" aria-pressed="false">Original</button>
+            <button id="simulated" aria-pressed="true">What if?</button>
+          </div>
+        </div>
+        <div id="graphic"></div>
+        <div id="legend"></div>
+      </section>
+    </div>
+    <section class="records" aria-labelledby="list-title">
+      <div class="list-head">
+        <h2 id="list-title">Pull requests <span id="total"></span></h2>
+        <div class="tools">
+          <label id="finder"><svg class="icon"><use href="#i-search"/></svg><input type="search" id="query" placeholder="Find a PR" aria-label="Search PR number or title"></label>
+          <div class="filters" role="group" aria-label="Filter pull requests">
+            <button id="any" aria-pressed="true">All</button>
+            <button id="yes" aria-pressed="false"></button>
+            <button id="no" aria-pressed="false"></button>
+          </div>
+        </div>
+      </div>
+      <div class="card table">
+        <div class="column-head"><span>Pull request</span><span>Check result</span><span id="result-label">Impact</span></div>
+        <div id="results"></div>
+        <div id="pages" hidden><span id="page-count"></span><div><button id="back">Previous</button><button id="next">Next</button></div></div>
+      </div>
+    </section>
+    <footer><span>311 merges · Dec 12, 2026 snapshot · Caveat 1.8.0</span><a id="snapshot" target="_blank" rel="noopener">View ledger on GitHub <svg class="icon small"><use href="#i-out"/></svg></a></footer>
+  </main>
+  <dialog id="detail" aria-labelledby="title"><div class="dialog-head"><strong id="kind"></strong><button id="close" aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button></div><div id="body"></div></dialog>
+  <script src="pr-impact-data.js"></script>
+  <script src="pr-impact-model.js"></script>
+  <script src="pr-impact.js"></script>
+</body>
+</html>

@@ -48,5 +48,12 @@ ${fields.join('\n')}
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const glue = await readFile(glueUrl, 'utf8');
   await mkdir(new URL('.', outUrl), { recursive: true });
-  await writeFile(outUrl, factorySource(glue));
+  // Wrangler watches src/. Rewriting identical glue can continuously
+  // restart a local Worker while it is still starting.
+  const next = factorySource(glue);
+  const existing = await readFile(outUrl, 'utf8').catch(error => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (next !== existing) await writeFile(outUrl, next);
 }

@@ -5356,8 +5356,6 @@ impl ReactiveSession {
             .collect()
     }
 
-    /// Every effect a rule of `event` reaches, or with `None` of any event,
-    /// directly or through the procedures it calls, as the source compiled
     /// Whether revealing `evidence` can observe its current occurrence for the
     /// first time: true unless `evidence` is non-renewable and already carries
     /// a declared stance at load time. See spec/caveat-evidence-triggers-0.1.md.
@@ -5371,10 +5369,9 @@ impl ReactiveSession {
             })
     }
 
-    /// Effects reachable from `event`, or from any event when `event` is `None`,
-    /// directly or through procedures.
-    ///
-    /// Conditions are ignored: their historical values are unavailable,
+    /// Every effect a rule of `event` reaches, or with `None` of any event,
+    /// directly or through the procedures it calls, as the source compiled
+    /// them. Conditions are ignored: their historical values are unavailable,
     /// so this is what the event could have done, not what it did.
     pub(super) fn reached_effects(&self, event: Option<&str>) -> Vec<&Effect> {
         let mut pending = self

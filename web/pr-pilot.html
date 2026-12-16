@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Merge review pilot · Caveat</title>
+  <link rel="stylesheet" href="pr-pilot.css">
+  <script src="pr-impact-data.js"></script>
+  <script type="module" src="pr-pilot.mjs"></script>
+</head>
+<body>
+  <header><div class="wrap top">
+    <div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+      <rect width="32" height="32" rx="8" fill="currentColor"/>
+      <path d="M22 8h-7a8 8 0 1 0 0 16h7M12 16h9" fill="none" stroke="#fff" stroke-width="3"/>
+      <circle cx="22" cy="16" r="3" fill="#bce9ba"/>
+    </svg>Caveat <span>Merge review pilot</span></div>
+    <a class="source-link" href="https://github.com/WSattazahn/caveat-lang/blob/main/web/pr-pilot.mjs" target="_blank" rel="noopener noreferrer">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/>
+      </svg>View source on GitHub <span aria-hidden="true">↗</span>
+    </a>
+  </div></header>
+  <main class="wrap">
+    <section class="intro" aria-labelledby="case-title">
+      <div class="story">
+        <p class="eyebrow">Saved example · cline/cline</p>
+        <h1 id="case-title">The formatter passed.<br><span>It checked zero files.</span></h1>
+        <p>Two pull requests passed the same CI job. The first run missed a formatting error. After <a href="https://github.com/cline/cline/pull/15566" target="_blank" rel="noopener noreferrer">Cline’s fix</a>, the formatter checked 1,325 files.</p>
+        <p>Which merge would you revisit if you stopped trusting the first pass?</p>
+        <a class="jump" href="#try">Try a public repository <span aria-hidden="true">↓</span></a>
+      </div>
+      <div class="case" id="case">
+        <div class="case-heading">
+          <h2>Quality Checks</h2>
+          <span>Simulation</span>
+        </div>
+        <div class="case-table">
+          <div class="case-line case-labels" aria-hidden="true">
+            <span>Job result</span><span>Files checked</span><span>Decision</span>
+          </div>
+          <div id="example-runs"></div>
+        </div>
+        <div class="verdict" role="status" aria-atomic="true">
+          <strong id="case-result">Loading saved results…</strong>
+          <p id="case-detail"></p>
+        </div>
+        <button id="dispute-run" type="button" disabled>Dispute the pass on #15520</button>
+        <p class="local-note">Runs in your browser. No sign-in or installation.</p>
+      </div>
+    </section>
+    <noscript>Enable JavaScript to run the simulation. You can also inspect the project source above.</noscript>
+    <div id="startup-error" role="alert"></div>
+    <section aria-label="Import pull requests" class="import" id="try">
+      <div class="choices">
+        <h2>Try a public repository</h2>
+        <button type="button" class="link" id="saved" disabled>Explore five saved Caveat PRs →</button>
+      </div>
+      <p class="hint">Only <strong>Load PRs</strong> sends your selection to GitHub. Caveat reads public checks and runs the simulation here. It can’t change a pull request.</p>
+      <form id="import" autocomplete="off">
+        <label>Public GitHub repository
+          <input required type="text" id="repo" placeholder="owner/repo" spellcheck="false" autocapitalize="none" maxlength="180">
+        </label>
+        <label>PR numbers <span>optional</span>
+          <input type="text" id="numbers" placeholder="42, 57, 61" spellcheck="false" maxlength="150">
+        </label>
+        <button id="load" disabled>Load PRs</button>
+        <button id="cancel" class="quiet" type="button" hidden>Cancel</button>
+      </form>
+      <p class="hint">Enter up to 10 merged PRs or leave the numbers blank to sample recent merges.</p>
+      <details class="notes privacy">
+        <summary>What leaves my browser?</summary>
+        <p>GitHub Pages serves the hosted page, runtime and examples. <a href="https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages#data-collection" target="_blank" rel="noopener noreferrer">GitHub logs IP addresses for hosted visits</a>. Replaying saved results makes no API requests. Opening a link visits the linked site.</p>
+        <p>When you choose <strong>Load PRs</strong>, your browser sends the public repository name, any PR numbers you enter and the relevant commit IDs directly to <code>api.github.com</code>. These read-only requests omit credentials. GitHub receives normal connection information such as your IP address.</p>
+        <p>The pilot has no analytics or Caveat server upload. It uses public check results, without reading job logs or detecting faulty checks automatically. Feedback stays here unless you share it.</p>
+        <p><a href="https://github.com/WSattazahn/caveat-lang/blob/main/web/pr-pilot-github.mjs" target="_blank" rel="noopener noreferrer">Inspect the GitHub requests ↗</a> · <a href="https://github.com/WSattazahn/caveat-lang/blob/main/web/pr-pilot-model.mjs" target="_blank" rel="noopener noreferrer">Inspect the decision rules ↗</a></p>
+      </details>
+      <div id="progress" role="status">Starting Caveat…</div>
+      <div id="error" role="alert"></div>
+    </section>
+    <section id="work" hidden aria-label="Check replay">
+      <div class="source">
+        <div><span class="tag" id="mode"></span><h2 id="project" tabindex="-1"></h2></div>
+        <button type="button" class="link" id="reset">Restore demo</button>
+      </div>
+      <p id="sample" class="hint"></p>
+      <div class="panel">
+        <div class="controls">
+          <label>Check to investigate<select id="check"></select></label>
+          <div class="switch" role="group" aria-label="Simulation">
+            <button id="before" aria-pressed="true">Before</button>
+            <button id="after" aria-pressed="false">Dispute selected</button>
+          </div>
+        </div>
+        <div id="summary" role="status">
+          <div class="metrics">
+            <strong id="headline"></strong>
+            <span id="counts"></span>
+          </div>
+          <p id="explanation"></p>
+        </div>
+        <div class="scope">
+          <label><input type="checkbox" id="all"> <span id="scopeLabel">Select all passes</span></label>
+          <span>Only selected passes can reopen a decision.</span>
+        </div>
+        <ul id="rows" aria-label="Merge results"></ul>
+      </div>
+      <details class="notes">
+        <summary>What can this replay tell me?</summary>
+        <p>Caveat models one approval per passing PR, assuming this check supported the merge. Withdrawing a selected pass reopens that simulated approval. Expand any row to inspect the original evidence. Nothing changes on GitHub.</p>
+        <p>For GitHub imports, the page matches the exact check name and GitHub App ID on the PR head. It uses the latest completion at or before merge, even if a rerun was still running. Identical names within an app may combine jobs from different workflows. Verify the job, branch and logs before acting.</p>
+        <p>The sample takes up to 10 merges across all branches from the 100 most recently updated closed PRs. The importer reads up to 300 check runs per head. Larger or incomplete responses are marked unavailable. Legacy commit statuses, checks on other commits and branch rules are outside this view.</p>
+        <p>Gaps include missing, pending, conflicting or unavailable evidence. A cancellation or failure supplies no pass to withdraw. Neither a gap nor an empty review list establishes that a merge is safe.</p>
+      </details>
+      <details class="notes">
+        <summary>Share feedback on the pilot</summary>
+        <p>Copy this summary into a private reply and add your observations. It omits repository, check and PR names and numbers. Nothing is sent automatically.</p>
+        <textarea id="feedback" readonly aria-label="Feedback summary" rows="7"></textarea>
+        <button type="button" id="copy" class="quiet">Copy summary</button> <span id="copied" role="status"></span>
+      </details>
+    </section>
+  </main>
+  <footer class="wrap"><span>Local simulation · No telemetry</span>
+    <a href="https://wsattazahn.github.io/caveat-lang/pr-impact.html">Explore the full ledger ↗</a>
+    <a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/pilot/ENGINEERING_READINESS.md">Pilot guide ↗</a>
+  </footer>
+</body>
+</html>

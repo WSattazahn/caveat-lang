@@ -1,7 +1,7 @@
 # Start an agent integration
 
 <!-- caveat-package:identity -->
-Package: **`caveat-lang@1.7.0`**.
+Package: **`caveat-lang@1.8.0`**.
 <!-- /caveat-package:identity -->
 
 Use Caveat when your application needs to keep a decision's evidence, carry its
@@ -18,7 +18,7 @@ place of the npm package specifier.
 <!-- caveat-package:starter -->
 ```sh
 npm init -y
-npm install caveat-lang@1.7.0
+npm install caveat-lang@1.8.0
 npx --no-install caveat-lang --version
 npx --no-install caveat-lang doctor
 npx --no-install caveat-lang demo agent
@@ -153,8 +153,13 @@ const save = session.save({ compact: true });                      // small: a s
   when the host needs the snapshot's graph. Keep the view it returns: calling
   `session.view()` afterwards builds the same view a second time.
 - `session.save({ compact: true })` saves a short session as its accepted
-  events, and `runtime.restore` takes it like any save. Do not write a replay
-  log of your own.
+  events, and `runtime.restore` takes it like any save. Do not construct the
+  compact save yourself. Keep the exact save in host-controlled storage.
+  A successful restore checks consistency with the source, not whether
+  the recorded events actually happened. For an audit, retain an
+  independently protected log of accepted events; replay is only as
+  trustworthy as those inputs. See the
+  [restore trust boundary](https://github.com/WSattazahn/caveat-lang/blob/main/docs/RESTORE_TRUST_BOUNDARY.md).
 - `decisionHistory(view, name)` lists each revision of a decision: what it was
   committed on, what reopened it, and whether it is `in_force`, `reopened` or
   `superseded`. A revision whose journal entries a `journal window` retired is

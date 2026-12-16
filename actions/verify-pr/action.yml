@@ -1,0 +1,60 @@
+name: Caveat PR verification
+description: Check the current pull request revision against named GitHub checks and keep a replayable record.
+inputs:
+  pr:
+    description: Pull request number in this repository
+    required: true
+  required-checks:
+    description: One exact check run name per line. Required outside WSattazahn/caveat-lang.
+    default: ''
+  previous:
+    description: Optional previous report file from this runner for comparison only
+    default: ''
+  token:
+    description: Token with read access to pull requests, contents and checks
+    default: ${{ github.token }}
+outputs:
+  ready:
+    description: Whether the observed checks satisfy the policy
+    value: ${{ steps.verify.outputs.ready }}
+  head:
+    description: Full commit SHA observed
+    value: ${{ steps.verify.outputs.head }}
+  report:
+    description: Path to the JSON report on this runner
+    value: ${{ steps.verify.outputs.report }}
+runs:
+  using: composite
+  steps:
+    - id: verify
+      shell: bash
+      env:
+        PR_NUMBER: ${{ inputs.pr }}
+        REQUIRED_CHECKS: ${{ inputs.required-checks }}
+        PREVIOUS: ${{ inputs.previous }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "Expected a pull request number"; exit 2; }
+        dir=$(mktemp -d "$RUNNER_TEMP/caveat-verify.XXXXXXXX")
+        curl -fsSL --retry 3 -o "$dir/kit.tgz" https://registry.npmjs.org/caveat-lang/-/caveat-lang-1.7.0.tgz
+        echo "fe3e85ee9983a18327108325f159f66b1a845eba2564aaf1c0e3ab8e648bb0ec  $dir/kit.tgz" | sha256sum --check --strict
+        tar -xzf "$dir/kit.tgz" -C "$dir"
+        args=("$PR_NUMBER" "--repo=$GITHUB_REPOSITORY" --json --explain)
+        while IFS= read -r name; do
+          name=${name%$'\r'}
+          if [[ -n "$name" ]]; then args+=("--require=$name"); fi
+        done <<< "$REQUIRED_CHECKS"
+        if [[ -n "$PREVIOUS" ]]; then args+=("--previous=$PREVIOUS"); fi
+        export CAVEAT_GATE_KIT="$dir/package"
+        file="$dir/verification.json"
+        node "$GITHUB_ACTION_PATH/../../scripts/done-check/done.mjs" "${args[@]}" > "$file"
+        node - "$file" <<'NODE'
+        const fs = require('node:fs');
+        const file = process.argv[2];
+        const { pull, ready, runs } = JSON.parse(fs.readFileSync(file, 'utf8'));
+        fs.appendFileSync(process.env.GITHUB_OUTPUT, `ready=${ready}\nhead=${pull.head}\nreport=${file}\n`);
+        const blockers = runs.filter(row => row.evidence && row.evidence !== 'passed').length;
+        fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+          `PR #${pull.number} at \`${pull.head}\` is **${ready ? 'ready' : 'not ready'}**. ${blockers} blocking checks. ${pull.behind_by} commits behind the base.\n`);
+        NODE

@@ -2,12 +2,15 @@
 
 > A decision ledger for agents: an embeddable rules language and WebAssembly runtime for decisions that may need taking back. Every value keeps the evidence and caveats it was computed from, every committed decision freezes its exact grounds, and when evidence is withdrawn a rule you write can reopen the affected decisions while their original grounds stay on record. On npm as `caveat-lang@1.7.0` (Node 20+, browser, MCP; no npm dependencies, no Rust needed to install) and on PyPI as `caveat-lang` 1.7.0 (`pip install caveat-lang`, Python 3.9+).
 
+If you know these fields: Caveat addresses a problem shared by truth maintenance, belief revision, and decision provenance (decision lineage): what should be reconsidered when evidence is corrected? It records committed decisions separately from current evidence and uses authored policies to reopen them; it is not a general-purpose truth-maintenance or inference engine. [Related work](https://github.com/WSattazahn/caveat-lang/blob/main/docs/RELATED_WORK.md) describes the distinctions.
+
 Use Caveat when decisions get revisited — agent undo lists after bad tool outputs, release and approval gates, multi-agent handoffs, and searchable decision memory (`caveat explain`, `caveat dependents`, `caveat find`, `caveat review`). Plain code is simpler for one-off actions or hot inner loops. Caveat does not check that evidence is true, does not sign saves, and does not authenticate who sent an event; see Limits below before relying on it.
 
 ## Start here
 
 - [What Caveat is for](https://wsattazahn.github.io/caveat-lang/about.html): one-page overview, runnable example, and limitations.
 - [Hello, world](https://github.com/WSattazahn/caveat-lang/blob/main/kit/README.md#hello-world): a 12-line program with one piece of evidence, one decision, and one withdrawal that reopens it, then `caveat-lang explain`.
+- [Museum decision record](https://github.com/WSattazahn/caveat-lang/blob/main/experiments/museum-record/README.md): a small reproducible comparison of frozen grounds and selective reconsideration with a TypeScript baseline.
 - [An agent with an undo list](https://github.com/WSattazahn/caveat-lang/blob/main/docs/tutorials/agent-undo-list/README.md): a 15-minute hands-on tutorial on `caveat-lang@1.7.0`. A support agent refunds, files a claim, and sends a credit; one source turns out wrong, and Caveat lists what to undo and why each action was taken.
 - [Three agents, one record](https://wsattazahn.github.io/caveat-lang/agents.html): interactive browser demo of three named agents sharing one release ledger, with live `caveat explain` and `caveat dependents`.
 - [Try to break this](https://wsattazahn.github.io/caveat-lang/break.html): interactive browser checker testing Caveat's five withdrawal rules step by step.

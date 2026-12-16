@@ -27,6 +27,20 @@ namespace_id = "4021"
   limit = 60
   period = 60
 
-# The server writes no logs of request contents (web/plugin-privacy.html).
+# Content-free, best-effort counters. The dataset is created on first write.
+[[analytics_engine_datasets]]
+binding = "MCP_USAGE"
+dataset = "caveat_mcp_usage"
+
+# Request metadata logs stay on (owner's decision, 2026-12-14). Cloudflare
+# keeps them for up to seven days. web/plugin-privacy.html describes them;
+# change both in the same PR. Never log submitted programs, events, tool
+# responses, or prompts.
 [observability]
+enabled = true
+[observability.logs]
+enabled = true
+invocation_logs = true
+head_sampling_rate = 1
+[observability.traces]
 enabled = false

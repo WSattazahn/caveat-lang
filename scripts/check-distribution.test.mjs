@@ -76,3 +76,30 @@ test('arguments name a released version and give each lag a reason', () => {
   assert.throws(() => parseArguments(['--version', version, '--lag', 'npm-next=  ']), /needs a reason/);
   assert.throws(() => parseArguments(['--latest']), /Unknown argument/);
 });
+
+test('registry remotes match the tagged descriptor, independent of object key order', () => {
+  const remote = { type: 'streamable-http', url: 'https://caveat-mcp.waltersattazahn.workers.dev/mcp' };
+  const descriptor = { ...serverJson, remotes: [remote] };
+  const distTags = { latest: version, next: version };
+  const live = registry({ remotes: [{ url: remote.url, type: remote.type }] });
+  const result = compareDistribution({ version, serverJson: descriptor, distTags, registry: live });
+  assert.equal(result.ok, true);
+  assert.equal(status(result)['registry-remotes'], 'ok');
+
+  for (const remotes of [undefined, [], [{ ...remote, url: 'https://example.test/mcp' }],
+    [{ ...remote, type: 'sse' }], [remote, remote]]) {
+    const mismatch = compareDistribution({ version, serverJson: descriptor, distTags,
+      registry: registry({ remotes }), lag: { registry: 'owner step pending' } });
+    assert.equal(mismatch.ok, false);
+    assert.equal(status(mismatch)['registry-remotes'], 'mismatch');
+  }
+});
+
+test('older stdio-only descriptors still match omitted or empty remotes, not unexpected endpoints', () => {
+  const distTags = { latest: version, next: version };
+  for (const remotes of [undefined, []]) {
+    assert.equal(compareDistribution({ version, serverJson, distTags, registry: registry({ remotes }) }).ok, true);
+  }
+  const extra = registry({ remotes: [{ type: 'streamable-http', url: 'https://example.test/mcp' }] });
+  assert.equal(status(compareDistribution({ version, serverJson, distTags, registry: extra }))['registry-remotes'], 'mismatch');
+});

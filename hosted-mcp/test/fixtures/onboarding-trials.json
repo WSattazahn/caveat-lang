@@ -1,0 +1,57 @@
+[
+  {
+    "model": "Claude Haiku 5.5",
+    "variant": "baseline",
+    "name": "none",
+    "arguments": {},
+    "note": "Asked for complete program text instead of authoring it."
+  },
+  {
+    "model": "Gemma 4 31B",
+    "variant": "baseline",
+    "name": "caveat_explain",
+    "arguments": {
+      "source": "caveat RehearsalPlan {\n event BookingSigned { booking_id: string }\n event CastListVerified { list_id: string }\n event BookingCancelled { booking_id: string }\n\n decision ReserveVenue {\n grounds: BookingSigned\n reconsider: BookingCancelled\n }\n decision PrepareCastNotice {\n grounds: CastListVerified\n }\n}",
+      "events": [{"event":"BookingSigned","payload":{"booking_id":"BOOK-123"}},{"event":"CastListVerified","payload":{"list_id":"CAST-2026"}},{"event":"BookingCancelled","payload":{"booking_id":"BOOK-123"}}]
+    }
+  },
+  {
+    "model": "Claude Haiku 5.5",
+    "variant": "initial",
+    "name": "caveat_explain",
+    "arguments": {
+      "source":"scene \"Venue reservation replay with cancellation.\";\nevidence booking from \"signed booking\";\nevidence cast_list from \"verified cast contact list\";\nevidence cancellation from \"cancellation report\";\ndecisions reserve_venue limit 1;\ndecisions cast_notice limit 1;\nevent record;\nevent correct;\non record reveal booking;\non record reveal cast_list;\non record commit reserve_venue because enough citing qualified(1, booking);\non record commit cast_notice because enough citing qualified(1, cast_list);\non correct reveal cancellation;\non correct withdraw booking because cancellation;\non correct when committed(reserve_venue) and not reopened(reserve_venue) and rests_on_withdrawn(reserve_venue) reopen reserve_venue because cancellation;\n",
+      "events":[{"event":"record"},{"event":"correct"}]
+    },
+    "expect":{"reserve":"reserve_venue","notice":"cast_notice","booking":"booking","contact":"cast_list","correction":"cancellation"}
+  },
+  {
+    "model":"Gemma 4 31B",
+    "variant":"initial",
+    "name":"caveat_explain",
+    "arguments":{
+      "source":"scene \"Theatre Rehearsal Plan\";\nevidence booking from \"booking contract\";\nevidence contact_list from \"verified cast list\";\nevidence cancellation from \"cancellation report\";\ndecisions reserve_venue limit 1;\ndecisions prepare_notice limit 1;\nevent initial_setup;\nevent update;\non initial_setup reveal booking;\non initial_setup reveal contact_list;\non initial_setup commit reserve_venue because signed citing verified(1, booking);\non initial_setup commit prepare_notice because verified citing verified(1, contact_list);\non update reveal cancellation;\non update withdraw booking because cancellation;\non update when committed(reserve_venue) and not reopened(reserve_venue) and rests_on_withdrawn(reserve_venue) reopen reserve_venue because cancellation;\non update when committed(prepare_notice) and not reopened(prepare_notice) and rests_on_withdrawn(prepare_notice) reopen prepare_notice because cancellation;\n",
+      "events":[{"event":"initial_setup"},{"event":"update"}]
+    }
+  },
+  {
+    "model":"Gemma 4 31B",
+    "variant":"revised",
+    "name":"caveat_explain",
+    "arguments":{
+      "source":"scene \"Theatre Rehearsal Plan\";\nevidence booking from \"signed booking\";\nevidence contacts from \"verified cast contact list\";\nevidence cancellation from \"cancellation report\";\ndecisions reserve_venue limit 1;\ndecisions prepare_notice limit 1;\nevent record;\nevent update;\non record reveal booking;\non record reveal contacts;\non record commit reserve_venue because enough citing qualified(1, booking);\non record commit prepare_notice because enough citing qualified(1, contacts);\non update reveal cancellation;\non update withdraw booking because cancellation;\non update when committed(reserve_venue) and not reopened(reserve_venue) and rests_on_withdrawn(reserve_venue) reopen reserve_venue because cancellation;\non update when committed(prepare_notice) and not reopened(prepare_notice) and rests_on_withdrawn(prepare_notice) reopen prepare_notice because cancellation;\n",
+      "events":[{"event":"record"},{"event":"update"}]
+    },
+    "expect":{"reserve":"reserve_venue","notice":"prepare_notice","booking":"booking","contact":"contacts","correction":"cancellation"}
+  },
+  {
+    "model":"Claude Haiku 5.5",
+    "variant":"revised",
+    "name":"caveat_explain",
+    "arguments":{
+      "source":"scene \"Rehearsal plan replay: booking withdrawn, cast notice independent.\";\nevidence signed_booking from \"signed venue booking\";\nevidence cast_list from \"verified cast contact list\";\nevidence cancel_report from \"cancellation report\";\ndecisions reserve_venue limit 1;\ndecisions cast_notice limit 1;\nevent record;\nevent cancel;\non record reveal signed_booking;\non record reveal cast_list;\non record commit reserve_venue because enough citing qualified(1, signed_booking);\non record commit cast_notice because enough citing qualified(1, cast_list);\non cancel reveal cancel_report;\non cancel withdraw signed_booking because cancel_report;\non cancel when committed(reserve_venue) and not reopened(reserve_venue) and rests_on_withdrawn(reserve_venue) reopen reserve_venue because cancel_report;\non cancel when committed(cast_notice) and not reopened(cast_notice) and rests_on_withdrawn(cast_notice) reopen cast_notice because cancel_report;\n",
+      "events":[{"event":"record"},{"event":"cancel"}]
+    },
+    "expect":{"reserve":"reserve_venue","notice":"cast_notice","booking":"signed_booking","contact":"cast_list","correction":"cancel_report"}
+  }
+]

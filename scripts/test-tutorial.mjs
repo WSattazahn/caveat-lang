@@ -1,5 +1,6 @@
-// Runs the agent undo-list tutorial against this checkout's kit: every command
-// it shows, every output line it quotes, and the exercise solutions.
+// Runs both agent tutorials and the opaque-action gate against this checkout's kit. For the undo-list
+// tutorial, checks every shown command, quoted output and exercise solution;
+// for stale test evidence, runs the policy scenarios and real fixture tests.
 // Usage: node scripts/test-tutorial.mjs [KIT_DIRECTORY]
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
@@ -56,6 +57,45 @@ try {
   if (!run(process.execPath, ['solutions/save-restore.mjs']).includes('Already refunded.')) {
     failures.push('exercise 3: the restored session did not refuse a second refund');
   }
+  // Run the second tutorial in its own directory, with the same built kit.
+  const stale = join(work, 'stale-test-evidence');
+  mkdirSync(stale);
+  const staleSource = join(root, 'docs/tutorials/stale-test-evidence');
+  for (const name of ['README.md', 'readiness.cav', 'readiness.scenarios.json', 'run.mjs', 'fixture']) {
+    cpSync(join(staleSource, name), join(stale, name), { recursive: true });
+  }
+  for (const args of [
+    [cli, 'validate', 'readiness.cav'],
+    [cli, 'check', '--strict', 'readiness.cav'],
+    [cli, 'test', 'readiness.scenarios.json'],
+    ['run.mjs', '--json'],
+  ]) {
+    try {
+      execFileSync(process.execPath, args, { cwd: stale, encoding: 'utf8' });
+    } catch (error) {
+      failures.push(`stale test evidence: ${args.join(' ')} exited ${error.status}: ${error.stdout}${error.stderr}`);
+    }
+  }
+  // Exercise the independent action boundary on the same kit, without any
+  // real agent, external service, or effect. The demo asserts every outcome.
+  const opaque = join(work, 'opaque-action-gate');
+  mkdirSync(opaque);
+  const opaqueSource = join(root, 'experiments/opaque-action-gate');
+  for (const name of ['gate.cav', 'gate.scenarios.json', 'run.mjs']) {
+    cpSync(join(opaqueSource, name), join(opaque, name));
+  }
+  for (const args of [
+    [cli, 'validate', 'gate.cav'],
+    [cli, 'check', '--strict', 'gate.cav'],
+    [cli, 'test', 'gate.scenarios.json'],
+    ['run.mjs', '--json'],
+  ]) {
+    try {
+      execFileSync(process.execPath, args, { cwd: opaque, encoding: 'utf8' });
+    } catch (error) {
+      failures.push(`opaque action gate: ${args.join(' ')} exited ${error.status}: ${error.stdout}${error.stderr}`);
+    }
+  }
 } finally {
   rmSync(work, { recursive: true, force: true });
 }
@@ -64,4 +104,5 @@ if (failures.length > 0) {
   console.error(failures.join('\n'));
   process.exit(1);
 }
-console.log('The agent undo-list tutorial runs as written.');
+console.log('Both agent tutorials run as written.');
+console.log('The opaque action gate experiment passed.');

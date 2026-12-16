@@ -16,6 +16,12 @@ and expected versus actual behavior. Distinguish a language limitation from
 authored policy, invalid input or host permissions. Share only with the user's
 permission when the example contains private material; synthetic examples work too.
 
+For engineering work, the [stale test evidence case study](tutorials/stale-test-evidence/README.md)
+runs real local tests, reuses unaffected results, and reopens a readiness
+decision when its test evidence or a separate reported review is corrected.
+The host collects file hashes and test results; Caveat tracks the decision
+grounds and applies the authored correction policy.
+
 ## What the language refuses to do for you
 
 Programmers coming from general-purpose languages tend to expect the runtime to
@@ -677,7 +683,7 @@ decisions install limit 4 reopened by changed n20_present;
 ```
 
 For declared evidence revealed once rather than sampled into a stream (papers,
-audits, reports), write `any evidence supporting|opposing|on CLAIM` (1.8 draft,
+audits, reports), write `any evidence supporting|opposing|on CLAIM` (from 1.8.0,
 [Evidence Triggers 0.1](../spec/caveat-evidence-triggers-0.1.md)): the trigger
 reopens the series whenever a `reveal` observes an evidence occurrence for the
 first time with a matching stance on `CLAIM` (neutral reveals and repeated
