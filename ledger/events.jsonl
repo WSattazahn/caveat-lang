@@ -733,3 +733,5 @@
 {"event":"approve","payload":{"item":588}}
 {"event":"ci_run","payload":{"green":1}}
 {"event":"approve","payload":{"item":589}}
+{"event":"ci_run","payload":{"green":1}}
+{"event":"approve","payload":{"item":592}}
