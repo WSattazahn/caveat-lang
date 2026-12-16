@@ -16,10 +16,14 @@ import sys
 from collections.abc import Mapping, Sequence
 from typing import Any, Dict, List, Optional
 
-from ._box import load_default_wasmtime_box
+from ._box import format_try_verify, load_default_wasmtime_box, verify_try_inputs
 from ._http import http_listen_error, start_http_server
 from ._store import file_store, read_text_file
 from .run import RUN_SCHEMA, RunnerError, create_run_server, open_runner
+
+_AGENT_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_POS_INT_RE = re.compile(r"^[1-9]\d*$")
+_MAX_SAFE_INT = (1 << 53) - 1
 
 USAGE = """CAVEAT Language for Python — task runner
 
@@ -32,6 +36,10 @@ Usage:
                             [--allow-loopback-http <agent>]...
                             [--record-try-inputs]
                             --store <dir> [--agent <name>] [--http <port>] [--allow-close] <program.cav>
+  python -m caveat_lang verify-try [--json] [--timeout <ms>] [--events <events.jsonl>]
+                                   [--id <rev>] [--agent <name>]
+                                   [--component <file.wasm> | --component <agent>=<file.wasm>]...
+                                   [--store <dir> | <try-inputs.jsonl>]
 """
 
 
@@ -66,12 +74,160 @@ def _parse_port(raw: str) -> int:
     return port
 
 
+def _parse_verify_args(argv: Sequence[str]) -> Dict[str, Any]:
+    options: Dict[str, Any] = {
+        "command": "verify-try",
+        "help": False,
+        "json": False,
+        "timeout": 30_000,
+        "events": None,
+        "id": None,
+        "agent": None,
+        "store": None,
+        "components": [],
+        "files": [],
+    }
+    index = 1
+    while index < len(argv):
+        arg = argv[index]
+        if arg in ("-h", "--help"):
+            options["help"] = True
+            return options
+        if arg == "--json":
+            options["json"] = True
+            index += 1
+        elif arg == "--timeout":
+            if index + 1 >= len(argv) or not _POS_INT_RE.fullmatch(argv[index + 1]):
+                raise ValueError("--timeout needs a positive integer in milliseconds")
+            parsed = int(argv[index + 1])
+            if parsed > _MAX_SAFE_INT:
+                raise ValueError("--timeout is too large")
+            options["timeout"] = parsed
+            index += 2
+        elif arg == "--events":
+            if index + 1 >= len(argv) or not argv[index + 1]:
+                raise ValueError("--events needs an events.jsonl file")
+            options["events"] = argv[index + 1]
+            index += 2
+        elif arg == "--id":
+            if index + 1 >= len(argv) or not argv[index + 1]:
+                raise ValueError("--id needs a revision id")
+            options["id"] = argv[index + 1]
+            index += 2
+        elif arg == "--agent":
+            if index + 1 >= len(argv) or not argv[index + 1]:
+                raise ValueError("--agent needs an agent name")
+            options["agent"] = argv[index + 1]
+            index += 2
+        elif arg == "--store":
+            if index + 1 >= len(argv) or not argv[index + 1]:
+                raise ValueError("--store needs a directory")
+            options["store"] = argv[index + 1]
+            index += 2
+        elif arg == "--component":
+            if index + 1 >= len(argv) or not argv[index + 1]:
+                raise ValueError("--component needs <file.wasm> or <agent>=<file.wasm>")
+            options["components"].append(argv[index + 1])
+            index += 2
+        elif arg.startswith("-"):
+            raise ValueError(f"unknown option {arg} for verify-try")
+        else:
+            options["files"].append(arg)
+            index += 1
+    if len(options["files"]) > 1:
+        raise ValueError("verify-try: name at most one try-inputs.jsonl file")
+    if options["store"] is not None and options["files"]:
+        raise ValueError("verify-try takes either --store <dir> or <try-inputs.jsonl>, not both")
+    if options["store"] is None and not options["files"]:
+        raise ValueError("verify-try requires --store <dir> or <try-inputs.jsonl>")
+    if not options["components"]:
+        raise ValueError("verify-try requires at least one --component <file.wasm> or <agent>=<file.wasm>")
+    return options
+
+
+def _parse_verify_components(raw_components: Sequence[str]) -> Dict[str, str]:
+    mapping: Dict[str, str] = {}
+    default_component: Optional[str] = None
+    for spec in raw_components:
+        eq = spec.find("=")
+        prefix = spec[:eq] if eq > 0 else ""
+        if eq > 0 and _AGENT_NAME_RE.fullmatch(prefix):
+            file_path = spec[eq + 1 :]
+            if not file_path:
+                raise ValueError(f"--component {spec}: missing file path")
+            if prefix in mapping:
+                raise ValueError(f"duplicate --component for agent {prefix}")
+            mapping[prefix] = file_path
+        else:
+            if default_component is not None:
+                raise ValueError("pass at most one unnamed --component; use <agent>=<file.wasm> for multiple agents")
+            default_component = spec
+    if default_component is not None:
+        mapping["*"] = default_component
+    return mapping
+
+
+def _run_verify_try(options: Dict[str, Any]) -> int:
+    try:
+        components = _parse_verify_components(options["components"])
+    except ValueError as error:
+        sys.stderr.write(f"{error}\n")
+        return 2
+    try_file = (
+        str(pathlib.Path(options["store"]) / "try-inputs.jsonl")
+        if options["store"] is not None
+        else str(options["files"][0])
+    )
+    try:
+        try_inputs = read_text_file(try_file)
+    except BaseException as error:  # noqa: BLE001
+        sys.stderr.write(f"cannot read {try_file}: {error}\n")
+        return 2
+    events: Optional[str] = None
+    events_file: Optional[str] = None
+    if options["events"] is not None:
+        events_file = str(options["events"])
+    elif options["store"] is not None:
+        candidate = pathlib.Path(options["store"]) / "events.jsonl"
+        if candidate.exists():
+            events_file = str(candidate)
+    if events_file is not None:
+        try:
+            events = read_text_file(events_file)
+        except BaseException as error:  # noqa: BLE001
+            sys.stderr.write(f"cannot read {events_file}: {error}\n")
+            return 2
+    try:
+        box = load_default_wasmtime_box()
+        result = verify_try_inputs(
+            box=box,
+            try_inputs=try_inputs,
+            components=components,
+            events=events,
+            id=options["id"],
+            agent=options["agent"],
+            timeout=float(options["timeout"]) / 1000.0,
+        )
+    except BaseException as error:  # noqa: BLE001
+        sys.stderr.write(f"{error}\n")
+        return 2
+    if options["json"]:
+        _write_json(result)
+    else:
+        sys.stdout.write(format_try_verify(result) + "\n")
+        sys.stdout.flush()
+    return 0 if result["ok"] else 1
+
+
 def _parse_args(argv: Sequence[str]) -> Dict[str, Any]:
     if not argv or argv[0] in ("-h", "--help", "help"):
         return {"help": True}
+    if argv[0] == "verify-try":
+        return _parse_verify_args(argv)
     if argv[0] != "run":
-        raise ValueError(f"unknown command {argv[0]!r}; expected 'run'")
+        raise ValueError(f"unknown command {argv[0]!r}; expected 'run' or 'verify-try'")
     options: Dict[str, Any] = {
+        "command": "run",
         "help": False,
         "tasks": None,
         "components": [],
@@ -258,6 +414,8 @@ def run_cli(argv: Optional[Sequence[str]] = None) -> int:
     if options["help"]:
         sys.stdout.write(USAGE)
         return 0
+    if options.get("command") == "verify-try":
+        return _run_verify_try(options)
 
     program = str(options["files"][0])
     try:

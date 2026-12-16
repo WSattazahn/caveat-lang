@@ -93,6 +93,7 @@ const URL_USERINFO = /^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^/?#@]+)@/;
 const HEX_SHA256 = /^[a-f0-9]{64}$/;
 const EMPTY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 const STRICT_BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const MAX_TRY_INPUT_LINE_BYTES = 1024 * 1024;
 const VALID_TRY_OUTCOMES = new Set(['returned', 'error', 'timed_out', 'closed']);
 const VALID_TRY_OPS = new Set([
   'waiting', 'report', 'clock_wall', 'clock_monotonic', 'random_bytes', 'insecure_seed',
@@ -138,6 +139,9 @@ function decodeRecordedBytes(obj, label) {
   }
   let raw;
   if (typeof obj.utf8 === 'string') {
+    if (typeof obj.utf8.isWellFormed === 'function' && !obj.utf8.isWellFormed()) {
+      return { corrupted: `${label}: invalid utf8` };
+    }
     raw = Buffer.from(obj.utf8, 'utf8');
   } else if (typeof obj.base64 === 'string') {
     if (!STRICT_BASE64.test(obj.base64)) return { corrupted: `${label}: invalid base64` };
@@ -208,6 +212,15 @@ function validateTryRecord(record, lineNum) {
     if (typeof entry.op !== 'string' || !VALID_TRY_OPS.has(entry.op)) {
       fail(`inputs[${i}] has unsupported op ${JSON.stringify(entry.op)}`);
     }
+    if (entry.op === 'report') {
+      if (typeof entry.event !== 'string') fail(`inputs[${i}].event must be a string`);
+      if (entry.outcome !== 'accepted' && entry.outcome !== 'refused') {
+        fail(`inputs[${i}].outcome must be accepted or refused`);
+      }
+      if (entry.payload !== null && !isObject(entry.payload)) {
+        fail(`inputs[${i}].payload must be null or a JSON object`);
+      }
+    }
   }
 }
 
@@ -219,6 +232,10 @@ export function parseTryInputs(text) {
     const trimmed = lines[i].trim();
     if (!trimmed) continue;
     const lineNum = i + 1;
+    const byteLen = Buffer.byteLength(trimmed, 'utf8');
+    if (byteLen > MAX_TRY_INPUT_LINE_BYTES) {
+      throw new RunnerError('config', `try-inputs line ${lineNum}: line exceeds ${MAX_TRY_INPUT_LINE_BYTES} bytes (${byteLen})`);
+    }
     let record;
     try { record = JSON.parse(trimmed); } catch (error) {
       throw new RunnerError('config', `try-inputs line ${lineNum}: invalid JSON (${error.message})`);
@@ -254,7 +271,7 @@ function inspectTryInputs(record) {
       if (res.unreplayable) return { status: 'unreplayable', reason: 'truncated_input_bytes', detail: res.unreplayable };
       if (res.corrupted) return { status: 'mismatch', reason: 'corrupted_input', detail: res.corrupted };
       decoded.set(entry.seq, res.bytes);
-    } else if (entry.op === 'http' && entry.ok === true) {
+    } else if (entry.op === 'http') {
       if (entry.request_body !== undefined) {
         if (!isObject(entry.request_body)
           || !Number.isSafeInteger(entry.request_body.bytes) || entry.request_body.bytes < 0
@@ -262,13 +279,15 @@ function inspectTryInputs(record) {
           return { status: 'mismatch', reason: 'corrupted_input', detail: `${label}: invalid request_body digest` };
         }
       }
-      const res = decodeRecordedBytes(entry.response_body, `${label} response_body`);
-      if (res.unreplayable) return { status: 'unreplayable', reason: 'truncated_input_bytes', detail: res.unreplayable };
-      if (res.corrupted) return { status: 'mismatch', reason: 'corrupted_input', detail: res.corrupted };
-      decoded.set(entry.seq, res.bytes);
-      if (Array.isArray(entry.response_headers)
-        && entry.response_headers.some(pair => Array.isArray(pair) && pair[1] === '[REDACTED]')) {
-        redactedResponseHeaders = true;
+      if (entry.ok === true) {
+        const res = decodeRecordedBytes(entry.response_body, `${label} response_body`);
+        if (res.unreplayable) return { status: 'unreplayable', reason: 'truncated_input_bytes', detail: res.unreplayable };
+        if (res.corrupted) return { status: 'mismatch', reason: 'corrupted_input', detail: res.corrupted };
+        decoded.set(entry.seq, res.bytes);
+        if (Array.isArray(entry.response_headers)
+          && entry.response_headers.some(pair => Array.isArray(pair) && pair[1] === '[REDACTED]')) {
+          redactedResponseHeaders = true;
+        }
       }
     } else if (entry.op === 'fs_write' && entry.ok === true) {
       if (!Number.isSafeInteger(entry.written) || entry.written < 0
@@ -929,6 +948,9 @@ export function createJcoBox({
       const { inspection, componentSha256, entrySource, coreModules } = await loadAndTranspile(agent, component);
 
       async function runReplay(record, { decodedInputs, timeout = 30_000, signal = undefined } = {}) {
+        if (signal?.aborted) {
+          throw new RunnerError('aborted', 'offline replay was aborted');
+        }
         const replayGrant = Object.freeze({
           http: record.grant.http,
           dirs: record.grant.dirs.map(d => ({ guest: d.guest, mode: d.mode })),
@@ -951,6 +973,7 @@ export function createJcoBox({
         let nextResponseId = 1;
         let mismatch = null;
         let timedOut = false;
+        let aborted = false;
         let terminated = false;
 
         const worker = new Worker(WORKER_URL, {
@@ -1201,7 +1224,7 @@ export function createJcoBox({
             const entry = nextEntry('fs_read');
             if (!entry) return;
             const item = virtualFds.get(msg.fd);
-            const offset = Number(msg.offset ?? 0);
+            const offset = Math.max(0, Number(msg.offset ?? 0));
             if (!item) {
               if (entry.ok || entry.fd !== msg.fd) {
                 diverge('call_mismatch', `at seq ${entry.seq} (fs_read): bad descriptor ${msg.fd}`);
@@ -1232,7 +1255,7 @@ export function createJcoBox({
             const entry = nextEntry('fs_write');
             if (!entry) return;
             const item = virtualFds.get(msg.fd);
-            const offset = Number(msg.offset ?? 0);
+            const offset = Math.max(0, Number(msg.offset ?? 0));
             if (!item) {
               if (entry.ok || entry.fd !== msg.fd) {
                 diverge('call_mismatch', `at seq ${entry.seq} (fs_write): bad descriptor ${msg.fd}`);
@@ -1289,9 +1312,8 @@ export function createJcoBox({
         });
 
         const timer = setTimeout(() => { timedOut = true; abortWorker(); }, timeout);
-        const onSignalAbort = () => abortWorker();
-        if (signal?.aborted) abortWorker();
-        else signal?.addEventListener('abort', onSignalAbort, { once: true });
+        const onSignalAbort = () => { aborted = true; abortWorker(); };
+        signal?.addEventListener('abort', onSignalAbort, { once: true });
 
         let failure = null;
         try {
@@ -1336,14 +1358,18 @@ export function createJcoBox({
           };
         }
         if (timedOut) {
+          const timeoutMs = Math.round(timeout);
           return {
             status: 'mismatch',
             reason: 'replay_timeout',
-            detail: `offline replay timed out after ${timeout}ms`,
+            detail: `offline replay timed out after ${timeoutMs}ms`,
             replayedOutcome: 'timed_out',
             inputsReplayed: cursor,
             replayedReports,
           };
+        }
+        if (aborted) {
+          throw new RunnerError('aborted', 'offline replay was aborted');
         }
         const replayedOutcome = failure === null ? 'returned' : 'error';
         if (replayedOutcome !== record.outcome) {
@@ -2139,91 +2165,100 @@ export async function verifyTryInputs({
   // Prepare each unique component once.
   const preparedByAgent = new Map();
   const preparedByKey = new Map();
-  for (const { record } of selected) {
-    if (preparedByAgent.has(record.agent)) continue;
-    const comp = resolveComponentForAgent(components, record.agent);
-    if (comp === undefined) {
-      throw new RunnerError('config', `no component provided for agent ${record.agent}`);
-    }
-    const cacheKey = typeof comp === 'string'
-      ? `path:${path.resolve(comp)}`
-      : `sha:${sha256Hex(comp instanceof Uint8Array ? comp : new Uint8Array(comp))}`;
-    let prepared = preparedByKey.get(cacheKey);
-    if (!prepared) {
-      prepared = await box.prepareReplay({ agent: record.agent, component: comp });
-      preparedByKey.set(cacheKey, prepared);
-    }
-    preparedByAgent.set(record.agent, prepared);
-  }
-
   const tries = [];
-  for (const { line: lineNum, record } of selected) {
-    const prepared = preparedByAgent.get(record.agent);
-    const reports = recordedReportsOf(record);
-    const base = {
-      line: lineNum,
-      id: record.id,
-      series: record.series,
-      revision: record.revision,
-      key: record.key,
-      agent: record.agent,
-      step: record.step,
-      ...(record.step === 'perform' ? { attempt: record.attempt } : {}),
-      status: 'verified',
-      component_sha256: prepared.componentSha256,
-      recorded_outcome: record.outcome,
-      replayed_outcome: null,
-      inputs_replayed: 0,
-      reports,
-    };
+  try {
+    for (const { record } of selected) {
+      if (preparedByAgent.has(record.agent)) continue;
+      const comp = resolveComponentForAgent(components, record.agent);
+      if (comp === undefined) {
+        throw new RunnerError('config', `no component provided for agent ${record.agent}`);
+      }
+      if (typeof comp !== 'string' && !(comp instanceof Uint8Array) && !(comp instanceof ArrayBuffer)) {
+        throw new RunnerError('config', `task ${record.agent} component must be a .wasm file path or Uint8Array`);
+      }
+      const cacheKey = typeof comp === 'string'
+        ? `path:${path.resolve(comp)}`
+        : `sha:${sha256Hex(comp instanceof Uint8Array ? comp : new Uint8Array(comp))}`;
+      let prepared = preparedByKey.get(cacheKey);
+      if (!prepared) {
+        prepared = await box.prepareReplay({ agent: record.agent, component: comp });
+        preparedByKey.set(cacheKey, prepared);
+      }
+      preparedByAgent.set(record.agent, prepared);
+    }
 
-    if (record.component_sha256 && prepared.componentSha256 !== record.component_sha256) {
-      base.status = 'mismatch';
-      base.reason = 'component_sha256_mismatch';
-      base.detail = `recorded component_sha256 ${record.component_sha256} != supplied ${prepared.componentSha256}`;
-    } else {
-      const check = inspectTryInputs(record);
-      if (check.status !== 'ready') {
-        base.status = check.status;
-        base.reason = check.reason;
-        base.detail = check.detail;
+    for (const { line: lineNum, record } of selected) {
+      const prepared = preparedByAgent.get(record.agent);
+      const reports = recordedReportsOf(record);
+      const base = {
+        line: lineNum,
+        id: record.id,
+        series: record.series,
+        revision: record.revision,
+        key: record.key,
+        agent: record.agent,
+        step: record.step,
+        ...(record.step === 'perform' ? { attempt: record.attempt } : {}),
+        status: 'verified',
+        component_sha256: prepared.componentSha256,
+        recorded_outcome: record.outcome,
+        replayed_outcome: null,
+        inputs_replayed: 0,
+        reports,
+      };
+
+      if (record.component_sha256 && prepared.componentSha256 !== record.component_sha256) {
+        base.status = 'mismatch';
+        base.reason = 'component_sha256_mismatch';
+        base.detail = `recorded component_sha256 ${record.component_sha256} != supplied ${prepared.componentSha256}`;
       } else {
-        if (check.redactedResponseHeaders) base.redacted_response_headers = true;
-        const outcome = await prepared.runReplay(record, { decodedInputs: check.decoded, timeout, signal });
-        base.status = outcome.status;
-        base.replayed_outcome = outcome.replayedOutcome;
-        base.inputs_replayed = outcome.inputsReplayed;
-        if (outcome.status !== 'verified') {
-          base.reason = outcome.reason;
-          base.detail = outcome.detail;
-          if (canonicalJson(outcome.replayedReports) !== canonicalJson(reports)) {
-            base.replayed_reports = outcome.replayedReports;
+        const check = inspectTryInputs(record);
+        if (check.status !== 'ready') {
+          base.status = check.status;
+          base.reason = check.reason;
+          base.detail = check.detail;
+        } else {
+          if (check.redactedResponseHeaders) base.redacted_response_headers = true;
+          const outcome = await prepared.runReplay(record, { decodedInputs: check.decoded, timeout, signal });
+          base.status = outcome.status;
+          base.replayed_outcome = outcome.replayedOutcome;
+          base.inputs_replayed = outcome.inputsReplayed;
+          if (outcome.status !== 'verified') {
+            base.reason = outcome.reason;
+            base.detail = outcome.detail;
+            if (canonicalJson(outcome.replayedReports) !== canonicalJson(reports)) {
+              base.replayed_reports = outcome.replayedReports;
+            }
           }
         }
       }
-    }
 
-    if (eventsChecked) {
-      let matchedAll = true;
-      let missingReport = null;
-      for (const rep of reports) {
-        if (rep.outcome !== 'accepted') continue;
-        const repCanon = canonicalJson(rep.payload);
-        const hit = parsedEvents.find(
-          ev => !ev.used && ev.agent === record.agent && ev.event === rep.event && ev.payloadCanonical === repCanon,
-        );
-        if (hit) hit.used = true;
-        else { matchedAll = false; missingReport ??= rep; }
+      if (eventsChecked) {
+        let matchedAll = true;
+        let missingReport = null;
+        for (const rep of reports) {
+          if (rep.outcome !== 'accepted') continue;
+          const repCanon = canonicalJson(rep.payload);
+          const hit = parsedEvents.find(
+            ev => !ev.used && ev.agent === record.agent && ev.event === rep.event && ev.payloadCanonical === repCanon,
+          );
+          if (hit) hit.used = true;
+          else { matchedAll = false; missingReport ??= rep; }
+        }
+        base.events_matched = matchedAll;
+        if (!matchedAll && base.status === 'verified') {
+          base.status = 'mismatch';
+          base.reason = 'events_mismatch';
+          base.detail = `accepted report ${missingReport.event} ${canonicalJson(missingReport.payload)} for ${record.id} is not matched in events.jsonl`;
+        }
       }
-      base.events_matched = matchedAll;
-      if (!matchedAll && base.status === 'verified') {
-        base.status = 'mismatch';
-        base.reason = 'events_mismatch';
-        base.detail = `accepted report ${missingReport.event} ${canonicalJson(missingReport.payload)} for ${record.id} is not matched in events.jsonl`;
-      }
-    }
 
-    tries.push(base);
+      tries.push(base);
+    }
+  } finally {
+    for (const prepared of preparedByKey.values()) {
+      try { await prepared.dispose?.(); } catch { /* ignore */ }
+    }
   }
 
   // When all tries for a checked (agent, revision) were inspected (no line filter),

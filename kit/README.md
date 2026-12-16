@@ -641,7 +641,12 @@ folder, which also works through `npx`. Passing `recordTryInputs: true` (or
 `caveat run --record-try-inputs`) optionally records each boxed try's inputs,
 host calls and reports to `try-inputs.jsonl` (`caveat-try-inputs/0.1`,
 `TRY_INPUTS_SCHEMA`) beside `events.jsonl` with sensitive HTTP headers redacted
-and host filesystem paths omitted (off by default).
+and host filesystem paths omitted (off by default). `caveat verify-try` (and
+`verifyTryInputs`, `parseTryInputs`, `formatTryVerify`, `TRY_VERIFY_SCHEMA` from
+`caveat-lang/box`, from 1.9.0) replays `try-inputs.jsonl` strictly offline
+against a `.wasm` component (no network, host directories, clock or randomness)
+and optionally cross-checks accepted reports against `events.jsonl`
+(`caveat-try-verify/0.1`).
 
 ## TypeScript and bundlers
 

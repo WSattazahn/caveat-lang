@@ -142,7 +142,7 @@ export interface PreparedReplayTask {
   readonly inspection: ComponentInspection;
   readonly componentSha256: string;
   runReplay(record: Record<string, unknown>, options?: {
-    decodedInputs?: Map<number, Buffer>;
+    decodedInputs?: ReadonlyMap<number, Uint8Array>;
     timeout?: number;
     signal?: AbortSignal;
   }): Promise<{

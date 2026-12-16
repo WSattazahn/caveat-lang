@@ -16,7 +16,13 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Literal, Optional, Set, Tuple, Union
 
 from . import RunnerError
-from ._box import create_wasmtime_box
+from ._box import (
+    TRY_VERIFY_SCHEMA,
+    create_wasmtime_box,
+    format_try_verify,
+    parse_try_inputs,
+    verify_try_inputs,
+)
 from ._box_policy import (
     COMPONENT_WORLD,
     HOST_INTERFACE,
@@ -45,7 +51,7 @@ _MAX_RECORDED_EVENTS_PER_TRY = 256
 _MAX_RECORDED_BYTES_PER_TRY = 262_144
 _MAX_INLINE_BYTES_PER_CALL = 65_536
 
-RunnerErrorKind = Literal["config", "store", "source", "agent", "fatal", "closed", "unknown"]
+RunnerErrorKind = Literal["config", "store", "source", "agent", "fatal", "closed", "aborted", "unknown"]
 JsonObject = Dict[str, Any]
 ReportFn = Callable[[str, Optional[Mapping[str, object]]], JsonObject]
 TaskFn = Callable[["TaskRequest", ReportFn], Any]

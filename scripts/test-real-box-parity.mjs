@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createJcoBox } from '../kit/lib/box-node.mjs';
+import { createJcoBox, formatTryVerify, verifyTryInputs } from '../kit/lib/box-node.mjs';
 import { loadRuntimeFromDirectory } from '../kit/lib/node.mjs';
 import { openRunner } from '../kit/lib/run.mjs';
 import { fileStore } from '../kit/lib/starter-node.mjs';
@@ -184,6 +184,46 @@ async function testTryInputsParity(dir, component) {
   assert.equal(records[0].schema, 'caveat-try-inputs/0.1');
   assert.equal(records[0].truncated, false);
   console.log('try-inputs.jsonl: Jco and Wasmtime write the exact same bytes.');
+
+  // Offline verify-try parity (caveat-try-verify/0.1): Jco and Wasmtime must
+  // emit byte-for-byte identical JSON and formatted text on both clean and
+  // tampered try-inputs.jsonl logs.
+  const tryPath = join(storeDirectory, 'try-inputs.jsonl');
+  const eventsPath = join(storeDirectory, 'events.jsonl');
+  const rawTry = await readFile(tryPath, 'utf8');
+  const rawEvents = await readFile(eventsPath, 'utf8');
+  const cleanJs = await verifyTryInputs({
+    box: createJcoBox({ jco }),
+    tryInputs: rawTry,
+    components: component,
+    events: rawEvents,
+  });
+  assert.equal(cleanJs.ok, true, JSON.stringify(cleanJs));
+  assert.equal(cleanJs.verified, 2);
+  const cleanPy = JSON.parse(runPython('verify-try', component, tryPath, eventsPath));
+  assert.equal(cleanPy.json, JSON.stringify(cleanJs), 'verify-try (clean): JSON must be byte-for-byte identical');
+  assert.equal(cleanPy.text, formatTryVerify(cleanJs), 'verify-try (clean): formatted text must be byte-for-byte identical');
+
+  const tamperedRecords = records.map(r => structuredClone(r));
+  const firstReport = tamperedRecords[0].inputs.find(e => e.op === 'report');
+  assert.ok(firstReport, 'expected a report entry in line 1');
+  firstReport.payload.receipt = 'forged';
+  const tamperedRaw = `${tamperedRecords.map(r => JSON.stringify(r)).join('\n')}\n`;
+  const tamperedPath = join(storeDirectory, 'try-inputs-tampered.jsonl');
+  await writeFile(tamperedPath, tamperedRaw);
+  const tamperedJs = await verifyTryInputs({
+    box: createJcoBox({ jco }),
+    tryInputs: tamperedRaw,
+    components: component,
+    events: rawEvents,
+  });
+  assert.equal(tamperedJs.ok, false);
+  assert.equal(tamperedJs.tries[0].reason, 'report_mismatch');
+  assert.equal(tamperedJs.tries[1].status, 'verified');
+  const tamperedPy = JSON.parse(runPython('verify-try', component, tamperedPath, eventsPath));
+  assert.equal(tamperedPy.json, JSON.stringify(tamperedJs), 'verify-try (tampered): JSON must be byte-for-byte identical');
+  assert.equal(tamperedPy.text, formatTryVerify(tamperedJs), 'verify-try (tampered): formatted text must be byte-for-byte identical');
+  console.log('verify-try (caveat-try-verify/0.1): Jco and Wasmtime emit identical JSON and text on clean and tampered logs.');
 }
 
 // The WASI guest (fixtures/real-box-parity/rust-wasi) under a grant of a

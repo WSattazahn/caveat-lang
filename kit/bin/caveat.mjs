@@ -12,6 +12,7 @@
 // caveat replay [--runtime <dir>] <program.cav> <events.jsonl>
 // caveat serve [--runtime <dir>] [--state <file>] [--log <file>] [--http <port>] <program.cav>
 // caveat run [--runtime <dir>] [--tasks <module>] [--component <agent>:<answers>:<start>:<stop>=<file.wasm>]... --store <dir> [--agent <name>] [--http <port>] [--allow-close] <program.cav>
+// caveat verify-try [--json] [--timeout <ms>] [--events <events.jsonl>] [--id <rev>] [--agent <name>] [--component <file.wasm> | --component <agent>=<file.wasm>]... [--store <dir> | <try-inputs.jsonl>]
 // caveat init [<directory>]
 import { existsSync, statSync } from 'node:fs';
 import { mkdir, open, readdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -61,6 +62,10 @@ Usage:
                   [--allow-loopback-http <agent>]...
                   [--record-try-inputs]
                   --store <dir> [--agent <name>] [--http <port>] [--allow-close] <program.cav>
+  caveat-lang verify-try [--json] [--timeout <ms>] [--events <events.jsonl>]
+                         [--id <rev>] [--agent <name>]
+                         [--component <file.wasm> | --component <agent>=<file.wasm>]...
+                         [--store <dir> | <try-inputs.jsonl>]
   caveat-lang init [<directory>]
   caveat-lang doctor [--runtime <dir>] [--json]
   caveat-lang demo agent [--runtime <dir>] [--json]
@@ -194,6 +199,16 @@ drainArchive. Exit status:
 arguments, program/task module failed to load or validate, store locked or
 corrupt, or HTTP listener failed to bind.
 
+verify-try replays boxed WebAssembly tries from try-inputs.jsonl strictly
+offline inside an isolated worker (no network, host directories, host clock or
+host randomness) using the recorded inputs and confirms the component produces
+the same calls, reports and outcome (caveat-try-verify/0.1,
+spec/caveat-runner-0.1.md). With --store, it reads <dir>/try-inputs.jsonl and
+also cross-checks accepted reports against <dir>/events.jsonl when present.
+Exit status: 0 every checked try verified, 1 at least one try mismatched or
+was unreplayable (truncated log/input bytes or timed_out/closed outcome), 2
+invalid arguments, missing/invalid file or missing @bytecodealliance/jco.
+
 doctor checks Node, package/runtime identity, a real test session and PATH
 command ownership. It inspects other executables without running them.
   Exit status: 0 no failed check (warnings may remain), 1 a check failed.
@@ -235,8 +250,11 @@ into a directory (default: the current one). It refuses to overwrite a file.
                    (run, repeatable) allow explicit 127.0.0.1 / [::1] plain HTTP origins for a boxed component
   --record-try-inputs
                    (run) record each boxed try's request, ability inputs, waiting checks and reports in try-inputs.jsonl beside the store
-  --store <dir>    (run) directory for the log-backed store and runner state
-  --agent <name>   (run) override or supply the runner's declared agent name
+  --events <file>  (verify-try) cross-check accepted reports against an events.jsonl file
+  --id <rev>       (verify-try) verify only tries for one revision id (such as check@2)
+  --timeout <ms>   (verify-try) per-try offline replay timeout in milliseconds (default 30000)
+  --store <dir>    (run, verify-try) directory for the log-backed store and runner state
+  --agent <name>   (run, verify-try) override the runner's agent (run) or filter tries by agent (verify-try)
   --json           print the machine report instead of text
   --strict         (check) exit 1 when there is a warning
   --unused         (check) also report claims, evidence, caveats and states
@@ -271,6 +289,7 @@ const COMMANDS = {
   replay: [2, 2, 'name a program and an events file'],
   serve: [1, 1, 'name one program'],
   run: [1, 1, 'name one program'],
+  'verify-try': [0, 1, 'name at most one try-inputs.jsonl file'],
   init: [0, 1, 'name at most one directory'],
   doctor: [0, 0, 'doctor takes no positional arguments'],
   mcp: [0, 0, 'mcp takes no positional arguments'],
@@ -278,13 +297,13 @@ const COMMANDS = {
 };
 
 // Which command takes each option, as parseArguments reads them.
-const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--log', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--tasks', '--component', '--grant-http', '--grant-dir', '--grant-clock', '--grant-random', '--allow-loopback-http', '--record-try-inputs', '--store', '--agent', '--runtime', '--withdrawals', '--later-caveats', '--lineage-notes'];
+const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--log', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--tasks', '--component', '--grant-http', '--grant-dir', '--grant-clock', '--grant-random', '--allow-loopback-http', '--record-try-inputs', '--events', '--id', '--timeout', '--store', '--agent', '--runtime', '--withdrawals', '--later-caveats', '--lineage-notes'];
 function optionFor(option, command) {
   return ({
     '--json': !['replay', 'serve', 'run', 'init', 'mcp'].includes(command),
     '--python': command === 'types',
     '--all': command === 'review', '--summary': command === 'review', '--strict': command === 'check', '--unused': command === 'check', '--names': command === 'check', '--records': command === 'check', '--save': command === 'check',
-    '--from': command === 'types', '--state': command === 'serve', '--log': command === 'serve', '--restore-module-bindings': command === 'serve', '--http': command === 'serve' || command === 'run', '--allow-restore': command === 'serve', '--allow-drain-archive': command === 'serve', '--allow-close': command === 'serve' || command === 'run', '--tasks': command === 'run', '--component': command === 'run', '--grant-http': command === 'run', '--grant-dir': command === 'run', '--grant-clock': command === 'run', '--grant-random': command === 'run', '--allow-loopback-http': command === 'run', '--record-try-inputs': command === 'run', '--store': command === 'run', '--agent': command === 'run', '--runtime': command !== 'init',
+    '--from': command === 'types', '--state': command === 'serve', '--log': command === 'serve', '--restore-module-bindings': command === 'serve', '--http': command === 'serve' || command === 'run', '--allow-restore': command === 'serve', '--allow-drain-archive': command === 'serve', '--allow-close': command === 'serve' || command === 'run', '--tasks': command === 'run', '--component': command === 'run' || command === 'verify-try', '--grant-http': command === 'run', '--grant-dir': command === 'run', '--grant-clock': command === 'run', '--grant-random': command === 'run', '--allow-loopback-http': command === 'run', '--record-try-inputs': command === 'run', '--events': command === 'verify-try', '--id': command === 'verify-try', '--timeout': command === 'verify-try', '--store': command === 'run' || command === 'verify-try', '--agent': command === 'run' || command === 'verify-try', '--runtime': command !== 'init' && command !== 'verify-try',
     '--withdrawals': command === 'check', '--later-caveats': command === 'explain', '--lineage-notes': command === 'explain',
   })[option];
 }
@@ -311,7 +330,7 @@ function parseArguments(argv) {
   if ((command === '--version' || command === '-v' || command === 'version') && rest.length === 0) return { command: 'version' };
   if (!command || command === 'help' || command === '--help' || command === '-h') return { command: 'help' };
   if (!Object.hasOwn(COMMANDS, command)) return { error: `unknown command ${command}${nearest(command, [...Object.keys(COMMANDS), 'help', 'version'])}` };
-  const options = { command, files: [], all: false, summary: false, json: false, python: false, strict: false, unused: false, names: false, records: false, withdrawals: false, laterCaveats: false, lineageNotes: false, save: null, runtime: null, from: null, state: null, log: null, restoreModuleBindings: null, http: null, httpAllow: [], tasks: null, components: [], grantHttp: [], grantDirs: [], grantClock: [], grantRandom: [], allowLoopbackHttp: [], recordTryInputs: false, store: null, agent: null };
+  const options = { command, files: [], all: false, summary: false, json: false, python: false, strict: false, unused: false, names: false, records: false, withdrawals: false, laterCaveats: false, lineageNotes: false, save: null, runtime: null, from: null, state: null, log: null, restoreModuleBindings: null, http: null, httpAllow: [], tasks: null, components: [], grantHttp: [], grantDirs: [], grantClock: [], grantRandom: [], allowLoopbackHttp: [], recordTryInputs: false, events: null, id: null, timeout: 30_000, store: null, agent: null };
   for (let index = 0; index < rest.length; index++) {
     const argument = rest[index];
     if (argument === '--json' && !['replay', 'serve', 'run', 'init', 'mcp'].includes(command)) options.json = true;
@@ -361,9 +380,11 @@ function parseArguments(argv) {
       options.tasks = rest[++index];
       if (!options.tasks) return { error: '--tasks needs a JavaScript module file' };
     }
-    else if (argument === '--component' && command === 'run') {
+    else if (argument === '--component' && (command === 'run' || command === 'verify-try')) {
       const value = rest[++index];
-      if (!value) return { error: '--component needs <agent>:<answers>:<start>:<stop>=<file.wasm>' };
+      if (!value) {
+        return { error: command === 'run' ? '--component needs <agent>:<answers>:<start>:<stop>=<file.wasm>' : '--component needs <file.wasm> or <agent>=<file.wasm>' };
+      }
       options.components.push(value);
     }
     else if (argument === '--grant-http' && command === 'run') {
@@ -394,15 +415,30 @@ function parseArguments(argv) {
     else if (argument === '--record-try-inputs' && command === 'run') {
       options.recordTryInputs = true;
     }
-    else if (argument === '--store' && command === 'run') {
+    else if (argument === '--events' && command === 'verify-try') {
+      options.events = rest[++index];
+      if (!options.events) return { error: '--events needs an events.jsonl file' };
+    }
+    else if (argument === '--id' && command === 'verify-try') {
+      options.id = rest[++index];
+      if (!options.id) return { error: '--id needs a revision id' };
+    }
+    else if (argument === '--timeout' && command === 'verify-try') {
+      const raw = rest[++index];
+      if (raw === undefined || !/^[1-9]\d*$/.test(raw)) return { error: '--timeout needs a positive integer in milliseconds' };
+      const parsed = Number(raw);
+      if (!Number.isSafeInteger(parsed)) return { error: '--timeout is too large' };
+      options.timeout = parsed;
+    }
+    else if (argument === '--store' && (command === 'run' || command === 'verify-try')) {
       options.store = rest[++index];
       if (!options.store) return { error: '--store needs a directory' };
     }
-    else if (argument === '--agent' && command === 'run') {
+    else if (argument === '--agent' && (command === 'run' || command === 'verify-try')) {
       options.agent = rest[++index];
       if (!options.agent) return { error: '--agent needs an agent name' };
     }
-    else if (argument === '--runtime' && command !== 'init') {
+    else if (argument === '--runtime' && command !== 'init' && command !== 'verify-try') {
       options.runtime = rest[++index];
       if (!options.runtime) return { error: '--runtime needs a directory' };
     } else if (argument.startsWith('--')) return { error: `unknown option ${argument} for ${command}${nearest(argument, OPTIONS.filter(option => optionFor(option, command)))}` };
@@ -428,6 +464,17 @@ function parseArguments(argv) {
   if (options.python && options.from !== null) return { error: '--from is for TypeScript declarations, not --python' };
   if (command === 'run' && ((!options.tasks && options.components.length === 0) || !options.store)) {
     return { error: 'run requires --store <dir> and either --tasks <module> or --component <agent>:<answers>:<start>:<stop>=<file.wasm>' };
+  }
+  if (command === 'verify-try') {
+    if (options.store !== null && options.files.length > 0) {
+      return { error: 'verify-try takes either --store <dir> or <try-inputs.jsonl>, not both' };
+    }
+    if (options.store === null && options.files.length === 0) {
+      return { error: 'verify-try requires --store <dir> or <try-inputs.jsonl>' };
+    }
+    if (options.components.length === 0) {
+      return { error: 'verify-try requires at least one --component <file.wasm> or <agent>=<file.wasm>' };
+    }
   }
   return options;
 }
@@ -1344,6 +1391,85 @@ async function runProgram(options) {
   return status;
 }
 
+function parseVerifyComponents(rawComponents) {
+  const map = new Map();
+  let defaultComponent = null;
+  for (const spec of rawComponents) {
+    const eq = spec.indexOf('=');
+    const prefix = eq > 0 ? spec.slice(0, eq) : '';
+    if (eq > 0 && /^[A-Za-z_][A-Za-z0-9_]*$/.test(prefix)) {
+      const file = spec.slice(eq + 1);
+      if (!file) throw new Error(`--component ${spec}: missing file path`);
+      if (map.has(prefix)) throw new Error(`duplicate --component for agent ${prefix}`);
+      map.set(prefix, file);
+    } else {
+      if (defaultComponent !== null) {
+        throw new Error('pass at most one unnamed --component; use <agent>=<file.wasm> for multiple agents');
+      }
+      defaultComponent = spec;
+    }
+  }
+  if (defaultComponent !== null) map.set('*', defaultComponent);
+  return map;
+}
+
+async function verifyTryProgram(options) {
+  let components;
+  try { components = parseVerifyComponents(options.components); } catch (error) {
+    console.error(error.message);
+    return 2;
+  }
+  const tryFile = options.store !== null ? path.join(options.store, 'try-inputs.jsonl') : options.files[0];
+  let tryInputs;
+  try { tryInputs = await readFile(tryFile, 'utf8'); } catch (error) {
+    console.error(`cannot read ${tryFile}: ${error.message}`);
+    return 2;
+  }
+  let events = undefined;
+  const eventsFile = options.events !== null
+    ? options.events
+    : (options.store !== null && existsSync(path.join(options.store, 'events.jsonl'))
+      ? path.join(options.store, 'events.jsonl')
+      : null);
+  if (eventsFile !== null) {
+    try { events = await readFile(eventsFile, 'utf8'); } catch (error) {
+      console.error(`cannot read ${eventsFile}: ${error.message}`);
+      return 2;
+    }
+  }
+  let jco;
+  const projectJco = resolveProjectJco(process.cwd());
+  try {
+    jco = await import(projectJco ? pathToFileURL(projectJco).href : '@bytecodealliance/jco');
+  } catch (error) {
+    if (projectJco) {
+      console.error(`cannot load @bytecodealliance/jco from ${projectJco}: ${error?.message ?? error}`);
+    } else {
+      console.error('verify-try requires @bytecodealliance/jco; install it in your project (npm install @bytecodealliance/jco) and run caveat verify-try from that folder');
+    }
+    return 2;
+  }
+  const { createJcoBox, formatTryVerify, verifyTryInputs } = await import('../lib/box-node.mjs');
+  let result;
+  try {
+    result = await verifyTryInputs({
+      box: createJcoBox({ jco }),
+      tryInputs,
+      components,
+      ...(events !== undefined ? { events } : {}),
+      ...(options.id !== null ? { id: options.id } : {}),
+      ...(options.agent !== null ? { agent: options.agent } : {}),
+      timeout: options.timeout,
+    });
+  } catch (error) {
+    console.error(String(error?.message ?? error));
+    return 2;
+  }
+  if (options.json) process.stdout.write(`${JSON.stringify(result)}\n`);
+  else console.log(formatTryVerify(result));
+  return result.ok ? 0 : 1;
+}
+
 const TEMPLATES = ['umbrella.cav', 'umbrella.scenarios.json', 'events.jsonl'];
 
 async function init(options) {
@@ -1474,7 +1600,7 @@ async function main() {
   if (options.error) { console.error(`${options.error}\nRun caveat-lang help for every command and option.`); return 2; }
   const run = {
     test: testScenarios, explain: explainProgram, dependents: dependentsOf, review: reviewOf, find: findIn, 'undo-list': undoListOf,
-    validate: validateProgram, check: checkProgram, types: typesOf, replay: replayProgram, serve: serveProgram, run: runProgram, init, doctor: diagnose, demo: demonstrate,
+    validate: validateProgram, check: checkProgram, types: typesOf, replay: replayProgram, serve: serveProgram, run: runProgram, 'verify-try': verifyTryProgram, init, doctor: diagnose, demo: demonstrate,
     mcp: options => serveMcp({ runtimeDirectory: options.runtime ?? defaultRuntimeDirectory() }),
   }[options.command];
   return run(options);

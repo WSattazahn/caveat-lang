@@ -14,6 +14,19 @@ def main():
         wat = pathlib.Path(source).read_text(encoding="utf-8")
         pathlib.Path(target).write_bytes(wasmtime.wat2wasm(wat))
         return
+    if mode == "verify-try":
+        events_text = pathlib.Path(rest[0]).read_text(encoding="utf-8") if rest else None
+        report = caveat.verify_try_inputs(
+            box=caveat.create_wasmtime_box(wasmtime),
+            try_inputs=pathlib.Path(target).read_text(encoding="utf-8"),
+            components=source,
+            events=events_text,
+        )
+        print(json.dumps({
+            "json": json.dumps(report, separators=(",", ":"), ensure_ascii=False),
+            "text": caveat.format_try_verify(report),
+        }, ensure_ascii=True))
+        return
     if mode not in ("run", "stopped", "wasi", "try-inputs"):
         raise ValueError(f"unknown test mode: {mode}")
     # "stopped" runs one order whose every try must fail (D119's second memory).

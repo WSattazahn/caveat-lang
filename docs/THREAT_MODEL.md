@@ -285,7 +285,20 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
   operators must protect `try-inputs.jsonl` with the same access controls as the
   store and the granted data. Like `events.jsonl` and `runner.json`, it is not
   cryptographically signed at rest against a host-level attacker, and neither
-  `caveat explain`, `replay` nor runner startup ever reads it.
+  `caveat explain`, `replay` nor runner startup ever reads it. To re-check a
+  recorded `try-inputs.jsonl` without trusting the live environment,
+  `verifyTryInputs` / `verify_try_inputs` and `caveat verify-try` /
+  `python -m caveat_lang verify-try` (`caveat-try-verify/0.1`, from 1.9.0) are
+  read-only and replay each try inside a fresh isolated worker or child process
+  with zero network/DNS, zero host filesystem, zero host clock and zero host
+  randomness (granting only synthetic guest paths from the record). They reject
+  lines over 1 MiB (4× the writer cap) and `grant.memory_mb` outside `1..4096`,
+  verify SHA-256 digests on the supplied component (when recorded) and on
+  decoded input bytes (strict base64 and well-formed UTF-8), abort immediately
+  on the first call/report divergence or timeout, optionally cross-check
+  accepted reports 1-to-1 against `events.jsonl`, and mark truncated logs,
+  truncated input bytes and `timed_out`/`closed` outcomes as `unreplayable`
+  rather than verified.
 - **Local HTTP (`caveat run --http` and `python -m caveat_lang run --http`).**
   Both enforce loopback binding (`127.0.0.1`), 256-bit constant-time bearer
   token authentication, `Host` and `Origin` checks, and `POST /` UTF-8 JSON

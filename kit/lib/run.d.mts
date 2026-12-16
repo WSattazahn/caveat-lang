@@ -29,7 +29,7 @@ export declare const RUNNER_STATE_SCHEMA: 'caveat-runner-state/0.1';
 export declare const RUN_SCHEMA: 'caveat-run/0.1';
 export declare const TRY_INPUTS_SCHEMA: 'caveat-try-inputs/0.1';
 
-export type RunnerErrorKind = 'config' | 'store' | 'source' | 'agent' | 'fatal' | 'closed' | 'unknown';
+export type RunnerErrorKind = 'config' | 'store' | 'source' | 'agent' | 'fatal' | 'closed' | 'aborted' | 'unknown';
 
 export declare class RunnerError extends Error {
   constructor(kind: RunnerErrorKind, message: string);
