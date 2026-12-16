@@ -5873,10 +5873,11 @@ impl ReactiveSession {
     }
 
     /// Debug builds: counting a routed-elsewhere rule's steps at once leaves
-    /// the budget as skipping it step by step does. In a program without a
-    /// window, the step-by-step skip of a guard that rests on nothing changes
-    /// nothing but the budget: a window's collector would read the effect,
-    /// and a write here would be kept in this build and left out in release.
+    /// the budget as skipping it step by step does. While the withdrawal
+    /// collector is inactive, the step-by-step skip of a guard that rests on
+    /// nothing changes nothing but the budget: an active collector would read
+    /// the effect, and a write here would be kept in this build and left out in
+    /// release.
     #[cfg(debug_assertions)]
     fn check_counted_skip(&mut self, effect: &Effect, budget: &ExecutionBudget, remaining: usize) {
         let mut general = ExecutionBudget {
@@ -5923,7 +5924,7 @@ impl ReactiveSession {
 
     /// What `retain_skipped_effect` does for a guard that rests on nothing,
     /// without counting work: under `work skips other routes;`, a rule the
-    /// payload routes elsewhere costs no step (spec/caveat-routed-work-0.1.md). Only a windowed program's collector
+    /// payload routes elsewhere costs no step (spec/caveat-routed-work-0.1.md). Only an active withdrawal collector
     /// reads a skipped effect, and through a call, each step of its
     /// procedure; otherwise nothing is kept. A program whose calls nest too
     /// deeply does not load, so the depth guard can only hold here.
@@ -5932,7 +5933,7 @@ impl ReactiveSession {
         effect: &Effect,
         budget: &mut ExecutionBudget,
     ) -> Result<(), DispatchFailure> {
-        if !self.windowed() {
+        if !self.collector.is_active() {
             return Ok(());
         }
         self.collector_effect(effect);
@@ -6336,8 +6337,8 @@ impl ReactiveSession {
         let prev_last_event = self.last_event.take();
         let prev_last_agent = self.last_agent.take();
         let archive = std::mem::take(&mut self.archive);
-        let windowed = self.windowed();
-        let mut next = if windowed {
+        let collector_active = self.collector.is_active();
+        let mut next = if collector_active {
             let mut collector = std::mem::take(&mut self.collector);
             collector.begin();
             let mut next = self.clone();
@@ -6359,7 +6360,7 @@ impl ReactiveSession {
             Ok(()) => {
                 #[cfg(all(feature = "event-phase-profile", not(target_arch = "wasm32")))]
                 profile.switch(EventPhase::CommitCleanup);
-                if windowed {
+                if collector_active {
                     next.collector.commit();
                 }
                 let mut archive = std::mem::take(&mut self.archive);
@@ -6385,7 +6386,7 @@ impl ReactiveSession {
                 self.cue_qualifications = prev_cue_qualifications;
                 self.last_event = prev_last_event;
                 self.last_agent = prev_last_agent;
-                if windowed {
+                if collector_active {
                     std::mem::swap(&mut self.collector, &mut next.collector);
                     self.collector.rollback();
                 }
@@ -6603,15 +6604,15 @@ impl ReactiveSession {
         // The archive stays out of the transaction's copy: the event appends
         // to an empty one, kept only if it succeeds.
         let archive = std::mem::take(&mut self.archive);
-        // A windowed program's withdrawal collector moves into the
-        // transaction rather than being copied: it writes its indexes in
-        // place and logs what undoes each write, so a refused event hands
-        // back exactly what it held. This session keeps an empty collector
-        // meanwhile; if `run_event` unwinds, that is all it keeps (see the
-        // shown bindings above). Without a window the collector is never
-        // written, so the copy shares it.
-        let windowed = self.windowed();
-        let mut next = if windowed {
+        // An active withdrawal collector moves into the transaction rather than
+        // being copied: it writes its indexes in place and logs what undoes
+        // each write, so a refused event hands back exactly what it held. This
+        // session keeps an empty collector meanwhile; if `run_event` unwinds,
+        // that is all it keeps (see the shown bindings above). While inactive
+        // the copy shares the empty indexes; if `next` activates lazily it
+        // installs fresh indexes, so a refusal simply drops `next`.
+        let collector_active = self.collector.is_active();
+        let mut next = if collector_active {
             let mut collector = std::mem::take(&mut self.collector);
             collector.begin();
             let mut next = self.clone();
@@ -6639,7 +6640,7 @@ impl ReactiveSession {
             Ok(()) => {
                 #[cfg(all(feature = "event-phase-profile", not(target_arch = "wasm32")))]
                 profile.switch(EventPhase::CommitCleanup);
-                if windowed {
+                if collector_active {
                     next.collector.commit();
                 }
                 let mut archive = std::mem::take(&mut self.archive);
@@ -6666,7 +6667,7 @@ impl ReactiveSession {
                 self.cue_qualifications = prev_cue_qualifications;
                 self.last_event = prev_last_event;
                 self.last_agent = prev_last_agent;
-                if windowed {
+                if collector_active {
                     std::mem::swap(&mut self.collector, &mut next.collector);
                     self.collector.rollback();
                 }
@@ -6803,6 +6804,7 @@ impl ReactiveSession {
         let indexes = Arc::clone(&self.rules_by_event);
         let routes = Arc::clone(&self.rule_routes);
         let windowed = self.windowed();
+        let collector_active = self.collector.is_active();
         // The payload's value for each of the event's declared parameters, by
         // its place, read once for every route when not already supplied as
         // positional slots.
@@ -6853,11 +6855,12 @@ impl ReactiveSession {
                             "routed-elsewhere rule {index} evaluated to {guard:?}"
                         );
                     }
-                    // Outside a windowed program, the skip below only counts
-                    // work, so the rule's steps are counted at once when the
-                    // budget holds them all. Otherwise the rule is skipped step by
-                    // step, and the work limit refuses it where it always did.
-                    if !windowed {
+                    // While the withdrawal collector is inactive, the skip
+                    // below only counts work, so the rule's steps are counted
+                    // at once when the budget holds them all. Otherwise the
+                    // rule is skipped step by step, and the work limit refuses
+                    // it where it always did.
+                    if !collector_active {
                         let steps = if self.routed_work { 0 } else { route.steps };
                         if let Some(remaining) = budget.remaining.checked_sub(steps) {
                             #[cfg(debug_assertions)]
@@ -9850,12 +9853,11 @@ impl ReactiveSession {
             // record's references before departure runs (D016).
             // Merged on copies first, in the same order: only a record the
             // lineage adds to is written, and a map none of whose records
-            // changes is not copied. Only a program with a window keeps a
-            // collector to tell.
-            let windowed = self.windowed();
+            // changes is not copied. Only an active collector needs to be told.
+            let collector_active = self.collector.is_active();
             let mut changed = BTreeSet::new();
             let mut change = |name: &str| {
-                if windowed {
+                if collector_active {
                     changed.insert(Name::from(name));
                 }
             };
@@ -10218,7 +10220,7 @@ impl ReactiveSession {
         self.add_pin(&because);
         if self.windowed() {
             Arc::make_mut(&mut self.withdrawal_reasons).insert(evidence.clone(), because.clone());
-            self.collector.withdrawal(&evidence, &because, true);
+            self.collector_withdrawal(&evidence, &because, true);
         }
         self.push_withdrawal(Withdrawal {
             evidence: evidence.clone(),

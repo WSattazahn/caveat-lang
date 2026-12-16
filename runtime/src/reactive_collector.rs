@@ -2,6 +2,14 @@
 //! departures; they never become ordinary pins. Owners make record-local
 //! metadata conditional, so an unreachable cycle cannot root itself.
 //!
+//! Only dynamic occurrences of windowed reading streams and windowed renewable
+//! evidence can ever be collected (`collector_target`), so the indexes store
+//! only edges pointing to those targets while still keeping every live owner
+//! that references one. Until a standing withdrawal names a `collector_target`,
+//! the collector stays inactive and keeps empty indexes; the first such
+//! withdrawal builds the indexes lazily from the session right before
+//! collection, and rollback simply drops the copied session.
+//!
 //! An event decides collection from what it changed. Only an eligible record
 //! whose every pin is a withdrawal pin, and whose every holder is an eligible
 //! record or departs in `D0`, can be collected: it is *unsupported*. Every
@@ -223,6 +231,13 @@ pub struct WithdrawalCollectionMetrics {
 
 #[derive(Debug, Default)]
 pub(super) struct WithdrawalCollector {
+    /// Whether the reference indexes are built and kept current. Stays false
+    /// until the session first reaches collection with a standing withdrawal
+    /// whose reason is a `collector_target`.
+    active: bool,
+    /// Set when a `collector_target` withdrawal reason is added while inactive,
+    /// so `collect_withdrawals` checks `withdrawal_reasons` only then.
+    pending_activation: bool,
     owners: Arc<BTreeMap<CollectorOwner, CollectorSet<Name>>>,
     incoming: Arc<BTreeMap<Name, CollectorSet<CollectorOwner>>>,
     // Only multiplicity is needed to distinguish withdrawal pins from roots.
@@ -248,7 +263,9 @@ impl PartialEq for WithdrawalCollector {
         if self.metrics != other.metrics {
             return false;
         }
-        self.owners == other.owners
+        self.active == other.active
+            && self.pending_activation == other.pending_activation
+            && self.owners == other.owners
             && self.incoming == other.incoming
             && self.reasons == other.reasons
             && self.pending == other.pending
@@ -267,6 +284,8 @@ impl Eq for WithdrawalCollector {}
 impl Clone for WithdrawalCollector {
     fn clone(&self) -> Self {
         Self {
+            active: self.active,
+            pending_activation: self.pending_activation,
             owners: Arc::clone(&self.owners),
             incoming: Arc::clone(&self.incoming),
             reasons: Arc::clone(&self.reasons),
@@ -333,6 +352,10 @@ macro_rules! metric {
 }
 
 impl WithdrawalCollector {
+    pub(super) fn is_active(&self) -> bool {
+        self.active
+    }
+
     /// Start an event's transaction. The session moves its collector into
     /// the event instead of copying it, so the indexes are written in place;
     /// every write from here is logged until `commit` or `rollback`.
@@ -435,6 +458,8 @@ impl WithdrawalCollector {
     #[cfg(any(debug_assertions, test))]
     fn deep_copy(&self) -> Self {
         Self {
+            active: self.active,
+            pending_activation: self.pending_activation,
             owners: Arc::new((*self.owners).clone()),
             incoming: Arc::new((*self.incoming).clone()),
             reasons: Arc::new((*self.reasons).clone()),
@@ -735,18 +760,49 @@ impl ReactiveSession {
         }
     }
 
+    /// Whether `name` can ever be collected: a non-journal dynamic occurrence
+    /// of a windowed reading stream or windowed renewable evidence. Declarations
+    /// (including a node literally named `foo@2` beside renewable `foo`, D102),
+    /// a renewable's first occurrence, non-windowed histories, decision
+    /// revisions, and journal entries can never be collected.
+    pub(super) fn collector_target(&self, name: &str) -> bool {
+        !self.journal_entry_name(name)
+            && self.record_parts(name).is_some_and(|(history, _)| {
+                self.windows.contains(history) && !self.decision_series.contains_key(history)
+            })
+    }
+
+    fn has_collectible_withdrawal_reason(&self) -> bool {
+        self.withdrawal_reasons
+            .values()
+            .any(|reason| self.collector_target(reason))
+    }
+
+    pub(super) fn collector_withdrawal(&mut self, subject: &str, reason: &str, add: bool) {
+        if !self.collector_target(reason) {
+            return;
+        }
+        if !self.collector.active {
+            if add {
+                self.collector.pending_activation = true;
+            }
+            return;
+        }
+        self.collector.withdrawal(subject, reason, add);
+    }
+
     /// Queues an owner whose references may have changed for a recount at
-    /// the next collection. Only a program with a window keeps a collector,
-    /// so elsewhere the owner is not even built.
+    /// the next collection. Inactive collectors (including unwindowed programs)
+    /// do not even build the owner.
     pub(super) fn collector_dirty(&mut self, owner: impl FnOnce(&Self) -> CollectorOwner) {
-        if self.windowed() {
+        if self.collector.active {
             let owner = owner(self);
             self.collector.dirty.insert(owner);
         }
     }
 
     pub(super) fn collector_effect(&mut self, effect: &Effect) {
-        if !self.windowed() {
+        if !self.collector.active {
             return;
         }
         let owner = match effect {
@@ -814,7 +870,7 @@ impl ReactiveSession {
     }
 
     pub(super) fn collector_schedule(&mut self, scheduled: &ScheduledQualification, add: bool) {
-        if !self.windowed() {
+        if !self.collector.active {
             return;
         }
         metric!(
@@ -822,13 +878,23 @@ impl ReactiveSession {
             references_scanned,
             scheduled.guard.evidence.len()
         );
+        let targets = scheduled
+            .guard
+            .evidence
+            .iter()
+            .filter(|name| self.collector_target(name.as_str()))
+            .cloned()
+            .collect::<Vec<_>>();
+        if targets.is_empty() {
+            return;
+        }
         let collector = &mut self.collector;
         let pending = Arc::make_mut(&mut collector.pending);
         let previous = pending.get(&scheduled.evidence).cloned();
         let references = pending.entry(scheduled.evidence.clone()).or_default();
-        for name in scheduled.guard.evidence.iter() {
+        for name in targets {
             if add {
-                *references.entry(name.clone()).or_default() += 1;
+                *references.entry(name).or_default() += 1;
             } else {
                 let count = references
                     .get_mut(name.as_str())
@@ -858,12 +924,18 @@ impl ReactiveSession {
         action: &str,
         reasons: impl ExactSizeIterator<Item = &'a str>,
     ) {
-        if !self.windowed() {
+        if !self.collector.active {
             return;
         }
         metric!(self.collector, references_scanned, reasons.len());
+        let targets = reasons
+            .filter(|name| self.collector_target(name))
+            .collect::<Vec<_>>();
+        if targets.is_empty() {
+            return;
+        }
         self.collector
-            .extend(&CollectorOwner::Graph(action.into()), reasons);
+            .extend(&CollectorOwner::Graph(action.into()), targets);
     }
 
     fn collector_references(&self, owner: &CollectorOwner) -> (CollectorSet<Name>, usize) {
@@ -871,7 +943,13 @@ impl ReactiveSession {
         let mut scanned = 0;
         let mut include = |provenance: &Provenance| {
             scanned += provenance.evidence.len();
-            references.extend(provenance.evidence.iter().cloned());
+            references.extend(
+                provenance
+                    .evidence
+                    .iter()
+                    .filter(|name| self.collector_target(name.as_str()))
+                    .cloned(),
+            );
         };
         match owner {
             CollectorOwner::State(name) => {
@@ -935,7 +1013,9 @@ impl ReactiveSession {
                 }
                 if let Some(reason) = self.withdrawal_reasons.get(name.as_str()) {
                     scanned += 1;
-                    references.push(self.collector.name(reason));
+                    if self.collector_target(reason) {
+                        references.push(self.collector.name(reason));
+                    }
                 }
             }
             CollectorOwner::Graph(_) | CollectorOwner::Pending(_) => {
@@ -954,9 +1034,17 @@ impl ReactiveSession {
 
     pub(super) fn rebuild_withdrawal_collector(&mut self) {
         self.collector = WithdrawalCollector::default();
-        if !self.windowed() {
+        if !self.windowed() || !self.has_collectible_withdrawal_reason() {
             return;
         }
+        self.rebuild_collector_indexes();
+    }
+
+    fn rebuild_collector_indexes(&mut self) {
+        self.collector = WithdrawalCollector {
+            active: true,
+            ..WithdrawalCollector::default()
+        };
         let mut owners = BTreeSet::new();
         owners.extend(
             self.states
@@ -1005,6 +1093,9 @@ impl ReactiveSession {
                 .map(|name| CollectorOwner::Record(name.as_str().into())),
         );
         for reason in self.withdrawal_reasons.values() {
+            if !self.collector_target(reason) {
+                continue;
+            }
             let name = self.collector.name(reason);
             *Arc::make_mut(&mut self.collector.reasons)
                 .entry(name)
@@ -1012,7 +1103,9 @@ impl ReactiveSession {
         }
         for owner in owners {
             let references = self.collector_references(&owner).0;
-            self.collector.replace(owner, references);
+            if !references.is_empty() {
+                self.collector.replace(owner, references);
+            }
         }
         for scheduled in self.scheduled.as_ref().clone() {
             self.collector_schedule(&scheduled, true);
@@ -1048,10 +1141,15 @@ impl ReactiveSession {
     fn collector_eligible(&self, name: &str, ordinary: &BTreeMap<String, (String, u64)>) -> bool {
         // Rule 1 of spec/caveat-withdrawal-collection-0.1.md: a decision
         // revision is never added by collection.
-        self.is_retired(name)
+        let eligible = self.is_retired(name)
             && !ordinary.contains_key(name)
             && save::occurrence_parts(name)
-                .is_some_and(|(history, _)| !self.decision_series.contains_key(history))
+                .is_some_and(|(history, _)| !self.decision_series.contains_key(history));
+        debug_assert!(
+            !eligible || self.collector_target(name),
+            "eligible record {name} must be a collector target"
+        );
+        eligible
     }
 
     /// Whether `record` is eligible and nothing roots it directly: every pin
@@ -1218,6 +1316,26 @@ impl ReactiveSession {
     /// pay for the call.
     pub(super) fn collect_withdrawals(&mut self, departing: &mut BTreeMap<String, (String, u64)>) {
         debug_assert!(self.windowed(), "only a windowed program collects");
+        if !self.collector.active {
+            if !self.collector.pending_activation {
+                #[cfg(debug_assertions)]
+                self.check_collection(departing, &BTreeSet::new());
+                return;
+            }
+            self.collector.pending_activation = false;
+            if !self.has_collectible_withdrawal_reason() {
+                #[cfg(debug_assertions)]
+                self.check_collection(departing, &BTreeSet::new());
+                return;
+            }
+            #[cfg(feature = "collector-metrics")]
+            let metrics = self.collector.metrics;
+            self.rebuild_collector_indexes();
+            #[cfg(feature = "collector-metrics")]
+            {
+                self.collector.metrics = metrics;
+            }
+        }
         for owner in std::mem::take(&mut self.collector.dirty) {
             let (refs, _scanned) = self.collector_references(&owner);
             metric!(self.collector, dirty_owners, 1);
@@ -1249,7 +1367,7 @@ impl ReactiveSession {
         for record in additional {
             let record = record.to_string();
             if let Some(reason) = Arc::make_mut(&mut self.withdrawal_reasons).remove(&record) {
-                self.collector.withdrawal(&record, &reason, false);
+                self.collector_withdrawal(&record, &reason, false);
                 self.release_pin(&reason);
             }
             let place = self.departable(&record).expect("eligible candidate");
@@ -1258,7 +1376,9 @@ impl ReactiveSession {
     }
 
     pub(super) fn collector_departed(&mut self, departing: &BTreeMap<String, (String, u64)>) {
-        self.collector.forget(departing);
+        if self.collector.active {
+            self.collector.forget(departing);
+        }
         Arc::make_mut(&mut self.departure_candidates)
             .retain(|record| !departing.contains_key(record));
     }
@@ -1272,6 +1392,12 @@ impl ReactiveSession {
         ordinary: &BTreeMap<String, (String, u64)>,
         collected: &BTreeSet<Name>,
     ) {
+        if !self.collector.active {
+            debug_assert!(
+                !self.has_collectible_withdrawal_reason(),
+                "inactive collector has a standing collectible withdrawal reason"
+            );
+        }
         let eligible = self
             .retired
             .keys()
@@ -1325,11 +1451,27 @@ impl ReactiveSession {
             return;
         }
         debug_assert!(
-            self.collector.dirty.is_empty() && self.collector.queued.is_empty(),
+            self.collector.dirty.is_empty()
+                && self.collector.queued.is_empty()
+                && !self.collector.pending_activation,
             "collection leaves no work for a later event"
         );
+        if !self.collector.active {
+            debug_assert!(
+                !self.has_collectible_withdrawal_reason(),
+                "inactive collector has a standing collectible withdrawal reason"
+            );
+            debug_assert!(
+                self.collector.owners.is_empty()
+                    && self.collector.incoming.is_empty()
+                    && self.collector.reasons.is_empty()
+                    && self.collector.pending.is_empty(),
+                "inactive collector keeps empty indexes"
+            );
+            return;
+        }
         let mut rebuilt = self.clone();
-        rebuilt.rebuild_withdrawal_collector();
+        rebuilt.rebuild_collector_indexes();
         debug_assert_eq!(
             self.collector.owners, rebuilt.collector.owners,
             "collector owner references"
@@ -1627,5 +1769,247 @@ mod tests {
         assert!(collector.queued.is_empty());
         collector.retired("held@7");
         assert_eq!(collector.queued, BTreeSet::from([name("held@7")]));
+    }
+
+    fn run_empty(session: &mut ReactiveSession, event: &str) {
+        session
+            .apply(event, &BTreeMap::new())
+            .unwrap_or_else(|error| panic!("{event}: {error}"));
+    }
+
+    fn assert_collector_inactive(session: &ReactiveSession) {
+        assert!(!session.collector.active, "expected inactive collector");
+        assert!(
+            !session.collector.pending_activation,
+            "expected no pending activation"
+        );
+        assert!(session.collector.owners.is_empty());
+        assert!(session.collector.incoming.is_empty());
+        assert!(session.collector.reasons.is_empty());
+        assert!(session.collector.pending.is_empty());
+        assert!(session.collector.dirty.is_empty());
+        assert!(session.collector.queued.is_empty());
+    }
+
+    #[test]
+    fn collector_stays_inactive_without_collectible_withdrawal_reasons() {
+        let source = "\
+            claim seen;\n\
+            evidence ci from \"ci\"; renewable ci limit 16;\n\
+            evidence w from \"w\"; renewable w window 1;\n\
+            evidence plain from \"p\";\n\
+            evidence reason from \"r\";\n\
+            journal window 2;\n\
+            decisions d window 1;\n\
+            event ci_step;\n\
+            on ci_step when observed(ci) renew ci;\n\
+            on ci_step reveal ci supports seen;\n\
+            event decide;\n\
+            on decide when observed(ci) commit d because enough using 1;\n\
+            event wd_plain;\n\
+            on wd_plain reveal plain supports seen;\n\
+            on wd_plain reveal reason supports seen;\n\
+            on wd_plain withdraw plain because reason;\n\
+            event wd_ci;\n\
+            on wd_ci reveal plain supports seen;\n\
+            on wd_ci withdraw plain because ci;\n\
+            event wd_w_first;\n\
+            on wd_w_first reveal plain supports seen;\n\
+            on wd_w_first reveal w supports seen;\n\
+            on wd_w_first withdraw plain because w;\n";
+        let base = ReactiveSession::from_source(source).unwrap();
+        assert!(!base.collector_target("ci"));
+        assert!(!base.collector_target("ci@2"));
+        assert!(!base.collector_target("w"));
+        assert!(base.collector_target("w@2"));
+        assert!(!base.collector_target("d"));
+        assert!(!base.collector_target("d@1"));
+        assert!(!base.collector_target("journal@1"));
+        assert!(!base.collector_target("plain"));
+        assert_collector_inactive(&base);
+
+        for event in ["wd_plain", "wd_ci", "wd_w_first"] {
+            let mut session = ReactiveSession::from_source(source).unwrap();
+            for _ in 0..4 {
+                run_empty(&mut session, "ci_step");
+            }
+            run_empty(&mut session, "decide");
+            run_empty(&mut session, event);
+            assert_collector_inactive(&session);
+            let restored =
+                ReactiveSession::restore_json(source, &session.save_json().unwrap()).unwrap();
+            assert_collector_inactive(&restored);
+        }
+    }
+
+    #[test]
+    fn d102_declared_occurrence_spelling_is_not_a_collector_target() {
+        let source = "\
+            claim c;\n\
+            claim d;\n\
+            evidence foo from \"f\"; renewable foo window 1;\n\
+            evidence foo@2 from \"d\";\n\
+            foo@2 supports d;\n\
+            commit hold because enough;\n\
+            reopen hold because foo@2;\n\
+            evidence a from \"a\"; renewable a window 1;\n\
+            event cycle;\n\
+            on cycle renew a;\n\
+            on cycle reveal a supports c;\n\
+            on cycle withdraw a because a;\n";
+        let mut session = ReactiveSession::from_source(source).unwrap();
+        assert!(!session.collector_target("foo"));
+        assert!(!session.collector_target("foo@2"));
+        session.collector_withdrawal("foo", "foo@2", true);
+        assert_collector_inactive(&session);
+        run_empty(&mut session, "cycle");
+        assert!(session.collector.active);
+        assert!(!session.collector.incoming.contains_key("foo@2"));
+    }
+
+    #[test]
+    fn active_collector_filters_targets_and_retains_non_windowed_holders() {
+        let source = "\
+            claim seen;\n\
+            evidence ci from \"ci\"; renewable ci limit 16;\n\
+            evidence anchor from \"anchor\"; renewable anchor limit 16;\n\
+            evidence a from \"a\"; renewable a window 1;\n\
+            event ci_step;\n\
+            on ci_step when observed(ci) renew ci;\n\
+            on ci_step reveal ci supports seen;\n\
+            event cycle;\n\
+            on cycle renew a;\n\
+            on cycle reveal a supports seen;\n\
+            on cycle withdraw a because a;\n\
+            event hold;\n\
+            on hold when observed(a) renew anchor;\n\
+            on hold when observed(a) reveal anchor supports seen;\n";
+        let mut session = ReactiveSession::from_source(source).unwrap();
+        for _ in 0..3 {
+            run_empty(&mut session, "ci_step");
+        }
+        assert_collector_inactive(&session);
+
+        run_empty(&mut session, "cycle");
+        assert!(session.collector.active);
+        assert_eq!(session.collector.reasons.get("a@2"), Some(&1));
+        for target in session.collector.incoming.keys() {
+            assert!(
+                session.collector_target(target.as_str()),
+                "non-target {target} indexed in incoming"
+            );
+        }
+        for targets in session.collector.owners.values() {
+            for target in targets.iter() {
+                assert!(
+                    session.collector_target(target.as_str()),
+                    "non-target {target} indexed in owners"
+                );
+            }
+        }
+        assert!(!session.collector.incoming.contains_key("ci@2"));
+        assert!(!session.collector.incoming.contains_key("ci@3"));
+
+        run_empty(&mut session, "hold");
+        assert!(session
+            .collector
+            .incoming
+            .get("a@2")
+            .is_some_and(|holders| holders.contains(&CollectorOwner::Record(name("anchor@2")))));
+        run_empty(&mut session, "cycle");
+        assert!(
+            session.snapshot().retired.contains_key("a@2"),
+            "non-windowed holder anchor@2 must still veto collecting a@2"
+        );
+    }
+
+    #[test]
+    fn lazy_activation_handles_same_event_d0_rollback_and_restore() {
+        // Withdrawal whose subject departs in D0 in the same event leaves the
+        // collector inactive (no standing collectible reason at collection).
+        let d0_source = "\
+            claim seen;\n\
+            evidence r from \"r\"; renewable r window 1;\n\
+            evidence s from \"s\"; renewable s window 1;\n\
+            event r_step;\n\
+            on r_step renew r;\n\
+            on r_step reveal r supports seen;\n\
+            event transient;\n\
+            on transient renew s;\n\
+            on transient reveal s supports seen;\n\
+            on transient withdraw s because r;\n\
+            on transient renew s;\n";
+        let mut d0 = ReactiveSession::from_source(d0_source).unwrap();
+        run_empty(&mut d0, "r_step");
+        run_empty(&mut d0, "transient");
+        assert_collector_inactive(&d0);
+
+        // Refusal before collection (reject) and after collection (binding
+        // failure) both leave an inactive collector untouched.
+        let source = "\
+            claim seen;\n\
+            evidence a from \"a\"; renewable a window 1;\n\
+            state divisor = 1;\n\
+            state fail_before = 0;\n\
+            state fail_after = 0;\n\
+            event arm_before; on arm_before set fail_before = 1;\n\
+            event arm_after; on arm_after set fail_after = 1;\n\
+            event boom;\n\
+            on boom renew a;\n\
+            on boom reveal a supports seen;\n\
+            on boom withdraw a because a;\n\
+            on boom renew a;\n\
+            on boom when fail_before == 1 reject \"stop\";\n\
+            on boom when fail_after == 1 set divisor = 0;\n\
+            event cycle;\n\
+            on cycle renew a;\n\
+            on cycle reveal a supports seen;\n\
+            on cycle withdraw a because a;\n\
+            bind hud.guard = 1 / divisor;\n";
+        for arm in ["arm_before", "arm_after"] {
+            let mut session = ReactiveSession::from_source(source).unwrap();
+            run_empty(&mut session, arm);
+            let before_save = session.save_json().unwrap();
+            #[cfg(feature = "collector-metrics")]
+            let before_metrics = session.withdrawal_collection_metrics();
+            assert!(session.apply("boom", &BTreeMap::new()).is_err(), "{arm}");
+            assert_collector_inactive(&session);
+            assert_eq!(session.save_json().unwrap(), before_save, "{arm}");
+            #[cfg(feature = "collector-metrics")]
+            assert_eq!(
+                session.withdrawal_collection_metrics(),
+                before_metrics,
+                "{arm}"
+            );
+        }
+
+        // Accepted same-event withdrawal + retirement activates and collects
+        // a@2 immediately, leaving reasons empty while staying active; a
+        // fresh restore of that empty-reasons save starts inactive again.
+        let mut live = ReactiveSession::from_source(source).unwrap();
+        run_empty(&mut live, "boom");
+        assert!(live.collector.active);
+        assert!(live.collector.reasons.is_empty());
+        assert!(!live.snapshot().retired.contains_key("a@2"));
+        let mut from_empty =
+            ReactiveSession::restore_json(source, &live.save_json().unwrap()).unwrap();
+        assert_collector_inactive(&from_empty);
+
+        // Next cycle creates a standing collectible withdrawal on both; a
+        // restore of that save activates immediately and matches live state.
+        run_empty(&mut live, "cycle");
+        run_empty(&mut from_empty, "cycle");
+        assert!(from_empty.collector.active);
+        assert_eq!(live.save_json().unwrap(), from_empty.save_json().unwrap());
+        let mut from_standing =
+            ReactiveSession::restore_json(source, &live.save_json().unwrap()).unwrap();
+        assert!(from_standing.collector.active);
+        assert_eq!(from_standing.collector.reasons.get("a@4"), Some(&1));
+        run_empty(&mut live, "cycle");
+        run_empty(&mut from_standing, "cycle");
+        assert_eq!(
+            live.save_json().unwrap(),
+            from_standing.save_json().unwrap()
+        );
     }
 }
