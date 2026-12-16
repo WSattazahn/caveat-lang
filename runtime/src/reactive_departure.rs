@@ -731,7 +731,7 @@ impl ReactiveSession {
                     let reason = Arc::make_mut(&mut self.withdrawal_reasons)
                         .remove(&record)
                         .expect("checked above");
-                    self.collector.withdrawal(&record, &reason, false);
+                    self.collector_withdrawal(&record, &reason, false);
                     self.release_pin(&reason);
                 }
                 // A departing decision revision releases its permission,
