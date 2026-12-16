@@ -67,6 +67,7 @@ __all__ = [
     "RUN_SCHEMA",
     "RUNNER_STATE_SCHEMA",
     "TRY_INPUTS_SCHEMA",
+    "TRY_VERIFY_SCHEMA",
     "UNDO_SCHEMA",
     "VIEW_FIELDS",
     "Accepted",
@@ -107,6 +108,7 @@ __all__ = [
     "file_store",
     "format_dependents",
     "format_explanation",
+    "format_try_verify",
     "format_undo_list",
     "inspect_component",
     "interface",
@@ -116,6 +118,7 @@ __all__ = [
     "open",
     "open_host",
     "open_runner",
+    "parse_try_inputs",
     "payload_text",
     "replay_onto",
     "restore",
@@ -123,6 +126,7 @@ __all__ = [
     "source_digest",
     "undo_list",
     "validate_task_component",
+    "verify_try_inputs",
 ]
 
 __version__ = "1.8.0"
@@ -817,6 +821,7 @@ from .run import (  # noqa: E402
     RUN_SCHEMA,
     RUNNER_STATE_SCHEMA,
     TRY_INPUTS_SCHEMA,
+    TRY_VERIFY_SCHEMA,
     Runner,
     RunServer,
     TaskGround,
@@ -824,9 +829,12 @@ from .run import (  # noqa: E402
     TaskSummary,
     create_run_server,
     create_wasmtime_box,
+    format_try_verify,
     inspect_component,
     is_allowed_component_import,
     is_blocked_ip,
     open_runner,
+    parse_try_inputs,
     validate_task_component,
+    verify_try_inputs,
 )

@@ -334,6 +334,78 @@ Each completed or terminated boxed try appends one compact JSON line:
   `try-inputs.jsonl` is reported via `onError` / `on_error` (`step: 'try_inputs'`)
   and does not alter `events.jsonl` or `runner.json`.
 
+### 5b. Offline verification of `try-inputs.jsonl` (`caveat-try-verify/0.1`, from 1.9.0)
+
+`verifyTryInputs` (JS, `caveat-lang/box`), `verify_try_inputs` (Python,
+`caveat_lang` / `caveat_lang.run`), `caveat verify-try` and
+`python -m caveat_lang verify-try` replay recorded boxed tries strictly offline
+against a caller-supplied `.wasm` component (or per-agent component map with
+optional `'*'` fallback) and confirm the component reproduces the exact same
+sequence of host/WASI calls, reports and final outcome. Both implementations
+emit byte-for-byte identical JSON (`caveat-try-verify/0.1`) and formatted text
+(`formatTryVerify` / `format_try_verify`).
+
+- **Strict offline guarantee:** Replay executes each try inside a fresh isolated
+  worker (`kit/lib/box-worker.mjs`) or child process (`python -m caveat_lang._box`)
+  with `recordTryInputs` / `record_try_inputs` enabled and a synthetic grant
+  built solely from `record.grant` (guest mount paths only; no host paths,
+  no directory access, no network/DNS/sockets, no host clock, and no host RNG).
+  Every allowed RPC is served from the recorded `inputs` array in strict
+  sequential order (`seq = 1, 2, ...`), and verification is read-only.
+- **Input validation and integrity:** Blank lines are skipped while preserving
+  1-based physical `line` numbers (leading UTF-8 BOM and `\r\n` are handled).
+  Each non-blank line is capped at 1 MiB (UTF-8 bytes; 4× the 256 KiB writer
+  cap) and validated against `caveat-try-inputs/0.1` (`grant.memory_mb` in
+  `1..4096`, strictly sequential `seq`, known `op`, valid `report` entries, and
+  strict finite JSON). Structural/config errors (invalid JSON, unsupported
+  schema, empty log, zero filter matches, missing component, bad `timeout` or
+  `line`) throw/raise `RunnerError('config', ...)`. Pre-aborted or cancelled
+  `signal` throws/raises `RunnerError('aborted', ...)`.
+- **Byte verification and redaction:** Before spawning the worker/child, the
+  verifier checks `component_sha256` (when present) and decodes captured input
+  bytes (`fs_read`, `random_bytes`, `http.response_body`) using well-formed
+  UTF-8 or strict RFC 4648 base64, verifying exact `bytes` length and `sha256`.
+  `http.request_body` is validated by length and `sha256` only, so
+  `request_body.bytes_truncated: true` remains replayable. HTTP request URLs
+  and request headers are compared after applying the same redaction rules as
+  recording. If any recorded HTTP response header value is `"[REDACTED]"`, the
+  verifier sets `redacted_response_headers: true` on that try's result (a
+  component that ignores the header still verifies; one that depends on the
+  secret value may diverge, and the flag records why).
+- **Optional `events.jsonl` cross-check:** When `events` is supplied (or
+  automatically when `--store <dir>` contains `events.jsonl` unless overridden
+  by `--events`), every recorded report with `outcome: "accepted"` is matched
+  1-to-1 against `events.jsonl` by `agent`, `event`, and canonical JSON
+  `payload`. When no `line` filter is active, any remaining unmatched event in
+  `events.jsonl` from a checked `(agent, revision)` also fails with
+  `events_mismatch`.
+- **Report shape (`caveat-try-verify/0.1`):**
+  - Top level: `schema`, `ok` (`mismatched === 0 && unreplayable === 0`),
+    `checked`, `verified`, `mismatched`, `unreplayable`, `events_checked`,
+    `tries`.
+  - Per try: `line`, `id`, `series`, `revision`, `key`, `agent`, `step`,
+    `attempt` (for `perform` only), `status` (`"verified" | "mismatch" | "unreplayable"`),
+    `component_sha256`, `recorded_outcome`, `replayed_outcome` (`null` if not
+    started or aborted on divergence), `inputs_replayed`, `reports`, optional
+    `redacted_response_headers`, optional `reason` and `detail` (when
+    `status !== "verified"`), optional `replayed_reports` (when
+    `status !== "verified"` and canonical replayed reports differ from
+    `reports`), and optional `events_matched` (when `events_checked` is true).
+- **Reason codes:**
+  - `unreplayable`: `truncated_log` (`truncated: true`),
+    `truncated_input_bytes` (`bytes_truncated: true` on `fs_read`,
+    `random_bytes`, or `http.response_body`), `non_deterministic_outcome`
+    (recorded `outcome` is `timed_out` or `closed`).
+  - `mismatch`: `component_sha256_mismatch`, `corrupted_input` (length,
+    SHA-256, base64, UTF-8, or digest field mismatch), `call_mismatch`
+    (wrong op, path, mode, offset, URL, redacted headers, request/written body
+    bytes, random length, fd, or extra call), `report_mismatch` (wrong event
+    name or canonical payload), `outcome_mismatch` (`returned` vs `error`),
+    `unconsumed_inputs` (try ended before consuming all recorded inputs),
+    `replay_timeout` (exceeded per-try `timeout`; `replayed_outcome` is
+    `"timed_out"`), `events_mismatch` (missing accepted report or unaccounted
+    event in `events.jsonl`).
+
 ## 6. Library APIs (`caveat-lang/run` and `caveat_lang.run`)
 
 ### JavaScript (`caveat-lang/run`)
@@ -343,7 +415,7 @@ Exports of `caveat-lang/run` (`kit/lib/run.mjs`, `kit/lib/run.d.mts`):
 - `RUNNER_STATE_SCHEMA = 'caveat-runner-state/0.1'`
 - `RUN_SCHEMA = 'caveat-run/0.1'`
 - `TRY_INPUTS_SCHEMA = 'caveat-try-inputs/0.1'`
-- `RunnerError` (`kind`: `'config' | 'store' | 'source' | 'agent' | 'fatal' | 'closed' | 'unknown'`)
+- `RunnerError` (`kind`: `'config' | 'store' | 'source' | 'agent' | 'fatal' | 'closed' | 'aborted' | 'unknown'`)
 - `openRunner(options): Promise<CaveatRunner>` (accepts optional `box` from
   `caveat-lang/box` and `protectedPaths` when any task supplies `component` +
   `grant` instead of `perform` / `lookup`). The optional `onError(report)` is
@@ -373,6 +445,12 @@ Step 3, from 1.7.0):
   strictly zero-dependency) and executes every boxed try inside a Node `Worker`
   (`kit/lib/box-worker.mjs`) with Caveat's deny-by-default WASI 0.2 host shim
   and preemptive `worker.terminate()` on timeout, cancellation or `close()`.
+  Also exposes `prepareReplay({ agent, component })` (from 1.9.0) for offline
+  verification without touching host directories or `lookupFn`.
+- `TRY_VERIFY_SCHEMA = 'caveat-try-verify/0.1'`, `parseTryInputs(text)`,
+  `verifyTryInputs({ box, tryInputs, components, events?, id?, agent?, line?, timeout?, signal? })`
+  (`timeout` in milliseconds, default `30000`), and `formatTryVerify(report)`
+  (from 1.9.0, Section 5b).
 
 `CaveatRunner` members:
 
@@ -397,6 +475,8 @@ Exports of `caveat_lang.run` (also re-exported from `caveat_lang`):
 
 - `RUNNER_STATE_SCHEMA = "caveat-runner-state/0.1"`
 - `RUN_SCHEMA = "caveat-run/0.1"`
+- `TRY_INPUTS_SCHEMA = "caveat-try-inputs/0.1"` (from 1.8.0)
+- `TRY_VERIFY_SCHEMA = "caveat-try-verify/0.1"` (from 1.9.0)
 - `COMPONENT_WORLD = "caveat:task@0.1.0"`, `HOST_INTERFACE = "caveat:task/host@0.1.0"`
 - `RunnerError` (subclass of `CaveatError`, with `.kind`)
 - `TaskGround`, `TaskRequest` (`signal: threading.Event`, deeply read-only `view`), `TaskSummary`
@@ -430,6 +510,10 @@ Exports of `caveat_lang.run` (also re-exported from `caveat_lang`):
     thread. What it returns or raises changes nothing. Each
     `needs_attention()` item lists its `failures`.
 - `create_run_server(runner, *, program=None, store_path=None, runtime=None) -> RunServer`
+- `parse_try_inputs(text)`, `verify_try_inputs(box, try_inputs, components, *, events=None, id=None, agent=None, line=None, timeout=30.0, signal=None)`
+  (`timeout` in seconds, default `30.0`, matching `open_runner`; `signal` is an
+  optional `threading.Event`), and `format_try_verify(report)` (from 1.9.0,
+  Section 5b).
 
 `Runner` is a context manager with snake_case equivalents (`source_sha256`,
 `waiting_request`, `needs_attention`, `send`, `flush`, `view`, `snapshot`,
@@ -538,6 +622,38 @@ caveat run: refund@2 key error: key service down
 | `0` | Closed cleanly (via `close`, stdio EOF, or `SIGINT`/`SIGTERM`). |
 | `1` | A fatal session or store error ended the runner. |
 | `2` | Invalid arguments, program failed to load, task module failed to load or failed startup validation, store locked/corrupt/mismatched, or HTTP listener failed to bind. |
+
+### `caveat verify-try` and `python -m caveat_lang verify-try` (from 1.9.0)
+
+```text
+caveat-lang verify-try [--json] [--timeout <ms>] [--events <events.jsonl>]
+                       [--id <rev>] [--agent <name>]
+                       [--component <file.wasm> | --component <agent>=<file.wasm>]...
+                       [--store <dir> | <try-inputs.jsonl>]
+
+python -m caveat_lang verify-try [--json] [--timeout <ms>] [--events <events.jsonl>]
+                                 [--id <rev>] [--agent <name>]
+                                 [--component <file.wasm> | --component <agent>=<file.wasm>]...
+                                 [--store <dir> | <try-inputs.jsonl>]
+```
+
+- Both CLIs accept `--timeout <ms>` as a positive integer in **milliseconds**
+  (default `30000`), even though the Python library function
+  `verify_try_inputs` takes `timeout` in seconds.
+- `--store <dir>` reads `<dir>/try-inputs.jsonl` and also cross-checks accepted
+  reports against `<dir>/events.jsonl` when present (unless `--events` names
+  another file). Pass either `--store <dir>` or `<try-inputs.jsonl>`, not both.
+- `--component` is repeatable: pass at most one unnamed `<file.wasm>` (used as
+  the `'*'` fallback) and/or `<agent>=<file.wasm>` mappings.
+- Node auto-loads caller-installed `@bytecodealliance/jco` from the current
+  working directory first (falling back to package resolution); Python
+  auto-loads caller-installed `wasmtime`.
+- `--json` writes one compact `caveat-try-verify/0.1` JSON line to stdout;
+  without `--json`, stdout receives `formatTryVerify` / `format_try_verify`.
+- Exit statuses: `0` every checked try verified (`ok: true`), `1` at least one
+  try mismatched or was unreplayable (`ok: false`), `2` invalid arguments,
+  unreadable/invalid file, missing component mapping, zero matching tries, or
+  missing/unloadable `@bytecodealliance/jco` / `wasmtime`.
 
 ## 8. Changes
 
@@ -655,3 +771,10 @@ caveat run: refund@2 key error: key service down
   why a try failed, and a throwing `generateKey` ended the whole scheduling
   pass, so a later task's request did not start while it kept failing.
 - 0.1 (1.7.0): promoted to stable under the compatibility commitment.
+- 2026-12-15 (for 1.9.0): added offline per-try input verification
+  (`caveat-try-verify/0.1`, Section 5b) in both JavaScript (`caveat-lang/box`:
+  `TRY_VERIFY_SCHEMA`, `parseTryInputs`, `verifyTryInputs`, `formatTryVerify`,
+  and `caveat verify-try`) and Python (`caveat_lang` / `caveat_lang.run`:
+  `TRY_VERIFY_SCHEMA`, `parse_try_inputs`, `verify_try_inputs`,
+  `format_try_verify`, and `python -m caveat_lang verify-try`), held to
+  byte-for-byte JSON and text parity on Jco and Wasmtime.

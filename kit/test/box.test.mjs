@@ -13,16 +13,20 @@ import { real, repo } from './helpers.mjs';
 import {
   COMPONENT_WORLD,
   HOST_INTERFACE,
+  TRY_VERIFY_SCHEMA,
   createJcoBox,
   executeGrantedHttp,
+  formatTryVerify,
   inspectComponent,
   isAllowedComponentImport,
   isBlockedIp,
   isLoopbackIp,
   normalizeGrant,
   normalizeHttpOrigin,
+  parseTryInputs,
   validateProtectedDirs,
   validateTaskComponent,
+  verifyTryInputs,
 } from '../lib/box-node.mjs';
 import { openRunner, RunnerError, TRY_INPUTS_SCHEMA } from '../lib/run.mjs';
 import { memoryStore } from '../lib/starter.mjs';
@@ -2889,5 +2893,699 @@ test('caveat run --record-try-inputs writes try-inputs.jsonl beside events.jsonl
     assert.equal(lines[0].step, 'perform');
     assert.deepEqual(lines[0].inputs.map(e => e.op), ['waiting', 'report']);
     assert.equal(lines[0].inputs[1].outcome, 'accepted');
+  });
+});
+
+// ------------------------------------------------------------------ 11. Offline try-inputs verification (caveat-try-verify/0.1)
+
+test('verifyTryInputs replays all 15 ops strictly offline after removing host dirs and closing HTTP, plus events.jsonl cross-check', async () => {
+  const server = await startHttpServer((req, res) => {
+    const chunks = [];
+    req.on('data', c => chunks.push(c));
+    req.on('end', () => {
+      res.writeHead(200, {
+        'content-type': 'application/json',
+        'set-cookie': 'sid=secret-cookie-value',
+        'x-trace': 'trace-verify-1',
+      });
+      res.end(JSON.stringify({ receipt: 're_verify_ok', echoed: Buffer.concat(chunks).toString('utf8') }));
+    });
+  });
+  let rawTryInputs;
+  let rawEvents;
+  let componentBytes;
+  let glue;
+  try {
+    await withTempDir(async dir => {
+      const docsDir = path.join(dir, 'docs');
+      const outDir = path.join(dir, 'out');
+      const storeDir = path.join(dir, 'store');
+      await mkdir(docsDir, { recursive: true });
+      await mkdir(outDir, { recursive: true });
+      await writeFile(path.join(docsDir, 'doc.txt'), 'hello replay\n');
+      await writeFile(path.join(docsDir, 'blob.bin'), Buffer.from([0x00, 0x01, 0x02, 0xff]));
+
+      glue = `
+        export async function instantiate(_getCoreModule, imports) {
+          const host = imports['caveat:task/host@0.1.0'];
+          const preopens = imports['wasi:filesystem/preopens@0.2.2'];
+          const wall = imports['wasi:clocks/wall-clock@0.2.2'];
+          const mono = imports['wasi:clocks/monotonic-clock@0.2.2'];
+          const rand = imports['wasi:random/random@0.2.2'];
+          const seed = imports['wasi:random/insecure-seed@0.2.2'];
+          const httpTypes = imports['wasi:http/types@0.2.2'];
+          const httpOut = imports['wasi:http/outgoing-handler@0.2.2'];
+          return {
+            perform() {
+              if (!host.waiting()) throw new Error('expected waiting');
+              const dirs = new Map(preopens.getDirectories().map(([desc, guest]) => [guest, desc]));
+              const docs = dirs.get('/docs');
+              const out = dirs.get('/out');
+              const st = docs.statAt({}, 'doc.txt');
+              if (st.size !== 13n) throw new Error('unexpected size');
+              const rd = docs.readDirectory();
+              while (rd.readDirectoryEntry()) {}
+              const f = docs.openAt({}, 'doc.txt', {}, { read: true });
+              const [txt] = f.read(4096n, 0n);
+              if (new TextDecoder().decode(txt) !== 'hello replay\\n') throw new Error('bad doc');
+              f.close();
+              const b = docs.openAt({}, 'blob.bin', {}, { read: true });
+              const [bin] = b.read(64n, 0n);
+              if (bin.length !== 4 || bin[3] !== 0xff) throw new Error('bad bin');
+              b.close();
+              out.createDirectoryAt('sub');
+              const w = out.openAt({}, 'tmp.txt', { create: true, truncate: true }, { write: true });
+              w.write(new TextEncoder().encode('temp-data'), 0n);
+              w.close();
+              out.unlinkFileAt('tmp.txt');
+
+              const now = wall.now();
+              if (now.seconds <= 0n) throw new Error('expected wall clock');
+              if (mono.now() <= 0n) throw new Error('expected monotonic clock');
+              if (rand.getRandomBytes(16n).length !== 16) throw new Error('expected 16 rand bytes');
+              seed.insecureSeed();
+
+              const fields = httpTypes.Fields.fromList([
+                ['authorization', new TextEncoder().encode('Bearer live-secret')],
+                ['x-public', new TextEncoder().encode('ok')],
+              ]);
+              const outReq = new httpTypes.OutgoingRequest(fields);
+              outReq.setMethod({ tag: 'post' });
+              outReq.setScheme({ tag: 'HTTP' });
+              outReq.setAuthority('127.0.0.1:${server.port}');
+              outReq.setPathWithQuery('/pay?order=V1&api_key=url-secret');
+              const body = outReq.body();
+              body.write().blockingWriteAndFlush(new TextEncoder().encode('{"amount":42}'));
+              const res = httpOut.handle(outReq).get().val.val;
+              const parsed = JSON.parse(new TextDecoder().decode(res.consume().stream().blockingRead(4096n)));
+              if (parsed.receipt !== 're_verify_ok') throw new Error('bad receipt');
+
+              // Also hit an ungranted origin so the http ok:false path is exercised.
+              const deniedReq = new httpTypes.OutgoingRequest(new httpTypes.Fields());
+              deniedReq.setMethod({ tag: 'get' });
+              deniedReq.setScheme({ tag: 'HTTPS' });
+              deniedReq.setAuthority('denied.invalid');
+              deniedReq.setPathWithQuery('/nope');
+              const deniedRes = httpOut.handle(deniedReq).get().val;
+              if (deniedRes.tag !== 'err') throw new Error('expected denied http');
+
+              host.report('approve', JSON.stringify({ order: 'FORGED' }));
+            },
+            lookup(req) {
+              host.report('refunded', JSON.stringify({ receipt: 're_verify_lookup_' + req.revision }));
+            },
+          };
+        }
+      `;
+      componentBytes = buildComponentBinary({
+        imports: [
+          HOST_INTERFACE,
+          'wasi:filesystem/preopens@0.2.2',
+          'wasi:filesystem/types@0.2.2',
+          'wasi:clocks/wall-clock@0.2.2',
+          'wasi:clocks/monotonic-clock@0.2.2',
+          'wasi:random/random@0.2.2',
+          'wasi:random/insecure-seed@0.2.2',
+          'wasi:http/types@0.2.2',
+          'wasi:http/outgoing-handler@0.2.2',
+        ],
+        tag: 'verify-all-15',
+      });
+      const runner = await openRunner({
+        runtime: real,
+        source: REFUND_PROGRAM,
+        store: await fileStore(storeDir),
+        agent: 'runner',
+        generateKey: () => 'rk_verify_all',
+        recordTryInputs: true,
+        box: createJcoBox({ jco: makeTestJco({ 'verify-all-15': { glue } }) }),
+        tasks: [{
+          agent: 'payments',
+          answers: 'refund',
+          start: 'refund_started',
+          stop: 'refund_stopped',
+          attempts: 1,
+          timeout: 5000,
+          component: componentBytes,
+          grant: {
+            http: [server.origin],
+            allowLoopbackHttp: true,
+            clock: true,
+            random: true,
+            dirs: [
+              { path: docsDir, guest: '/docs', mode: 'ro' },
+              { path: outDir, guest: '/out', mode: 'rw' },
+            ],
+          },
+        }],
+      });
+      try {
+        await runner.send('request_refund', { order: 'V1', amount: 42 }, { agent: 'support' });
+        await runner.send('approve', { order: 'V1' }, { agent: 'manager' });
+        await runner.idle();
+        assert.equal(runner.view().bindings.refund.status, 'paid or failed');
+      } finally {
+        await runner.close();
+      }
+      rawTryInputs = await readFile(path.join(storeDir, 'try-inputs.jsonl'), 'utf8');
+      rawEvents = await readFile(path.join(storeDir, 'events.jsonl'), 'utf8');
+      // Remove both host dirs before replaying offline.
+      await rm(docsDir, { recursive: true, force: true });
+      await rm(outDir, { recursive: true, force: true });
+    });
+  } finally {
+    await server.close();
+  }
+
+  // Server is closed and host dirs are gone; lookupFn must never be called.
+  const offlineBox = createJcoBox({
+    jco: makeTestJco({ 'verify-all-15': { glue } }),
+    lookupFn: () => { throw new Error('DNS must never be called during offline replay'); },
+  });
+  const report = await verifyTryInputs({
+    box: offlineBox,
+    tryInputs: rawTryInputs,
+    components: componentBytes,
+    events: rawEvents,
+  });
+  assert.equal(report.schema, TRY_VERIFY_SCHEMA);
+  assert.equal(report.ok, true);
+  assert.equal(report.checked, 2);
+  assert.equal(report.verified, 2);
+  assert.equal(report.mismatched, 0);
+  assert.equal(report.unreplayable, 0);
+  assert.equal(report.events_checked, true);
+  assert.equal(report.tries[0].step, 'perform');
+  assert.equal(report.tries[0].attempt, 1);
+  assert.equal(report.tries[0].status, 'verified');
+  assert.equal(report.tries[0].redacted_response_headers, true);
+  assert.equal(report.tries[0].events_matched, true);
+  assert.equal(report.tries[1].step, 'lookup');
+  assert.equal('attempt' in report.tries[1], false);
+  assert.equal(report.tries[1].status, 'verified');
+  assert.equal(report.tries[1].events_matched, true);
+  const formatted = formatTryVerify(report);
+  assert.ok(formatted.includes(`PASS refund@1 perform#1 (payments) — ${report.tries[0].inputs_replayed} inputs replayed, 1 report matched (events matched)`));
+  assert.ok(formatted.includes('PASS refund@1 lookup (payments) — 1 inputs replayed, 1 report matched (events matched)'));
+  assert.ok(formatted.endsWith('Verified 2/2 tries (0 mismatched, 0 unreplayable).'));
+
+  // A try that originally threw (outcome: 'error') also verifies when replay throws identically.
+  const errComp = buildComponentBinary({ imports: [HOST_INTERFACE], tag: 'verify-err-parity' });
+  const errGlue = `
+    export async function instantiate(_getCoreModule, imports) {
+      const host = imports['caveat:task/host@0.1.0'];
+      return {
+        perform() { host.waiting(); throw new Error('boom during perform'); },
+        lookup() {},
+      };
+    }
+  `;
+  const errMem = memoryStore();
+  const errRunner = await openRunner({
+    runtime: real,
+    source: REFUND_PROGRAM,
+    store: errMem,
+    agent: 'runner',
+    recordTryInputs: true,
+    onError: () => {},
+    box: createJcoBox({ jco: makeTestJco({ 'verify-err-parity': { glue: errGlue } }) }),
+    tasks: [{
+      agent: 'payments', answers: 'refund', start: 'refund_started', stop: 'refund_stopped',
+      attempts: 1, timeout: 5000, component: errComp,
+    }],
+  });
+  try {
+    await errRunner.send('request_refund', { order: 'E1', amount: 10 }, { agent: 'support' });
+    await errRunner.send('approve', { order: 'E1' }, { agent: 'manager' });
+    await errRunner.idle();
+  } finally {
+    await errRunner.close();
+  }
+  const errReport = await verifyTryInputs({
+    box: createJcoBox({ jco: makeTestJco({ 'verify-err-parity': { glue: errGlue } }) }),
+    tryInputs: (await errMem.readTryInputs()).join('\n'),
+    components: errComp,
+    line: 1,
+  });
+  assert.equal(errReport.ok, true);
+  assert.equal(errReport.tries[0].recorded_outcome, 'error');
+  assert.equal(errReport.tries[0].replayed_outcome, 'error');
+});
+
+test('verifyTryInputs reports every unreplayable, corrupted, mismatch, timeout, abort and events_mismatch case', async () => {
+  const sha = text => createHash('sha256').update(text).digest('hex');
+  const comp = buildComponentBinary({
+    imports: [
+      HOST_INTERFACE,
+      'wasi:filesystem/preopens@0.2.2',
+      'wasi:filesystem/types@0.2.2',
+      'wasi:random/random@0.2.2',
+      'wasi:http/types@0.2.2',
+      'wasi:http/outgoing-handler@0.2.2',
+    ],
+    tag: 'verify-cases',
+  });
+  const compSha = sha(comp);
+  const otherComp = buildComponentBinary({ imports: [HOST_INTERFACE], tag: 'verify-other' });
+
+  const baseRecord = (overrides = {}) => ({
+    schema: TRY_INPUTS_SCHEMA,
+    id: 'refund@1',
+    series: 'refund',
+    revision: 1,
+    key: 'rk_1',
+    agent: 'payments',
+    step: 'perform',
+    attempt: 1,
+    component_sha256: compSha,
+    grant: { http: [], dirs: [], clock: false, random: false, memory_mb: 64 },
+    request: { id: 'refund@1', revision: 1, key: 'rk_1', value: 10, grounds: [] },
+    outcome: 'returned',
+    inputs: [],
+    truncated: false,
+    ...overrides,
+  });
+
+  const runCase = async (record, glue, extra = {}) => verifyTryInputs({
+    box: createJcoBox({
+      jco: makeTestJco({
+        'verify-cases': { glue },
+        'verify-other': { glue: 'export async function instantiate() { throw new Error("must not spawn"); }' },
+      }),
+    }),
+    tryInputs: [record],
+    components: extra.components ?? comp,
+    ...extra,
+  });
+
+  const noopGlue = 'export async function instantiate() { return { perform() {}, lookup() {} }; }';
+
+  // component_sha256_mismatch (never spawns worker)
+  const rSha = await runCase(baseRecord(), noopGlue, { components: otherComp });
+  assert.equal(rSha.ok, false);
+  assert.equal(rSha.tries[0].status, 'mismatch');
+  assert.equal(rSha.tries[0].reason, 'component_sha256_mismatch');
+
+  // truncated_log
+  const rTrunc = await runCase(baseRecord({ truncated: true }), noopGlue);
+  assert.equal(rTrunc.ok, false);
+  assert.equal(rTrunc.unreplayable, 1);
+  assert.equal(rTrunc.tries[0].reason, 'truncated_log');
+  assert.ok(formatTryVerify(rTrunc).includes('UNREPLAYABLE refund@1 perform#1 (payments) [truncated_log]'));
+
+  // non_deterministic_outcome (timed_out, closed)
+  for (const outcome of ['timed_out', 'closed']) {
+    const r = await runCase(baseRecord({ outcome }), noopGlue);
+    assert.equal(r.tries[0].status, 'unreplayable');
+    assert.equal(r.tries[0].reason, 'non_deterministic_outcome');
+  }
+
+  // truncated_input_bytes: fs_read, random_bytes, http.response_body
+  const rTruncRead = await runCase(baseRecord({
+    inputs: [{ seq: 1, op: 'fs_read', dir: '/d', path: 'a', offset: 0, ok: true, eof: false, bytes: 100, sha256: sha('x'), utf8: 'x', bytes_truncated: true }],
+  }), noopGlue);
+  assert.equal(rTruncRead.tries[0].reason, 'truncated_input_bytes');
+
+  const rTruncRand = await runCase(baseRecord({
+    inputs: [{ seq: 1, op: 'random_bytes', bytes: 100, sha256: sha('x'), base64: 'eA==', bytes_truncated: true }],
+  }), noopGlue);
+  assert.equal(rTruncRand.tries[0].reason, 'truncated_input_bytes');
+
+  const rTruncHttpResp = await runCase(baseRecord({
+    inputs: [{
+      seq: 1, op: 'http', method: 'GET', url: 'https://a.test/', ok: true, status: 200,
+      request_headers: [], response_headers: [],
+      response_body: { bytes: 100, sha256: sha('x'), utf8: 'x', bytes_truncated: true },
+    }],
+  }), noopGlue);
+  assert.equal(rTruncHttpResp.tries[0].reason, 'truncated_input_bytes');
+
+  // http.request_body.bytes_truncated: true is allowed because replay checks length + sha256 only
+  const postGlue = `
+    export async function instantiate(_g, imports) {
+      const t = imports['wasi:http/types@0.2.2'];
+      const h = imports['wasi:http/outgoing-handler@0.2.2'];
+      return {
+        perform() {
+          const req = new t.OutgoingRequest(t.Fields.fromList([['x-tag', new TextEncoder().encode('v1')]]));
+          req.setMethod({ tag: 'post' });
+          req.setScheme({ tag: 'HTTPS' });
+          req.setAuthority('a.test');
+          req.setPathWithQuery('/upload');
+          req.body().write().blockingWriteAndFlush(new TextEncoder().encode('hello-world'));
+          h.handle(req).get();
+        },
+        lookup() {},
+      };
+    }
+  `;
+  const rTruncReqBody = await runCase(baseRecord({
+    grant: { http: ['https://a.test'], dirs: [], clock: false, random: false, memory_mb: 64 },
+    inputs: [{
+      seq: 1, op: 'http', method: 'POST', url: 'https://a.test/upload', ok: true, status: 200,
+      request_headers: [['x-tag', 'v1']],
+      request_body: { bytes: 11, sha256: sha('hello-world'), utf8: 'he', bytes_truncated: true },
+      response_headers: [],
+      response_body: { bytes: 0 },
+    }],
+  }), postGlue);
+  assert.equal(rTruncReqBody.ok, true, JSON.stringify(rTruncReqBody));
+
+  // corrupted_input cases
+  const badSha = await runCase(baseRecord({
+    inputs: [{ seq: 1, op: 'fs_read', dir: '/d', path: 'a', offset: 0, ok: true, eof: false, bytes: 3, sha256: sha('abc'), utf8: 'xyz' }],
+  }), noopGlue);
+  assert.equal(badSha.tries[0].reason, 'corrupted_input');
+
+  const badLen = await runCase(baseRecord({
+    inputs: [{ seq: 1, op: 'fs_read', dir: '/d', path: 'a', offset: 0, ok: true, eof: false, bytes: 4, sha256: sha('abc'), utf8: 'abc' }],
+  }), noopGlue);
+  assert.equal(badLen.tries[0].reason, 'corrupted_input');
+
+  const badB64 = await runCase(baseRecord({
+    inputs: [{ seq: 1, op: 'random_bytes', bytes: 2, sha256: sha('ab'), base64: 'not!valid' }],
+  }), noopGlue);
+  assert.equal(badB64.tries[0].reason, 'corrupted_input');
+
+  const badSurrogate = await runCase(baseRecord({
+    inputs: [{ seq: 1, op: 'fs_read', dir: '/d', path: 'a', offset: 0, ok: true, eof: false, bytes: 3, sha256: sha('\uFFFD'), utf8: '\uD800' }],
+  }), noopGlue);
+  assert.equal(badSurrogate.tries[0].reason, 'corrupted_input');
+
+  const badWriteSha = await runCase(baseRecord({
+    inputs: [{ seq: 1, op: 'fs_write', dir: '/d', path: 'a', offset: 0, ok: true, written: 3, sha256: 'bad' }],
+  }), noopGlue);
+  assert.equal(badWriteSha.tries[0].reason, 'corrupted_input');
+
+  const badReqBodyOnErr = await runCase(baseRecord({
+    inputs: [{ seq: 1, op: 'http', method: 'POST', url: 'https://a.test/', ok: false, error: 'HTTP-request-denied', request_body: { bytes: -1, sha256: 'bad' } }],
+  }), noopGlue);
+  assert.equal(badReqBodyOnErr.tries[0].reason, 'corrupted_input');
+
+  // call_mismatch cases
+  const waitGlue = `export async function instantiate(_g, i) { return { perform() { i['caveat:task/host@0.1.0'].waiting(); }, lookup() {} }; }`;
+  const rExtra = await runCase(baseRecord({ inputs: [] }), waitGlue);
+  assert.equal(rExtra.tries[0].reason, 'call_mismatch');
+  assert.equal(rExtra.tries[0].replayed_outcome, null);
+
+  const rWrongOp = await runCase(baseRecord({
+    inputs: [{ seq: 1, op: 'fs_stat', dir: '/d', path: 'a', ok: false, error: 'no-entry' }],
+  }), waitGlue);
+  assert.equal(rWrongOp.tries[0].reason, 'call_mismatch');
+
+  const openGlue = `
+    export async function instantiate(_g, i) {
+      return { perform() { const [[d]] = i['wasi:filesystem/preopens@0.2.2'].getDirectories(); const f = d.openAt({}, 'a.txt', {}, { read: true, write: true }); f.write(new TextEncoder().encode('abc'), 0n); f.close(); }, lookup() {} };
+    }
+  `;
+  const rWrongPath = await runCase(baseRecord({
+    grant: { http: [], dirs: [{ guest: '/d', mode: 'rw' }], clock: false, random: false, memory_mb: 64 },
+    inputs: [{ seq: 1, op: 'fs_open', dir: '/d', path: 'b.txt', mode: 'rw', ok: true, fd: 1 }],
+  }), openGlue);
+  assert.equal(rWrongPath.tries[0].reason, 'call_mismatch');
+
+  const rWrongWrite = await runCase(baseRecord({
+    grant: { http: [], dirs: [{ guest: '/d', mode: 'rw' }], clock: false, random: false, memory_mb: 64 },
+    inputs: [
+      { seq: 1, op: 'fs_open', dir: '/d', path: 'a.txt', mode: 'rw', ok: true, fd: 1 },
+      { seq: 2, op: 'fs_write', dir: '/d', path: 'a.txt', offset: 0, ok: true, written: 3, sha256: sha('xyz') },
+      { seq: 3, op: 'fs_close', fd: 1, ok: true },
+    ],
+  }), openGlue);
+  assert.equal(rWrongWrite.tries[0].reason, 'call_mismatch');
+
+  const rWrongHttpUrl = await runCase(baseRecord({
+    grant: { http: ['https://a.test'], dirs: [], clock: false, random: false, memory_mb: 64 },
+    inputs: [{
+      seq: 1, op: 'http', method: 'POST', url: 'https://a.test/other', ok: true, status: 200,
+      request_headers: [['x-tag', 'v1']], request_body: { bytes: 11, sha256: sha('hello-world') },
+      response_headers: [], response_body: { bytes: 0 },
+    }],
+  }), postGlue);
+  assert.equal(rWrongHttpUrl.tries[0].reason, 'call_mismatch');
+
+  const rWrongHttpHdr = await runCase(baseRecord({
+    grant: { http: ['https://a.test'], dirs: [], clock: false, random: false, memory_mb: 64 },
+    inputs: [{
+      seq: 1, op: 'http', method: 'POST', url: 'https://a.test/upload', ok: true, status: 200,
+      request_headers: [['x-tag', 'v2']], request_body: { bytes: 11, sha256: sha('hello-world') },
+      response_headers: [], response_body: { bytes: 0 },
+    }],
+  }), postGlue);
+  assert.equal(rWrongHttpHdr.tries[0].reason, 'call_mismatch');
+
+  const rWrongHttpBody = await runCase(baseRecord({
+    grant: { http: ['https://a.test'], dirs: [], clock: false, random: false, memory_mb: 64 },
+    inputs: [{
+      seq: 1, op: 'http', method: 'POST', url: 'https://a.test/upload', ok: true, status: 200,
+      request_headers: [['x-tag', 'v1']], request_body: { bytes: 11, sha256: sha('other-bytes') },
+      response_headers: [], response_body: { bytes: 0 },
+    }],
+  }), postGlue);
+  assert.equal(rWrongHttpBody.tries[0].reason, 'call_mismatch');
+
+  const randGlue = `export async function instantiate(_g, i) { return { perform() { i['wasi:random/random@0.2.2'].getRandomBytes(8n); }, lookup() {} }; }`;
+  const rWrongRand = await runCase(baseRecord({
+    grant: { http: [], dirs: [], clock: false, random: true, memory_mb: 64 },
+    inputs: [{ seq: 1, op: 'random_bytes', bytes: 4, sha256: sha('1234'), base64: Buffer.from('1234').toString('base64') }],
+  }), randGlue);
+  assert.equal(rWrongRand.tries[0].reason, 'call_mismatch');
+
+  // report_mismatch populates replayed_reports
+  const repGlue = `export async function instantiate(_g, i) { return { perform() { i['caveat:task/host@0.1.0'].report('refunded', '{"receipt":"re_real"}'); }, lookup() {} }; }`;
+  const rRep = await runCase(baseRecord({
+    inputs: [{ seq: 1, op: 'report', event: 'refunded', payload: { receipt: 're_forged', revision: 1 }, outcome: 'accepted' }],
+  }), repGlue);
+  assert.equal(rRep.tries[0].reason, 'report_mismatch');
+  assert.deepEqual(rRep.tries[0].replayed_reports, [{ event: 'refunded', payload: { receipt: 're_real', revision: 1 }, outcome: 'accepted' }]);
+  assert.ok(formatTryVerify(rRep).includes('FAIL refund@1 perform#1 (payments) [report_mismatch]'));
+
+  // outcome_mismatch
+  const throwGlue = `export async function instantiate() { return { perform() { throw new Error('unexpected trap'); }, lookup() {} }; }`;
+  const rOut = await runCase(baseRecord({ outcome: 'returned' }), throwGlue);
+  assert.equal(rOut.tries[0].reason, 'outcome_mismatch');
+  assert.equal(rOut.tries[0].replayed_outcome, 'error');
+
+  // unconsumed_inputs
+  const rUncons = await runCase(baseRecord({ inputs: [{ seq: 1, op: 'waiting', result: true }] }), noopGlue);
+  assert.equal(rUncons.tries[0].reason, 'unconsumed_inputs');
+
+  // replay_timeout
+  const spinGlue = `export async function instantiate() { return { perform() { while (true) {} }, lookup() {} }; }`;
+  const rTimeout = await runCase(baseRecord(), spinGlue, { timeout: 200 });
+  assert.equal(rTimeout.tries[0].reason, 'replay_timeout');
+  assert.equal(rTimeout.tries[0].replayed_outcome, 'timed_out');
+  assert.equal(rTimeout.tries[0].detail, 'offline replay timed out after 200ms');
+
+  // pre-aborted signal throws RunnerError('aborted', ...)
+  const ac = new AbortController();
+  ac.abort();
+  await assert.rejects(
+    () => runCase(baseRecord(), noopGlue, { signal: ac.signal }),
+    err => err instanceof RunnerError && err.kind === 'aborted',
+  );
+
+  // events_mismatch: missing, tampered payload, extra unaccounted event (and line filter skips extra check)
+  const acceptedRec = baseRecord({
+    inputs: [{ seq: 1, op: 'report', event: 'refunded', payload: { receipt: 're_real', revision: 1 }, outcome: 'accepted' }],
+  });
+  const rEvMissing = await runCase(acceptedRec, repGlue, { events: '' });
+  assert.equal(rEvMissing.tries[0].reason, 'events_mismatch');
+  assert.equal(rEvMissing.tries[0].events_matched, false);
+
+  const rEvTampered = await runCase(acceptedRec, repGlue, {
+    events: [{ event: 'refunded', agent: 'payments', payload: { receipt: 're_other', revision: 1 } }],
+  });
+  assert.equal(rEvTampered.tries[0].reason, 'events_mismatch');
+
+  const extraEvents = [
+    { event: 'refund_started', agent: 'runner', payload: { revision: 1, key: 'rk_1' } },
+    { event: 'refunded', agent: 'payments', payload: { receipt: 're_real', revision: 1 } },
+    { event: 'refund_failed', agent: 'payments', payload: { revision: 1 } },
+  ];
+  const rEvExtra = await runCase(acceptedRec, repGlue, { events: extraEvents });
+  assert.equal(rEvExtra.tries[0].reason, 'events_mismatch');
+  assert.match(rEvExtra.tries[0].detail, /unaccounted event refund_failed/);
+
+  const rEvExtraWithLine = await runCase(acceptedRec, repGlue, { events: extraEvents, line: 1 });
+  assert.equal(rEvExtraWithLine.ok, true);
+
+  // Committed C1_clean record parses and flags component_sha256_mismatch for a different component.
+  const c1Raw = await readFile(path.join(repo, 'experiments/boxed-try-inputs-catch/records/C1_clean/try-inputs.jsonl'), 'utf8');
+  const c1Parsed = parseTryInputs(c1Raw);
+  assert.equal(c1Parsed.length, 2);
+  const c1Res = await verifyTryInputs({
+    box: createJcoBox({ jco: makeTestJco({ 'verify-other': { glue: noopGlue } }) }),
+    tryInputs: c1Raw,
+    components: otherComp,
+  });
+  assert.equal(c1Res.ok, false);
+  assert.equal(c1Res.mismatched, 2);
+  assert.equal(c1Res.tries[0].reason, 'component_sha256_mismatch');
+});
+
+test('parseTryInputs and verifyTryInputs validate limits, blank lines, filters, component maps and dispose()', async () => {
+  const compA = buildComponentBinary({ imports: [HOST_INTERFACE], tag: 'map-a' });
+  const compB = buildComponentBinary({ imports: [HOST_INTERFACE], tag: 'map-b' });
+  const mkRec = (id, rev, agent, comp) => ({
+    schema: TRY_INPUTS_SCHEMA, id, series: 's', revision: rev, key: `k${rev}`, agent,
+    step: 'perform', attempt: 1, component_sha256: createHash('sha256').update(comp).digest('hex'),
+    grant: { http: [], dirs: [], clock: false, random: false, memory_mb: 64 },
+    request: { id, revision: rev, key: `k${rev}`, value: null, grounds: [] },
+    outcome: 'returned', inputs: [], truncated: false,
+  });
+  const text = `\uFEFF\r\n${JSON.stringify(mkRec('s@1', 1, 'a', compA))}\r\n\r\n${JSON.stringify(mkRec('s@2', 2, 'b', compB))}\n`;
+  const parsed = parseTryInputs(text);
+  assert.deepEqual(parsed.map(p => p.line), [2, 4]);
+
+  let prepareCalls = 0;
+  let disposeCalls = 0;
+  const noopGlue = 'export async function instantiate() { return { perform() {}, lookup() {} }; }';
+  const baseBox = createJcoBox({ jco: makeTestJco({ 'map-a': { glue: noopGlue }, 'map-b': { glue: noopGlue } }) });
+  const countingBox = {
+    async prepareReplay(opts) {
+      prepareCalls += 1;
+      const p = await baseBox.prepareReplay(opts);
+      return { ...p, dispose() { disposeCalls += 1; } };
+    },
+  };
+  const rMap = await verifyTryInputs({
+    box: countingBox,
+    tryInputs: text,
+    components: new Map([['a', compA], ['*', compB]]),
+  });
+  assert.equal(rMap.ok, true);
+  assert.deepEqual(rMap.tries.map(t => t.line), [2, 4]);
+  assert.equal(prepareCalls, 2);
+  assert.equal(disposeCalls, 2);
+
+  // Deduplication across two agents sharing '*'
+  prepareCalls = 0;
+  disposeCalls = 0;
+  const rDedup = await verifyTryInputs({
+    box: countingBox,
+    tryInputs: [mkRec('s@1', 1, 'a', compA), mkRec('s@2', 2, 'b', compA)],
+    components: { '*': compA },
+  });
+  assert.equal(rDedup.ok, true);
+  assert.equal(prepareCalls, 1);
+  assert.equal(disposeCalls, 1);
+
+  // Filters
+  const rId = await verifyTryInputs({ box: baseBox, tryInputs: text, components: { a: compA, b: compB }, id: 's@2' });
+  assert.deepEqual(rId.tries.map(t => t.line), [4]);
+  const rAgent = await verifyTryInputs({ box: baseBox, tryInputs: text, components: { a: compA }, agent: 'a' });
+  assert.deepEqual(rAgent.tries.map(t => t.line), [2]);
+  const rLine = await verifyTryInputs({ box: baseBox, tryInputs: text, components: { b: compB }, line: 4 });
+  assert.deepEqual(rLine.tries.map(t => t.line), [4]);
+
+  // Config / validation errors
+  const bad = fn => assert.rejects(fn, err => err instanceof RunnerError && err.kind === 'config');
+  await bad(async () => parseTryInputs(123));
+  await bad(async () => parseTryInputs('{not json}'));
+  await bad(async () => parseTryInputs(`${' '.repeat(0)}{"pad":"${'x'.repeat(1024 * 1024)}"}`));
+  const rec = mkRec('s@1', 1, 'a', compA);
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, schema: 'wrong/0.1' })));
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, grant: { ...rec.grant, memory_mb: 0 } })));
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, grant: { ...rec.grant, memory_mb: 4097 } })));
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, inputs: [{ seq: 2, op: 'waiting', result: true }] })));
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, inputs: [{ seq: 1, op: 'bogus' }] })));
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, inputs: [{ seq: 1, op: 'report', event: 'x', payload: {}, outcome: 'maybe' }] })));
+  await bad(() => verifyTryInputs({ box: baseBox, tryInputs: '\n\n', components: compA }));
+  await bad(() => verifyTryInputs({ box: baseBox, tryInputs: text, components: compA, id: 'nope@1' }));
+  await bad(() => verifyTryInputs({ box: baseBox, tryInputs: text, components: { a: compA } }));
+  await bad(() => verifyTryInputs({ box: baseBox, tryInputs: text, components: { a: null, b: compB } }));
+  await bad(() => verifyTryInputs({ box: baseBox, tryInputs: text, components: compA, timeout: 0 }));
+  await bad(() => verifyTryInputs({ box: baseBox, tryInputs: text, components: compA, line: 0 }));
+});
+
+test('caveat verify-try CLI exits 0 on verified, 1 on mismatch/unreplayable, and 2 on invalid args or missing jco', async () => {
+  await withTempDir(async dir => {
+    const storeDir = path.join(dir, 'store');
+    await mkdir(storeDir, { recursive: true });
+    const compPath = path.join(dir, 'pay.wasm');
+    const otherPath = path.join(dir, 'other.wasm');
+    const compBytes = buildComponentBinary({ imports: [HOST_INTERFACE], tag: 'cli-verify' });
+    await writeFile(compPath, compBytes);
+    await writeFile(otherPath, buildComponentBinary({ imports: [HOST_INTERFACE], tag: 'cli-verify-other' }));
+
+    const jcoDir = path.join(dir, 'node_modules', '@bytecodealliance', 'jco');
+    await mkdir(jcoDir, { recursive: true });
+    await writeFile(path.join(jcoDir, 'package.json'), JSON.stringify({
+      name: '@bytecodealliance/jco', version: '0.0.0-test', type: 'module', exports: { '.': './api.js' },
+    }));
+    await writeFile(path.join(jcoDir, 'api.js'), `
+      export function transpile() {
+        return {
+          files: {
+            'task.js': \`
+              export async function instantiate(_g, imports) {
+                const host = imports['caveat:task/host@0.1.0'];
+                return {
+                  perform() { host.report('refunded', JSON.stringify({ receipt: 're_cli_v1' })); },
+                  lookup() {},
+                };
+              }
+            \`,
+          },
+          imports: ['caveat:task/host@0.1.0'],
+        };
+      }
+    `);
+
+    const record = {
+      schema: TRY_INPUTS_SCHEMA, id: 'refund@1', series: 'refund', revision: 1, key: 'rk_cli',
+      agent: 'payments', step: 'perform', attempt: 1,
+      component_sha256: createHash('sha256').update(compBytes).digest('hex'),
+      grant: { http: [], dirs: [], clock: false, random: false, memory_mb: 64 },
+      request: { id: 'refund@1', revision: 1, key: 'rk_cli', value: 10, grounds: [] },
+      outcome: 'returned',
+      inputs: [{ seq: 1, op: 'report', event: 'refunded', payload: { receipt: 're_cli_v1', revision: 1 }, outcome: 'accepted' }],
+      truncated: false,
+    };
+    const tryPath = path.join(storeDir, 'try-inputs.jsonl');
+    const evPath = path.join(storeDir, 'events.jsonl');
+    await writeFile(tryPath, `${JSON.stringify(record)}\n`);
+    await writeFile(evPath, `${JSON.stringify({ event: 'refunded', agent: 'payments', payload: { receipt: 're_cli_v1', revision: 1 } })}\n`);
+
+    const runCli = (args, cwd = dir) => spawnSync(process.execPath, [cli, ...args], {
+      cwd, encoding: 'utf8', timeout: 60_000,
+    });
+
+    // 0: --store + --json (auto-checks events.jsonl)
+    const okJson = runCli(['verify-try', '--json', '--store', storeDir, '--component', compPath]);
+    assert.equal(okJson.status, 0, okJson.stdout + okJson.stderr);
+    const parsed = JSON.parse(okJson.stdout.trim());
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.events_checked, true);
+
+    // 0: standalone + --events + named agent component + filters + text
+    const okText = runCli([
+      'verify-try', '--events', evPath, '--id', 'refund@1', '--agent', 'payments',
+      '--timeout', '5000', '--component', `payments=${compPath}`, tryPath,
+    ]);
+    assert.equal(okText.status, 0, okText.stdout + okText.stderr);
+    assert.match(okText.stdout, /PASS refund@1 perform#1 \(payments\).*\(events matched\)/);
+
+    // 1: mismatch
+    const badSha = runCli(['verify-try', '--json', '--store', storeDir, '--component', otherPath]);
+    assert.equal(badSha.status, 1, badSha.stdout + badSha.stderr);
+    assert.equal(JSON.parse(badSha.stdout.trim()).tries[0].reason, 'component_sha256_mismatch');
+
+    // 2: usage / read / missing jco
+    assert.equal(runCli(['verify-try', '--store', storeDir]).status, 2);
+    assert.equal(runCli(['verify-try', '--store', storeDir, tryPath, '--component', compPath]).status, 2);
+    assert.equal(runCli(['verify-try', '--component', compPath]).status, 2);
+    assert.equal(runCli(['verify-try', '--timeout', '0', '--store', storeDir, '--component', compPath]).status, 2);
+    assert.equal(runCli(['verify-try', '--store', storeDir, '--component', compPath, '--component', otherPath]).status, 2);
+    assert.equal(runCli(['verify-try', '--store', storeDir, '--component', `payments=${compPath}`, '--component', `payments=${otherPath}`]).status, 2);
+    assert.equal(runCli(['verify-try', path.join(dir, 'missing.jsonl'), '--component', compPath]).status, 2);
+
+    // resolveProjectJco walks upward, so use a fresh sibling tempdir without @bytecodealliance/jco.
+    await withTempDir(async otherDir => {
+      const noJco = runCli(['verify-try', '--store', storeDir, '--component', compPath], otherDir);
+      assert.equal(noJco.status, 2);
+      assert.match(noJco.stderr, /@bytecodealliance\/jco/);
+    });
   });
 });

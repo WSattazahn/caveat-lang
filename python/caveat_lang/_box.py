@@ -70,6 +70,32 @@ _DRIVE_PREFIX_RE = re.compile(r"^[a-zA-Z]:")
 _CRLF_OR_NUL_RE = re.compile(r"[\r\n\x00]")
 # A request target the box sends: a path of printable ASCII (D132).
 _REQUEST_TARGET_RE = re.compile(r"/[\x21-\x7e]*")
+TRY_VERIFY_SCHEMA = "caveat-try-verify/0.1"
+_TRY_INPUTS_SCHEMA = "caveat-try-inputs/0.1"
+_HEX_SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
+_EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+_STRICT_BASE64_RE = re.compile(r"^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$")
+_LINE_SPLIT_RE = re.compile(r"\r?\n")
+_MAX_TRY_INPUT_LINE_BYTES = 1024 * 1024
+_MAX_SAFE_INT = (1 << 53) - 1
+_VALID_TRY_OUTCOMES = frozenset(("returned", "error", "timed_out", "closed"))
+_VALID_TRY_OPS = frozenset((
+    "waiting",
+    "report",
+    "clock_wall",
+    "clock_monotonic",
+    "random_bytes",
+    "insecure_seed",
+    "http",
+    "fs_stat",
+    "fs_readdir",
+    "fs_open",
+    "fs_read",
+    "fs_write",
+    "fs_close",
+    "fs_mkdir",
+    "fs_unlink",
+))
 
 
 @dataclass(frozen=True)
@@ -1828,6 +1854,508 @@ def _prevalidate_with_wasmtime(wasmtime_mod: Any, component_bytes: bytes, timeou
         raise RunnerError("config", f"wasmtime rejected component: {err_box2[0]}")
 
 
+class _PreparedPythonReplayTask:
+    """Offline replay handle for a validated component (no host FS, network, clock or RNG)."""
+
+    def __init__(
+        self,
+        *,
+        agent: str,
+        component_bytes: bytes,
+        inspection: Any,
+        engine_module_name: str,
+        extra_sys_path: Tuple[str, ...],
+        max_report_bytes: int,
+    ) -> None:
+        self.agent = agent
+        self.inspection = inspection
+        self.component_sha256 = hashlib.sha256(component_bytes).hexdigest()
+        self._component_b64 = base64.b64encode(component_bytes).decode("ascii")
+        self._engine_module_name = engine_module_name
+        self._extra_sys_path = extra_sys_path
+        self._max_report_bytes = max_report_bytes
+
+    def run_replay(
+        self,
+        record: Mapping[str, Any],
+        *,
+        decoded_inputs: Mapping[int, bytes],
+        timeout: float = 30.0,
+        signal: Optional[threading.Event] = None,
+    ) -> Dict[str, Any]:
+        if signal is not None and signal.is_set():
+            raise RunnerError("aborted", "offline replay was aborted")
+
+        timeout_s = float(timeout)
+        timeout_ms = int(round(timeout_s * 1000.0))
+        rec_grant = record["grant"]
+        replay_dirs = [{"guest": d["guest"], "mode": d["mode"]} for d in rec_grant["dirs"]]
+        grant_clock = bool(rec_grant["clock"])
+        grant_random = bool(rec_grant["random"])
+        child_grant: Dict[str, Any] = {
+            "http": list(rec_grant["http"]),
+            "dirs": replay_dirs,
+            "clock": grant_clock,
+            "random": grant_random,
+            "memory_mb": int(rec_grant["memory_mb"]),
+            "max_http_bytes": DEFAULT_MAX_HTTP_BYTES,
+            "allow_loopback_http": False,
+        }
+        rec_inputs: Sequence[Mapping[str, Any]] = record["inputs"]
+        rec_request = record["request"]
+
+        virtual_fds: Dict[int, Tuple[Any, Any]] = {}
+        replayed_reports: List[Dict[str, Any]] = []
+        cursor = 0
+        mismatch: Optional[Tuple[str, str]] = None
+        try_cancel = threading.Event()
+        timed_out = threading.Event()
+        aborted = threading.Event()
+        finished = threading.Event()
+
+        proc = subprocess.Popen(
+            _child_command(),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=_clean_child_env(self._extra_sys_path),
+            cwd=_child_working_dir(),
+        )
+
+        def abort_child() -> None:
+            try_cancel.set()
+            _kill_process(proc)
+
+        def diverge(reason: str, detail: str) -> None:
+            nonlocal mismatch
+            if mismatch is None:
+                mismatch = (reason, detail)
+            abort_child()
+
+        def next_entry(expected_op: str) -> Optional[Mapping[str, Any]]:
+            nonlocal cursor
+            if cursor >= len(rec_inputs):
+                diverge("call_mismatch", f"extra call {expected_op} after all {len(rec_inputs)} recorded inputs")
+                return None
+            entry = rec_inputs[cursor]
+            cursor += 1
+            if entry["op"] != expected_op:
+                diverge(
+                    "call_mismatch",
+                    f"at seq {_js_str(entry['seq'])}: recorded op {_js_str(entry['op'])} != replayed op {expected_op}",
+                )
+                return None
+            return entry
+
+        def check_dir_path(entry: Mapping[str, Any], dir_index: Any, rel_path: Any) -> bool:
+            guest_dir = replay_dirs[dir_index]["guest"] if (_is_safe_int(dir_index) and 0 <= dir_index < len(replay_dirs)) else None
+            actual_path = "" if rel_path is None else str(rel_path)
+            if entry.get("dir") != guest_dir or entry.get("path") != actual_path:
+                diverge(
+                    "call_mismatch",
+                    f"at seq {_js_str(entry['seq'])} ({entry['op']}): recorded ({_js_str(entry.get('dir'))}, {_js_str(entry.get('path'))}) != replayed ({_js_str(guest_dir)}, {actual_path})",
+                )
+                return False
+            return True
+
+        def handle_replay_rpc(msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+            op = msg.get("op")
+
+            if op == "waiting":
+                entry = next_entry("waiting")
+                if entry is None:
+                    return None
+                return {"waiting": bool(entry.get("result"))}
+
+            if op == "report":
+                event_raw = msg.get("event")
+                event_name = event_raw if isinstance(event_raw, str) else _js_str(event_raw)
+                payload_json = msg.get("payload_json")
+                actual_payload: Any = None
+                if isinstance(event_raw, str) and isinstance(payload_json, str):
+                    try:
+                        parsed = json.loads(payload_json, parse_constant=_reject_json_constant)
+                        if isinstance(parsed, dict):
+                            if "revision" in parsed:
+                                actual_payload = dict(parsed)
+                            else:
+                                actual_payload = {**parsed, "revision": int(rec_request["revision"])}
+                    except ValueError:
+                        pass
+                entry = next_entry("report")
+                if entry is None:
+                    replayed_reports.append({"event": event_name, "payload": actual_payload, "outcome": "refused"})
+                    return None
+                replayed_reports.append({"event": event_name, "payload": actual_payload, "outcome": entry["outcome"]})
+                if event_name != entry["event"] or _canonical_json(actual_payload) != _canonical_json(entry["payload"]):
+                    diverge(
+                        "report_mismatch",
+                        f"at seq {_js_str(entry['seq'])} (report): recorded {_js_str(entry['event'])} {_canonical_json(entry['payload'])} != replayed {event_name} {_canonical_json(actual_payload)}",
+                    )
+                    return None
+                if entry["outcome"] == "accepted":
+                    return {"tag": "accepted"}
+                rej = entry.get("rejection")
+                if isinstance(rej, Mapping):
+                    return {"tag": "refused", "val": dict(rej)}
+                return {"tag": "refused", "val": {"origin": "input", "code": "payload_invalid", "message": "refused"}}
+
+            if op == "clock_wall":
+                if not grant_clock:
+                    return {"seconds": 0, "nanoseconds": 0}
+                entry = next_entry("clock_wall")
+                if entry is None:
+                    return None
+                return {"seconds": int(entry["seconds"]), "nanoseconds": int(entry["nanoseconds"])}
+
+            if op == "clock_monotonic":
+                if not grant_clock:
+                    return {"nanoseconds": "0"}
+                entry = next_entry("clock_monotonic")
+                if entry is None:
+                    return None
+                return {"nanoseconds": str(entry["nanoseconds"])}
+
+            if op == "random_bytes":
+                if not grant_random:
+                    return {"ok": False, "error_code": "not-permitted"}
+                entry = next_entry("random_bytes")
+                if entry is None:
+                    return None
+                length = max(0, min(int(msg.get("length", 0)), 65536))
+                if length != entry.get("bytes"):
+                    diverge(
+                        "call_mismatch",
+                        f"at seq {_js_str(entry['seq'])} (random_bytes): recorded length {_js_str(entry.get('bytes'))} != replayed {length}",
+                    )
+                    return None
+                raw_rand = decoded_inputs.get(entry["seq"], b"")
+                return {"ok": True, "bytes_b64": base64.b64encode(raw_rand).decode("ascii")}
+
+            if op == "insecure_seed":
+                if not grant_random:
+                    return {"low": "0", "high": "0"}
+                entry = next_entry("insecure_seed")
+                if entry is None:
+                    return None
+                return {"low": str(entry["low"]), "high": str(entry["high"])}
+
+            if op == "http_request":
+                entry = next_entry("http")
+                if entry is None:
+                    return None
+                method_raw = msg.get("method")
+                method = "GET" if method_raw is None else str(method_raw)
+                full_url = _recorded_http_url(msg.get("url"), msg.get("path"))
+                if method != entry.get("method") or full_url != entry.get("url"):
+                    diverge(
+                        "call_mismatch",
+                        f"at seq {_js_str(entry['seq'])} (http): recorded {_js_str(entry.get('method'))} {_js_str(entry.get('url'))} != replayed {method} {full_url}",
+                    )
+                    return None
+                if "request_headers" in entry:
+                    req_headers = _redact_headers(msg.get("headers") or ())
+                    if _canonical_json(req_headers) != _canonical_json(entry["request_headers"]):
+                        diverge("call_mismatch", f"at seq {_js_str(entry['seq'])} (http): request headers differed")
+                        return None
+                try:
+                    req_body = base64.b64decode(str(msg.get("body_b64") or ""))
+                except BaseException:  # noqa: BLE001
+                    if not entry.get("ok") and entry.get("error") == "HTTP-request-body-size":
+                        return {"ok": False, "error_tag": "HTTP-request-body-size"}
+                    diverge("call_mismatch", f"at seq {_js_str(entry['seq'])} (http): invalid request body encoding")
+                    return None
+                if "request_body" in entry:
+                    rec_body = entry["request_body"]
+                    if len(req_body) != rec_body["bytes"] or _sha256_hex(req_body) != rec_body["sha256"]:
+                        diverge("call_mismatch", f"at seq {_js_str(entry['seq'])} (http): request body differed")
+                        return None
+                elif entry.get("ok") is True and len(req_body) > 0:
+                    diverge(
+                        "call_mismatch",
+                        f"at seq {_js_str(entry['seq'])} (http): unexpected request body ({len(req_body)} bytes)",
+                    )
+                    return None
+                if not entry.get("ok"):
+                    return {"ok": False, "error_tag": entry.get("error") or "HTTP-request-denied"}
+                resp_body = decoded_inputs.get(entry["seq"], b"")
+                return {
+                    "ok": True,
+                    "status": entry["status"],
+                    "headers": list(entry.get("response_headers") or ()),
+                    "body_b64": base64.b64encode(resp_body).decode("ascii"),
+                }
+
+            if op == "fs_stat":
+                entry = next_entry("fs_stat")
+                if entry is None or not check_dir_path(entry, msg.get("dir_index"), msg.get("rel_path")):
+                    return None
+                if entry.get("ok"):
+                    return {"ok": True, "type": entry["type"], "size": entry["size"]}
+                return {"ok": False, "error_code": entry.get("error")}
+
+            if op == "fs_readdir":
+                entry = next_entry("fs_readdir")
+                if entry is None or not check_dir_path(entry, msg.get("dir_index"), msg.get("rel_path")):
+                    return None
+                if entry.get("ok"):
+                    return {"ok": True, "entries": entry["entries"]}
+                return {"ok": False, "error_code": entry.get("error")}
+
+            if op == "fs_open":
+                entry = next_entry("fs_open")
+                if entry is None or not check_dir_path(entry, msg.get("dir_index"), msg.get("rel_path")):
+                    return None
+                wants_write = bool(msg.get("write") or msg.get("create") or msg.get("truncate") or msg.get("exclusive"))
+                open_mode = "rw" if wants_write else "r"
+                if entry.get("mode") != open_mode:
+                    diverge(
+                        "call_mismatch",
+                        f"at seq {_js_str(entry['seq'])} (fs_open): recorded mode {_js_str(entry.get('mode'))} != replayed {open_mode}",
+                    )
+                    return None
+                if not entry.get("ok"):
+                    return {"ok": False, "error_code": entry.get("error")}
+                if entry.get("is_dir"):
+                    return {"ok": True, "is_dir": True, "fd": None}
+                virtual_fds[entry["fd"]] = (entry["dir"], entry["path"])
+                return {"ok": True, "is_dir": False, "fd": entry["fd"]}
+
+            if op == "fs_read":
+                entry = next_entry("fs_read")
+                if entry is None:
+                    return None
+                fd = msg.get("fd")
+                item = virtual_fds.get(fd) if _is_safe_int(fd) else None
+                offset = max(0, int(msg.get("offset", 0)))
+                if item is None:
+                    rec_fd = entry.get("fd")
+                    if entry.get("ok") or isinstance(fd, bool) != isinstance(rec_fd, bool) or rec_fd != fd:
+                        diverge("call_mismatch", f"at seq {_js_str(entry['seq'])} (fs_read): bad descriptor {_js_str(fd)}")
+                        return None
+                    return {"ok": False, "error_code": entry.get("error")}
+                item_dir, item_path = item
+                if entry.get("dir") != item_dir or entry.get("path") != item_path or entry.get("offset") != offset:
+                    diverge(
+                        "call_mismatch",
+                        f"at seq {_js_str(entry['seq'])} (fs_read): recorded ({_js_str(entry.get('dir'))}, {_js_str(entry.get('path'))}, @{_js_str(entry.get('offset'))}) != replayed ({_js_str(item_dir)}, {_js_str(item_path)}, @{offset})",
+                    )
+                    return None
+                if not entry.get("ok"):
+                    return {"ok": False, "error_code": entry.get("error")}
+                buf = decoded_inputs.get(entry["seq"], b"")
+                max_len = max(0, min(int(msg.get("length", 65536)), _MAX_READ_CHUNK_BYTES))
+                if max_len < len(buf):
+                    diverge(
+                        "call_mismatch",
+                        f"at seq {_js_str(entry['seq'])} (fs_read): requested length {max_len} < recorded bytes {len(buf)}",
+                    )
+                    return None
+                return {"ok": True, "eof": bool(entry.get("eof")), "bytes_b64": base64.b64encode(buf).decode("ascii")}
+
+            if op == "fs_write":
+                entry = next_entry("fs_write")
+                if entry is None:
+                    return None
+                fd = msg.get("fd")
+                item = virtual_fds.get(fd) if _is_safe_int(fd) else None
+                offset = max(0, int(msg.get("offset", 0)))
+                if item is None:
+                    rec_fd = entry.get("fd")
+                    if entry.get("ok") or isinstance(fd, bool) != isinstance(rec_fd, bool) or rec_fd != fd:
+                        diverge("call_mismatch", f"at seq {_js_str(entry['seq'])} (fs_write): bad descriptor {_js_str(fd)}")
+                        return None
+                    return {"ok": False, "error_code": entry.get("error")}
+                item_dir, item_path = item
+                if entry.get("dir") != item_dir or entry.get("path") != item_path or entry.get("offset") != offset:
+                    diverge(
+                        "call_mismatch",
+                        f"at seq {_js_str(entry['seq'])} (fs_write): recorded ({_js_str(entry.get('dir'))}, {_js_str(entry.get('path'))}, @{_js_str(entry.get('offset'))}) != replayed ({_js_str(item_dir)}, {_js_str(item_path)}, @{offset})",
+                    )
+                    return None
+                if not entry.get("ok"):
+                    return {"ok": False, "error_code": entry.get("error")}
+                raw_bytes = base64.b64decode(str(msg.get("bytes_b64") or ""))
+                written = int(entry["written"])
+                if len(raw_bytes) < written or _sha256_hex(raw_bytes[:written]) != entry["sha256"]:
+                    diverge("call_mismatch", f"at seq {_js_str(entry['seq'])} (fs_write): written bytes differed")
+                    return None
+                return {"ok": True, "written": written}
+
+            if op == "fs_close":
+                entry = next_entry("fs_close")
+                if entry is None:
+                    return None
+                fd = msg.get("fd")
+                rec_fd = entry.get("fd")
+                if isinstance(fd, bool) != isinstance(rec_fd, bool) or rec_fd != fd:
+                    diverge(
+                        "call_mismatch",
+                        f"at seq {_js_str(entry['seq'])} (fs_close): recorded fd {_js_str(rec_fd)} != replayed {_js_str(fd)}",
+                    )
+                    return None
+                if _is_safe_int(fd):
+                    virtual_fds.pop(fd, None)
+                return {"ok": True}
+
+            if op in ("fs_mkdir", "fs_unlink"):
+                entry = next_entry(str(op))
+                if entry is None or not check_dir_path(entry, msg.get("dir_index"), msg.get("rel_path")):
+                    return None
+                if entry.get("ok"):
+                    return {"ok": True}
+                return {"ok": False, "error_code": entry.get("error")}
+
+            diverge("call_mismatch", f"unsupported replay op {_js_str(op)}")
+            return None
+
+        deadline = time.monotonic() + timeout_s
+
+        def watch_limits() -> None:
+            while not finished.is_set():
+                if signal is not None and signal.is_set():
+                    aborted.set()
+                    abort_child()
+                    return
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    timed_out.set()
+                    abort_child()
+                    return
+                finished.wait(timeout=min(0.02, remaining))
+
+        watcher = threading.Thread(target=watch_limits, name=f"caveat-box-replay-{self.agent}", daemon=True)
+        watcher.start()
+
+        failure: Optional[str] = None
+        try:
+            assert proc.stdin is not None and proc.stdout is not None
+            # Give the child epoch ticker headroom so the parent watcher classifies
+            # timeouts deterministically as replay_timeout rather than a child trap.
+            child_timeout_s = max(timeout_s + 5.0, timeout_s * 2.0)
+            start_frame = {
+                "op": "start",
+                "engine_module": self._engine_module_name,
+                "extra_sys_path": list(self._extra_sys_path),
+                "component_b64": self._component_b64,
+                "mode": record["step"],
+                "request": {
+                    "id": rec_request["id"],
+                    "revision": int(rec_request["revision"]),
+                    "key": rec_request["key"],
+                    "value": rec_request["value"],
+                    "grounds": list(rec_request["grounds"]),
+                },
+                "grant": child_grant,
+                "max_report_bytes": self._max_report_bytes,
+                "timeout": child_timeout_s,
+                "record_try_inputs": True,
+            }
+            proc.stdin.write((json.dumps(start_frame, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8"))
+            proc.stdin.flush()
+
+            while True:
+                if try_cancel.is_set():
+                    break
+                raw_line = proc.stdout.readline()
+                if not raw_line:
+                    if not try_cancel.is_set():
+                        failure = "the box process stopped before the try ended"
+                    break
+                try:
+                    msg = json.loads(raw_line.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError):
+                    msg = None
+                if not isinstance(msg, dict):
+                    failure = "the box process sent a line that is not a JSON object"
+                    break
+                if msg.get("op") == "done":
+                    if msg.get("ok") is not True:
+                        failure = str(msg.get("error") or "the boxed try failed")
+                    break
+                try:
+                    reply = handle_replay_rpc(msg)
+                except BaseException as error:  # noqa: BLE001
+                    diverge("call_mismatch", str(error))
+                    break
+                if reply is None or try_cancel.is_set():
+                    break
+                try:
+                    proc.stdin.write((json.dumps(reply, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8"))
+                    proc.stdin.flush()
+                except OSError:
+                    if not try_cancel.is_set():
+                        failure = "the box process stopped before the try ended"
+                    break
+        except OSError:
+            if not try_cancel.is_set():
+                failure = "the box process stopped before the try ended"
+        finally:
+            finished.set()
+            try_cancel.set()
+            _kill_process(proc)
+            for pipe in (proc.stdin, proc.stdout, proc.stderr):
+                if pipe is not None:
+                    try:
+                        pipe.close()
+                    except OSError:
+                        pass
+            virtual_fds.clear()
+            if watcher.is_alive():
+                watcher.join(timeout=1.0)
+
+        if mismatch is not None:
+            return {
+                "status": "mismatch",
+                "reason": mismatch[0],
+                "detail": mismatch[1],
+                "replayed_outcome": None,
+                "inputs_replayed": cursor,
+                "replayed_reports": replayed_reports,
+            }
+        if timed_out.is_set():
+            return {
+                "status": "mismatch",
+                "reason": "replay_timeout",
+                "detail": f"offline replay timed out after {timeout_ms}ms",
+                "replayed_outcome": "timed_out",
+                "inputs_replayed": cursor,
+                "replayed_reports": replayed_reports,
+            }
+        if aborted.is_set():
+            raise RunnerError("aborted", "offline replay was aborted")
+        replayed_outcome = "returned" if failure is None else "error"
+        if replayed_outcome != record["outcome"]:
+            suffix = f" ({failure})" if failure else ""
+            return {
+                "status": "mismatch",
+                "reason": "outcome_mismatch",
+                "detail": f"recorded outcome {record['outcome']} != replayed outcome {replayed_outcome}{suffix}",
+                "replayed_outcome": replayed_outcome,
+                "inputs_replayed": cursor,
+                "replayed_reports": replayed_reports,
+            }
+        if cursor < len(rec_inputs):
+            nxt = rec_inputs[cursor]
+            return {
+                "status": "mismatch",
+                "reason": "unconsumed_inputs",
+                "detail": f"replay ended after {cursor}/{len(rec_inputs)} recorded inputs (next: seq {_js_str(nxt['seq'])} {nxt['op']})",
+                "replayed_outcome": replayed_outcome,
+                "inputs_replayed": cursor,
+                "replayed_reports": replayed_reports,
+            }
+        return {
+            "status": "verified",
+            "replayed_outcome": replayed_outcome,
+            "inputs_replayed": cursor,
+            "replayed_reports": replayed_reports,
+        }
+
+    def dispose(self) -> None:
+        return None
+
+
 class _WasmtimeBox:
     engine = "wasmtime"
 
@@ -1850,16 +2378,12 @@ class _WasmtimeBox:
         self._prepare_timeout = prepare_timeout
         self._lookup_fn = lookup_fn
 
-    def prepare_task(
+    def _load_and_validate_component(
         self,
-        *,
         agent: str,
-        answers: str,
         component: Union[str, os.PathLike[str], bytes, bytearray, memoryview],
-        grant: Optional[Mapping[str, Any]] = None,
-        protected_paths: Optional[Mapping[str, Any]] = None,
-    ) -> _PreparedPythonBoxTask:
-        component_paths: List[str] = [str(p) for p in ((protected_paths or {}).get("components") or ())]
+    ) -> Tuple[Optional[str], bytes, Any]:
+        comp_path: Optional[str] = None
         if isinstance(component, (str, os.PathLike)):
             comp_str = os.fspath(component)
             if not comp_str.strip():
@@ -1880,16 +2404,16 @@ class _WasmtimeBox:
                 raw_bytes = p.read_bytes()
             except OSError as error:
                 raise RunnerError("config", f"cannot read component {comp_str}: {error}") from None
-            component_paths.append(comp_str)
+            comp_path = comp_str
         elif isinstance(component, (bytes, bytearray, memoryview)):
             raw_bytes = bytes(component)
         else:
             raise RunnerError("config", f"task {agent} component must be a .wasm path or bytes")
 
-        # 1. Inspect component header, imports and exports BEFORE calling wasmtime.
+        # Inspect component header, imports and exports BEFORE calling wasmtime.
         inspection = validate_task_component(raw_bytes, max_component_bytes=self._max_component_bytes)
 
-        # 1b. Caveat's WASI host (_box_wasi.py) needs an engine that can define
+        # Caveat's WASI host (_box_wasi.py) needs an engine that can define
         # host resources. With an older engine, a component that imports a
         # WASI interface would pass startup and then fail every try, so it is
         # refused here (D117). An engine adapter that supplies run_component
@@ -1912,7 +2436,40 @@ class _WasmtimeBox:
                     "(pip install --upgrade wasmtime) or run this task with the Node runner (caveat run)",
                 )
 
-        # 2. Validate grant shape, origins and protected-path exclusions.
+        return comp_path, raw_bytes, inspection
+
+    def prepare_replay(
+        self,
+        *,
+        agent: str,
+        component: Union[str, os.PathLike[str], bytes, bytearray, memoryview],
+    ) -> _PreparedPythonReplayTask:
+        _, raw_bytes, inspection = self._load_and_validate_component(agent, component)
+        _prevalidate_with_wasmtime(self._wasmtime_module, raw_bytes, self._prepare_timeout)
+        return _PreparedPythonReplayTask(
+            agent=agent,
+            component_bytes=raw_bytes,
+            inspection=inspection,
+            engine_module_name=self._engine_module_name,
+            extra_sys_path=self._extra_sys_path,
+            max_report_bytes=self._max_report_bytes,
+        )
+
+    def prepare_task(
+        self,
+        *,
+        agent: str,
+        answers: str,
+        component: Union[str, os.PathLike[str], bytes, bytearray, memoryview],
+        grant: Optional[Mapping[str, Any]] = None,
+        protected_paths: Optional[Mapping[str, Any]] = None,
+    ) -> _PreparedPythonBoxTask:
+        component_paths: List[str] = [str(p) for p in ((protected_paths or {}).get("components") or ())]
+        comp_path, raw_bytes, inspection = self._load_and_validate_component(agent, component)
+        if comp_path is not None:
+            component_paths.append(comp_path)
+
+        # Validate grant shape, origins and protected-path exclusions.
         normalized_grant = normalize_grant(grant)
         merged_protected = dict(protected_paths or {})
         merged_protected["components"] = component_paths
@@ -1920,7 +2477,7 @@ class _WasmtimeBox:
             normalized_grant.dirs, merged_protected, read_write_protected=child_code_dirs(self._extra_sys_path)
         )
 
-        # 3. Validate/prepare with the caller's engine under startup timeout.
+        # Validate/prepare with the caller's engine under startup timeout.
         _prevalidate_with_wasmtime(self._wasmtime_module, raw_bytes, self._prepare_timeout)
 
         return _PreparedPythonBoxTask(
@@ -2023,6 +2580,595 @@ def load_default_wasmtime_box() -> _WasmtimeBox:
             "boxed WebAssembly component tasks require wasmtime; install it in your environment (pip install wasmtime)",
         ) from None
     return create_wasmtime_box(mod)
+
+
+# ------------------------------------------------------------------ Offline try-inputs verification
+
+
+def _sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _is_safe_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and -_MAX_SAFE_INT <= value <= _MAX_SAFE_INT
+
+
+def _is_finite_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"Unexpected token {token}")
+
+
+def _js_str(value: Any) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return "0" if value == 0.0 else str(int(value))
+    return str(value)
+
+
+def _js_json(value: Any) -> str:
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+
+def _canonicalize_json(value: Any) -> Any:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return None
+        if value == 0.0:
+            return 0
+        return int(value) if value.is_integer() else value
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_canonicalize_json(item) for item in value]
+    if isinstance(value, Mapping):
+        return {str(key): _canonicalize_json(value[key]) for key in sorted(value.keys(), key=str)}
+    return None
+
+
+def _canonical_json(value: Any) -> str:
+    return json.dumps(_canonicalize_json(value), separators=(",", ":"), ensure_ascii=False)
+
+
+def _decode_recorded_bytes(obj: Any, label: str) -> Tuple[Optional[bytes], Optional[str], Optional[str]]:
+    if not isinstance(obj, Mapping):
+        return (None, None, f"{label}: expected byte capture object")
+    if obj.get("bytes_truncated") is True:
+        return (None, f"{label} bytes were truncated", None)
+    byte_count = obj.get("bytes")
+    if not _is_safe_int(byte_count) or byte_count < 0:
+        return (None, None, f"{label}: invalid bytes count")
+    if byte_count == 0:
+        if "sha256" in obj and obj["sha256"] != _EMPTY_SHA256:
+            return (None, None, f"{label}: sha256 mismatch for empty bytes")
+        if ("utf8" in obj and obj["utf8"] != "") or ("base64" in obj and obj["base64"] != ""):
+            return (None, None, f"{label}: non-empty payload for 0 bytes")
+        return (b"", None, None)
+    sha_val = obj.get("sha256")
+    if not isinstance(sha_val, str) or not _HEX_SHA256_RE.fullmatch(sha_val):
+        return (None, None, f"{label}: missing or invalid sha256")
+    if isinstance(obj.get("utf8"), str):
+        try:
+            raw = obj["utf8"].encode("utf-8")
+        except UnicodeEncodeError:
+            return (None, None, f"{label}: invalid utf8")
+    elif isinstance(obj.get("base64"), str):
+        b64_val = obj["base64"]
+        if not _STRICT_BASE64_RE.fullmatch(b64_val):
+            return (None, None, f"{label}: invalid base64")
+        try:
+            raw = base64.b64decode(b64_val, validate=True)
+        except ValueError:
+            return (None, None, f"{label}: invalid base64")
+    else:
+        return (None, None, f"{label}: missing utf8 or base64 payload")
+    if len(raw) != byte_count:
+        return (None, None, f"{label}: recorded bytes ({byte_count}) != decoded length ({len(raw)})")
+    actual_sha = _sha256_hex(raw)
+    if actual_sha != sha_val:
+        return (None, None, f"{label}: sha256 mismatch (recorded {sha_val} != decoded {actual_sha})")
+    return (raw, None, None)
+
+
+def _validate_try_record(record: Any, line_num: int) -> None:
+    def fail(msg: str) -> None:
+        raise RunnerError("config", f"try-inputs line {line_num}: {msg}")
+
+    if not isinstance(record, Mapping):
+        fail("must be a JSON object")
+    if record.get("schema") != _TRY_INPUTS_SCHEMA:
+        fail(f"unsupported schema {_js_json(record.get('schema'))}")
+    for field in ("id", "series", "key", "agent"):
+        val = record.get(field)
+        if not isinstance(val, str) or not val:
+            fail(f"{field} must be a non-empty string")
+    if not _is_safe_int(record.get("revision")) or record["revision"] < 1:
+        fail("revision must be a positive integer")
+    step = record.get("step")
+    if step not in ("perform", "lookup"):
+        fail("step must be perform or lookup")
+    if step == "perform" and (not _is_safe_int(record.get("attempt")) or record["attempt"] < 1):
+        fail("perform try must include a positive integer attempt")
+    comp_sha = record.get("component_sha256")
+    if comp_sha is not None and (not isinstance(comp_sha, str) or not _HEX_SHA256_RE.fullmatch(comp_sha)):
+        fail("component_sha256 must be null or a 64-char lowercase hex sha256")
+    grant = record.get("grant")
+    if not isinstance(grant, Mapping):
+        fail("grant must be an object")
+    grant_http = grant.get("http")
+    if not isinstance(grant_http, list) or not all(isinstance(h, str) for h in grant_http):
+        fail("grant.http must be an array of strings")
+    grant_dirs = grant.get("dirs")
+    if not isinstance(grant_dirs, list) or not all(
+        isinstance(d, Mapping)
+        and isinstance(d.get("guest"), str)
+        and d["guest"].startswith("/")
+        and d.get("mode") in ("ro", "rw")
+        for d in grant_dirs
+    ):
+        fail("grant.dirs must be an array of { guest, mode } entries")
+    if not isinstance(grant.get("clock"), bool) or not isinstance(grant.get("random"), bool):
+        fail("grant.clock and grant.random must be booleans")
+    mem_mb = grant.get("memory_mb")
+    if not _is_safe_int(mem_mb) or mem_mb < 1 or mem_mb > 4096:
+        fail("grant.memory_mb must be an integer between 1 and 4096")
+    req = record.get("request")
+    if not isinstance(req, Mapping):
+        fail("request must be an object")
+    if (
+        req.get("id") != record["id"]
+        or not _is_safe_int(req.get("revision"))
+        or req.get("revision") != record["revision"]
+        or req.get("key") != record["key"]
+    ):
+        fail("request id/revision/key must match the try record")
+    req_val = req.get("value")
+    if req_val is not None and not _is_finite_number(req_val):
+        fail("request.value must be null or a finite number")
+    grounds = req.get("grounds")
+    if not isinstance(grounds, list) or not all(
+        isinstance(g, Mapping)
+        and isinstance(g.get("name"), str)
+        and (g.get("value") is None or _is_finite_number(g.get("value")))
+        and (g.get("note") is None or isinstance(g.get("note"), str))
+        for g in grounds
+    ):
+        fail("request.grounds must be an array of { name, value, note } entries")
+    outcome = record.get("outcome")
+    if not isinstance(outcome, str) or outcome not in _VALID_TRY_OUTCOMES:
+        fail(f"unsupported outcome {_js_json(outcome)}")
+    if not isinstance(record.get("truncated"), bool):
+        fail("truncated must be a boolean")
+    inputs = record.get("inputs")
+    if not isinstance(inputs, list):
+        fail("inputs must be an array")
+    for idx, entry in enumerate(inputs):
+        if not isinstance(entry, Mapping):
+            fail(f"inputs[{idx}] must be an object")
+        seq = entry.get("seq")
+        if not _is_safe_int(seq) or seq != idx + 1:
+            fail(f"inputs[{idx}].seq must be {idx + 1}, got {_js_json(seq)}")
+        op = entry.get("op")
+        if not isinstance(op, str) or op not in _VALID_TRY_OPS:
+            fail(f"inputs[{idx}] has unsupported op {_js_json(op)}")
+        if op == "report":
+            if not isinstance(entry.get("event"), str):
+                fail(f"inputs[{idx}].event must be a string")
+            if entry.get("outcome") not in ("accepted", "refused"):
+                fail(f"inputs[{idx}].outcome must be accepted or refused")
+            payload = entry.get("payload")
+            if payload is not None and not isinstance(payload, Mapping):
+                fail(f"inputs[{idx}].payload must be null or a JSON object")
+
+
+def parse_try_inputs(text: str) -> List[Dict[str, Any]]:
+    """Parse and validate a ``try-inputs.jsonl`` string (``caveat-try-inputs/0.1``)."""
+    if not isinstance(text, str):
+        raise RunnerError("config", "tryInputs must be a JSONL string")
+    body = text[1:] if text.startswith("\ufeff") else text
+    lines = _LINE_SPLIT_RE.split(body)
+    parsed: List[Dict[str, Any]] = []
+    for idx, raw_line in enumerate(lines):
+        trimmed = raw_line.strip()
+        if not trimmed:
+            continue
+        line_num = idx + 1
+        try:
+            byte_len = len(trimmed.encode("utf-8"))
+        except UnicodeEncodeError as error:
+            raise RunnerError("config", f"try-inputs line {line_num}: invalid UTF-8 ({error})") from None
+        if byte_len > _MAX_TRY_INPUT_LINE_BYTES:
+            raise RunnerError(
+                "config",
+                f"try-inputs line {line_num}: line exceeds {_MAX_TRY_INPUT_LINE_BYTES} bytes ({byte_len})",
+            )
+        try:
+            record = json.loads(trimmed, parse_constant=_reject_json_constant)
+        except ValueError as error:
+            raise RunnerError("config", f"try-inputs line {line_num}: invalid JSON ({error})") from None
+        _validate_try_record(record, line_num)
+        parsed.append({"line": line_num, "record": record})
+    return parsed
+
+
+def _inspect_try_inputs(record: Mapping[str, Any]) -> Dict[str, Any]:
+    if record["truncated"]:
+        return {"status": "unreplayable", "reason": "truncated_log", "detail": "try input log was truncated"}
+    if record["outcome"] not in ("returned", "error"):
+        return {
+            "status": "unreplayable",
+            "reason": "non_deterministic_outcome",
+            "detail": f"try ended with non-deterministic outcome {record['outcome']}",
+        }
+    decoded: Dict[int, bytes] = {}
+    redacted_response_headers = False
+    for entry in record["inputs"]:
+        label = f"input seq {entry['seq']} ({entry['op']})"
+        op = entry["op"]
+        if op == "fs_read" and entry.get("ok") is True:
+            raw, unrep, corr = _decode_recorded_bytes(entry, label)
+            if unrep is not None:
+                return {"status": "unreplayable", "reason": "truncated_input_bytes", "detail": unrep}
+            if corr is not None or raw is None:
+                return {"status": "mismatch", "reason": "corrupted_input", "detail": corr or f"{label}: invalid bytes"}
+            decoded[entry["seq"]] = raw
+        elif op == "random_bytes":
+            raw, unrep, corr = _decode_recorded_bytes(entry, label)
+            if unrep is not None:
+                return {"status": "unreplayable", "reason": "truncated_input_bytes", "detail": unrep}
+            if corr is not None or raw is None:
+                return {"status": "mismatch", "reason": "corrupted_input", "detail": corr or f"{label}: invalid bytes"}
+            decoded[entry["seq"]] = raw
+        elif op == "http":
+            if "request_body" in entry:
+                rb = entry["request_body"]
+                if (
+                    not isinstance(rb, Mapping)
+                    or not _is_safe_int(rb.get("bytes"))
+                    or rb["bytes"] < 0
+                    or not isinstance(rb.get("sha256"), str)
+                    or not _HEX_SHA256_RE.fullmatch(rb["sha256"])
+                ):
+                    return {"status": "mismatch", "reason": "corrupted_input", "detail": f"{label}: invalid request_body digest"}
+            if entry.get("ok") is True:
+                raw, unrep, corr = _decode_recorded_bytes(entry.get("response_body"), f"{label} response_body")
+                if unrep is not None:
+                    return {"status": "unreplayable", "reason": "truncated_input_bytes", "detail": unrep}
+                if corr is not None or raw is None:
+                    return {"status": "mismatch", "reason": "corrupted_input", "detail": corr or f"{label}: invalid bytes"}
+                decoded[entry["seq"]] = raw
+                resp_headers = entry.get("response_headers")
+                if isinstance(resp_headers, list) and any(
+                    isinstance(pair, (list, tuple)) and len(pair) >= 2 and pair[1] == "[REDACTED]"
+                    for pair in resp_headers
+                ):
+                    redacted_response_headers = True
+        elif op == "fs_write" and entry.get("ok") is True:
+            written = entry.get("written")
+            sha_val = entry.get("sha256")
+            if (
+                not _is_safe_int(written)
+                or written < 0
+                or not isinstance(sha_val, str)
+                or not _HEX_SHA256_RE.fullmatch(sha_val)
+            ):
+                return {"status": "mismatch", "reason": "corrupted_input", "detail": f"{label}: invalid written count or sha256"}
+    return {"status": "ready", "decoded": decoded, "redacted_response_headers": redacted_response_headers}
+
+
+def _recorded_reports_of(record: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    return [
+        {"event": entry["event"], "payload": entry["payload"], "outcome": entry["outcome"]}
+        for entry in record["inputs"]
+        if entry["op"] == "report"
+    ]
+
+
+def _parse_events_list(events: Any) -> Optional[List[Dict[str, Any]]]:
+    if events is None:
+        return None
+    items: List[Any] = []
+    if isinstance(events, str):
+        body = events[1:] if events.startswith("\ufeff") else events
+        for idx, raw_line in enumerate(_LINE_SPLIT_RE.split(body)):
+            trimmed = raw_line.strip()
+            if not trimmed:
+                continue
+            try:
+                items.append(json.loads(trimmed, parse_constant=_reject_json_constant))
+            except ValueError as error:
+                raise RunnerError("config", f"events line {idx + 1}: invalid JSON ({error})") from None
+    elif isinstance(events, Sequence) and not isinstance(events, (bytes, bytearray, memoryview)):
+        for idx, entry in enumerate(events):
+            if isinstance(entry, str):
+                try:
+                    items.append(json.loads(entry, parse_constant=_reject_json_constant))
+                except ValueError as error:
+                    raise RunnerError("config", f"events[{idx}]: invalid JSON ({error})") from None
+            else:
+                items.append(entry)
+    else:
+        raise RunnerError("config", "events must be a JSONL string or array of event objects")
+    out: List[Dict[str, Any]] = []
+    for idx, item in enumerate(items):
+        if not isinstance(item, Mapping) or not isinstance(item.get("event"), str) or not item["event"]:
+            raise RunnerError("config", f"events[{idx}] must be an object with a non-empty event name")
+        payload = item.get("payload", {})
+        if not isinstance(payload, Mapping):
+            raise RunnerError("config", f"events[{idx}].payload must be a JSON object")
+        out.append({
+            "event": item["event"],
+            "agent": item["agent"] if isinstance(item.get("agent"), str) else None,
+            "payload": payload,
+            "payload_canonical": _canonical_json(payload),
+            "used": False,
+        })
+    return out
+
+
+_MISSING = object()
+
+
+def _resolve_component_for_agent(components: Any, agent: str) -> Any:
+    if isinstance(components, (str, os.PathLike, bytes, bytearray, memoryview)):
+        return components
+    if isinstance(components, Mapping):
+        if agent in components:
+            return components[agent]
+        if "*" in components:
+            return components["*"]
+    return _MISSING
+
+
+def verify_try_inputs(
+    box: Any = None,
+    try_inputs: Any = None,
+    components: Any = None,
+    *,
+    events: Any = None,
+    id: Optional[str] = None,  # noqa: A002
+    agent: Optional[str] = None,
+    line: Optional[int] = None,
+    timeout: float = 30.0,
+    signal: Optional[threading.Event] = None,
+) -> Dict[str, Any]:
+    """Replay boxed tries strictly offline from ``try-inputs.jsonl`` and return a ``caveat-try-verify/0.1`` report."""
+    if box is None or not callable(getattr(box, "prepare_replay", None)):
+        raise RunnerError("config", "verify_try_inputs requires a box created with create_wasmtime_box()")
+    if not _is_finite_number(timeout) or float(timeout) <= 0:
+        raise RunnerError("config", "timeout must be a positive finite number")
+    if line is not None and (not _is_safe_int(line) or line < 1):
+        raise RunnerError("config", "line filter must be a positive integer")
+    timeout_s = float(timeout)
+
+    parsed_entries: List[Dict[str, Any]]
+    if isinstance(try_inputs, str):
+        parsed_entries = parse_try_inputs(try_inputs)
+    elif isinstance(try_inputs, Sequence) and not isinstance(try_inputs, (bytes, bytearray, memoryview)):
+        parsed_entries = []
+        for idx, item in enumerate(try_inputs):
+            if (
+                isinstance(item, Mapping)
+                and _is_safe_int(item.get("line"))
+                and item["line"] >= 1
+                and isinstance(item.get("record"), Mapping)
+            ):
+                _validate_try_record(item["record"], item["line"])
+                parsed_entries.append({"line": item["line"], "record": item["record"]})
+            else:
+                _validate_try_record(item, idx + 1)
+                parsed_entries.append({"line": idx + 1, "record": item})
+    else:
+        raise RunnerError("config", "tryInputs must be a JSONL string or array of try records")
+    if not parsed_entries:
+        raise RunnerError("config", "try-inputs log contains no tries")
+
+    selected = [
+        item
+        for item in parsed_entries
+        if (id is None or item["record"]["id"] == id)
+        and (agent is None or item["record"]["agent"] == agent)
+        and (line is None or item["line"] == line)
+    ]
+    if not selected:
+        raise RunnerError("config", "no tries in try-inputs log matched the requested filter")
+
+    parsed_events = _parse_events_list(events)
+    events_checked = parsed_events is not None
+
+    prepared_by_agent: Dict[str, Any] = {}
+    prepared_by_key: Dict[str, Any] = {}
+    tries: List[Dict[str, Any]] = []
+    try:
+        for item in selected:
+            rec_agent = item["record"]["agent"]
+            if rec_agent in prepared_by_agent:
+                continue
+            comp = _resolve_component_for_agent(components, rec_agent)
+            if comp is _MISSING:
+                raise RunnerError("config", f"no component provided for agent {rec_agent}")
+            if isinstance(comp, (str, os.PathLike)):
+                cache_key = f"path:{os.path.abspath(os.fspath(comp))}"
+            elif isinstance(comp, (bytes, bytearray, memoryview)):
+                cache_key = f"sha:{_sha256_hex(bytes(comp))}"
+            else:
+                raise RunnerError("config", f"task {rec_agent} component must be a .wasm path or bytes")
+            prepared = prepared_by_key.get(cache_key)
+            if prepared is None:
+                prepared = box.prepare_replay(agent=rec_agent, component=comp)
+                prepared_by_key[cache_key] = prepared
+            prepared_by_agent[rec_agent] = prepared
+
+        for item in selected:
+            line_num = item["line"]
+            record = item["record"]
+            prepared = prepared_by_agent[record["agent"]]
+            reports = _recorded_reports_of(record)
+            base: Dict[str, Any] = {
+                "line": line_num,
+                "id": record["id"],
+                "series": record["series"],
+                "revision": record["revision"],
+                "key": record["key"],
+                "agent": record["agent"],
+                "step": record["step"],
+            }
+            if record["step"] == "perform":
+                base["attempt"] = record["attempt"]
+            base["status"] = "verified"
+            base["component_sha256"] = prepared.component_sha256
+            base["recorded_outcome"] = record["outcome"]
+            base["replayed_outcome"] = None
+            base["inputs_replayed"] = 0
+            base["reports"] = reports
+
+            rec_sha = record.get("component_sha256")
+            if rec_sha and prepared.component_sha256 != rec_sha:
+                base["status"] = "mismatch"
+                base["reason"] = "component_sha256_mismatch"
+                base["detail"] = f"recorded component_sha256 {rec_sha} != supplied {prepared.component_sha256}"
+            else:
+                check = _inspect_try_inputs(record)
+                if check["status"] != "ready":
+                    base["status"] = check["status"]
+                    base["reason"] = check["reason"]
+                    base["detail"] = check["detail"]
+                else:
+                    if check["redacted_response_headers"]:
+                        base["redacted_response_headers"] = True
+                    outcome = prepared.run_replay(
+                        record,
+                        decoded_inputs=check["decoded"],
+                        timeout=timeout_s,
+                        signal=signal,
+                    )
+                    base["status"] = outcome["status"]
+                    base["replayed_outcome"] = outcome["replayed_outcome"]
+                    base["inputs_replayed"] = outcome["inputs_replayed"]
+                    if outcome["status"] != "verified":
+                        base["reason"] = outcome["reason"]
+                        base["detail"] = outcome["detail"]
+                        if _canonical_json(outcome["replayed_reports"]) != _canonical_json(reports):
+                            base["replayed_reports"] = outcome["replayed_reports"]
+
+            if events_checked and parsed_events is not None:
+                matched_all = True
+                missing_report: Optional[Dict[str, Any]] = None
+                for rep in reports:
+                    if rep["outcome"] != "accepted":
+                        continue
+                    rep_canon = _canonical_json(rep["payload"])
+                    hit = next(
+                        (
+                            ev
+                            for ev in parsed_events
+                            if not ev["used"]
+                            and ev["agent"] == record["agent"]
+                            and ev["event"] == rep["event"]
+                            and ev["payload_canonical"] == rep_canon
+                        ),
+                        None,
+                    )
+                    if hit is not None:
+                        hit["used"] = True
+                    else:
+                        matched_all = False
+                        if missing_report is None:
+                            missing_report = rep
+                base["events_matched"] = matched_all
+                if not matched_all and base["status"] == "verified" and missing_report is not None:
+                    base["status"] = "mismatch"
+                    base["reason"] = "events_mismatch"
+                    base["detail"] = (
+                        f"accepted report {missing_report['event']} {_canonical_json(missing_report['payload'])} "
+                        f"for {record['id']} is not matched in events.jsonl"
+                    )
+
+            tries.append(base)
+    finally:
+        for prepared in prepared_by_key.values():
+            dispose_fn = getattr(prepared, "dispose", None)
+            if callable(dispose_fn):
+                try:
+                    dispose_fn()
+                except BaseException:  # noqa: BLE001
+                    pass
+
+    if events_checked and parsed_events is not None and line is None:
+        last_try_by_agent_rev: Dict[Tuple[str, int], Dict[str, Any]] = {}
+        for entry in tries:
+            last_try_by_agent_rev[(entry["agent"], entry["revision"])] = entry
+        for (ev_agent, rev), entry in last_try_by_agent_rev.items():
+            extra = next(
+                (
+                    ev
+                    for ev in parsed_events
+                    if not ev["used"]
+                    and ev["agent"] == ev_agent
+                    and _is_finite_number(ev["payload"].get("revision"))
+                    and ev["payload"].get("revision") == rev
+                ),
+                None,
+            )
+            if extra is not None:
+                entry["events_matched"] = False
+                if entry["status"] == "verified":
+                    entry["status"] = "mismatch"
+                    entry["reason"] = "events_mismatch"
+                    entry["detail"] = (
+                        f"events.jsonl contains unaccounted event {extra['event']} {extra['payload_canonical']} "
+                        f"for {ev_agent} revision {rev}"
+                    )
+
+    verified = sum(1 for t in tries if t["status"] == "verified")
+    mismatched = sum(1 for t in tries if t["status"] == "mismatch")
+    unreplayable = sum(1 for t in tries if t["status"] == "unreplayable")
+    return {
+        "schema": TRY_VERIFY_SCHEMA,
+        "ok": mismatched == 0 and unreplayable == 0,
+        "checked": len(tries),
+        "verified": verified,
+        "mismatched": mismatched,
+        "unreplayable": unreplayable,
+        "events_checked": events_checked,
+        "tries": tries,
+    }
+
+
+def format_try_verify(report: Mapping[str, Any]) -> str:
+    """Format a ``caveat-try-verify/0.1`` report identically to ``formatTryVerify`` in JS."""
+    lines: List[str] = []
+    events_checked = bool(report["events_checked"])
+    for item in report["tries"]:
+        step_label = f"perform#{item['attempt']}" if item["step"] == "perform" else str(item["step"])
+        if item["status"] == "verified":
+            report_count = len(item["reports"])
+            report_word = "report" if report_count == 1 else "reports"
+            ev_suffix = " (events matched)" if events_checked else ""
+            lines.append(
+                f"PASS {item['id']} {step_label} ({item['agent']}) \u2014 "
+                f"{item['inputs_replayed']} inputs replayed, {report_count} {report_word} matched{ev_suffix}"
+            )
+        elif item["status"] == "unreplayable":
+            lines.append(f"UNREPLAYABLE {item['id']} {step_label} ({item['agent']}) [{item['reason']}] \u2014 {item['detail']}")
+        else:
+            lines.append(f"FAIL {item['id']} {step_label} ({item['agent']}) [{item['reason']}] \u2014 {item['detail']}")
+    lines.append(
+        f"Verified {report['verified']}/{report['checked']} tries "
+        f"({report['mismatched']} mismatched, {report['unreplayable']} unreplayable)."
+    )
+    return "\n".join(lines)
 
 
 if __name__ == "__main__":

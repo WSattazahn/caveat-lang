@@ -44,7 +44,9 @@ import {
   pathsOverlap,
   validateTaskComponent,
 } from './box.mjs';
-import { RunnerError } from './run.mjs';
+import { RunnerError, TRY_INPUTS_SCHEMA } from './run.mjs';
+
+export const TRY_VERIFY_SCHEMA = 'caveat-try-verify/0.1';
 
 export {
   ALLOWED_WASI_PREFIXES,
@@ -88,6 +90,220 @@ const CAMEL_BOUNDARY = /([a-z0-9])([A-Z])/g;
 const SENSITIVE_HEADER = /(?:^|[-_])(?:auth(?:enticate|orization)?|cookie|token|secret|pass(?:word|wd|phrase)?|pwd|credential|signature|session|api[-_]?key|apikey|access[-_]?key|private[-_]?key|client[-_]?key|secret[-_]?key|signing[-_]?key|subscription[-_]?key)(?:$|[-_])/i;
 const SENSITIVE_QUERY_PARAM = /(?:^|[-_.])(?:key|sig|sid|jwt|pwd|bearer|cookie|auth(?:enticate|orization)?|token|secret|pass(?:word|wd|phrase)?|credential|signature|session|api[-_.]?key|apikey|access[-_.]?key|private[-_.]?key|client[-_.]?key)(?:$|[-_.])/i;
 const URL_USERINFO = /^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^/?#@]+)@/;
+const HEX_SHA256 = /^[a-f0-9]{64}$/;
+const EMPTY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+const STRICT_BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const MAX_TRY_INPUT_LINE_BYTES = 1024 * 1024;
+const VALID_TRY_OUTCOMES = new Set(['returned', 'error', 'timed_out', 'closed']);
+const VALID_TRY_OPS = new Set([
+  'waiting', 'report', 'clock_wall', 'clock_monotonic', 'random_bytes', 'insecure_seed',
+  'http', 'fs_stat', 'fs_readdir', 'fs_open', 'fs_read', 'fs_write', 'fs_close', 'fs_mkdir', 'fs_unlink',
+]);
+
+const sha256Hex = buf => createHash('sha256').update(buf).digest('hex');
+
+function canonicalizeJson(value) {
+  if (value === null) return null;
+  if (typeof value === 'number') return Object.is(value, -0) ? 0 : value;
+  if (typeof value === 'boolean' || typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.map(canonicalizeJson);
+  if (typeof value === 'object') {
+    const out = {};
+    for (const key of Object.keys(value).sort()) {
+      if (value[key] !== undefined) out[key] = canonicalizeJson(value[key]);
+    }
+    return out;
+  }
+  return null;
+}
+
+const canonicalJson = value => JSON.stringify(canonicalizeJson(value));
+
+function decodeRecordedBytes(obj, label) {
+  if (!isObject(obj)) return { corrupted: `${label}: expected byte capture object` };
+  if (obj.bytes_truncated === true) return { unreplayable: `${label} bytes were truncated` };
+  if (!Number.isSafeInteger(obj.bytes) || obj.bytes < 0) {
+    return { corrupted: `${label}: invalid bytes count` };
+  }
+  if (obj.bytes === 0) {
+    if (obj.sha256 !== undefined && obj.sha256 !== EMPTY_SHA256) {
+      return { corrupted: `${label}: sha256 mismatch for empty bytes` };
+    }
+    if ((obj.utf8 !== undefined && obj.utf8 !== '') || (obj.base64 !== undefined && obj.base64 !== '')) {
+      return { corrupted: `${label}: non-empty payload for 0 bytes` };
+    }
+    return { bytes: Buffer.alloc(0) };
+  }
+  if (typeof obj.sha256 !== 'string' || !HEX_SHA256.test(obj.sha256)) {
+    return { corrupted: `${label}: missing or invalid sha256` };
+  }
+  let raw;
+  if (typeof obj.utf8 === 'string') {
+    if (typeof obj.utf8.isWellFormed === 'function' && !obj.utf8.isWellFormed()) {
+      return { corrupted: `${label}: invalid utf8` };
+    }
+    raw = Buffer.from(obj.utf8, 'utf8');
+  } else if (typeof obj.base64 === 'string') {
+    if (!STRICT_BASE64.test(obj.base64)) return { corrupted: `${label}: invalid base64` };
+    raw = Buffer.from(obj.base64, 'base64');
+  } else {
+    return { corrupted: `${label}: missing utf8 or base64 payload` };
+  }
+  if (raw.byteLength !== obj.bytes) {
+    return { corrupted: `${label}: recorded bytes (${obj.bytes}) != decoded length (${raw.byteLength})` };
+  }
+  const actualSha = sha256Hex(raw);
+  if (actualSha !== obj.sha256) {
+    return { corrupted: `${label}: sha256 mismatch (recorded ${obj.sha256} != decoded ${actualSha})` };
+  }
+  return { bytes: raw };
+}
+
+function validateTryRecord(record, lineNum) {
+  const fail = msg => { throw new RunnerError('config', `try-inputs line ${lineNum}: ${msg}`); };
+  if (!isObject(record)) fail('must be a JSON object');
+  if (record.schema !== TRY_INPUTS_SCHEMA) fail(`unsupported schema ${JSON.stringify(record.schema)}`);
+  for (const field of ['id', 'series', 'key', 'agent']) {
+    if (typeof record[field] !== 'string' || !record[field]) fail(`${field} must be a non-empty string`);
+  }
+  if (!Number.isSafeInteger(record.revision) || record.revision < 1) fail('revision must be a positive integer');
+  if (record.step !== 'perform' && record.step !== 'lookup') fail('step must be perform or lookup');
+  if (record.step === 'perform' && (!Number.isSafeInteger(record.attempt) || record.attempt < 1)) {
+    fail('perform try must include a positive integer attempt');
+  }
+  if (record.component_sha256 !== null && record.component_sha256 !== undefined
+    && (typeof record.component_sha256 !== 'string' || !HEX_SHA256.test(record.component_sha256))) {
+    fail('component_sha256 must be null or a 64-char lowercase hex sha256');
+  }
+  if (!isObject(record.grant)) fail('grant must be an object');
+  if (!Array.isArray(record.grant.http) || !record.grant.http.every(h => typeof h === 'string')) {
+    fail('grant.http must be an array of strings');
+  }
+  if (!Array.isArray(record.grant.dirs) || !record.grant.dirs.every(d => isObject(d)
+    && typeof d.guest === 'string' && d.guest.startsWith('/') && (d.mode === 'ro' || d.mode === 'rw'))) {
+    fail('grant.dirs must be an array of { guest, mode } entries');
+  }
+  if (typeof record.grant.clock !== 'boolean' || typeof record.grant.random !== 'boolean') {
+    fail('grant.clock and grant.random must be booleans');
+  }
+  if (!Number.isSafeInteger(record.grant.memory_mb) || record.grant.memory_mb < 1 || record.grant.memory_mb > 4096) {
+    fail('grant.memory_mb must be an integer between 1 and 4096');
+  }
+  if (!isObject(record.request)) fail('request must be an object');
+  if (record.request.id !== record.id || record.request.revision !== record.revision || record.request.key !== record.key) {
+    fail('request id/revision/key must match the try record');
+  }
+  if (record.request.value !== null && (typeof record.request.value !== 'number' || !Number.isFinite(record.request.value))) {
+    fail('request.value must be null or a finite number');
+  }
+  if (!Array.isArray(record.request.grounds) || !record.request.grounds.every(g => isObject(g)
+    && typeof g.name === 'string'
+    && (g.value === null || (typeof g.value === 'number' && Number.isFinite(g.value)))
+    && (g.note === null || typeof g.note === 'string'))) {
+    fail('request.grounds must be an array of { name, value, note } entries');
+  }
+  if (!VALID_TRY_OUTCOMES.has(record.outcome)) fail(`unsupported outcome ${JSON.stringify(record.outcome)}`);
+  if (typeof record.truncated !== 'boolean') fail('truncated must be a boolean');
+  if (!Array.isArray(record.inputs)) fail('inputs must be an array');
+  for (let i = 0; i < record.inputs.length; i++) {
+    const entry = record.inputs[i];
+    if (!isObject(entry)) fail(`inputs[${i}] must be an object`);
+    if (entry.seq !== i + 1) fail(`inputs[${i}].seq must be ${i + 1}, got ${JSON.stringify(entry.seq)}`);
+    if (typeof entry.op !== 'string' || !VALID_TRY_OPS.has(entry.op)) {
+      fail(`inputs[${i}] has unsupported op ${JSON.stringify(entry.op)}`);
+    }
+    if (entry.op === 'report') {
+      if (typeof entry.event !== 'string') fail(`inputs[${i}].event must be a string`);
+      if (entry.outcome !== 'accepted' && entry.outcome !== 'refused') {
+        fail(`inputs[${i}].outcome must be accepted or refused`);
+      }
+      if (entry.payload !== null && !isObject(entry.payload)) {
+        fail(`inputs[${i}].payload must be null or a JSON object`);
+      }
+    }
+  }
+}
+
+export function parseTryInputs(text) {
+  if (typeof text !== 'string') throw new RunnerError('config', 'tryInputs must be a JSONL string');
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
+  const parsed = [];
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) continue;
+    const lineNum = i + 1;
+    const byteLen = Buffer.byteLength(trimmed, 'utf8');
+    if (byteLen > MAX_TRY_INPUT_LINE_BYTES) {
+      throw new RunnerError('config', `try-inputs line ${lineNum}: line exceeds ${MAX_TRY_INPUT_LINE_BYTES} bytes (${byteLen})`);
+    }
+    let record;
+    try { record = JSON.parse(trimmed); } catch (error) {
+      throw new RunnerError('config', `try-inputs line ${lineNum}: invalid JSON (${error.message})`);
+    }
+    validateTryRecord(record, lineNum);
+    parsed.push({ line: lineNum, record });
+  }
+  return parsed;
+}
+
+function inspectTryInputs(record) {
+  if (record.truncated) {
+    return { status: 'unreplayable', reason: 'truncated_log', detail: 'try input log was truncated' };
+  }
+  if (record.outcome !== 'returned' && record.outcome !== 'error') {
+    return {
+      status: 'unreplayable',
+      reason: 'non_deterministic_outcome',
+      detail: `try ended with non-deterministic outcome ${record.outcome}`,
+    };
+  }
+  const decoded = new Map();
+  let redactedResponseHeaders = false;
+  for (const entry of record.inputs) {
+    const label = `input seq ${entry.seq} (${entry.op})`;
+    if (entry.op === 'fs_read' && entry.ok === true) {
+      const res = decodeRecordedBytes(entry, label);
+      if (res.unreplayable) return { status: 'unreplayable', reason: 'truncated_input_bytes', detail: res.unreplayable };
+      if (res.corrupted) return { status: 'mismatch', reason: 'corrupted_input', detail: res.corrupted };
+      decoded.set(entry.seq, res.bytes);
+    } else if (entry.op === 'random_bytes') {
+      const res = decodeRecordedBytes(entry, label);
+      if (res.unreplayable) return { status: 'unreplayable', reason: 'truncated_input_bytes', detail: res.unreplayable };
+      if (res.corrupted) return { status: 'mismatch', reason: 'corrupted_input', detail: res.corrupted };
+      decoded.set(entry.seq, res.bytes);
+    } else if (entry.op === 'http') {
+      if (entry.request_body !== undefined) {
+        if (!isObject(entry.request_body)
+          || !Number.isSafeInteger(entry.request_body.bytes) || entry.request_body.bytes < 0
+          || typeof entry.request_body.sha256 !== 'string' || !HEX_SHA256.test(entry.request_body.sha256)) {
+          return { status: 'mismatch', reason: 'corrupted_input', detail: `${label}: invalid request_body digest` };
+        }
+      }
+      if (entry.ok === true) {
+        const res = decodeRecordedBytes(entry.response_body, `${label} response_body`);
+        if (res.unreplayable) return { status: 'unreplayable', reason: 'truncated_input_bytes', detail: res.unreplayable };
+        if (res.corrupted) return { status: 'mismatch', reason: 'corrupted_input', detail: res.corrupted };
+        decoded.set(entry.seq, res.bytes);
+        if (Array.isArray(entry.response_headers)
+          && entry.response_headers.some(pair => Array.isArray(pair) && pair[1] === '[REDACTED]')) {
+          redactedResponseHeaders = true;
+        }
+      }
+    } else if (entry.op === 'fs_write' && entry.ok === true) {
+      if (!Number.isSafeInteger(entry.written) || entry.written < 0
+        || typeof entry.sha256 !== 'string' || !HEX_SHA256.test(entry.sha256)) {
+        return { status: 'mismatch', reason: 'corrupted_input', detail: `${label}: invalid written count or sha256` };
+      }
+    }
+  }
+  return { status: 'ready', decoded, redactedResponseHeaders };
+}
+
+function recordedReportsOf(record) {
+  return record.inputs
+    .filter(entry => entry.op === 'report')
+    .map(entry => ({ event: entry.event, payload: entry.payload, outcome: entry.outcome }));
+}
 
 function splitCamel(text) {
   return text.replace(CAMEL_BOUNDARY, '$1_$2');
@@ -645,93 +861,564 @@ export function createJcoBox({
     throw new RunnerError('config', 'lookupFn must be a function');
   }
 
+  async function loadAndTranspile(agent, component) {
+    let bytes;
+    let componentPath = null;
+    if (typeof component === 'string') {
+      if (!component.trim()) {
+        throw new RunnerError('config', `task ${agent} component path must be a non-empty string`);
+      }
+      let info;
+      try {
+        info = await stat(component);
+      } catch (error) {
+        throw new RunnerError('config', `cannot read component ${component}: ${error.message}`);
+      }
+      if (!info.isFile()) {
+        throw new RunnerError('config', `component ${component} is not a regular file`);
+      }
+      if (info.size > maxComponentBytes) {
+        throw new RunnerError(
+          'config',
+          `component ${component} (${info.size} bytes) exceeds maxComponentBytes (${maxComponentBytes} bytes)`,
+        );
+      }
+      try {
+        bytes = new Uint8Array(await readFile(component));
+      } catch (error) {
+        throw new RunnerError('config', `cannot read component ${component}: ${error.message}`);
+      }
+      componentPath = component;
+    } else if (component instanceof Uint8Array) {
+      bytes = component;
+    } else if (component instanceof ArrayBuffer) {
+      bytes = new Uint8Array(component);
+    } else {
+      throw new RunnerError('config', `task ${agent} component must be a .wasm file path or Uint8Array`);
+    }
+
+    // 1. Validate component header, imports and exports BEFORE calling jco.
+    const inspection = validateTaskComponent(bytes, { maxComponentBytes });
+    const componentSha256 = sha256Hex(bytes);
+
+    // 2. Transpile with jco under startup timeout and output size cap.
+    let transpiled;
+    try {
+      transpiled = await withTimeout(
+        Promise.resolve().then(() => jco.transpile(bytes, {
+          name: 'task',
+          // Synchronous instantiation takes only the worker's in-memory loader.
+          // Jco's async glue includes a dynamic filesystem-import fallback.
+          instantiation: 'sync',
+          nodejsCompat: false,
+          base64Cutoff: 0,
+          emitTypescriptDeclarations: false,
+        })),
+        prepareTimeout,
+        `transpiling component for ${agent}`,
+      );
+    } catch (error) {
+      if (error instanceof RunnerError) throw error;
+      throw new RunnerError('config', `failed to transpile component for ${agent}: ${error?.message ?? error}`);
+    }
+
+    if (Array.isArray(transpiled?.imports)) {
+      for (const imp of transpiled.imports) {
+        const name = typeof imp === 'string' ? imp : imp?.name;
+        if (typeof name === 'string' && !isAllowedComponentImport(name) && !UNVERSIONED_ALLOWED_IMPORT.test(name)) {
+          throw new RunnerError('config', `transpiled component imports disallowed interface ${name}`);
+        }
+      }
+    }
+
+    const { entrySource, coreModules, totalBytes } = normalizeTranspiledFiles(transpiled?.files);
+    if (totalBytes > maxComponentBytes * 4) {
+      throw new RunnerError(
+        'config',
+        `transpiled component output (${totalBytes} bytes) exceeds size budget (${maxComponentBytes * 4} bytes)`,
+      );
+    }
+    return { componentPath, inspection, componentSha256, entrySource, coreModules };
+  }
+
   return Object.freeze({
     engine: 'jco',
 
-    async prepareTask({ agent, answers, component, grant, protectedPaths = {} }) {
-      let bytes;
-      const componentPaths = [...(protectedPaths?.components ?? [])];
-      if (typeof component === 'string') {
-        if (!component.trim()) {
-          throw new RunnerError('config', `task ${agent} component path must be a non-empty string`);
+    async prepareReplay({ agent, component }) {
+      const { inspection, componentSha256, entrySource, coreModules } = await loadAndTranspile(agent, component);
+
+      async function runReplay(record, { decodedInputs, timeout = 30_000, signal = undefined } = {}) {
+        if (signal?.aborted) {
+          throw new RunnerError('aborted', 'offline replay was aborted');
         }
-        let info;
+        const replayGrant = Object.freeze({
+          http: record.grant.http,
+          dirs: record.grant.dirs.map(d => ({ guest: d.guest, mode: d.mode })),
+          clock: record.grant.clock,
+          random: record.grant.random,
+          memoryMb: record.grant.memory_mb,
+          maxHttpBytes: DEFAULT_MAX_HTTP_BYTES,
+          allowLoopbackHttp: false,
+        });
+
+        const sab = new SharedArrayBuffer(SAB_TOTAL_BYTES);
+        const ctrl = new Int32Array(sab, 0, 4);
+        const data = new Uint8Array(sab, 16);
+        const { port1: hostPort, port2: workerPort } = new MessageChannel();
+
+        const virtualFds = new Map(); // fd -> { dir, path }
+        const httpResponses = new Map(); // responseId -> { body, offset }
+        const replayedReports = [];
+        let cursor = 0;
+        let nextResponseId = 1;
+        let mismatch = null;
+        let timedOut = false;
+        let aborted = false;
+        let terminated = false;
+
+        const worker = new Worker(WORKER_URL, {
+          workerData: {
+            caveatBoxWorker: true,
+            entrySource,
+            coreModules,
+            grant: replayGrant,
+            mode: record.step,
+            request: {
+              id: record.request.id,
+              revision: record.request.revision,
+              key: record.request.key,
+              value: record.request.value,
+              grounds: record.request.grounds,
+            },
+            sab,
+            port: workerPort,
+            maxReportBytes,
+            recordTryInputs: true,
+          },
+          transferList: [workerPort],
+          resourceLimits: {
+            maxOldGenerationSizeMb: Math.max(32, replayGrant.memoryMb + 32),
+            maxYoungGenerationSizeMb: 16,
+          },
+        });
+
+        const abortWorker = () => {
+          if (terminated) return;
+          terminated = true;
+          Atomics.store(ctrl, 0, 2);
+          Atomics.notify(ctrl, 0);
+          worker.terminate().catch(() => {});
+        };
+
+        const diverge = (reason, detail) => {
+          if (!mismatch) mismatch = { reason, detail };
+          abortWorker();
+        };
+
+        const nextEntry = expectedOp => {
+          if (cursor >= record.inputs.length) {
+            diverge('call_mismatch', `extra call ${expectedOp} after all ${record.inputs.length} recorded inputs`);
+            return null;
+          }
+          const entry = record.inputs[cursor++];
+          if (entry.op !== expectedOp) {
+            diverge('call_mismatch', `at seq ${entry.seq}: recorded op ${entry.op} != replayed op ${expectedOp}`);
+            return null;
+          }
+          return entry;
+        };
+
+        const checkDirPath = (entry, dirIndex, relPath) => {
+          const dir = replayGrant.dirs[dirIndex];
+          const guestDir = dir ? dir.guest : null;
+          const actualPath = String(relPath ?? '');
+          if (entry.dir !== guestDir || entry.path !== actualPath) {
+            diverge(
+              'call_mismatch',
+              `at seq ${entry.seq} (${entry.op}): recorded (${entry.dir}, ${entry.path}) != replayed (${guestDir}, ${actualPath})`,
+            );
+            return false;
+          }
+          return true;
+        };
+
+        function handleReplayRpc(msg) {
+          if (terminated) {
+            Atomics.store(ctrl, 0, 2);
+            Atomics.notify(ctrl, 0);
+            return;
+          }
+          const { op } = msg;
+
+          if (op === 'httpDropBody') {
+            httpResponses.delete(msg.responseId);
+            writeSabReply(ctrl, data, { ok: true });
+            return;
+          }
+          if (op === 'httpReadBody') {
+            const resp = httpResponses.get(msg.responseId);
+            if (!resp) {
+              writeSabReply(ctrl, data, { ok: false, message: 'invalid HTTP response handle' });
+              return;
+            }
+            const want = Math.max(0, Math.min(Number(msg.maxBytes ?? 65536), 196608));
+            const remaining = resp.body.length - resp.offset;
+            if (remaining <= 0) {
+              httpResponses.delete(msg.responseId);
+              writeSabReply(ctrl, data, { ok: true, eof: true });
+              return;
+            }
+            const take = Math.min(want, remaining);
+            const slice = resp.body.subarray(resp.offset, resp.offset + take);
+            resp.offset += take;
+            const eof = resp.offset >= resp.body.length;
+            if (eof) httpResponses.delete(msg.responseId);
+            writeSabReply(ctrl, data, { ok: true, eof }, slice);
+            return;
+          }
+
+          if (op === 'waiting') {
+            const entry = nextEntry('waiting');
+            if (!entry) return;
+            writeSabReply(ctrl, data, { waiting: Boolean(entry.result) });
+            return;
+          }
+
+          if (op === 'report') {
+            let actualPayload = null;
+            try {
+              const parsed = JSON.parse(msg.payloadJson);
+              if (isObject(parsed)) {
+                actualPayload = Object.hasOwn(parsed, 'revision') ? parsed : { ...parsed, revision: record.request.revision };
+              }
+            } catch { /* null payload matches live malformed JSON recording */ }
+            const entry = nextEntry('report');
+            if (!entry) {
+              replayedReports.push({ event: msg.event, payload: actualPayload, outcome: 'refused' });
+              return;
+            }
+            replayedReports.push({ event: msg.event, payload: actualPayload, outcome: entry.outcome });
+            if (msg.event !== entry.event || canonicalJson(actualPayload) !== canonicalJson(entry.payload)) {
+              diverge(
+                'report_mismatch',
+                `at seq ${entry.seq} (report): recorded ${entry.event} ${canonicalJson(entry.payload)} != replayed ${msg.event} ${canonicalJson(actualPayload)}`,
+              );
+              return;
+            }
+            if (entry.outcome === 'accepted') writeSabReply(ctrl, data, { tag: 'accepted' });
+            else writeSabReply(ctrl, data, { tag: 'refused', val: entry.rejection ?? { origin: 'input', code: 'payload_invalid', message: 'refused' } });
+            return;
+          }
+
+          if (op === 'clockWall') {
+            if (!replayGrant.clock) { writeSabReply(ctrl, data, { seconds: '0', nanoseconds: 0 }); return; }
+            const entry = nextEntry('clock_wall');
+            if (!entry) return;
+            writeSabReply(ctrl, data, { seconds: String(entry.seconds), nanoseconds: entry.nanoseconds });
+            return;
+          }
+
+          if (op === 'clockMonotonic') {
+            if (!replayGrant.clock) { writeSabReply(ctrl, data, { nanoseconds: '0' }); return; }
+            const entry = nextEntry('clock_monotonic');
+            if (!entry) return;
+            writeSabReply(ctrl, data, { nanoseconds: String(entry.nanoseconds) });
+            return;
+          }
+
+          if (op === 'randomBytes') {
+            if (!replayGrant.random) { writeSabReply(ctrl, data, { ok: false, errorCode: 'not-permitted' }); return; }
+            const entry = nextEntry('random_bytes');
+            if (!entry) return;
+            const len = Math.max(0, Math.min(Number(msg.length ?? 0), 65536));
+            if (len !== entry.bytes) {
+              diverge('call_mismatch', `at seq ${entry.seq} (random_bytes): recorded length ${entry.bytes} != replayed ${len}`);
+              return;
+            }
+            writeSabReply(ctrl, data, { ok: true }, decodedInputs.get(entry.seq));
+            return;
+          }
+
+          if (op === 'insecureSeed') {
+            if (!replayGrant.random) { writeSabReply(ctrl, data, { low: '0', high: '0' }); return; }
+            const entry = nextEntry('insecure_seed');
+            if (!entry) return;
+            writeSabReply(ctrl, data, { low: String(entry.low), high: String(entry.high) });
+            return;
+          }
+
+          if (op === 'httpRequest') {
+            const entry = nextEntry('http');
+            if (!entry) return;
+            const method = String(msg.method ?? 'GET');
+            const fullUrl = recordedHttpUrl(msg.url, msg.path);
+            if (method !== entry.method || fullUrl !== entry.url) {
+              diverge('call_mismatch', `at seq ${entry.seq} (http): recorded ${entry.method} ${entry.url} != replayed ${method} ${fullUrl}`);
+              return;
+            }
+            if (entry.request_headers !== undefined) {
+              const reqHeaders = redactHeaders(msg.headers);
+              if (canonicalJson(reqHeaders) !== canonicalJson(entry.request_headers)) {
+                diverge('call_mismatch', `at seq ${entry.seq} (http): request headers differed`);
+                return;
+              }
+            }
+            const reqBody = msg.body instanceof Uint8Array ? msg.body : (msg.body ? Buffer.from(msg.body) : Buffer.alloc(0));
+            if (entry.request_body !== undefined) {
+              const bodySha = sha256Hex(reqBody);
+              if (reqBody.byteLength !== entry.request_body.bytes || bodySha !== entry.request_body.sha256) {
+                diverge('call_mismatch', `at seq ${entry.seq} (http): request body differed`);
+                return;
+              }
+            } else if (entry.ok === true && reqBody.byteLength > 0) {
+              diverge('call_mismatch', `at seq ${entry.seq} (http): unexpected request body (${reqBody.byteLength} bytes)`);
+              return;
+            }
+            if (!entry.ok) {
+              writeSabReply(ctrl, data, { ok: false, errorTag: entry.error ?? 'HTTP-request-denied' });
+              return;
+            }
+            const responseId = nextResponseId++;
+            httpResponses.set(responseId, { body: decodedInputs.get(entry.seq) ?? Buffer.alloc(0), offset: 0 });
+            writeSabReply(ctrl, data, {
+              ok: true,
+              responseId,
+              status: entry.status,
+              headers: entry.response_headers ?? [],
+            });
+            return;
+          }
+
+          if (op === 'fsStat') {
+            const entry = nextEntry('fs_stat');
+            if (!entry || !checkDirPath(entry, msg.dirIndex, msg.relPath)) return;
+            if (entry.ok) writeSabReply(ctrl, data, { ok: true, type: entry.type, size: entry.size });
+            else writeSabReply(ctrl, data, { ok: false, errorCode: entry.error });
+            return;
+          }
+
+          if (op === 'fsReaddir') {
+            const entry = nextEntry('fs_readdir');
+            if (!entry || !checkDirPath(entry, msg.dirIndex, msg.relPath)) return;
+            if (entry.ok) writeSabReply(ctrl, data, { ok: true, entries: entry.entries });
+            else writeSabReply(ctrl, data, { ok: false, errorCode: entry.error });
+            return;
+          }
+
+          if (op === 'fsOpen') {
+            const entry = nextEntry('fs_open');
+            if (!entry || !checkDirPath(entry, msg.dirIndex, msg.relPath)) return;
+            const openMode = (msg.write || msg.create || msg.truncate || msg.exclusive) ? 'rw' : 'r';
+            if (entry.mode !== openMode) {
+              diverge('call_mismatch', `at seq ${entry.seq} (fs_open): recorded mode ${entry.mode} != replayed ${openMode}`);
+              return;
+            }
+            if (!entry.ok) { writeSabReply(ctrl, data, { ok: false, errorCode: entry.error }); return; }
+            if (entry.is_dir) { writeSabReply(ctrl, data, { ok: true, isDir: true, fd: null }); return; }
+            virtualFds.set(entry.fd, { dir: entry.dir, path: entry.path });
+            writeSabReply(ctrl, data, { ok: true, isDir: false, fd: entry.fd });
+            return;
+          }
+
+          if (op === 'fsRead') {
+            const entry = nextEntry('fs_read');
+            if (!entry) return;
+            const item = virtualFds.get(msg.fd);
+            const offset = Math.max(0, Number(msg.offset ?? 0));
+            if (!item) {
+              if (entry.ok || entry.fd !== msg.fd) {
+                diverge('call_mismatch', `at seq ${entry.seq} (fs_read): bad descriptor ${msg.fd}`);
+                return;
+              }
+              writeSabReply(ctrl, data, { ok: false, errorCode: entry.error });
+              return;
+            }
+            if (entry.dir !== item.dir || entry.path !== item.path || entry.offset !== offset) {
+              diverge(
+                'call_mismatch',
+                `at seq ${entry.seq} (fs_read): recorded (${entry.dir}, ${entry.path}, @${entry.offset}) != replayed (${item.dir}, ${item.path}, @${offset})`,
+              );
+              return;
+            }
+            if (!entry.ok) { writeSabReply(ctrl, data, { ok: false, errorCode: entry.error }); return; }
+            const buf = decodedInputs.get(entry.seq) ?? Buffer.alloc(0);
+            const maxLen = Math.max(0, Math.min(Number(msg.length ?? 65536), 196608));
+            if (maxLen < buf.byteLength) {
+              diverge('call_mismatch', `at seq ${entry.seq} (fs_read): requested length ${maxLen} < recorded bytes ${buf.byteLength}`);
+              return;
+            }
+            writeSabReply(ctrl, data, { ok: true, eof: Boolean(entry.eof) }, buf);
+            return;
+          }
+
+          if (op === 'fsWrite') {
+            const entry = nextEntry('fs_write');
+            if (!entry) return;
+            const item = virtualFds.get(msg.fd);
+            const offset = Math.max(0, Number(msg.offset ?? 0));
+            if (!item) {
+              if (entry.ok || entry.fd !== msg.fd) {
+                diverge('call_mismatch', `at seq ${entry.seq} (fs_write): bad descriptor ${msg.fd}`);
+                return;
+              }
+              writeSabReply(ctrl, data, { ok: false, errorCode: entry.error });
+              return;
+            }
+            if (entry.dir !== item.dir || entry.path !== item.path || entry.offset !== offset) {
+              diverge(
+                'call_mismatch',
+                `at seq ${entry.seq} (fs_write): recorded (${entry.dir}, ${entry.path}, @${entry.offset}) != replayed (${item.dir}, ${item.path}, @${offset})`,
+              );
+              return;
+            }
+            if (!entry.ok) { writeSabReply(ctrl, data, { ok: false, errorCode: entry.error }); return; }
+            const bytes = msg.bytes instanceof Uint8Array ? msg.bytes : new Uint8Array(msg.bytes ?? 0);
+            if (bytes.byteLength < entry.written || sha256Hex(bytes.subarray(0, entry.written)) !== entry.sha256) {
+              diverge('call_mismatch', `at seq ${entry.seq} (fs_write): written bytes differed`);
+              return;
+            }
+            writeSabReply(ctrl, data, { ok: true, written: entry.written });
+            return;
+          }
+
+          if (op === 'fsClose') {
+            const entry = nextEntry('fs_close');
+            if (!entry) return;
+            if (entry.fd !== msg.fd) {
+              diverge('call_mismatch', `at seq ${entry.seq} (fs_close): recorded fd ${entry.fd} != replayed ${msg.fd}`);
+              return;
+            }
+            virtualFds.delete(msg.fd);
+            writeSabReply(ctrl, data, { ok: true });
+            return;
+          }
+
+          if (op === 'fsMkdir' || op === 'fsUnlink') {
+            const expectedOp = op === 'fsMkdir' ? 'fs_mkdir' : 'fs_unlink';
+            const entry = nextEntry(expectedOp);
+            if (!entry || !checkDirPath(entry, msg.dirIndex, msg.relPath)) return;
+            if (entry.ok) writeSabReply(ctrl, data, { ok: true });
+            else writeSabReply(ctrl, data, { ok: false, errorCode: entry.error });
+            return;
+          }
+
+          diverge('call_mismatch', `unsupported replay op ${op}`);
+        }
+
+        hostPort.on('message', msg => {
+          try { handleReplayRpc(msg); } catch (error) {
+            diverge('call_mismatch', String(error?.message ?? error));
+          }
+        });
+
+        const timer = setTimeout(() => { timedOut = true; abortWorker(); }, timeout);
+        const onSignalAbort = () => { aborted = true; abortWorker(); };
+        signal?.addEventListener('abort', onSignalAbort, { once: true });
+
+        let failure = null;
         try {
-          info = await stat(component);
-        } catch (error) {
-          throw new RunnerError('config', `cannot read component ${component}: ${error.message}`);
+          await new Promise(resolve => {
+            let done = false;
+            let ended = false;
+            const finish = () => { if (!done) { done = true; resolve(); } };
+            worker.once('message', message => {
+              ended = true;
+              if (typeof message?.error === 'string') failure = message.error;
+              worker.terminate().catch(() => {}).finally(finish);
+            });
+            worker.once('error', error => {
+              if (!ended) failure ??= String(error?.message ?? error);
+              finish();
+            });
+            worker.once('exit', code => {
+              if (!ended && !terminated) failure ??= `the box worker stopped (exit code ${code}) before the try ended`;
+              finish();
+            });
+          });
+        } finally {
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', onSignalAbort);
+          terminated = true;
+          Atomics.store(ctrl, 0, 2);
+          Atomics.notify(ctrl, 0);
+          try { hostPort.close(); } catch { /* ignore */ }
+          httpResponses.clear();
+          virtualFds.clear();
+          try { await worker.terminate(); } catch { /* ignore */ }
         }
-        if (!info.isFile()) {
-          throw new RunnerError('config', `component ${component} is not a regular file`);
+
+        if (mismatch) {
+          return {
+            status: 'mismatch',
+            reason: mismatch.reason,
+            detail: mismatch.detail,
+            replayedOutcome: null,
+            inputsReplayed: cursor,
+            replayedReports,
+          };
         }
-        if (info.size > maxComponentBytes) {
-          throw new RunnerError(
-            'config',
-            `component ${component} (${info.size} bytes) exceeds maxComponentBytes (${maxComponentBytes} bytes)`,
-          );
+        if (timedOut) {
+          const timeoutMs = Math.round(timeout);
+          return {
+            status: 'mismatch',
+            reason: 'replay_timeout',
+            detail: `offline replay timed out after ${timeoutMs}ms`,
+            replayedOutcome: 'timed_out',
+            inputsReplayed: cursor,
+            replayedReports,
+          };
         }
-        try {
-          bytes = new Uint8Array(await readFile(component));
-        } catch (error) {
-          throw new RunnerError('config', `cannot read component ${component}: ${error.message}`);
+        if (aborted) {
+          throw new RunnerError('aborted', 'offline replay was aborted');
         }
-        componentPaths.push(component);
-      } else if (component instanceof Uint8Array) {
-        bytes = component;
-      } else if (component instanceof ArrayBuffer) {
-        bytes = new Uint8Array(component);
-      } else {
-        throw new RunnerError('config', `task ${agent} component must be a .wasm file path or Uint8Array`);
+        const replayedOutcome = failure === null ? 'returned' : 'error';
+        if (replayedOutcome !== record.outcome) {
+          return {
+            status: 'mismatch',
+            reason: 'outcome_mismatch',
+            detail: `recorded outcome ${record.outcome} != replayed outcome ${replayedOutcome}${failure ? ` (${failure})` : ''}`,
+            replayedOutcome,
+            inputsReplayed: cursor,
+            replayedReports,
+          };
+        }
+        if (cursor < record.inputs.length) {
+          return {
+            status: 'mismatch',
+            reason: 'unconsumed_inputs',
+            detail: `replay ended after ${cursor}/${record.inputs.length} recorded inputs (next: seq ${record.inputs[cursor].seq} ${record.inputs[cursor].op})`,
+            replayedOutcome,
+            inputsReplayed: cursor,
+            replayedReports,
+          };
+        }
+        return {
+          status: 'verified',
+          replayedOutcome,
+          inputsReplayed: cursor,
+          replayedReports,
+        };
       }
 
-      // 1. Validate component header, imports and exports BEFORE calling jco.
-      const inspection = validateTaskComponent(bytes, { maxComponentBytes });
-      const componentSha256 = createHash('sha256').update(bytes).digest('hex');
+      return Object.freeze({
+        agent,
+        inspection,
+        componentSha256,
+        runReplay,
+        dispose() {},
+      });
+    },
 
-      // 2. Validate grant shape, origins and protected-path exclusions.
+    async prepareTask({ agent, answers, component, grant, protectedPaths = {} }) {
+      const { componentPath, inspection, componentSha256, entrySource, coreModules } = await loadAndTranspile(agent, component);
+      const componentPaths = [...(protectedPaths?.components ?? []), ...(componentPath ? [componentPath] : [])];
+
+      // Validate grant shape, origins and protected-path exclusions.
       const normalizedGrant = normalizeGrant(grant);
       const resolvedDirs = await validateProtectedDirs(normalizedGrant.dirs, {
         ...protectedPaths,
         components: componentPaths,
       });
-
-      // 3. Transpile with jco under startup timeout and output size cap.
-      let transpiled;
-      try {
-        transpiled = await withTimeout(
-          Promise.resolve().then(() => jco.transpile(bytes, {
-            name: 'task',
-            // Synchronous instantiation takes only the worker's in-memory loader.
-            // Jco's async glue includes a dynamic filesystem-import fallback.
-            instantiation: 'sync',
-            nodejsCompat: false,
-            base64Cutoff: 0,
-            emitTypescriptDeclarations: false,
-          })),
-          prepareTimeout,
-          `transpiling component for ${agent}`,
-        );
-      } catch (error) {
-        if (error instanceof RunnerError) throw error;
-        throw new RunnerError('config', `failed to transpile component for ${agent}: ${error?.message ?? error}`);
-      }
-
-      if (Array.isArray(transpiled?.imports)) {
-        for (const imp of transpiled.imports) {
-          const name = typeof imp === 'string' ? imp : imp?.name;
-          if (typeof name === 'string' && !isAllowedComponentImport(name) && !UNVERSIONED_ALLOWED_IMPORT.test(name)) {
-            throw new RunnerError('config', `transpiled component imports disallowed interface ${name}`);
-          }
-        }
-      }
-
-      const { entrySource, coreModules, totalBytes } = normalizeTranspiledFiles(transpiled?.files);
-      if (totalBytes > maxComponentBytes * 4) {
-        throw new RunnerError(
-          'config',
-          `transpiled component output (${totalBytes} bytes) exceeds size budget (${maxComponentBytes * 4} bytes)`,
-        );
-      }
 
       const workerGrant = Object.freeze({
         http: normalizedGrant.http,
@@ -1356,4 +2043,283 @@ export function createJcoBox({
       });
     },
   });
+}
+
+// ------------------------------------------------------------------ Offline try-inputs verification
+
+function parseEventsList(events) {
+  if (events === undefined || events === null) return null;
+  let items;
+  if (typeof events === 'string') {
+    items = [];
+    const lines = events.replace(/^\uFEFF/, '').split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const trimmed = lines[i].trim();
+      if (!trimmed) continue;
+      let parsed;
+      try { parsed = JSON.parse(trimmed); } catch (error) {
+        throw new RunnerError('config', `events line ${i + 1}: invalid JSON (${error.message})`);
+      }
+      items.push(parsed);
+    }
+  } else if (Array.isArray(events)) {
+    items = events.map((entry, idx) => {
+      if (typeof entry === 'string') {
+        try { return JSON.parse(entry); } catch (error) {
+          throw new RunnerError('config', `events[${idx}]: invalid JSON (${error.message})`);
+        }
+      }
+      return entry;
+    });
+  } else {
+    throw new RunnerError('config', 'events must be a JSONL string or array of event objects');
+  }
+  return items.map((item, idx) => {
+    if (!isObject(item) || typeof item.event !== 'string' || !item.event) {
+      throw new RunnerError('config', `events[${idx}] must be an object with a non-empty event name`);
+    }
+    const payload = item.payload === undefined ? {} : item.payload;
+    if (!isObject(payload)) {
+      throw new RunnerError('config', `events[${idx}].payload must be a JSON object`);
+    }
+    return {
+      event: item.event,
+      agent: typeof item.agent === 'string' ? item.agent : null,
+      payload,
+      payloadCanonical: canonicalJson(payload),
+      used: false,
+    };
+  });
+}
+
+function resolveComponentForAgent(components, agent) {
+  if (typeof components === 'string' || components instanceof Uint8Array || components instanceof ArrayBuffer) {
+    return components;
+  }
+  if (components instanceof Map) {
+    if (components.has(agent)) return components.get(agent);
+    if (components.has('*')) return components.get('*');
+    return undefined;
+  }
+  if (isObject(components)) {
+    if (Object.hasOwn(components, agent)) return components[agent];
+    if (Object.hasOwn(components, '*')) return components['*'];
+    return undefined;
+  }
+  return undefined;
+}
+
+export async function verifyTryInputs({
+  box,
+  tryInputs,
+  components,
+  events = undefined,
+  id = undefined,
+  agent = undefined,
+  line = undefined,
+  timeout = 30_000,
+  signal = undefined,
+} = {}) {
+  if (!box || typeof box.prepareReplay !== 'function') {
+    throw new RunnerError('config', 'verifyTryInputs requires a box created with createJcoBox()');
+  }
+  if (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout <= 0) {
+    throw new RunnerError('config', 'timeout must be a positive finite number');
+  }
+  if (line !== undefined && (!Number.isSafeInteger(line) || line < 1)) {
+    throw new RunnerError('config', 'line filter must be a positive integer');
+  }
+
+  let parsedEntries;
+  if (typeof tryInputs === 'string') {
+    parsedEntries = parseTryInputs(tryInputs);
+  } else if (Array.isArray(tryInputs)) {
+    parsedEntries = tryInputs.map((item, idx) => {
+      if (isObject(item) && Number.isSafeInteger(item.line) && isObject(item.record)) {
+        validateTryRecord(item.record, item.line);
+        return { line: item.line, record: item.record };
+      }
+      validateTryRecord(item, idx + 1);
+      return { line: idx + 1, record: item };
+    });
+  } else {
+    throw new RunnerError('config', 'tryInputs must be a JSONL string or array of try records');
+  }
+  if (parsedEntries.length === 0) {
+    throw new RunnerError('config', 'try-inputs log contains no tries');
+  }
+
+  const selected = parsedEntries.filter(item => {
+    if (id !== undefined && item.record.id !== id) return false;
+    if (agent !== undefined && item.record.agent !== agent) return false;
+    if (line !== undefined && item.line !== line) return false;
+    return true;
+  });
+  if (selected.length === 0) {
+    throw new RunnerError('config', 'no tries in try-inputs log matched the requested filter');
+  }
+
+  const parsedEvents = parseEventsList(events);
+  const eventsChecked = parsedEvents !== null;
+
+  // Prepare each unique component once.
+  const preparedByAgent = new Map();
+  const preparedByKey = new Map();
+  const tries = [];
+  try {
+    for (const { record } of selected) {
+      if (preparedByAgent.has(record.agent)) continue;
+      const comp = resolveComponentForAgent(components, record.agent);
+      if (comp === undefined) {
+        throw new RunnerError('config', `no component provided for agent ${record.agent}`);
+      }
+      if (typeof comp !== 'string' && !(comp instanceof Uint8Array) && !(comp instanceof ArrayBuffer)) {
+        throw new RunnerError('config', `task ${record.agent} component must be a .wasm file path or Uint8Array`);
+      }
+      const cacheKey = typeof comp === 'string'
+        ? `path:${path.resolve(comp)}`
+        : `sha:${sha256Hex(comp instanceof Uint8Array ? comp : new Uint8Array(comp))}`;
+      let prepared = preparedByKey.get(cacheKey);
+      if (!prepared) {
+        prepared = await box.prepareReplay({ agent: record.agent, component: comp });
+        preparedByKey.set(cacheKey, prepared);
+      }
+      preparedByAgent.set(record.agent, prepared);
+    }
+
+    for (const { line: lineNum, record } of selected) {
+      const prepared = preparedByAgent.get(record.agent);
+      const reports = recordedReportsOf(record);
+      const base = {
+        line: lineNum,
+        id: record.id,
+        series: record.series,
+        revision: record.revision,
+        key: record.key,
+        agent: record.agent,
+        step: record.step,
+        ...(record.step === 'perform' ? { attempt: record.attempt } : {}),
+        status: 'verified',
+        component_sha256: prepared.componentSha256,
+        recorded_outcome: record.outcome,
+        replayed_outcome: null,
+        inputs_replayed: 0,
+        reports,
+      };
+
+      if (record.component_sha256 && prepared.componentSha256 !== record.component_sha256) {
+        base.status = 'mismatch';
+        base.reason = 'component_sha256_mismatch';
+        base.detail = `recorded component_sha256 ${record.component_sha256} != supplied ${prepared.componentSha256}`;
+      } else {
+        const check = inspectTryInputs(record);
+        if (check.status !== 'ready') {
+          base.status = check.status;
+          base.reason = check.reason;
+          base.detail = check.detail;
+        } else {
+          if (check.redactedResponseHeaders) base.redacted_response_headers = true;
+          const outcome = await prepared.runReplay(record, { decodedInputs: check.decoded, timeout, signal });
+          base.status = outcome.status;
+          base.replayed_outcome = outcome.replayedOutcome;
+          base.inputs_replayed = outcome.inputsReplayed;
+          if (outcome.status !== 'verified') {
+            base.reason = outcome.reason;
+            base.detail = outcome.detail;
+            if (canonicalJson(outcome.replayedReports) !== canonicalJson(reports)) {
+              base.replayed_reports = outcome.replayedReports;
+            }
+          }
+        }
+      }
+
+      if (eventsChecked) {
+        let matchedAll = true;
+        let missingReport = null;
+        for (const rep of reports) {
+          if (rep.outcome !== 'accepted') continue;
+          const repCanon = canonicalJson(rep.payload);
+          const hit = parsedEvents.find(
+            ev => !ev.used && ev.agent === record.agent && ev.event === rep.event && ev.payloadCanonical === repCanon,
+          );
+          if (hit) hit.used = true;
+          else { matchedAll = false; missingReport ??= rep; }
+        }
+        base.events_matched = matchedAll;
+        if (!matchedAll && base.status === 'verified') {
+          base.status = 'mismatch';
+          base.reason = 'events_mismatch';
+          base.detail = `accepted report ${missingReport.event} ${canonicalJson(missingReport.payload)} for ${record.id} is not matched in events.jsonl`;
+        }
+      }
+
+      tries.push(base);
+    }
+  } finally {
+    for (const prepared of preparedByKey.values()) {
+      try { await prepared.dispose?.(); } catch { /* ignore */ }
+    }
+  }
+
+  // When all tries for a checked (agent, revision) were inspected (no line filter),
+  // ensure events.jsonl contains no extra unaccounted events from that agent for that revision.
+  if (eventsChecked && line === undefined) {
+    const lastTryByAgentRev = new Map();
+    for (const entry of tries) {
+      lastTryByAgentRev.set(`${entry.agent}\0${entry.revision}`, entry);
+    }
+    for (const [key, entry] of lastTryByAgentRev.entries()) {
+      const [evAgent, revText] = key.split('\0');
+      const rev = Number(revText);
+      const extra = parsedEvents.find(
+        ev => !ev.used && ev.agent === evAgent && ev.payload.revision === rev,
+      );
+      if (extra) {
+        entry.events_matched = false;
+        if (entry.status === 'verified') {
+          entry.status = 'mismatch';
+          entry.reason = 'events_mismatch';
+          entry.detail = `events.jsonl contains unaccounted event ${extra.event} ${extra.payloadCanonical} for ${evAgent} revision ${rev}`;
+        }
+      }
+    }
+  }
+
+  const verified = tries.filter(t => t.status === 'verified').length;
+  const mismatched = tries.filter(t => t.status === 'mismatch').length;
+  const unreplayable = tries.filter(t => t.status === 'unreplayable').length;
+
+  return {
+    schema: TRY_VERIFY_SCHEMA,
+    ok: mismatched === 0 && unreplayable === 0,
+    checked: tries.length,
+    verified,
+    mismatched,
+    unreplayable,
+    events_checked: eventsChecked,
+    tries,
+  };
+}
+
+export function formatTryVerify(report) {
+  const lines = [];
+  for (const item of report.tries) {
+    const stepLabel = item.step === 'perform' ? `perform#${item.attempt}` : item.step;
+    if (item.status === 'verified') {
+      const reportCount = item.reports.length;
+      const reportWord = reportCount === 1 ? 'report' : 'reports';
+      const evSuffix = report.events_checked ? ' (events matched)' : '';
+      lines.push(
+        `PASS ${item.id} ${stepLabel} (${item.agent}) — ${item.inputs_replayed} inputs replayed, ${reportCount} ${reportWord} matched${evSuffix}`,
+      );
+    } else if (item.status === 'unreplayable') {
+      lines.push(`UNREPLAYABLE ${item.id} ${stepLabel} (${item.agent}) [${item.reason}] — ${item.detail}`);
+    } else {
+      lines.push(`FAIL ${item.id} ${stepLabel} (${item.agent}) [${item.reason}] — ${item.detail}`);
+    }
+  }
+  lines.push(
+    `Verified ${report.verified}/${report.checked} tries (${report.mismatched} mismatched, ${report.unreplayable} unreplayable).`,
+  );
+  return lines.join('\n');
 }
