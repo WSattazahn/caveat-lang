@@ -3040,7 +3040,7 @@ def run_component(_bytes, mode, _req, bridge, _grant):
             eng_dir = root / "eng"
             for folder in (docs_dir, out_dir, eng_dir):
                 folder.mkdir()
-            (docs_dir / "doc.txt").write_text("hello replay\n", encoding="utf-8")
+            (docs_dir / "doc.txt").write_bytes(b"hello replay\n")
             (docs_dir / "blob.bin").write_bytes(b"\x00\x01\x02\xff")
 
             eng = write_test_engine_module(
@@ -3161,6 +3161,8 @@ def run_component(_bytes, mode, req, bridge, _grant):
             self.assertTrue(report["events_checked"])
             self.assertEqual(report["tries"][0]["step"], "perform")
             self.assertEqual(report["tries"][0]["attempt"], 1)
+            self.assertEqual(report["tries"][0]["recorded_outcome"], "returned")
+            self.assertEqual(report["tries"][0]["replayed_outcome"], "returned")
             self.assertTrue(report["tries"][0].get("redacted_response_headers"))
             self.assertTrue(report["tries"][0]["events_matched"])
             self.assertEqual(report["tries"][1]["step"], "lookup")
