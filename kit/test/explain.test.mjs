@@ -557,6 +557,17 @@ on bad reject "nope";
   const extraRows = brief.evidence.filter(e => e.id === 'extra');
   assert.equal(extraRows.length, 2);
   assert.deepEqual(extraRows.map(e => [e.relation, e.claim]).sort(), [['opposes', 'safe'], ['supports', 'fast']]);
+  for (const row of extraRows) {
+    assert.equal(row.sequence, 3);
+    assert.equal(row.event, 'note_extra');
+    assert.equal(Object.hasOwn(row, 'payload'), false);
+  }
+  const findingRow = brief.evidence.find(e => e.id === 'finding');
+  assert.equal(findingRow.sequence, 6);
+  assert.equal(findingRow.event, 'flag');
+  assert.equal(Object.hasOwn(findingRow, 'payload'), false);
+  assert.equal(full.evidence.find(e => e.id === 'finding').sequence, null);
+  assert.equal(full.evidence.find(e => e.id === 'finding').event, null);
 
   // Differing history source_sha256 (including null) and non-empty provenance extras are retained.
   const synthetic = structuredClone(full);
@@ -606,4 +617,100 @@ on bad reject "nope";
     assert.equal(noBrief.status, 2);
     assert.match(noBrief.stderr, /--current requires --brief/);
   });
+});
+
+test('brief explain preserves reveal event/sequence without payload and does not invent missing observers after restore', () => {
+  const source = `agent analyst sends publish;
+agent reviewer sends publish_late;
+agent sensor sends read;
+agent lead sends decide;
+claim safe;
+evidence doc from "audit memo";
+evidence later from "follow-up memo";
+evidence probe from "sensor";
+readings vals from probe limit 8;
+decisions d limit 4;
+event publish note_id min 1 max 999;
+event publish_late note_id min 1 max 999;
+event read v min 0 max 100;
+event decide;
+on publish reveal doc supports safe;
+on publish_late reveal later supports safe;
+on read sample vals = v supports safe;
+on decide commit d because enough using qualified(1, doc);
+`;
+  const send = (session, event, payload, agent) => {
+    const { snapshot: after, ...outcome } = session.dispatch(event, payload, { agent });
+    assert.equal(outcome.outcome, 'accepted', JSON.stringify(outcome));
+    return { event, payload, agent, outcome, sequence: after.sequence, effects: after.effects };
+  };
+
+  const s1 = real.open(source);
+  const traced1 = [
+    send(s1, 'publish', { note_id: 777 }, 'analyst'),
+    send(s1, 'read', { v: 10 }, 'sensor'),
+    send(s1, 'decide', {}, 'lead'),
+  ];
+  const snap1 = s1.snapshot();
+  const saved = s1.save();
+  s1.close();
+
+  const full1 = explain(snap1, traced1);
+  assert.equal(JSON.stringify(explain(snap1, traced1, { brief: false })), JSON.stringify(full1));
+  const fullDoc = full1.evidence.find(e => e.id === 'doc');
+  assert.equal(fullDoc.sequence, null);
+  assert.equal(fullDoc.event, null);
+
+  for (const brief1 of [explain(snap1, traced1, { brief: true }), briefExplanation(full1)]) {
+    const doc = brief1.evidence.find(e => e.id === 'doc');
+    assert.equal(doc.sequence, 1);
+    assert.equal(doc.event, 'publish');
+    assert.equal(doc.agent, 'analyst');
+    assert.equal(Object.hasOwn(doc, 'payload'), false);
+    assert.equal(JSON.stringify(doc).includes('777'), false);
+    const v1 = brief1.evidence.find(e => e.id === 'vals@1');
+    assert.equal(v1.sequence, 2);
+    assert.equal(v1.event, 'read');
+    assert.equal(v1.agent, 'sensor');
+    assert.equal(Object.hasOwn(v1, 'payload'), false);
+  }
+
+  // After restoring from save without earlier traced events, do not invent doc's observer.
+  const s2 = real.restore(source, saved);
+  const restoredEmpty = explain(s2.snapshot(), [], { brief: true });
+  const emptyDoc = restoredEmpty.evidence.find(e => e.id === 'doc');
+  assert.equal(Object.hasOwn(emptyDoc, 'sequence'), false);
+  assert.equal(Object.hasOwn(emptyDoc, 'event'), false);
+  assert.equal(Object.hasOwn(emptyDoc, 'agent'), false);
+  assert.equal(Object.hasOwn(emptyDoc, 'payload'), false);
+
+  const traced2 = [send(s2, 'publish_late', { note_id: 888 }, 'reviewer')];
+  const snap2 = s2.snapshot();
+  s2.close();
+
+  const full2 = explain(snap2, traced2);
+  assert.equal(JSON.stringify(explain(snap2, traced2, { brief: false })), JSON.stringify(full2));
+  assert.equal(full2.evidence.find(e => e.id === 'doc').sequence, null);
+  assert.equal(full2.evidence.find(e => e.id === 'later').sequence, null);
+
+  for (const brief2 of [explain(snap2, traced2, { brief: true }), briefExplanation(full2)]) {
+    const doc = brief2.evidence.find(e => e.id === 'doc');
+    assert.equal(Object.hasOwn(doc, 'sequence'), false);
+    assert.equal(Object.hasOwn(doc, 'event'), false);
+    assert.equal(Object.hasOwn(doc, 'agent'), false);
+    const v1 = brief2.evidence.find(e => e.id === 'vals@1');
+    assert.equal(v1.sequence, 2);
+    assert.equal(v1.event, 'read');
+    const later = brief2.evidence.find(e => e.id === 'later');
+    assert.equal(Object.hasOwn(later, 'payload'), false);
+    assert.equal(JSON.stringify(later).includes('888'), false);
+  }
+  const laterLive = explain(snap2, traced2, { brief: true }).evidence.find(e => e.id === 'later');
+  assert.equal(laterLive.sequence, 4);
+  assert.equal(laterLive.event, 'publish_late');
+  assert.equal(laterLive.agent, 'reviewer');
+  // Unreferenced reveal in direct briefExplanation(full2) without observed map stays omitted, never invented.
+  const laterDirect = briefExplanation(full2).evidence.find(e => e.id === 'later');
+  assert.equal(Object.hasOwn(laterDirect, 'sequence'), false);
+  assert.equal(Object.hasOwn(laterDirect, 'event'), false);
 });

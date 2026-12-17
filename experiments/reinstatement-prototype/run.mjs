@@ -42,6 +42,32 @@ for (const event of ['read', 'worry', 'decide', 'finding', 'audit', 'approve', '
     });
   }
 }
+
+// Verify `decide` is initial-only after audit retraction and a fresh `audit` + `approve` re-establishes @3.
+const retryDecide = session.dispatch('decide', {});
+assert.equal(retryDecide.outcome, 'rejected');
+const retryApprove = session.dispatch('approve', {});
+assert.equal(retryApprove.outcome, 'rejected');
+const afterRefusal = session.snapshot();
+assert.equal(afterRefusal.bindings.auto.status, 'reopened');
+assert.equal(afterRefusal.bindings.gated.status, 'reopened: audit withdrawn');
+assert.equal(afterRefusal.decision_series.auto_signal.current, 'auto_signal@2');
+assert.equal(afterRefusal.decision_series.gated_signal.current, 'gated_signal@2');
+
+const freshAudit = session.dispatch('audit', {});
+assert.equal(freshAudit.outcome, 'accepted', JSON.stringify(freshAudit));
+assert.equal(freshAudit.snapshot.bindings.auto.status, 'in force');
+assert.equal(freshAudit.snapshot.bindings.gated.status, 'reopened: cleared, awaiting approval');
+assert.equal(freshAudit.snapshot.decision_series.auto_signal.current, 'auto_signal@3');
+assert.deepEqual([...freshAudit.snapshot.commitment_grounds['auto_signal@3'].evidence].sort(), ['corvane_audit@2', 'p14@2']);
+assert.deepEqual(freshAudit.snapshot.commitment_grounds['auto_signal@3'].caveats, ['concern']);
+
+const freshApprove = session.dispatch('approve', {});
+assert.equal(freshApprove.outcome, 'accepted', JSON.stringify(freshApprove));
+assert.equal(freshApprove.snapshot.bindings.gated.status, 'in force');
+assert.equal(freshApprove.snapshot.decision_series.gated_signal.current, 'gated_signal@3');
+assert.deepEqual([...freshApprove.snapshot.commitment_grounds['gated_signal@3'].evidence].sort(), ['corvane_audit@2', 'p14@2']);
+assert.deepEqual(freshApprove.snapshot.commitment_grounds['gated_signal@3'].caveats, ['concern']);
 session.close();
 
 const byEvent = Object.fromEntries(milestones.map(m => [m.after, m]));

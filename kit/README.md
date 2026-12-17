@@ -279,7 +279,11 @@ For a smaller machine-readable report, `--json --brief` (from 1.9.0; from code,
 writes compact single-line JSON that omits `observed_by`, journal
 `source_sha256` entries matching the top-level digest, nested `outcome.schema`,
 accepted event outcomes, empty or `null` defaults, and `lineage` equal to
-`grounds`, while attaching each reading's `note` (when present) on
+`grounds`, while preserving the first observing event (`event`, `sequence`, and
+`agent` when present) per evidence ID on `evidence[]` when known from the
+replayed events or snapshot (matching `observed_by`, not every observation;
+without repeating event payloads, and omitted rather than invented after a save
+restore that lacks it) and attaching each reading's `note` (when present) on
 `evidence[].note`. Adding `--current` (`currentOnly: true`, requiring `brief`)
 keeps only each series's current revision and transitively referenced evidence,
 recording `total_revisions` and `total_evidence` when pruned. Without `--brief`,

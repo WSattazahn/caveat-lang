@@ -34,6 +34,13 @@ semantics.
 | `approve` | `@2` in force | `@2` in force (`p14@2`, `corvane_audit`, `concern`); `@1` superseded | `auto_signal@1`, `gated_signal@1` |
 | `retract_audit` | `@2` reopened (`corvane_audit` withdrawn) | `@2` reopened (`corvane_audit` withdrawn) | `auto_signal@1`, `auto_signal@2`, `gated_signal@1`, `gated_signal@2` |
 
+`decide` is **initial-only**: once either series has been committed (or once
+`corvane_finding` has been observed), calling `decide` again is rejected so
+neither series can bypass an audit or `approve` gate after reopening (covered
+by `S04`, where `decide` after `retract_audit` leaves both `@2` revisions
+reopened, and only a fresh `audit` renewing `corvane_audit@2` lets
+`auto_signal@3` commit and `approve` commit `gated_signal@3`).
+
 ## Run
 
 ```sh

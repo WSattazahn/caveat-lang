@@ -5,6 +5,21 @@
 export const MAX_RECORDED_ERROR_BYTES = 1024;
 export const MAX_TRY_ERROR_BYTES = 4096;
 
+/**
+ * Closed catalog of stable error codes and fixed, safe messages written to
+ * `try-inputs.jsonl` when a boxed try ends with `outcome === 'error'`.
+ * Default recording never reads or writes arbitrary exception text.
+ */
+export const TRY_ERROR_MESSAGES = Object.freeze({
+  task_error: 'boxed task failed',
+  box_stopped: 'boxed task stopped unexpectedly',
+  box_protocol_error: 'boxed task returned a malformed host message',
+  box_aborted: 'boxed task was aborted',
+  box_error: 'boxed task worker failed',
+});
+
+export const VALID_TRY_ERROR_CODES = new Set(Object.keys(TRY_ERROR_MESSAGES));
+
 const MAX_RAW_ERROR_CHARS = 32_768;
 const UTF8_ENCODER = new TextEncoder();
 const CAMEL_BOUNDARY = /([a-z0-9])([A-Z])/g;
@@ -132,9 +147,47 @@ function truncateUtf8(text, maxBytes) {
 }
 
 /**
+ * Classifies a caught boxed-try error strictly from structural markers — never
+ * from `error.message` or string coercion — so arbitrary exception text cannot
+ * leak into `error_code` or the default `error` message.
+ */
+export function classifyTryError(error) {
+  if (error && typeof error === 'object') {
+    const tagged = error.tryErrorCode;
+    if (typeof tagged === 'string' && Object.hasOwn(TRY_ERROR_MESSAGES, tagged)) {
+      return tagged;
+    }
+    if (error.name === 'AbortError' || (error.name === 'RunnerError' && error.kind === 'aborted')) {
+      return 'box_aborted';
+    }
+  }
+  return 'task_error';
+}
+
+/**
+ * Builds the `caveat-try-inputs/0.1` diagnostic fields for `outcome === 'error'`.
+ * By default (`includeMessage: false`), returns only `{ error_code, error }`
+ * using the fixed safe catalog above. When `includeMessage: true` (explicit
+ * opt-in), also attaches bounded, best-effort-redacted `error_detail` (and
+ * `error_detail_truncated: true` when clipped).
+ */
+export function formatTryErrorRecord(error, { includeMessage = false, dirs = [] } = {}) {
+  const code = classifyTryError(error);
+  const out = { error_code: code, error: TRY_ERROR_MESSAGES[code] };
+  if (includeMessage) {
+    const detail = formatTryError(error, dirs);
+    if (detail) {
+      out.error_detail = detail.error;
+      if (detail.error_truncated) out.error_detail_truncated = true;
+    }
+  }
+  return out;
+}
+
+/**
  * Formats a caught error from a failed boxed try (`outcome === 'error'`) into a
- * single-line, redacted, host-path-scrubbed UTF-8 string capped at 1 KiB.
- * Returns `null` when the error yields no non-whitespace message.
+ * single-line, best-effort-redacted, host-path-scrubbed UTF-8 string capped at
+ * 1 KiB. Returns `null` when the error yields no non-whitespace message.
  */
 export function formatTryError(error, dirs = []) {
   let raw = '';

@@ -415,6 +415,43 @@ on ping set tick = tick + 1;
   } finally { assert.equal(await client.close(), 0); }
 });
 
+test('MCP brief caveat_explain and caveat_dispatch keep reveal event/sequence without payload and omit prior observers after restore', async () => {
+  const prog = `claim safe;
+evidence early from "memo 1";
+evidence late from "memo 2";
+decisions d limit 4;
+event pub_early code min 1 max 999;
+event pub_late code min 1 max 999;
+event decide;
+on pub_early reveal early supports safe;
+on pub_late reveal late supports safe;
+on decide commit d because enough using qualified(1, early);
+`;
+  const client = connection();
+  try {
+    await client.initialize();
+    const evs1 = [{ event: 'pub_early', payload: { code: 701 } }, { event: 'decide' }];
+    client.send(call(1, 'caveat_explain', { source: prog, events: evs1, brief: true }));
+    const ex = (await client.wait(1)).result.structuredContent.report;
+    const exEarly = ex.evidence.find(e => e.id === 'early');
+    assert.deepEqual(exEarly, { id: 'early', relation: 'supports', claim: 'safe', sequence: 1, event: 'pub_early' });
+
+    client.send(call(2, 'caveat_dispatch', { source: prog, events: evs1, brief: true }));
+    const d1 = (await client.wait(2)).result.structuredContent.report;
+    assert.deepEqual(d1.evidence.find(e => e.id === 'early'), { id: 'early', relation: 'supports', claim: 'safe', sequence: 1, event: 'pub_early' });
+
+    client.send(call(3, 'caveat_dispatch', { source: prog, save: d1.save, events: [{ event: 'pub_late', payload: { code: 702 } }], brief: true }));
+    const d2 = (await client.wait(3)).result.structuredContent.report;
+    const d2Early = d2.evidence.find(e => e.id === 'early');
+    assert.equal(Object.hasOwn(d2Early, 'sequence'), false);
+    assert.equal(Object.hasOwn(d2Early, 'event'), false);
+    assert.equal(Object.hasOwn(d2Early, 'payload'), false);
+    const d2Late = d2.evidence.find(e => e.id === 'late');
+    assert.deepEqual(d2Late, { id: 'late', relation: 'supports', claim: 'safe', sequence: 3, event: 'pub_late' });
+    assert.equal(JSON.stringify(d2Late).includes('702'), false);
+  } finally { assert.equal(await client.close(), 0); }
+});
+
 test('caveat_dispatch takes a module binding reading over MCP and returns a save that names it (D094)', async () => {
   const fixture = name => readFileSync(new URL(`../../runtime/tests/fixtures/module-bindings/${name}`, import.meta.url), 'utf8');
   const collision = fixture('collision.bundle');

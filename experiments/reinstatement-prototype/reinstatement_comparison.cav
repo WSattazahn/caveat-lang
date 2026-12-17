@@ -12,6 +12,7 @@ renewable p14 limit 16;
 
 evidence corvane_finding from "journal: Corvane data not to be relied on";
 evidence corvane_audit from "audit: the 2019-2021 Corvane extract is sound";
+renewable corvane_audit limit 16;
 evidence audit_retraction from "review: Corvane audit omitted source rows";
 
 # Workaround for missing `reinstate` caveat inheritance: `renew` drops caveats
@@ -37,9 +38,14 @@ on worry when withdrawn(p14) reject "p14 is withdrawn.";
 on worry qualify p14 with concern;
 on worry set had_concern = 1;
 
+# Initial decision only: once either series has been committed (even if later
+# reopened), re-entry must go through `audit` (and `approve` for gated_signal),
+# never back through `decide` without an in-force audit.
 on decide when not observed(p14) or withdrawn(p14) reject "p14 is unavailable.";
-on decide when committed(auto_signal) and not reopened(auto_signal) reject "auto_signal already in force.";
-on decide when committed(gated_signal) and not reopened(gated_signal) reject "gated_signal already in force.";
+on decide when committed(auto_signal) or committed(gated_signal)
+    reject "Initial decision already made; use audit or approve after reopening.";
+on decide when observed(corvane_finding)
+    reject "Initial decision must precede finding; use audit or approve after reopening.";
 on decide commit auto_signal because enough using qualified(1, p14);
 on decide commit gated_signal because enough using qualified(1, p14);
 
@@ -53,15 +59,18 @@ on finding when committed(gated_signal) and not reopened(gated_signal) and rests
     reopen gated_signal because corvane_finding;
 
 # Audit clears p14: approximate `reinstate p14 because corvane_audit`.
+# Also accepts a fresh audit (renewing corvane_audit) when a previous audit was
+# withdrawn, without letting `decide` bypass the audit/approval path.
 on audit when not observed(p14) reject "p14 not yet observed.";
-on audit when not withdrawn(p14) reject "p14 is not withdrawn.";
-on audit when observed(corvane_audit) and withdrawn(corvane_audit) reject "corvane_audit is withdrawn.";
+on audit when not withdrawn(p14) and (not observed(corvane_audit) or not withdrawn(corvane_audit))
+    reject "p14 is not awaiting audit clearance.";
+on audit when observed(corvane_audit) and withdrawn(corvane_audit) renew corvane_audit;
 on audit reveal corvane_audit;
-on audit renew p14;
-on audit reveal p14 supports harm;
-on audit when had_concern == 1 qualify p14 with concern;
-# Stance 1: auto-re-commit a new revision resting on both p14@2 and corvane_audit.
-# The old revision (@1) stays reopened with its frozen basis.
+on audit when withdrawn(p14) renew p14;
+on audit when not observed(p14) reveal p14 supports harm;
+on audit when had_concern == 1 and not carries(p14, concern) qualify p14 with concern;
+# Stance 1: auto-re-commit a new revision resting on both p14 and corvane_audit.
+# The prior revision stays superseded with its frozen basis.
 on audit when committed(auto_signal) and reopened(auto_signal)
     commit auto_signal because enough using qualified(qualified(1, p14), corvane_audit);
 

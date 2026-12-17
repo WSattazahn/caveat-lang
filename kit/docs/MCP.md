@@ -148,8 +148,13 @@ this call's events (named in `explainSchema`), plus `restored` (whether a save
 was restored) and `save`. Its `events` list only this call's events. With
 `brief: true`, the report drops `observed_by`, repeated `source_sha256`, nested
 `outcome.schema`, accepted event outcomes, empty or `null` defaults and
-`lineage` equal to `grounds`, and attaches each reading's `note` (when present)
-on `evidence[].note`; `currentOnly: true` (requiring `brief: true`) also prunes
+`lineage` equal to `grounds`, preserves the first observing event (`event`,
+`sequence`, and `agent` when present) per evidence ID on `evidence[]` whenever
+known from the snapshot or this call's events (matching `observed_by`, not every
+observation; without repeating payloads, and omitted rather than invented for
+`reveal`ed evidence from before a restored save), and attaches each reading's
+`note` (when present) on `evidence[].note`;
+`currentOnly: true` (requiring `brief: true`) also prunes
 superseded revisions untouched by this call and unreferenced evidence, adding
 `total_revisions` and `total_evidence` when pruned. In the full report, for a
 reading observed in an earlier call, `observed_by` names the reading with

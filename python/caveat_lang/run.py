@@ -18,7 +18,7 @@ from typing import Any, Callable, Dict, List, Literal, Optional, Set, Tuple, Uni
 from . import RunnerError
 from ._box import (
     TRY_VERIFY_SCHEMA,
-    _format_try_error,
+    _format_try_error_record,
     create_wasmtime_box,
     format_try_verify,
     parse_try_inputs,
@@ -705,11 +705,13 @@ class Runner:
         box: Any = None,
         protected_paths: Optional[Dict[str, Any]] = None,
         record_try_inputs: bool = False,
+        record_try_error_messages: bool = False,
         on_error: Optional[ErrorHandler] = None,
     ) -> None:
         self._source = source
         self._on_error = on_error
         self._record_try_inputs = record_try_inputs
+        self._record_try_error_messages = record_try_error_messages
         self._store = store
         self._agent = agent
         self._digest = source_digest(source)
@@ -1309,15 +1311,22 @@ class Runner:
                     meta["request"] = recorded_box_request
                     meta["outcome"] = outcome_name
                     if outcome_name == "error":
-                        raw_grant_dirs = (
-                            (prepared_grant.get("dirs") or ())
-                            if isinstance(prepared_grant, Mapping)
-                            else (getattr(prepared_grant, "dirs", ()) or ())
+                        scrub_dirs: Sequence[Any] = ()
+                        if self._record_try_error_messages:
+                            raw_grant_dirs = (
+                                (prepared_grant.get("dirs") or ())
+                                if isinstance(prepared_grant, Mapping)
+                                else (getattr(prepared_grant, "dirs", ()) or ())
+                            )
+                            resolved_dirs = getattr(task.prepared, "_resolved_dirs", ()) or ()
+                            scrub_dirs = (*resolved_dirs, *raw_grant_dirs)
+                        meta.update(
+                            _format_try_error_record(
+                                outcome_error,
+                                include_message=self._record_try_error_messages,
+                                dirs=scrub_dirs,
+                            )
                         )
-                        resolved_dirs = getattr(task.prepared, "_resolved_dirs", ()) or ()
-                        formatted_error = _format_try_error(outcome_error, (*resolved_dirs, *raw_grant_dirs))
-                        if formatted_error is not None:
-                            meta.update(formatted_error)
                     line = _TryInputRecorder._dump_json(try_recorder.finish(meta))
                     try:
                         with self._try_input_lock:
@@ -1940,6 +1949,7 @@ def open_runner(
     box: Any = None,
     protected_paths: Optional[Mapping[str, Any]] = None,
     record_try_inputs: bool = False,
+    record_try_error_messages: bool = False,
     on_error: Optional[ErrorHandler] = None,
 ) -> Runner:
     """Open a Caveat task runner on ``store`` with the event log and single-writer lock.
@@ -1959,6 +1969,10 @@ def open_runner(
         raise TypeError("on_error must be callable")
     if not isinstance(record_try_inputs, bool):
         raise RunnerError("config", "record_try_inputs must be a bool")
+    if not isinstance(record_try_error_messages, bool):
+        raise RunnerError("config", "record_try_error_messages must be a bool")
+    if record_try_error_messages and not record_try_inputs:
+        raise RunnerError("config", "record_try_error_messages requires record_try_inputs=True")
     if (
         not isinstance(flush_retry_delay, (int, float))
         or isinstance(flush_retry_delay, bool)
@@ -2064,6 +2078,7 @@ def open_runner(
             box=box,
             protected_paths=merged_protected,
             record_try_inputs=record_try_inputs,
+            record_try_error_messages=record_try_error_messages,
             on_error=on_error,
         )
     except BaseException:
