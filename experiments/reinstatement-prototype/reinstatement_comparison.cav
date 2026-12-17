@@ -1,0 +1,96 @@
+scene "Side-by-side comparison of two decision stances after withdrawn evidence is cleared: auto-re-commit a new revision vs require a fresh approval gate.";
+
+# Approximate Reinstatement 0.1 on today's runtime using renewable evidence,
+# manual caveat tracking, and explicit audit grounding. See README.md for the
+# three exact places where this workaround falls short of true `reinstate`.
+
+claim harm;
+caveat concern consequence material;
+
+evidence p14 from "P14 cohort: liver injury HR 1.9";
+renewable p14 limit 16;
+
+evidence corvane_finding from "journal: Corvane data not to be relied on";
+evidence corvane_audit from "audit: the 2019-2021 Corvane extract is sound";
+evidence audit_retraction from "review: Corvane audit omitted source rows";
+
+# Workaround for missing `reinstate` caveat inheritance: `renew` drops caveats
+# added by `qualify`, so the program must remember them by hand.
+state had_concern = 0;
+
+decisions auto_signal limit 8;
+decisions gated_signal limit 8;
+
+event read;
+event worry;
+event decide;
+event finding;
+event audit;
+event approve;
+event retract_audit;
+
+on read when observed(p14) reject "p14 already observed.";
+on read reveal p14 supports harm;
+
+on worry when not observed(p14) reject "p14 not yet observed.";
+on worry when withdrawn(p14) reject "p14 is withdrawn.";
+on worry qualify p14 with concern;
+on worry set had_concern = 1;
+
+on decide when not observed(p14) or withdrawn(p14) reject "p14 is unavailable.";
+on decide when committed(auto_signal) and not reopened(auto_signal) reject "auto_signal already in force.";
+on decide when committed(gated_signal) and not reopened(gated_signal) reject "gated_signal already in force.";
+on decide commit auto_signal because enough using qualified(1, p14);
+on decide commit gated_signal because enough using qualified(1, p14);
+
+on finding when not observed(p14) reject "p14 not yet observed.";
+on finding when withdrawn(p14) reject "p14 already withdrawn.";
+on finding reveal corvane_finding;
+on finding withdraw p14 because corvane_finding;
+on finding when committed(auto_signal) and not reopened(auto_signal) and rests_on_withdrawn(auto_signal)
+    reopen auto_signal because corvane_finding;
+on finding when committed(gated_signal) and not reopened(gated_signal) and rests_on_withdrawn(gated_signal)
+    reopen gated_signal because corvane_finding;
+
+# Audit clears p14: approximate `reinstate p14 because corvane_audit`.
+on audit when not observed(p14) reject "p14 not yet observed.";
+on audit when not withdrawn(p14) reject "p14 is not withdrawn.";
+on audit when observed(corvane_audit) and withdrawn(corvane_audit) reject "corvane_audit is withdrawn.";
+on audit reveal corvane_audit;
+on audit renew p14;
+on audit reveal p14 supports harm;
+on audit when had_concern == 1 qualify p14 with concern;
+# Stance 1: auto-re-commit a new revision resting on both p14@2 and corvane_audit.
+# The old revision (@1) stays reopened with its frozen basis.
+on audit when committed(auto_signal) and reopened(auto_signal)
+    commit auto_signal because enough using qualified(qualified(1, p14), corvane_audit);
+
+# Stance 2: gated_signal stays reopened until an explicit approval commits @2.
+on approve when not committed(gated_signal) or not reopened(gated_signal) reject "gated_signal is not awaiting approval.";
+on approve when withdrawn(p14) or not observed(corvane_audit) or withdrawn(corvane_audit) reject "clearance is not in force.";
+on approve commit gated_signal because enough using qualified(qualified(1, p14), corvane_audit);
+
+# If the audit is later withdrawn, `rests_on_withdrawn` flags @2 on both series
+# because corvane_audit is recorded in @2's grounds.
+on retract_audit when not observed(corvane_audit) reject "corvane_audit not yet observed.";
+on retract_audit when withdrawn(corvane_audit) reject "corvane_audit already withdrawn.";
+on retract_audit reveal audit_retraction;
+on retract_audit withdraw corvane_audit because audit_retraction;
+on retract_audit when committed(auto_signal) and not reopened(auto_signal) and rests_on_withdrawn(auto_signal)
+    reopen auto_signal because audit_retraction;
+on retract_audit when committed(gated_signal) and not reopened(gated_signal) and rests_on_withdrawn(gated_signal)
+    reopen gated_signal because audit_retraction;
+
+bind auto.status = "none";
+bind auto.status = "in force" when committed(auto_signal) and not reopened(auto_signal);
+bind auto.status = "reopened" when reopened(auto_signal);
+bind auto.rests_on_withdrawn = 0;
+bind auto.rests_on_withdrawn = 1 when committed(auto_signal) and rests_on_withdrawn(auto_signal);
+
+bind gated.status = "none";
+bind gated.status = "in force" when committed(gated_signal) and not reopened(gated_signal);
+bind gated.status = "reopened: p14 withdrawn" when reopened(gated_signal) and withdrawn(p14);
+bind gated.status = "reopened: cleared, awaiting approval" when reopened(gated_signal) and not withdrawn(p14) and observed(corvane_audit) and not withdrawn(corvane_audit);
+bind gated.status = "reopened: audit withdrawn" when reopened(gated_signal) and observed(corvane_audit) and withdrawn(corvane_audit);
+bind gated.rests_on_withdrawn = 0;
+bind gated.rests_on_withdrawn = 1 when committed(gated_signal) and rests_on_withdrawn(gated_signal);

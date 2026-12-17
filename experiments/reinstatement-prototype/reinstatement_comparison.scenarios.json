@@ -1,0 +1,94 @@
+{
+  "schema": "caveat-scenarios/0.1",
+  "source": "reinstatement_comparison.cav",
+  "scenarios": [
+    {
+      "id": "S01",
+      "title": "Auto-re-commit vs fresh gate across withdrawal, audit clearance, approval, and later audit retraction",
+      "steps": [
+        { "send": "read" },
+        { "send": "worry" },
+        { "send": "decide" },
+        {
+          "expect": {
+            "/bindings/auto/status": "in force",
+            "/bindings/gated/status": "in force",
+            "/commitment_grounds/auto_signal@1": { "evidence": ["p14"], "caveats": ["concern"] },
+            "/commitment_grounds/gated_signal@1": { "evidence": ["p14"], "caveats": ["concern"] }
+          }
+        },
+        { "send": "finding" },
+        {
+          "expect": {
+            "/bindings/auto/status": "reopened",
+            "/bindings/auto/rests_on_withdrawn": 1,
+            "/bindings/gated/status": "reopened: p14 withdrawn",
+            "/bindings/gated/rests_on_withdrawn": 1,
+            "/commitment_grounds/auto_signal@1": { "evidence": ["p14"], "caveats": ["concern"] },
+            "/commitment_grounds/gated_signal@1": { "evidence": ["p14"], "caveats": ["concern"] }
+          }
+        },
+        { "send": "audit" },
+        {
+          "expect": {
+            "/bindings/auto/status": "in force",
+            "/bindings/auto/rests_on_withdrawn": 0,
+            "/bindings/gated/status": "reopened: cleared, awaiting approval",
+            "/bindings/gated/rests_on_withdrawn": 1,
+            "/decision_series/auto_signal/current": "auto_signal@2",
+            "/decision_series/gated_signal/current": "gated_signal@1",
+            "/commitment_grounds/auto_signal@2/evidence": { "$set": ["p14@2", "corvane_audit"] },
+            "/commitment_grounds/auto_signal@2/caveats": ["concern"]
+          }
+        },
+        { "send": "approve" },
+        {
+          "expect": {
+            "/bindings/gated/status": "in force",
+            "/bindings/gated/rests_on_withdrawn": 0,
+            "/decision_series/gated_signal/current": "gated_signal@2",
+            "/commitment_grounds/gated_signal@2/evidence": { "$set": ["p14@2", "corvane_audit"] },
+            "/commitment_grounds/gated_signal@2/caveats": ["concern"]
+          }
+        },
+        { "send": "retract_audit" },
+        {
+          "expect": {
+            "/bindings/auto/status": "reopened",
+            "/bindings/auto/rests_on_withdrawn": 1,
+            "/bindings/gated/status": "reopened: audit withdrawn",
+            "/bindings/gated/rests_on_withdrawn": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "S02",
+      "title": "Audit is refused while p14 is not withdrawn, and approve is refused before clearance",
+      "steps": [
+        { "send": "read" },
+        { "send": "decide" },
+        { "send": "audit", "rejected": "p14 is not withdrawn." },
+        { "send": "approve", "rejected": "gated_signal is not awaiting approval." },
+        { "send": "finding" },
+        { "send": "approve", "rejected": "clearance is not in force." }
+      ]
+    },
+    {
+      "id": "S03",
+      "title": "Without an expression of concern, p14@2 carries no caveat",
+      "steps": [
+        { "send": "read" },
+        { "send": "decide" },
+        { "send": "finding" },
+        { "send": "audit" },
+        {
+          "expect": {
+            "/commitment_grounds/auto_signal@2/evidence": { "$set": ["p14@2", "corvane_audit"] },
+            "/commitment_grounds/auto_signal@2/caveats": []
+          }
+        }
+      ]
+    }
+  ]
+}

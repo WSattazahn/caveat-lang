@@ -67,13 +67,18 @@ on decide commit liver_signal because enough
 ```
 
 After `read, worry, finding, decide, audit, decide`, `liver_signal@1` is 0
-and rests on the withdrawn `p14@1`. `liver_signal@2` is 1 and rests on
+and rests on the withdrawn `p14` (the first occurrence of declared evidence is
+the evidence itself, not `p14@1`, as in [Renewal 0.1](caveat-renewal-0.1.md);
+`occurrence(p14, 1)` names it). `liver_signal@2` is 1 and rests on
 `p14@2` and `corvane_audit`. It carries `concern`, because the expression
-of concern was about the study, and the study is what came back. `explain`
-prints:
+of concern was about the study, and the study is what came back. Because line
+63 checks `occurrence(p14, 1)`, that rule matches only the first round trip;
+a program expecting repeated withdraw-and-reinstate cycles matches the relevant
+occurrence, a round-trip counter, or `reinstated(p14)` on its reopen rule.
+`explain` prints:
 
 ```text
-  p14@1 supports harm  caveats: concern, withdrawn  withdrawn at #3 because corvane_finding
+  p14 supports harm  caveats: concern, withdrawn  withdrawn at #3 because corvane_finding
   p14@2 supports harm  caveats: concern  reinstated at #5 because corvane_audit
 ```
 
@@ -115,8 +120,10 @@ event is refused as `evaluation/unobserved_evidence`, as `withdraw` is.
 Otherwise, as part of the event's transaction:
 
 1. **A new occurrence.** The target gains a new occurrence `E@k+1`, numbered
-   after its latest one. It is the current occurrence from then on, as after
-   a `renew`, and every rule and binding that names the evidence means it.
+   after its latest one (the first occurrence is `E` itself, so the first
+   reinstatement makes `E@2`, then `E@3`). It is the current occurrence from
+   then on, as after a `renew`, and every rule and binding that names the
+   evidence means it.
 2. **The same observation, observed now.** The new occurrence is observed at
    once, at this event. It takes the withdrawn occurrence's claim relation
    (`supports` or `opposes` and its claim) and every caveat on it except
@@ -133,7 +140,8 @@ Otherwise, as part of the event's transaction:
    withdraws `p14` again. A program that wants both writes
    `withdraw p14 because …` in the same rule.
 4. **A record.** The session's `reinstatements` gains
-   `{evidence, occurrence, because, sequence, event}`.
+   `{evidence, occurrence, because, sequence, event}` (plus `agent` when the
+   event names one, per [Agents 0.1](caveat-agents-0.1.md)).
 5. **Nothing recorded changes.** The withdrawn occurrence keeps its
    withdrawal, its relations and its caveats. Every decision made on it, or
    made while it was out, keeps its frozen basis, grounds and caveats. The
@@ -150,13 +158,52 @@ ones to reopen. They read the withdrawn occurrence, and
 `in_basis(D, occurrence(E, N))` ([In Basis 0.1](caveat-in-basis-0.1.md))
 finds them by that occurrence. The example above uses it.
 
+### Decisions after reinstatement: three stances
+
+When evidence behind an already-reopened decision is withdrawn and then
+reinstated, a policy has three distinct options — two authored, one forbidden
+by Caveat's invariants:
+
+1. **Auto-re-commit a new revision (authored).** On the clearing event, the
+   program runs `reinstate` and immediately commits `D@k+1` (appropriate when
+   policy trusts the audit alone). `D@k` stays reopened with its frozen basis;
+   `D@k+1` carries both `E@m` and `reason` in its grounds (plus any inherited
+   caveats), so withdrawing `reason` later still trips `rests_on_withdrawn(D)`.
+2. **Require a fresh gate (authored).** On the clearing event, the program runs
+   `reinstate` and leaves `D@k` reopened (or reopens a decision made while `E`
+   was out) until a separate approval or decision event commits `D@k+1`.
+3. **Never auto-resurrect the old revision (forbidden).** The runtime never
+   flips `D@k` back to `in force` in place. Doing so would break `D@k`'s frozen
+   basis and hide its new dependence on `reason`, leaving `D@k` silently in
+   force if `reason` were later withdrawn.
+
+A runnable comparison of stances 1 and 2 on today's runtime (using `renewable`
+and explicit re-qualification to approximate `reinstate` before any runtime
+change) lives in
+[`experiments/reinstatement-prototype/`](../experiments/reinstatement-prototype/README.md).
+
+### Interaction with Evidence Triggers 0.1
+
+Under [Evidence Triggers 0.1](caveat-evidence-triggers-0.1.md), a series may
+declare `reopened by any evidence supporting|opposing|on CLAIM`, which fires on
+a first-time `reveal` with a matching stance (including a `renew`ed occurrence
+when revealed). A `reinstate` is **not** a `reveal` and does **not** fire
+evidence triggers automatically, even though it observes `E@k+1` and carries
+forward the withdrawn occurrence's stance. That keeps "Nothing reopens by
+itself" consistent with withdrawal and lets the author choose which decisions
+reopen on reinstatement (see Question 4 below).
+
 ### Limit
 
 A target that is declared `renewable … limit N` shares that limit: a
 reinstatement is an occurrence, and one past the limit refuses the event as
-`limit/renewal_limit`, as `renew` does. Evidence that is not renewable may be
-reinstated up to 16 times. Each reinstatement needs a withdrawal before it,
-so the limit counts real round trips, not repeats.
+`limit/renewal_limit`, as `renew` does. A target declared `renewable … window N`
+likewise shares its window with `reinstate`. As in
+[Renewal 0.1](caveat-renewal-0.1.md), a `reinstate` that would create a name
+already declared as evidence, a claim, a caveat or a commitment (such as
+`foo@2` beside `foo`) is refused as `limit/renewal_limit`. Evidence that is not
+renewable may be reinstated up to 16 times. Each reinstatement needs a
+withdrawal before it, so the limit counts real round trips, not repeats.
 
 ## Predicates
 
@@ -176,7 +223,7 @@ series nothing reopens. A program that reinstates evidence and has no rule
 that reopens on its reason gets no warning, because whether a decision made
 without the evidence must be decided again is the author's call.
 
-## Snapshot and save
+## Snapshot, save and explain
 
 The snapshot lists `reinstatements`, in the order they happened. A save holds
 the same list and leaves it out when it is empty, so a save made before this
@@ -190,6 +237,12 @@ profile restores with none, byte for byte. Restoring refuses a list that:
 - disagrees with the graph: every reinstated occurrence needs the relations
   and caveats step 2 gives it, and no others;
 - appears in a program that has no `reinstate` effect.
+
+Once implemented, `explain` reports (and compact brief projections of them) may
+record `reinstated_as: E@k+1` on the withdrawn occurrence alongside the
+reinstatement record on `E@k+1` (omitted when absent so reports of programs
+without `reinstate` stay unchanged), letting reviewers distinguish "still
+retracted" from "cleared, awaiting a fresh decision".
 
 ## Not in this profile
 
@@ -246,3 +299,11 @@ each one changes what programs mean:
    new occurrence carry `withdrawn` from step 3 at once. That loads more
    programs but hides the mistake.
 3. **The limit for evidence that is not renewable.** Recommended: 16.
+4. **Interaction with Evidence Triggers 0.1.** Recommended: `reinstate` is not
+   a `reveal` and fires no `reopened by any evidence …` trigger, matching
+   [Evidence Triggers 0.1](caveat-evidence-triggers-0.1.md) ("Not in this
+   profile") and "Nothing reopens by itself". The alternative is to treat a
+   reinstatement with a stance like a renewed `reveal` and fire matching
+   triggers automatically, which would reopen decisions made while the evidence
+   was out without an explicit rule, at the cost of also firing on decisions
+   whose policy did not depend on the withdrawal.
