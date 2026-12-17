@@ -3020,7 +3020,10 @@ def run_component(_bytes, mode, _req, bridge, _grant):
                 'Authorization: Bearer eyJtok123, X-Goog-Api-Key: AIzaSecret, api_key=sk_1, '
                 '{"password":"p1"}, Bearer standaloneTok, key: revision'
             )
-            (err_rec,) = run_case("_ti_err_redact", f"bridge.waiting(); raise RuntimeError({msg!r})")
+            err_recs = run_case("_ti_err_redact", f"bridge.waiting(); raise RuntimeError({msg!r})")
+            self.assertEqual([r["step"] for r in err_recs], ["perform", "lookup"])
+            self.assertNotIn("error", err_recs[1])
+            err_rec = err_recs[0]
             self.assertEqual(err_rec["outcome"], "error")
             self.assertFalse(err_rec["truncated"])
             self.assertNotIn("error_truncated", err_rec)
@@ -3040,12 +3043,12 @@ def run_component(_bytes, mode, _req, bridge, _grant):
             self.assertIn("Bearer [REDACTED]", err_rec["error"])
             self.assertIn("key: revision", err_rec["error"])
 
-            (empty_rec,) = run_case("_ti_err_empty", "raise RuntimeError('   \\n\\t  ')")
+            empty_rec = run_case("_ti_err_empty", "raise RuntimeError('   \\n\\t  ')")[0]
             self.assertEqual(empty_rec["outcome"], "error")
             self.assertNotIn("error", empty_rec)
             self.assertNotIn("error_truncated", empty_rec)
 
-            (long_rec,) = run_case("_ti_err_long", "raise RuntimeError('\\U0001F680' * 300)")
+            long_rec = run_case("_ti_err_long", "raise RuntimeError('\\U0001F680' * 300)")[0]
             self.assertEqual(long_rec["outcome"], "error")
             self.assertEqual(len(long_rec["error"].encode("utf-8")), 1024)
             self.assertEqual(len(long_rec["error"]), 256)
