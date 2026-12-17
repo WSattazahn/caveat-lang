@@ -45,7 +45,7 @@ import {
   validateTaskComponent,
 } from './box.mjs';
 import { RunnerError, TRY_INPUTS_SCHEMA } from './run.mjs';
-import { MAX_TRY_ERROR_BYTES, recordedHttpUrl, redactHeaders } from './try-redact.mjs';
+import { MAX_TRY_ERROR_BYTES, VALID_TRY_ERROR_CODES, recordedHttpUrl, redactHeaders } from './try-redact.mjs';
 
 export const TRY_VERIFY_SCHEMA = 'caveat-try-verify/0.1';
 
@@ -200,6 +200,12 @@ function validateTryRecord(record, lineNum) {
     fail('request.grounds must be an array of { name, value, note } entries');
   }
   if (!VALID_TRY_OUTCOMES.has(record.outcome)) fail(`unsupported outcome ${JSON.stringify(record.outcome)}`);
+  if (Object.hasOwn(record, 'error_code')) {
+    if (record.outcome !== 'error') fail('error_code is only allowed when outcome is error');
+    if (typeof record.error_code !== 'string' || !VALID_TRY_ERROR_CODES.has(record.error_code)) {
+      fail(`unsupported error_code ${JSON.stringify(record.error_code)}`);
+    }
+  }
   if (Object.hasOwn(record, 'error')) {
     if (record.outcome !== 'error') fail('error is only allowed when outcome is error');
     if (typeof record.error !== 'string' || !record.error) fail('error must be a non-empty string');
@@ -207,9 +213,19 @@ function validateTryRecord(record, lineNum) {
       fail(`error exceeds ${MAX_TRY_ERROR_BYTES} bytes`);
     }
   }
+  if (Object.hasOwn(record, 'error_detail')) {
+    if (record.outcome !== 'error') fail('error_detail is only allowed when outcome is error');
+    if (typeof record.error_detail !== 'string' || !record.error_detail) fail('error_detail must be a non-empty string');
+    if (Buffer.byteLength(record.error_detail, 'utf8') > MAX_TRY_ERROR_BYTES) {
+      fail(`error_detail exceeds ${MAX_TRY_ERROR_BYTES} bytes`);
+    }
+  }
+  if (Object.hasOwn(record, 'error_detail_truncated')) {
+    if (typeof record.error_detail_truncated !== 'boolean') fail('error_detail_truncated must be a boolean');
+    if (!Object.hasOwn(record, 'error_detail')) fail('error_detail_truncated requires error_detail');
+  }
   if (Object.hasOwn(record, 'error_truncated')) {
-    if (typeof record.error_truncated !== 'boolean') fail('error_truncated must be a boolean');
-    if (!Object.hasOwn(record, 'error')) fail('error_truncated requires error');
+    fail('error_truncated is not supported; use error_detail_truncated with error_detail');
   }
   if (typeof record.truncated !== 'boolean') fail('truncated must be a boolean');
   if (!Array.isArray(record.inputs)) fail('inputs must be an array');
@@ -1961,15 +1977,24 @@ export function createJcoBox({
             };
             worker.once('message', message => {
               ended = true;
-              if (typeof message?.error === 'string') failure = new Error(message.error);
+              if (typeof message?.error === 'string') {
+                failure = new Error(message.error);
+                Object.defineProperty(failure, 'tryErrorCode', { value: 'task_error', enumerable: false, configurable: true });
+              }
               worker.terminate().catch(() => {}).finally(finish);
             });
             worker.once('error', error => {
-              if (!ended) failure ??= error instanceof Error ? error : new Error(String(error));
+              if (!ended && failure === null) {
+                failure = error instanceof Error ? error : new Error(String(error));
+                try { Object.defineProperty(failure, 'tryErrorCode', { value: 'box_error', enumerable: false, configurable: true }); } catch { /* frozen error */ }
+              }
               finish();
             });
             worker.once('exit', code => {
-              if (!ended && !terminated) failure ??= new Error(`the box worker stopped (exit code ${code}) before the try ended`);
+              if (!ended && !terminated && failure === null) {
+                failure = new Error(`the box worker stopped (exit code ${code}) before the try ended`);
+                Object.defineProperty(failure, 'tryErrorCode', { value: 'box_stopped', enumerable: false, configurable: true });
+              }
               finish();
             });
           });

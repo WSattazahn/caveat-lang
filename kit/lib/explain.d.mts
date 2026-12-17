@@ -263,6 +263,13 @@ export interface ExplainOptions {
   lineageNotes?: boolean;
 }
 
+/** Observing event metadata for one evidence occurrence (without event payload). */
+export interface BriefObservation {
+  sequence: number | null;
+  event: string | null;
+  agent?: string;
+}
+
 /** Options for `briefExplanation` (from 1.9.0). */
 export interface BriefExplainOptions {
   /** Keep only each series's current revision (plus any revision changed at or after `sinceSequence`) and transitively referenced evidence. */
@@ -271,6 +278,8 @@ export interface BriefExplainOptions {
   sinceSequence?: number;
   /** Optional reading notes keyed by occurrence ID, attached as `evidence[].note` when present. */
   notes?: ReadonlyMap<string, string> | Readonly<Record<string, string>>;
+  /** Optional first-observer records keyed by evidence ID; fills missing `sequence`/`event`/`agent` on revealed evidence without copying payloads or inventing values when `sequence`/`event` are `null`. */
+  observed?: ReadonlyMap<string, BriefObservation> | Readonly<Record<string, BriefObservation>>;
 }
 
 /** `explain` options requesting `caveat-explain-brief/0.1` (from 1.9.0). */

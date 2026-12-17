@@ -280,11 +280,20 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
   and sensitive URL query/fragment parameters (such as `?key=`, `?api_key=`,
   `?access_token=`, `?token=`, `?secret=`, `?sig=`, `#access_token=`) are
   redacted to `"[REDACTED]"`. From 1.9.0, tries ending with `outcome: "error"`
-  also record an optional single-line `error` string capped at 1 KiB UTF-8
-  (`error_truncated: true` when clipped, counting toward the 256 KiB line cap),
-  with granted host directory paths rewritten to guest mount paths and embedded
-  URL credentials/query secrets, sensitive header/key-value assignments and
-  `Bearer` tokens redacted to `"[REDACTED]"`. However,
+  record by default only a closed `error_code` and a fixed, safe `error` string
+  derived strictly from structural failure markers — never arbitrary exception
+  text — so unlabeled secrets thrown inside an exception are not written.
+  Operators who explicitly opt in via `recordTryErrorMessages: true` /
+  `record_try_error_messages=True` / `--record-try-error-messages` (requiring
+  `recordTryInputs` / `record_try_inputs` / `--record-try-inputs`) also record a
+  single-line `error_detail` capped at 1 KiB UTF-8
+  (`error_detail_truncated: true` when clipped, counting toward the 256 KiB line
+  cap), with granted host directory paths rewritten to guest mount paths and
+  embedded URL credentials/query secrets, sensitive header/key-value assignments
+  and `Bearer` tokens redacted to `"[REDACTED]"`. That redaction is
+  **best-effort**: it cannot catch unlabeled secrets, custom formats, or
+  ungranted host paths, so enable it only in trusted debugging environments.
+  However,
   `try-inputs.jsonl` intentionally captures file bytes and HTTP response bodies
   that a boxed task reads so an auditor can inspect what a report rested on;
   operators must protect `try-inputs.jsonl` with the same access controls as the

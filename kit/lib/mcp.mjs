@@ -44,7 +44,7 @@ const eventSchema = {
 };
 const briefSchema = {
   type: 'boolean',
-  description: 'Optional (from 1.9.0), defaults to false. When true, returns the compact caveat-explain-brief/0.1 shape (omitting observed_by, repeated source_sha256, nested outcome.schema, accepted event outcomes, empty/null defaults and lineage equal to grounds, and attaching reading notes on evidence[].note).',
+  description: 'Optional (from 1.9.0), defaults to false. When true, returns the compact caveat-explain-brief/0.1 shape (omitting observed_by, repeated source_sha256, nested outcome.schema, accepted event outcomes, empty/null defaults and lineage equal to grounds, while preserving each evidence item\'s observing event/sequence on evidence[] when known without payloads and attaching reading notes on evidence[].note).',
 };
 const currentOnlySchema = {
   type: 'boolean',

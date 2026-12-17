@@ -31,7 +31,12 @@ import {
 import { openRunner, RunnerError, TRY_INPUTS_SCHEMA } from '../lib/run.mjs';
 import { memoryStore } from '../lib/starter.mjs';
 import { fileStore } from '../lib/starter-node.mjs';
-import { formatTryError } from '../lib/try-redact.mjs';
+import {
+  TRY_ERROR_MESSAGES,
+  classifyTryError,
+  formatTryError,
+  formatTryErrorRecord,
+} from '../lib/try-redact.mjs';
 
 const cli = fileURLToPath(new URL('../bin/caveat.mjs', import.meta.url));
 const kitDir = fileURLToPath(new URL('..', import.meta.url));
@@ -2731,7 +2736,7 @@ test('recordTryInputs enforces event and byte caps and isolates appendTryInput w
   });
 });
 
-test('recordTryInputs records bounded, redacted, host-path-scrubbed error only on outcome=error', async () => {
+test('recordTryInputs records fixed safe error_code/error by default and opt-in bounded redacted error_detail', async () => {
   await withTempDir(async dir => {
     const docsDir = path.join(dir, 'docs');
     await mkdir(docsDir, { recursive: true });
@@ -2741,7 +2746,13 @@ test('recordTryInputs records bounded, redacted, host-path-scrubbed error only o
       tag: 'try-inputs-error-msg',
     });
 
-    const runCase = async (body, { attempts = 1, timeout = 5000, closeWhileRunning = false } = {}) => {
+    const runCase = async (body, {
+      attempts = 1,
+      timeout = 5000,
+      closeWhileRunning = false,
+      recordTryErrorMessages = false,
+      raw = false,
+    } = {}) => {
       const glue = `
         export async function instantiate(_getCoreModule, imports) {
           const host = imports['caveat:task/host@0.1.0'];
@@ -2771,6 +2782,7 @@ test('recordTryInputs records bounded, redacted, host-path-scrubbed error only o
         store: mem,
         agent: 'runner',
         recordTryInputs: true,
+        ...(recordTryErrorMessages ? { recordTryErrorMessages: true } : {}),
         onError: () => {},
         box,
         tasks: [{
@@ -2791,66 +2803,132 @@ test('recordTryInputs records bounded, redacted, host-path-scrubbed error only o
       } finally {
         if (!closeWhileRunning) await runner.close();
       }
-      return (await mem.readTryInputs()).map(line => JSON.parse(line));
+      const lines = await mem.readTryInputs();
+      return raw ? lines : lines.map(line => JSON.parse(line));
     };
 
-    // 1. Redacts URL userinfo/query/fragment, sensitive headers/kv, Bearer token, host path, and control chars.
+    // 1. Default mode omits arbitrary exception text, including unlabeled secrets.
+    const unlabeledSecret = 'FAKE_UNLABELED_SECRET_9f8e7d6c5b4a';
+    const [defaultRaw] = await runCase(
+      `host.waiting(); throw new Error(${JSON.stringify(`unexpected parser value ${unlabeledSecret}`)});`,
+      { raw: true },
+    );
+    assert.equal(defaultRaw.includes(unlabeledSecret), false, `unlabeled secret leaked in default record: ${defaultRaw}`);
+    assert.equal(defaultRaw.includes('unexpected parser value'), false);
+    const defaultRec = JSON.parse(defaultRaw);
+    assert.equal(defaultRec.outcome, 'error');
+    assert.equal(defaultRec.error_code, 'task_error');
+    assert.equal(defaultRec.error, 'boxed task failed');
+    assert.equal(Object.hasOwn(defaultRec, 'error_detail'), false);
+    assert.equal(Object.hasOwn(defaultRec, 'error_detail_truncated'), false);
+    assert.equal(Object.hasOwn(defaultRec, 'error_truncated'), false);
+    assert.equal(defaultRec.truncated, false);
+
+    // Default empty/whitespace error still records the fixed code and message.
+    const [defaultEmpty] = await runCase(`throw new Error('   \\n\\t  ');`);
+    assert.equal(defaultEmpty.outcome, 'error');
+    assert.equal(defaultEmpty.error_code, 'task_error');
+    assert.equal(defaultEmpty.error, 'boxed task failed');
+    assert.equal(Object.hasOwn(defaultEmpty, 'error_detail'), false);
+
+    // Unexpected worker exit classifies as box_stopped without leaking exception text.
+    const [stoppedRec] = await runCase(`process.exit(1);`);
+    assert.equal(stoppedRec.outcome, 'error');
+    assert.equal(stoppedRec.error_code, 'box_stopped');
+    assert.equal(stoppedRec.error, 'boxed task stopped unexpectedly');
+    assert.equal(Object.hasOwn(stoppedRec, 'error_detail'), false);
+
+    // 2. Explicit opt-in records best-effort-redacted, host-path-scrubbed error_detail while keeping error fixed.
     const hostFile = path.join(docsDir, 'report.txt');
     const escapedHost = JSON.stringify(hostFile);
     const escapedSibling = JSON.stringify(siblingDir);
     const rawMsg = `read ${hostFile} (keep ${siblingDir})\nGET https://alice:s3cr3t@api.example.com/v1?api_key=tok_query_key_991&ok=1#access_token=tok_frag_access_992.\r\nAuthorization: Bearer eyJtok123, X-Goog-Api-Key: AIzaSecret, api_key=tok_kv_apikey_994, {"password":"tok_pw_secret_993"}, Bearer standaloneTok, key: revision`;
     const [errRec] = await runCase(
       `host.waiting(); throw new Error(${JSON.stringify(rawMsg)});`,
+      { recordTryErrorMessages: true },
     );
     assert.equal(errRec.outcome, 'error');
+    assert.equal(errRec.error_code, 'task_error');
+    assert.equal(errRec.error, 'boxed task failed');
     assert.equal(errRec.truncated, false);
+    assert.equal(Object.hasOwn(errRec, 'error_detail_truncated'), false);
     assert.equal(Object.hasOwn(errRec, 'error_truncated'), false);
-    assert.ok(errRec.error.includes(siblingDir), `sibling dir should not match prefix: ${errRec.error} (${escapedSibling})`);
-    const withoutSibling = errRec.error.replaceAll(siblingDir, '');
-    assert.ok(!withoutSibling.includes(docsDir), `host path leaked: ${errRec.error} (from ${escapedHost})`);
-    assert.ok(errRec.error.includes('/docs'), `guest path missing: ${errRec.error}`);
+    assert.ok(errRec.error_detail.includes(siblingDir), `sibling dir should not match prefix: ${errRec.error_detail} (${escapedSibling})`);
+    const withoutSibling = errRec.error_detail.replaceAll(siblingDir, '');
+    assert.ok(!withoutSibling.includes(docsDir), `host path leaked: ${errRec.error_detail} (from ${escapedHost})`);
+    assert.ok(errRec.error_detail.includes('/docs'), `guest path missing: ${errRec.error_detail}`);
     for (const secret of ['alice:s3cr3t', 'tok_query_key_991', 'tok_frag_access_992', 'eyJtok123', 'AIzaSecret', 'tok_kv_apikey_994', 'tok_pw_secret_993', 'standaloneTok']) {
-      assert.ok(!withoutSibling.includes(secret), `secret ${secret} leaked in: ${errRec.error}`);
+      assert.ok(!withoutSibling.includes(secret), `secret ${secret} leaked in: ${errRec.error_detail}`);
     }
-    assert.ok(errRec.error.includes('https://[REDACTED]@api.example.com/v1?api_key=[REDACTED]&ok=1#access_token=[REDACTED].'));
-    assert.ok(errRec.error.includes('Authorization: Bearer [REDACTED]'));
-    assert.ok(errRec.error.includes('X-Goog-Api-Key: [REDACTED]'));
-    assert.ok(errRec.error.includes('api_key=[REDACTED]'));
-    assert.ok(errRec.error.includes('"password":"[REDACTED]"'));
-    assert.ok(errRec.error.includes('Bearer [REDACTED]'));
-    assert.ok(errRec.error.includes('key: revision'));
-    assert.equal(/[\x00-\x1f\x7f]/.test(errRec.error), false);
+    assert.ok(errRec.error_detail.includes('https://[REDACTED]@api.example.com/v1?api_key=[REDACTED]&ok=1#access_token=[REDACTED].'));
+    assert.ok(errRec.error_detail.includes('Authorization: Bearer [REDACTED]'));
+    assert.ok(errRec.error_detail.includes('X-Goog-Api-Key: [REDACTED]'));
+    assert.ok(errRec.error_detail.includes('api_key=[REDACTED]'));
+    assert.ok(errRec.error_detail.includes('"password":"[REDACTED]"'));
+    assert.ok(errRec.error_detail.includes('Bearer [REDACTED]'));
+    assert.ok(errRec.error_detail.includes('key: revision'));
+    assert.equal(/[\x00-\x1f\x7f]/.test(errRec.error_detail), false);
 
-    // 2. Empty/whitespace error omits error field.
-    const [emptyRec] = await runCase(`throw new Error('   \\n\\t  ');`);
+    // 3. Opt-in empty/whitespace error keeps fixed code/message and omits error_detail.
+    const [emptyRec] = await runCase(`throw new Error('   \\n\\t  ');`, { recordTryErrorMessages: true });
     assert.equal(emptyRec.outcome, 'error');
-    assert.equal(Object.hasOwn(emptyRec, 'error'), false);
-    assert.equal(Object.hasOwn(emptyRec, 'error_truncated'), false);
+    assert.equal(emptyRec.error_code, 'task_error');
+    assert.equal(emptyRec.error, 'boxed task failed');
+    assert.equal(Object.hasOwn(emptyRec, 'error_detail'), false);
+    assert.equal(Object.hasOwn(emptyRec, 'error_detail_truncated'), false);
 
-    // 3. Long multi-byte UTF-8 error is clipped to <= 1024 UTF-8 bytes on code-point boundary without setting truncated.
-    const [longRec] = await runCase(`throw new Error('\\u{1F680}'.repeat(300));`);
+    // 4. Opt-in long multi-byte UTF-8 error is clipped to <= 1024 UTF-8 bytes on code-point boundary without setting truncated.
+    const [longRec] = await runCase(`throw new Error('\\u{1F680}'.repeat(300));`, { recordTryErrorMessages: true });
     assert.equal(longRec.outcome, 'error');
-    assert.equal(Buffer.byteLength(longRec.error, 'utf8'), 1024);
-    assert.equal([...longRec.error].length, 256);
-    assert.equal(longRec.error_truncated, true);
+    assert.equal(longRec.error_code, 'task_error');
+    assert.equal(longRec.error, 'boxed task failed');
+    assert.equal(Buffer.byteLength(longRec.error_detail, 'utf8'), 1024);
+    assert.equal([...longRec.error_detail].length, 256);
+    assert.equal(longRec.error_detail_truncated, true);
     assert.equal(longRec.truncated, false);
 
-    // 4. Clean returned try omits error field; timed_out and closed omit error field too.
-    const [okRec] = await runCase(`host.report('refunded', JSON.stringify({ receipt: 're_ok' }));`);
+    // 5. Clean returned try, timed_out and closed omit all error fields (even with opt-in enabled).
+    const [okRec] = await runCase(`host.report('refunded', JSON.stringify({ receipt: 're_ok' }));`, { recordTryErrorMessages: true });
     assert.equal(okRec.outcome, 'returned');
-    assert.equal(Object.hasOwn(okRec, 'error'), false);
+    for (const field of ['error_code', 'error', 'error_detail', 'error_detail_truncated']) {
+      assert.equal(Object.hasOwn(okRec, field), false);
+    }
     const [toRec] = await runCase(`while (true) {}`, { timeout: 60 });
     assert.equal(toRec.outcome, 'timed_out');
+    assert.equal(Object.hasOwn(toRec, 'error_code'), false);
     assert.equal(Object.hasOwn(toRec, 'error'), false);
     const closedRecs = await runCase(`while (true) {}`, { timeout: 5000, closeWhileRunning: true });
     assert.equal(closedRecs[0].outcome, 'closed');
+    assert.equal(Object.hasOwn(closedRecs[0], 'error_code'), false);
     assert.equal(Object.hasOwn(closedRecs[0], 'error'), false);
 
-    // 5. Direct unit checks: lone surrogates, 32 KiB+ cap, and non-Error inputs.
-    const sur = formatTryError('bad\uD800pair\u0000end');
-    assert.deepEqual(sur, { error: 'bad\uFFFDpair end' });
-    const hugeSecret = formatTryError(`secret=${'a'.repeat(40_000)}`);
-    assert.deepEqual(hugeSecret, { error: 'secret=[REDACTED]', error_truncated: true });
+    // 6. Option validation for recordTryErrorMessages.
+    await assert.rejects(
+      () => openRunner({ runtime: real, source: REFUND_PROGRAM, store: memoryStore(), agent: 'runner', recordTryInputs: true, recordTryErrorMessages: 'yes' }),
+      err => err instanceof RunnerError && err.kind === 'config',
+    );
+    await assert.rejects(
+      () => openRunner({ runtime: real, source: REFUND_PROGRAM, store: memoryStore(), agent: 'runner', recordTryErrorMessages: true }),
+      err => err instanceof RunnerError && err.kind === 'config',
+    );
+
+    // 7. Direct unit checks: structural classification never inspects error.message.
+    assert.equal(classifyTryError(new Error('box_stopped')), 'task_error');
+    const abortErr = Object.assign(new Error(unlabeledSecret), { name: 'AbortError' });
+    assert.deepEqual(formatTryErrorRecord(abortErr), { error_code: 'box_aborted', error: TRY_ERROR_MESSAGES.box_aborted });
+    assert.deepEqual(
+      formatTryErrorRecord(new RunnerError('aborted', unlabeledSecret)),
+      { error_code: 'box_aborted', error: TRY_ERROR_MESSAGES.box_aborted },
+    );
+    for (const [code, message] of Object.entries(TRY_ERROR_MESSAGES)) {
+      const tagged = new Error(unlabeledSecret);
+      Object.defineProperty(tagged, 'tryErrorCode', { value: code });
+      assert.deepEqual(formatTryErrorRecord(tagged), { error_code: code, error: message });
+    }
+    assert.equal(classifyTryError(Object.assign(new Error('x'), { tryErrorCode: 'toString' })), 'task_error');
+    assert.equal(classifyTryError(Object.assign(new Error('x'), { tryErrorCode: 'bogus' })), 'task_error');
+    assert.deepEqual(formatTryError('bad\uD800pair\u0000end'), { error: 'bad\uFFFDpair end' });
+    assert.deepEqual(formatTryError(`secret=${'a'.repeat(40_000)}`), { error: 'secret=[REDACTED]', error_truncated: true });
     assert.equal(formatTryError(null), null);
     assert.equal(formatTryError(undefined), null);
   });
@@ -3019,6 +3097,14 @@ test('caveat run --record-try-inputs writes try-inputs.jsonl beside events.jsonl
     assert.equal(lines[0].step, 'perform');
     assert.deepEqual(lines[0].inputs.map(e => e.op), ['waiting', 'report']);
     assert.equal(lines[0].inputs[1].outcome, 'accepted');
+
+    const badFlag = spawnSync(
+      process.execPath,
+      [cli, 'run', '--record-try-error-messages', '--tasks', tasksModulePath, '--store', storeDir, progPath],
+      { cwd: dir, encoding: 'utf8' },
+    );
+    assert.equal(badFlag.status, 2);
+    assert.match(badFlag.stderr, /--record-try-error-messages requires --record-try-inputs/);
   });
 });
 
@@ -3250,7 +3336,10 @@ test('verifyTryInputs replays all 15 ops strictly offline after removing host di
   const errLines = await errMem.readTryInputs();
   const errRaw = errLines.join('\n');
   const errParsed = JSON.parse(errLines[0]);
-  assert.equal(errParsed.error, 'boom during perform');
+  assert.equal(errParsed.error_code, 'task_error');
+  assert.equal(errParsed.error, 'boxed task failed');
+  assert.equal(Object.hasOwn(errParsed, 'error_detail'), false);
+  assert.equal(Object.hasOwn(errParsed, 'error_detail_truncated'), false);
   assert.equal(Object.hasOwn(errParsed, 'error_truncated'), false);
   const errReport = await verifyTryInputs({
     box: createJcoBox({ jco: makeTestJco({ 'verify-err-parity': { glue: errGlue } }) }),
@@ -3633,9 +3722,13 @@ test('parseTryInputs and verifyTryInputs validate limits, blank lines, filters, 
   await bad(async () => parseTryInputs(JSON.stringify({ ...rec, inputs: [{ seq: 2, op: 'waiting', result: true }] })));
   await bad(async () => parseTryInputs(JSON.stringify({ ...rec, inputs: [{ seq: 1, op: 'bogus' }] })));
   await bad(async () => parseTryInputs(JSON.stringify({ ...rec, inputs: [{ seq: 1, op: 'report', event: 'x', payload: {}, outcome: 'maybe' }] })));
-  // Optional error / error_truncated validation on caveat-try-inputs/0.1
+  // Optional error_code / error / error_detail / error_detail_truncated validation on caveat-try-inputs/0.1
   assert.equal(parseTryInputs(JSON.stringify({ ...rec, outcome: 'error' })).length, 1);
-  assert.equal(parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error: 'boom', error_truncated: true })).length, 1);
+  assert.equal(parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error_code: 'task_error', error: 'boxed task failed' })).length, 1);
+  assert.equal(parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error_code: 'task_error', error: 'boxed task failed', error_detail: 'boom', error_detail_truncated: true })).length, 1);
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'returned', error_code: 'task_error' })));
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error_code: 'unknown_code' })));
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error_code: 42 })));
   await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'returned', error: 'boom' })));
   await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'timed_out', error: 'boom' })));
   await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'closed', error: 'boom' })));
@@ -3643,8 +3736,12 @@ test('parseTryInputs and verifyTryInputs validate limits, blank lines, filters, 
   await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error: null })));
   await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error: 42 })));
   await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error: 'x'.repeat(4097) })));
-  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error_truncated: true })));
-  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error: 'boom', error_truncated: 'yes' })));
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'returned', error_detail: 'boom' })));
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error_detail: '' })));
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error_detail: 'x'.repeat(4097) })));
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error_detail_truncated: true })));
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error_detail: 'boom', error_detail_truncated: 'yes' })));
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error: 'boom', error_truncated: true })));
   await bad(() => verifyTryInputs({ box: baseBox, tryInputs: '\n\n', components: compA }));
   await bad(() => verifyTryInputs({ box: baseBox, tryInputs: text, components: compA, id: 'nope@1' }));
   await bad(() => verifyTryInputs({ box: baseBox, tryInputs: text, components: { a: compA } }));

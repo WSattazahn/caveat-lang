@@ -168,6 +168,8 @@ export interface OpenRunnerOptions {
   protectedPaths?: ProtectedPaths;
   /** Keep each boxed try's inputs (request, abilities, `waiting` and `report`) in `try-inputs.jsonl` beside the store. Off by default. */
   recordTryInputs?: boolean;
+  /** Also write bounded, best-effort-redacted exception text (`error_detail`) on `outcome: 'error'` lines in `try-inputs.jsonl` (requires `recordTryInputs: true`). Off by default: without it, only `error_code` and a fixed safe `error` message are recorded. Redaction is best-effort and cannot catch unlabeled secrets, custom formats or ungranted host paths. */
+  recordTryErrorMessages?: boolean;
   /** Called for each failed try or lookup and each `generateKey` that throws; its result is ignored. */
   onError?: (report: RunnerFailureReport) => unknown;
 }

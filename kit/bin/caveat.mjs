@@ -60,7 +60,7 @@ Usage:
                   [--grant-dir <agent>=<ro|rw>:<host_dir>:<guest_dir>]...
                   [--grant-clock <agent>]... [--grant-random <agent>]...
                   [--allow-loopback-http <agent>]...
-                  [--record-try-inputs]
+                  [--record-try-inputs] [--record-try-error-messages]
                   --store <dir> [--agent <name>] [--http <port>] [--allow-close] <program.cav>
   caveat-lang verify-try [--json] [--timeout <ms>] [--events <events.jsonl>]
                          [--id <rev>] [--agent <name>]
@@ -250,6 +250,8 @@ into a directory (default: the current one). It refuses to overwrite a file.
                    (run, repeatable) allow explicit 127.0.0.1 / [::1] plain HTTP origins for a boxed component
   --record-try-inputs
                    (run) record each boxed try's request, ability inputs, waiting checks and reports in try-inputs.jsonl beside the store
+  --record-try-error-messages
+                   (run) also record bounded, best-effort-redacted exception text as error_detail on failed tries (requires --record-try-inputs; redaction is best-effort and cannot catch unlabeled secrets)
   --events <file>  (verify-try) cross-check accepted reports against an events.jsonl file
   --id <rev>       (verify-try) verify only tries for one revision id (such as check@2)
   --timeout <ms>   (verify-try) per-try offline replay timeout in milliseconds (default 30000)
@@ -269,7 +271,8 @@ into a directory (default: the current one). It refuses to overwrite a file.
                    withdraw that nothing guards or reopens
   --brief          (explain) emit compact caveat-explain-brief/0.1 JSON
                    (requires --json; drops repeated hashes, observed_by and
-                   empty defaults; attaches reading notes on evidence[].note)
+                   empty defaults; keeps observing event/sequence without
+                   payloads and reading notes on evidence[])
   --current        (explain) keep only each series's current revision and
                    referenced evidence (requires --brief)
   --later-caveats  (explain) show live caveat names on grounds absent from
@@ -302,13 +305,13 @@ const COMMANDS = {
 };
 
 // Which command takes each option, as parseArguments reads them.
-const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--log', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--tasks', '--component', '--grant-http', '--grant-dir', '--grant-clock', '--grant-random', '--allow-loopback-http', '--record-try-inputs', '--events', '--id', '--timeout', '--store', '--agent', '--runtime', '--withdrawals', '--later-caveats', '--lineage-notes', '--brief', '--current'];
+const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--log', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--tasks', '--component', '--grant-http', '--grant-dir', '--grant-clock', '--grant-random', '--allow-loopback-http', '--record-try-inputs', '--record-try-error-messages', '--events', '--id', '--timeout', '--store', '--agent', '--runtime', '--withdrawals', '--later-caveats', '--lineage-notes', '--brief', '--current'];
 function optionFor(option, command) {
   return ({
     '--json': !['replay', 'serve', 'run', 'init', 'mcp'].includes(command),
     '--python': command === 'types',
     '--all': command === 'review', '--summary': command === 'review', '--strict': command === 'check', '--unused': command === 'check', '--names': command === 'check', '--records': command === 'check', '--save': command === 'check',
-    '--from': command === 'types', '--state': command === 'serve', '--log': command === 'serve', '--restore-module-bindings': command === 'serve', '--http': command === 'serve' || command === 'run', '--allow-restore': command === 'serve', '--allow-drain-archive': command === 'serve', '--allow-close': command === 'serve' || command === 'run', '--tasks': command === 'run', '--component': command === 'run' || command === 'verify-try', '--grant-http': command === 'run', '--grant-dir': command === 'run', '--grant-clock': command === 'run', '--grant-random': command === 'run', '--allow-loopback-http': command === 'run', '--record-try-inputs': command === 'run', '--events': command === 'verify-try', '--id': command === 'verify-try', '--timeout': command === 'verify-try', '--store': command === 'run' || command === 'verify-try', '--agent': command === 'run' || command === 'verify-try', '--runtime': command !== 'init' && command !== 'verify-try',
+    '--from': command === 'types', '--state': command === 'serve', '--log': command === 'serve', '--restore-module-bindings': command === 'serve', '--http': command === 'serve' || command === 'run', '--allow-restore': command === 'serve', '--allow-drain-archive': command === 'serve', '--allow-close': command === 'serve' || command === 'run', '--tasks': command === 'run', '--component': command === 'run' || command === 'verify-try', '--grant-http': command === 'run', '--grant-dir': command === 'run', '--grant-clock': command === 'run', '--grant-random': command === 'run', '--allow-loopback-http': command === 'run', '--record-try-inputs': command === 'run', '--record-try-error-messages': command === 'run', '--events': command === 'verify-try', '--id': command === 'verify-try', '--timeout': command === 'verify-try', '--store': command === 'run' || command === 'verify-try', '--agent': command === 'run' || command === 'verify-try', '--runtime': command !== 'init' && command !== 'verify-try',
     '--withdrawals': command === 'check', '--later-caveats': command === 'explain', '--lineage-notes': command === 'explain',
     '--brief': command === 'explain', '--current': command === 'explain',
   })[option];
@@ -336,7 +339,7 @@ function parseArguments(argv) {
   if ((command === '--version' || command === '-v' || command === 'version') && rest.length === 0) return { command: 'version' };
   if (!command || command === 'help' || command === '--help' || command === '-h') return { command: 'help' };
   if (!Object.hasOwn(COMMANDS, command)) return { error: `unknown command ${command}${nearest(command, [...Object.keys(COMMANDS), 'help', 'version'])}` };
-  const options = { command, files: [], all: false, summary: false, json: false, python: false, strict: false, unused: false, names: false, records: false, withdrawals: false, laterCaveats: false, lineageNotes: false, brief: false, current: false, save: null, runtime: null, from: null, state: null, log: null, restoreModuleBindings: null, http: null, httpAllow: [], tasks: null, components: [], grantHttp: [], grantDirs: [], grantClock: [], grantRandom: [], allowLoopbackHttp: [], recordTryInputs: false, events: null, id: null, timeout: 30_000, store: null, agent: null };
+  const options = { command, files: [], all: false, summary: false, json: false, python: false, strict: false, unused: false, names: false, records: false, withdrawals: false, laterCaveats: false, lineageNotes: false, brief: false, current: false, save: null, runtime: null, from: null, state: null, log: null, restoreModuleBindings: null, http: null, httpAllow: [], tasks: null, components: [], grantHttp: [], grantDirs: [], grantClock: [], grantRandom: [], allowLoopbackHttp: [], recordTryInputs: false, recordTryErrorMessages: false, events: null, id: null, timeout: 30_000, store: null, agent: null };
   for (let index = 0; index < rest.length; index++) {
     const argument = rest[index];
     if (argument === '--json' && !['replay', 'serve', 'run', 'init', 'mcp'].includes(command)) options.json = true;
@@ -423,6 +426,9 @@ function parseArguments(argv) {
     else if (argument === '--record-try-inputs' && command === 'run') {
       options.recordTryInputs = true;
     }
+    else if (argument === '--record-try-error-messages' && command === 'run') {
+      options.recordTryErrorMessages = true;
+    }
     else if (argument === '--events' && command === 'verify-try') {
       options.events = rest[++index];
       if (!options.events) return { error: '--events needs an events.jsonl file' };
@@ -472,6 +478,9 @@ function parseArguments(argv) {
   if (options.current && !options.brief) return { error: '--current requires --brief' };
   if (options.python && options.json) return { error: '--python and --json cannot be used together' };
   if (options.python && options.from !== null) return { error: '--from is for TypeScript declarations, not --python' };
+  if (options.recordTryErrorMessages && !options.recordTryInputs) {
+    return { error: '--record-try-error-messages requires --record-try-inputs' };
+  }
   if (command === 'run' && ((!options.tasks && options.components.length === 0) || !options.store)) {
     return { error: 'run requires --store <dir> and either --tasks <module> or --component <agent>:<answers>:<start>:<stop>=<file.wasm>' };
   }
@@ -1351,6 +1360,7 @@ async function runProgram(options) {
         ...(options.tasks ? { tasks: path.resolve(options.tasks) } : {}),
       },
       recordTryInputs: options.recordTryInputs,
+      recordTryErrorMessages: options.recordTryErrorMessages,
       ...(typeof exported?.generateKey === 'function' ? { generateKey: exported.generateKey } : {}),
       onError: writeRunFailure,
     });

@@ -315,7 +315,7 @@ export function explain(snapshot, events = [], {
   for (const [id, occurrence] of readings) {
     if (occurrence?.note !== undefined && occurrence?.note !== null) notes.set(id, occurrence.note);
   }
-  return briefExplanation(report, { currentOnly, sinceSequence, notes });
+  return briefExplanation(report, { currentOnly, sinceSequence, notes, ...(observedBy ? { observed: observedBy } : {}) });
 }
 
 const jsonEqual = (left, right) => JSON.stringify(left) === JSON.stringify(right);
@@ -351,15 +351,47 @@ function noteLookup(notes) {
   return id => (Object.hasOwn(notes, id) ? notes[id] : undefined);
 }
 
+function observerLookup(observed, report) {
+  const fromReport = new Map();
+  for (const series of report.decisions ?? []) {
+    for (const rev of series.revisions ?? []) {
+      for (const row of rev.observed_by ?? []) {
+        if (!row || typeof row.evidence !== 'string' || fromReport.has(row.evidence)) continue;
+        if (Number.isSafeInteger(row.sequence) && typeof row.event === 'string') {
+          fromReport.set(row.evidence, row);
+        }
+      }
+    }
+  }
+  const fromOption = observed instanceof Map
+    ? id => (observed.has(id) ? observed.get(id) : undefined)
+    : observed && typeof observed === 'object'
+      ? id => (Object.hasOwn(observed, id) ? observed[id] : undefined)
+      : () => undefined;
+  return id => {
+    const direct = fromOption(id);
+    if (direct && Number.isSafeInteger(direct.sequence) && typeof direct.event === 'string') return direct;
+    return fromReport.get(id);
+  };
+}
+
 /**
  * Compact, opt-in projection of an `ExplainReport` (`caveat-explain-brief/0.1`,
- * from 1.9.0). Drops `observed_by`, repeated `source_sha256` on journal entries
- * matching the top-level digest, nested `outcome.schema`, accepted event
- * outcomes, empty/null defaults, and `lineage` equal to `grounds`. With
- * `currentOnly`, keeps only each series's current revision (plus any revision
- * changed at or after `sinceSequence`) and the transitively referenced evidence.
+ * from 1.9.0). Drops `observed_by` (preserving each evidence item's observing
+ * `event`, `sequence` and optional `agent` on `evidence[]` when known, without
+ * repeating payloads and without inventing them after a save restore), repeated
+ * `source_sha256` on journal entries matching the top-level digest, nested
+ * `outcome.schema`, accepted event outcomes, empty/null defaults, and `lineage`
+ * equal to `grounds`. With `currentOnly`, keeps only each series's current
+ * revision (plus any revision changed at or after `sinceSequence`) and the
+ * transitively referenced evidence.
  */
-export function briefExplanation(report, { currentOnly = false, sinceSequence = undefined, notes = undefined } = {}) {
+export function briefExplanation(report, {
+  currentOnly = false,
+  sinceSequence = undefined,
+  notes = undefined,
+  observed = undefined,
+} = {}) {
   const topSourceSha = report.source?.sha256 ?? null;
   const hasSince = Number.isSafeInteger(sinceSequence);
   const out = {
@@ -437,6 +469,7 @@ export function briefExplanation(report, { currentOnly = false, sinceSequence = 
   });
 
   const getNote = noteLookup(notes);
+  const getObserver = observerLookup(observed, report);
   const allEvidence = (report.evidence ?? []).map(entry => {
     const item = { id: entry.id };
     if (entry.relation !== null && entry.relation !== undefined) {
@@ -446,9 +479,15 @@ export function briefExplanation(report, { currentOnly = false, sinceSequence = 
     if (entry.value !== null && entry.value !== undefined) item.value = entry.value;
     const note = getNote(entry.id);
     if (note !== undefined && note !== null) item.note = note;
-    if (entry.sequence !== null && entry.sequence !== undefined) item.sequence = entry.sequence;
-    if (entry.event !== null && entry.event !== undefined) item.event = entry.event;
-    if (entry.agent !== undefined) item.agent = entry.agent;
+    const needsObserver = (entry.sequence === null || entry.sequence === undefined)
+      && (entry.event === null || entry.event === undefined);
+    const obs = needsObserver ? getObserver(entry.id) : undefined;
+    const sequence = entry.sequence ?? obs?.sequence ?? null;
+    const event = entry.event ?? obs?.event ?? null;
+    if (sequence !== null && sequence !== undefined) item.sequence = sequence;
+    if (event !== null && event !== undefined) item.event = event;
+    const agent = entry.agent !== undefined ? entry.agent : obs?.agent;
+    if (typeof agent === 'string') item.agent = agent;
     if (entry.caveats?.length) item.caveats = entry.caveats;
     if (entry.taken_back?.length) item.taken_back = entry.taken_back;
     if (entry.withdrawn) item.withdrawn = entry.withdrawn;

@@ -47,7 +47,7 @@ export const reviewedSaveChanges = new Set([
   // D014/D015/D026: reading `committed`, `reopened` and `rests_on_withdrawn`
   // adds `concern` and `withdrawn` to reopening/lineage/retained caveats
   // without changing outcomes or frozen `commitment_grounds` (checked across
-  // 1,822 rc.15 vs current events: 0 outcome/grounds/structural diffs,
+  // 1,830 rc.15 vs current events: 0 outcome/grounds/structural diffs,
   // 0 removed caveats, only `concern` and `withdrawn` added).
   'experiments/reinstatement-prototype/reinstatement_comparison.cav',
   'kit/examples/agent-evidence/assessment.cav',

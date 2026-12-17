@@ -5,7 +5,7 @@
 import { explain as computeExplain } from './explain.mjs';
 import { CaveatError, payloadText } from './session.mjs';
 import { openHost, sourceDigest, StarterError } from './starter.mjs';
-import { formatTryError } from './try-redact.mjs';
+import { formatTryErrorRecord } from './try-redact.mjs';
 
 export const RUNNER_STATE_SCHEMA = 'caveat-runner-state/0.1';
 export const RUN_SCHEMA = 'caveat-run/0.1';
@@ -490,6 +490,7 @@ export async function openRunner({
   box = undefined,
   protectedPaths = undefined,
   recordTryInputs = false,
+  recordTryErrorMessages = false,
   onError = undefined,
 } = {}) {
   if (!runtime || typeof runtime.open !== 'function' || typeof runtime.interface !== 'function') {
@@ -498,6 +499,12 @@ export async function openRunner({
   if (!store) throw new TypeError('store is required');
   if (typeof generateKey !== 'function') throw new TypeError('generateKey must be a function');
   if (typeof recordTryInputs !== 'boolean') throw new RunnerError('config', 'recordTryInputs must be a boolean');
+  if (typeof recordTryErrorMessages !== 'boolean') {
+    throw new RunnerError('config', 'recordTryErrorMessages must be a boolean');
+  }
+  if (recordTryErrorMessages && !recordTryInputs) {
+    throw new RunnerError('config', 'recordTryErrorMessages requires recordTryInputs: true');
+  }
   if (onError !== undefined && typeof onError !== 'function') throw new TypeError('onError must be a function');
   if (typeof flushRetryDelay !== 'number' || !Number.isFinite(flushRetryDelay) || flushRetryDelay < 0) {
     throw new TypeError('flushRetryDelay must be a non-negative finite number');
@@ -893,10 +900,13 @@ export async function openRunner({
         const step = fnOrMode === 'lookup' ? 'lookup' : 'perform';
         const effectiveGrant = task.prepared?.grant ?? task.grant;
         const formattedError = result.outcome === 'error'
-          ? formatTryError(result.error, [
-            ...(task.prepared?.resolvedDirs ?? []),
-            ...(effectiveGrant?.dirs ?? []),
-          ])
+          ? formatTryErrorRecord(result.error, {
+            includeMessage: recordTryErrorMessages,
+            dirs: recordTryErrorMessages ? [
+              ...(task.prepared?.resolvedDirs ?? []),
+              ...(effectiveGrant?.dirs ?? []),
+            ] : [],
+          })
           : null;
         const record = tryRecorder.finish({
           id,

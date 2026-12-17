@@ -80,6 +80,24 @@ _MAX_TRY_INPUT_LINE_BYTES = 1024 * 1024
 _MAX_RECORDED_ERROR_BYTES = 1024
 _MAX_TRY_ERROR_BYTES = 4096
 _MAX_RAW_ERROR_CHARS = 32_768
+_TRY_ERROR_MESSAGES: Dict[str, str] = {
+    "task_error": "boxed task failed",
+    "box_stopped": "boxed task stopped unexpectedly",
+    "box_protocol_error": "boxed task returned a malformed host message",
+    "box_aborted": "boxed task was aborted",
+    "box_error": "boxed task worker failed",
+}
+_VALID_TRY_ERROR_CODES = frozenset(_TRY_ERROR_MESSAGES)
+
+
+class _BoxTryError(RuntimeError):
+    """RuntimeError carrying a closed structural error code for try-inputs.jsonl."""
+
+    def __init__(self, message: str, code: str) -> None:
+        super().__init__(message)
+        self._caveat_try_error_code = code
+
+
 _MAX_SAFE_INT = (1 << 53) - 1
 _VALID_TRY_OUTCOMES = frozenset(("returned", "error", "timed_out", "closed"))
 _VALID_TRY_OPS = frozenset((
@@ -745,6 +763,45 @@ def _truncate_utf8(text: str, max_bytes: int) -> Tuple[str, bool]:
     if len(encoded) <= max_bytes:
         return text, False
     return encoded[:max_bytes].decode("utf-8", errors="ignore"), True
+
+
+def _classify_try_error(error: Any) -> str:
+    """Classify a failed boxed try strictly from structural markers.
+
+    Never inspects ``str(error)``, so arbitrary exception text cannot influence
+    ``error_code`` or the fixed default ``error`` message.
+    """
+    if error is not None:
+        tagged = getattr(error, "_caveat_try_error_code", None)
+        if isinstance(tagged, str) and tagged in _VALID_TRY_ERROR_CODES:
+            return tagged
+        if isinstance(error, RunnerError) and error.kind == "aborted":
+            return "box_aborted"
+    return "task_error"
+
+
+def _format_try_error_record(
+    error: Any,
+    *,
+    include_message: bool = False,
+    dirs: Sequence[Any] = (),
+) -> Dict[str, Any]:
+    """Build ``caveat-try-inputs/0.1`` diagnostic fields for ``outcome == 'error'``.
+
+    By default (``include_message=False``), emits only ``error_code`` and its
+    fixed safe ``error`` message. When ``include_message=True`` (explicit
+    opt-in), also emits bounded, best-effort-redacted ``error_detail`` (and
+    ``error_detail_truncated: True`` when clipped).
+    """
+    code = _classify_try_error(error)
+    out: Dict[str, Any] = {"error_code": code, "error": _TRY_ERROR_MESSAGES[code]}
+    if include_message:
+        detail = _format_try_error(error, dirs)
+        if detail is not None:
+            out["error_detail"] = detail["error"]
+            if detail.get("error_truncated"):
+                out["error_detail_truncated"] = True
+    return out
 
 
 def _format_try_error(error: Any, dirs: Sequence[Any] = ()) -> Optional[Dict[str, Any]]:
@@ -1814,6 +1871,7 @@ class _PreparedPythonBoxTask:
         # (D122). A try the runner ended through its signal ends quietly: the
         # runner already knows why.
         failure: Optional[str] = None
+        failure_code: Optional[str] = None
         try:
             assert proc.stdin is not None and proc.stdout is not None
             child_grant = {
@@ -1852,6 +1910,7 @@ class _PreparedPythonBoxTask:
                 raw_line = proc.stdout.readline()
                 if not raw_line:
                     failure = "the box process stopped before the try ended"
+                    failure_code = "box_stopped"
                     break
                 try:
                     msg = json.loads(raw_line.decode("utf-8"))
@@ -1859,10 +1918,12 @@ class _PreparedPythonBoxTask:
                     msg = None
                 if not isinstance(msg, dict):
                     failure = "the box process sent a line that is not a JSON object"
+                    failure_code = "box_protocol_error"
                     break
                 if msg.get("op") == "done":
                     if msg.get("ok") is not True:
                         failure = str(msg.get("error") or "the boxed try failed")
+                        failure_code = "task_error"
                     break
                 reply = _handle_parent_rpc(
                     msg,
@@ -1883,9 +1944,11 @@ class _PreparedPythonBoxTask:
                     proc.stdin.flush()
                 except OSError:
                     failure = "the box process stopped before the try ended"
+                    failure_code = "box_stopped"
                     break
         except OSError:
             failure = "the box process stopped before the try ended"
+            failure_code = "box_stopped"
         finally:
             finished.set()
             try_cancel.set()
@@ -1905,7 +1968,7 @@ class _PreparedPythonBoxTask:
             if watcher.is_alive():
                 watcher.join(timeout=1.0)
         if failure is not None and not signal_event.is_set():
-            raise RuntimeError(failure)
+            raise _BoxTryError(failure, failure_code or "task_error")
 
     def run_perform(self, request: Mapping[str, Any], hooks: Mapping[str, Any]) -> None:
         self._run_boxed("perform", request, hooks)
@@ -2889,6 +2952,12 @@ def _validate_try_record(record: Any, line_num: int) -> None:
     outcome = record.get("outcome")
     if not isinstance(outcome, str) or outcome not in _VALID_TRY_OUTCOMES:
         fail(f"unsupported outcome {_js_json(outcome)}")
+    if "error_code" in record:
+        if outcome != "error":
+            fail("error_code is only allowed when outcome is error")
+        err_code = record["error_code"]
+        if not isinstance(err_code, str) or err_code not in _VALID_TRY_ERROR_CODES:
+            fail(f"unsupported error_code {_js_json(err_code)}")
     if "error" in record:
         if outcome != "error":
             fail("error is only allowed when outcome is error")
@@ -2897,11 +2966,21 @@ def _validate_try_record(record: Any, line_num: int) -> None:
             fail("error must be a non-empty string")
         if len(err_val.encode("utf-8", errors="surrogatepass")) > _MAX_TRY_ERROR_BYTES:
             fail(f"error exceeds {_MAX_TRY_ERROR_BYTES} bytes")
+    if "error_detail" in record:
+        if outcome != "error":
+            fail("error_detail is only allowed when outcome is error")
+        detail_val = record["error_detail"]
+        if not isinstance(detail_val, str) or not detail_val:
+            fail("error_detail must be a non-empty string")
+        if len(detail_val.encode("utf-8", errors="surrogatepass")) > _MAX_TRY_ERROR_BYTES:
+            fail(f"error_detail exceeds {_MAX_TRY_ERROR_BYTES} bytes")
+    if "error_detail_truncated" in record:
+        if not isinstance(record["error_detail_truncated"], bool):
+            fail("error_detail_truncated must be a boolean")
+        if "error_detail" not in record:
+            fail("error_detail_truncated requires error_detail")
     if "error_truncated" in record:
-        if not isinstance(record["error_truncated"], bool):
-            fail("error_truncated must be a boolean")
-        if "error" not in record:
-            fail("error_truncated requires error")
+        fail("error_truncated is not supported; use error_detail_truncated with error_detail")
     if not isinstance(record.get("truncated"), bool):
         fail("truncated must be a boolean")
     inputs = record.get("inputs")

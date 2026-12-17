@@ -34,7 +34,7 @@ Usage:
                             [--grant-dir <agent>=<ro|rw>:<host_dir>:<guest_dir>]...
                             [--grant-clock <agent>]... [--grant-random <agent>]...
                             [--allow-loopback-http <agent>]...
-                            [--record-try-inputs]
+                            [--record-try-inputs] [--record-try-error-messages]
                             --store <dir> [--agent <name>] [--http <port>] [--allow-close] <program.cav>
   python -m caveat_lang verify-try [--json] [--timeout <ms>] [--events <events.jsonl>]
                                    [--id <rev>] [--agent <name>]
@@ -237,6 +237,7 @@ def _parse_args(argv: Sequence[str]) -> Dict[str, Any]:
         "grant_random": [],
         "allow_loopback_http": [],
         "record_try_inputs": False,
+        "record_try_error_messages": False,
         "store": None,
         "agent": None,
         "http": None,
@@ -287,6 +288,9 @@ def _parse_args(argv: Sequence[str]) -> Dict[str, Any]:
         elif arg == "--record-try-inputs":
             options["record_try_inputs"] = True
             index += 1
+        elif arg == "--record-try-error-messages":
+            options["record_try_error_messages"] = True
+            index += 1
         elif arg == "--store":
             if index + 1 >= len(argv):
                 raise ValueError("--store requires a directory path")
@@ -320,6 +324,8 @@ def _parse_args(argv: Sequence[str]) -> Dict[str, Any]:
         raise ValueError("run requires exactly one <program.cav> file")
     if options["allow_close"] and options["http"] is None:
         raise ValueError("--allow-close applies only with --http")
+    if options["record_try_error_messages"] and not options["record_try_inputs"]:
+        raise ValueError("--record-try-error-messages requires --record-try-inputs")
     return options
 
 
@@ -496,6 +502,7 @@ def run_cli(argv: Optional[Sequence[str]] = None) -> int:
                 box=box,
                 protected_paths=protected_paths,
                 record_try_inputs=bool(options["record_try_inputs"]),
+                record_try_error_messages=bool(options["record_try_error_messages"]),
                 on_error=_write_run_failure,
             )
         else:
@@ -508,6 +515,7 @@ def run_cli(argv: Optional[Sequence[str]] = None) -> int:
                 box=box,
                 protected_paths=protected_paths,
                 record_try_inputs=bool(options["record_try_inputs"]),
+                record_try_error_messages=bool(options["record_try_error_messages"]),
                 on_error=_write_run_failure,
             )
             try:
