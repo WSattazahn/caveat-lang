@@ -263,7 +263,7 @@ export interface ExplainOptions {
   lineageNotes?: boolean;
 }
 
-/** Observing event metadata for one evidence occurrence (without event payload). */
+/** First observing event metadata per evidence ID (not every observation; without event payload). */
 export interface BriefObservation {
   sequence: number | null;
   event: string | null;

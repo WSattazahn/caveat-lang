@@ -377,9 +377,10 @@ function observerLookup(observed, report) {
 
 /**
  * Compact, opt-in projection of an `ExplainReport` (`caveat-explain-brief/0.1`,
- * from 1.9.0). Drops `observed_by` (preserving each evidence item's observing
- * `event`, `sequence` and optional `agent` on `evidence[]` when known, without
- * repeating payloads and without inventing them after a save restore), repeated
+ * from 1.9.0). Drops `observed_by` (preserving the first observing event's
+ * `event`, `sequence` and optional `agent` per evidence ID on `evidence[]` when
+ * known — not every observation — without repeating payloads and without
+ * inventing them after a save restore), repeated
  * `source_sha256` on journal entries matching the top-level digest, nested
  * `outcome.schema`, accepted event outcomes, empty/null defaults, and `lineage`
  * equal to `grounds`. With `currentOnly`, keeps only each series's current

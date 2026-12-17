@@ -3044,12 +3044,14 @@ def run_component(_bytes, mode, _req, bridge, _grant):
             self.assertEqual(default_empty["error_code"], "task_error")
             self.assertEqual(default_empty["error"], "boxed task failed")
             self.assertNotIn("error_detail", default_empty)
+            self.assertNotIn("error_truncated", default_empty)
 
             stopped_rec = run_case("_ti_err_stopped", "__import__('os')._exit(1)")[0]
             self.assertEqual(stopped_rec["outcome"], "error")
             self.assertEqual(stopped_rec["error_code"], "box_stopped")
             self.assertEqual(stopped_rec["error"], "boxed task stopped unexpectedly")
             self.assertNotIn("error_detail", stopped_rec)
+            self.assertNotIn("error_truncated", stopped_rec)
 
             # Explicit opt-in records best-effort-redacted error_detail while keeping error fixed.
             host_file = str(docs_dir / "report.txt")
@@ -3102,6 +3104,7 @@ def run_component(_bytes, mode, _req, bridge, _grant):
             self.assertEqual(empty_rec["error"], "boxed task failed")
             self.assertNotIn("error_detail", empty_rec)
             self.assertNotIn("error_detail_truncated", empty_rec)
+            self.assertNotIn("error_truncated", empty_rec)
 
             long_rec = run_case("_ti_err_long", "raise RuntimeError('\\U0001F680' * 300)", record_error_messages=True)[0]
             self.assertEqual(long_rec["outcome"], "error")
@@ -3110,11 +3113,12 @@ def run_component(_bytes, mode, _req, bridge, _grant):
             self.assertEqual(len(long_rec["error_detail"].encode("utf-8")), 1024)
             self.assertEqual(len(long_rec["error_detail"]), 256)
             self.assertTrue(long_rec["error_detail_truncated"])
+            self.assertNotIn("error_truncated", long_rec)
             self.assertFalse(long_rec["truncated"])
 
             (ok_rec,) = run_case("_ti_err_ok", 'bridge.report("refunded", \'{"receipt":"re_ok"}\')', record_error_messages=True)
             self.assertEqual(ok_rec["outcome"], "returned")
-            for field in ("error_code", "error", "error_detail", "error_detail_truncated"):
+            for field in ("error_code", "error", "error_detail", "error_detail_truncated", "error_truncated"):
                 self.assertNotIn(field, ok_rec)
 
             with self.assertRaises(caveat.RunnerError) as bad_type:
@@ -3135,6 +3139,11 @@ def run_component(_bytes, mode, _req, bridge, _grant):
                     {"error_code": code, "error": message},
                 )
             self.assertEqual(_classify_try_error(_BoxTryError("x", "bogus")), "task_error")
+            clipped_default = _format_try_error_record(RuntimeError("x" * 2000))
+            self.assertNotIn("error_truncated", clipped_default)
+            clipped_opt_in = _format_try_error_record(RuntimeError("x" * 2000), include_message=True)
+            self.assertTrue(clipped_opt_in["error_detail_truncated"])
+            self.assertNotIn("error_truncated", clipped_opt_in)
             self.assertEqual(_format_try_error("bad\ud800pair\x00end"), {"error": "bad\ufffdpair end"})
             self.assertEqual(
                 _format_try_error("secret=" + ("a" * 40_000)),
@@ -3434,6 +3443,20 @@ def run_component(_bytes, mode, _req, bridge, _grant):
             self.assertTrue(diff_rep["ok"])
             self.assertEqual(diff_rep["tries"][0]["replayed_outcome"], "error")
 
+            # Legacy pre-1.9.0 record carrying error_truncated still replays cleanly (read-only compatibility).
+            legacy_obj = {k: v for k, v in err_first.items() if k != "error_code"}
+            legacy_obj["error"] = "legacy truncated boom"
+            legacy_obj["error_truncated"] = True
+            legacy_rep = caveat.verify_try_inputs(
+                box=caveat.create_wasmtime_box(err_eng),
+                try_inputs=json.dumps(legacy_obj),
+                components=err_comp,
+                line=1,
+            )
+            self.assertTrue(legacy_rep["ok"])
+            self.assertEqual(legacy_rep["tries"][0]["recorded_outcome"], "error")
+            self.assertEqual(legacy_rep["tries"][0]["replayed_outcome"], "error")
+
     def test_verify_try_inputs_failure_and_unreplayable_modes(self) -> None:
         def sha(text: str) -> str:
             return hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -3717,6 +3740,15 @@ def run_component(_bytes, _mode, req, bridge, _grant):
                 len(caveat.parse_try_inputs(json.dumps({**rec, "outcome": "error", "error_code": "task_error", "error": "boxed task failed", "error_detail": "boom", "error_detail_truncated": True}))),
                 1,
             )
+            # Legacy error_truncated: accepted read-only as bool alongside error (never emitted by new writers).
+            legacy_true = caveat.parse_try_inputs(json.dumps({**rec, "outcome": "error", "error": "boom", "error_truncated": True}))
+            self.assertEqual(len(legacy_true), 1)
+            self.assertEqual(legacy_true[0]["record"]["error"], "boom")
+            self.assertIs(legacy_true[0]["record"]["error_truncated"], True)
+            self.assertEqual(
+                len(caveat.parse_try_inputs(json.dumps({**rec, "outcome": "error", "error": "boom", "error_truncated": False}))),
+                1,
+            )
             for bad_text in (
                 "{not json}",
                 '{"pad":"' + ("x" * (1024 * 1024)) + '"}',
@@ -3743,7 +3775,14 @@ def run_component(_bytes, _mode, req, bridge, _grant):
                 json.dumps({**rec, "outcome": "error", "error_detail": "x" * 4097}),
                 json.dumps({**rec, "outcome": "error", "error_detail_truncated": True}),
                 json.dumps({**rec, "outcome": "error", "error_detail": "boom", "error_detail_truncated": "yes"}),
-                json.dumps({**rec, "outcome": "error", "error": "boom", "error_truncated": True}),
+                json.dumps({**rec, "outcome": "error", "error_truncated": True}),
+                json.dumps({**rec, "outcome": "error", "error": "boom", "error_truncated": "yes"}),
+                json.dumps({**rec, "outcome": "error", "error": "boom", "error_truncated": 1}),
+                json.dumps({**rec, "outcome": "error", "error": "boom", "error_truncated": None}),
+                json.dumps({**rec, "outcome": "returned", "error_truncated": True}),
+                json.dumps({**rec, "outcome": "returned", "error": "boom", "error_truncated": True}),
+                json.dumps({**rec, "outcome": "timed_out", "error_truncated": True}),
+                json.dumps({**rec, "outcome": "closed", "error_truncated": True}),
                 '{"schema":"caveat-try-inputs/0.1","id":"s@1","series":"s","revision":1,"key":"k","agent":"a","step":"perform","attempt":1,"component_sha256":null,"grant":{"http":[],"dirs":[],"clock":false,"random":false,"memory_mb":64},"request":{"id":"s@1","revision":1,"key":"k","value":NaN,"grounds":[]},"outcome":"returned","inputs":[],"truncated":false}',
             ):
                 with self.assertRaises(caveat.RunnerError) as ctx:

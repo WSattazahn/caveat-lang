@@ -2979,8 +2979,12 @@ def _validate_try_record(record: Any, line_num: int) -> None:
             fail("error_detail_truncated must be a boolean")
         if "error_detail" not in record:
             fail("error_detail_truncated requires error_detail")
+    # Read-only compatibility for earlier pre-1.9.0 recordings; new writers never emit error_truncated.
     if "error_truncated" in record:
-        fail("error_truncated is not supported; use error_detail_truncated with error_detail")
+        if not isinstance(record["error_truncated"], bool):
+            fail("error_truncated must be a boolean")
+        if "error" not in record:
+            fail("error_truncated requires error")
     if not isinstance(record.get("truncated"), bool):
         fail("truncated must be a boolean")
     inputs = record.get("inputs")

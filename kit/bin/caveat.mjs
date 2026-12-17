@@ -271,8 +271,8 @@ into a directory (default: the current one). It refuses to overwrite a file.
                    withdraw that nothing guards or reopens
   --brief          (explain) emit compact caveat-explain-brief/0.1 JSON
                    (requires --json; drops repeated hashes, observed_by and
-                   empty defaults; keeps observing event/sequence without
-                   payloads and reading notes on evidence[])
+                   empty defaults; keeps the first observing event/sequence per
+                   evidence ID without payloads, plus reading notes on evidence[])
   --current        (explain) keep only each series's current revision and
                    referenced evidence (requires --brief)
   --later-caveats  (explain) show live caveat names on grounds absent from

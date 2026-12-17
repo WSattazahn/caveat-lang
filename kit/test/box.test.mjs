@@ -2830,6 +2830,7 @@ test('recordTryInputs records fixed safe error_code/error by default and opt-in 
     assert.equal(defaultEmpty.error_code, 'task_error');
     assert.equal(defaultEmpty.error, 'boxed task failed');
     assert.equal(Object.hasOwn(defaultEmpty, 'error_detail'), false);
+    assert.equal(Object.hasOwn(defaultEmpty, 'error_truncated'), false);
 
     // Unexpected worker exit classifies as box_stopped without leaking exception text.
     const [stoppedRec] = await runCase(`process.exit(1);`);
@@ -2837,6 +2838,7 @@ test('recordTryInputs records fixed safe error_code/error by default and opt-in 
     assert.equal(stoppedRec.error_code, 'box_stopped');
     assert.equal(stoppedRec.error, 'boxed task stopped unexpectedly');
     assert.equal(Object.hasOwn(stoppedRec, 'error_detail'), false);
+    assert.equal(Object.hasOwn(stoppedRec, 'error_truncated'), false);
 
     // 2. Explicit opt-in records best-effort-redacted, host-path-scrubbed error_detail while keeping error fixed.
     const hostFile = path.join(docsDir, 'report.txt');
@@ -2876,6 +2878,7 @@ test('recordTryInputs records fixed safe error_code/error by default and opt-in 
     assert.equal(emptyRec.error, 'boxed task failed');
     assert.equal(Object.hasOwn(emptyRec, 'error_detail'), false);
     assert.equal(Object.hasOwn(emptyRec, 'error_detail_truncated'), false);
+    assert.equal(Object.hasOwn(emptyRec, 'error_truncated'), false);
 
     // 4. Opt-in long multi-byte UTF-8 error is clipped to <= 1024 UTF-8 bytes on code-point boundary without setting truncated.
     const [longRec] = await runCase(`throw new Error('\\u{1F680}'.repeat(300));`, { recordTryErrorMessages: true });
@@ -2885,12 +2888,13 @@ test('recordTryInputs records fixed safe error_code/error by default and opt-in 
     assert.equal(Buffer.byteLength(longRec.error_detail, 'utf8'), 1024);
     assert.equal([...longRec.error_detail].length, 256);
     assert.equal(longRec.error_detail_truncated, true);
+    assert.equal(Object.hasOwn(longRec, 'error_truncated'), false);
     assert.equal(longRec.truncated, false);
 
     // 5. Clean returned try, timed_out and closed omit all error fields (even with opt-in enabled).
     const [okRec] = await runCase(`host.report('refunded', JSON.stringify({ receipt: 're_ok' }));`, { recordTryErrorMessages: true });
     assert.equal(okRec.outcome, 'returned');
-    for (const field of ['error_code', 'error', 'error_detail', 'error_detail_truncated']) {
+    for (const field of ['error_code', 'error', 'error_detail', 'error_detail_truncated', 'error_truncated']) {
       assert.equal(Object.hasOwn(okRec, field), false);
     }
     const [toRec] = await runCase(`while (true) {}`, { timeout: 60 });
@@ -2927,6 +2931,11 @@ test('recordTryInputs records fixed safe error_code/error by default and opt-in 
     }
     assert.equal(classifyTryError(Object.assign(new Error('x'), { tryErrorCode: 'toString' })), 'task_error');
     assert.equal(classifyTryError(Object.assign(new Error('x'), { tryErrorCode: 'bogus' })), 'task_error');
+    const clippedDefault = formatTryErrorRecord(new Error('x'.repeat(2000)));
+    assert.equal(Object.hasOwn(clippedDefault, 'error_truncated'), false);
+    const clippedOptIn = formatTryErrorRecord(new Error('x'.repeat(2000)), { includeMessage: true });
+    assert.equal(clippedOptIn.error_detail_truncated, true);
+    assert.equal(Object.hasOwn(clippedOptIn, 'error_truncated'), false);
     assert.deepEqual(formatTryError('bad\uD800pair\u0000end'), { error: 'bad\uFFFDpair end' });
     assert.deepEqual(formatTryError(`secret=${'a'.repeat(40_000)}`), { error: 'secret=[REDACTED]', error_truncated: true });
     assert.equal(formatTryError(null), null);
@@ -3361,6 +3370,19 @@ test('verifyTryInputs replays all 15 ops strictly offline after removing host di
   });
   assert.equal(diffErrReport.ok, true);
   assert.equal(diffErrReport.tries[0].replayed_outcome, 'error');
+
+  // Legacy pre-1.9.0 record carrying error_truncated still replays cleanly (read-only compatibility).
+  const { error_code: _legacyCode, ...errWithoutCode } = errParsed;
+  const legacyRaw = JSON.stringify({ ...errWithoutCode, error: 'legacy truncated boom', error_truncated: true });
+  const legacyReport = await verifyTryInputs({
+    box: createJcoBox({ jco: makeTestJco({ 'verify-err-parity': { glue: errGlue } }) }),
+    tryInputs: legacyRaw,
+    components: errComp,
+    line: 1,
+  });
+  assert.equal(legacyReport.ok, true);
+  assert.equal(legacyReport.tries[0].recorded_outcome, 'error');
+  assert.equal(legacyReport.tries[0].replayed_outcome, 'error');
 });
 
 test('verifyTryInputs reports every unreplayable, corrupted, mismatch, timeout, abort and events_mismatch case', async () => {
@@ -3741,7 +3763,20 @@ test('parseTryInputs and verifyTryInputs validate limits, blank lines, filters, 
   await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error_detail: 'x'.repeat(4097) })));
   await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error_detail_truncated: true })));
   await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error_detail: 'boom', error_detail_truncated: 'yes' })));
-  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error: 'boom', error_truncated: true })));
+  // Legacy error_truncated: accepted read-only as boolean alongside error (never emitted by new writers).
+  const legacyTrue = parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error: 'boom', error_truncated: true }));
+  assert.equal(legacyTrue.length, 1);
+  assert.equal(legacyTrue[0].record.error, 'boom');
+  assert.equal(legacyTrue[0].record.error_truncated, true);
+  assert.equal(parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error: 'boom', error_truncated: false })).length, 1);
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error_truncated: true })));
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error: 'boom', error_truncated: 'yes' })));
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error: 'boom', error_truncated: 1 })));
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'error', error: 'boom', error_truncated: null })));
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'returned', error_truncated: true })));
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'returned', error: 'boom', error_truncated: true })));
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'timed_out', error_truncated: true })));
+  await bad(async () => parseTryInputs(JSON.stringify({ ...rec, outcome: 'closed', error_truncated: true })));
   await bad(() => verifyTryInputs({ box: baseBox, tryInputs: '\n\n', components: compA }));
   await bad(() => verifyTryInputs({ box: baseBox, tryInputs: text, components: compA, id: 'nope@1' }));
   await bad(() => verifyTryInputs({ box: baseBox, tryInputs: text, components: { a: compA } }));

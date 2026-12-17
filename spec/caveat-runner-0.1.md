@@ -360,7 +360,8 @@ Each completed or terminated boxed try appends one compact JSON line:
   1 KiB (1,024 UTF-8 bytes) on a Unicode code-point boundary and counts toward
   the 256 KiB total line budget; when clipped, the line includes
   `error_detail_truncated: true` without setting `truncated: true` (so the
-  recorded `inputs` remain eligible for offline verification).
+  recorded `inputs` remain eligible for offline verification). New writers
+  never emit the legacy `error_truncated` field.
 - **Replay and failure isolation:** Neither the Caveat runtime, `caveat explain`
   nor `openRunner` startup ever reads `try-inputs.jsonl`. A failed append to
   `try-inputs.jsonl` is reported via `onError` / `on_error` (`step: 'try_inputs'`)
@@ -392,7 +393,10 @@ emit byte-for-byte identical JSON (`caveat-try-verify/0.1`) and formatted text
   optional `error_code` in the closed catalog above, optional non-empty `error`
   and `error_detail` each ≤ 4 KiB UTF-8 permitted only when
   `outcome === "error"` with optional boolean `error_detail_truncated` requiring
-  `error_detail`, and strict finite JSON). Structural/config errors (invalid JSON, unsupported
+  `error_detail`, optional legacy boolean `error_truncated` requiring `error`
+  (accepted read-only for compatibility with earlier pre-1.9.0
+  `caveat-try-inputs/0.1` recordings and never emitted by new writers), and
+  strict finite JSON). Structural/config errors (invalid JSON, unsupported
   schema, empty log, zero filter matches, missing component, bad `timeout` or
   `line`) throw/raise `RunnerError('config', ...)`. Pre-aborted or cancelled
   `signal` throws/raises `RunnerError('aborted', ...)`.
@@ -436,8 +440,9 @@ emit byte-for-byte identical JSON (`caveat-try-verify/0.1`) and formatted text
     (wrong op, path, mode, offset, URL, redacted headers, request/written body
     bytes, random length, fd, or extra call), `report_mismatch` (wrong event
     name or canonical payload), `outcome_mismatch` (`returned` vs `error`; the
-    optional `error_code`, `error`, and `error_detail` fields are diagnostic
-    only and are not compared during verification),
+    optional `error_code`, `error`, `error_detail`, `error_detail_truncated`,
+    and legacy `error_truncated` fields are diagnostic only and are not compared
+    during verification),
     `unconsumed_inputs` (try ended before consuming all recorded inputs),
     `replay_timeout` (exceeded per-try `timeout`; `replayed_outcome` is
     `"timed_out"`), `events_mismatch` (missing accepted report or unaccounted

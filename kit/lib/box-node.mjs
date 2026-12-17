@@ -224,8 +224,10 @@ function validateTryRecord(record, lineNum) {
     if (typeof record.error_detail_truncated !== 'boolean') fail('error_detail_truncated must be a boolean');
     if (!Object.hasOwn(record, 'error_detail')) fail('error_detail_truncated requires error_detail');
   }
+  // Read-only compatibility for earlier pre-1.9.0 recordings; new writers never emit error_truncated.
   if (Object.hasOwn(record, 'error_truncated')) {
-    fail('error_truncated is not supported; use error_detail_truncated with error_detail');
+    if (typeof record.error_truncated !== 'boolean') fail('error_truncated must be a boolean');
+    if (!Object.hasOwn(record, 'error')) fail('error_truncated requires error');
   }
   if (typeof record.truncated !== 'boolean') fail('truncated must be a boolean');
   if (!Array.isArray(record.inputs)) fail('inputs must be an array');
