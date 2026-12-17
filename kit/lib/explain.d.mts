@@ -16,6 +16,7 @@ import type {
 } from './session.mjs';
 
 export declare const EXPLAIN_SCHEMA: 'caveat-explain/0.1';
+export declare const BRIEF_EXPLAIN_SCHEMA: 'caveat-explain-brief/0.1';
 export declare const DEPENDENTS_SCHEMA: 'caveat-dependents/0.1';
 
 /**
@@ -262,8 +263,150 @@ export interface ExplainOptions {
   lineageNotes?: boolean;
 }
 
+/** Options for `briefExplanation` (from 1.9.0). */
+export interface BriefExplainOptions {
+  /** Keep only each series's current revision (plus any revision changed at or after `sinceSequence`) and transitively referenced evidence. */
+  currentOnly?: boolean;
+  /** Inclusive sequence floor used with `currentOnly` to retain revisions, readings and withdrawals touched in the current step. */
+  sinceSequence?: number;
+  /** Optional reading notes keyed by occurrence ID, attached as `evidence[].note` when present. */
+  notes?: ReadonlyMap<string, string> | Readonly<Record<string, string>>;
+}
+
+/** `explain` options requesting `caveat-explain-brief/0.1` (from 1.9.0). */
+export interface ExplainBriefOptions extends ExplainOptions {
+  brief: true;
+  currentOnly?: boolean;
+  sinceSequence?: number;
+}
+
+export type BriefProvenanceObject = {
+  evidence?: string[];
+  caveats?: string[];
+  departed?: ExplainedDepartureMarker[];
+  inherited?: string[];
+  kept?: string[];
+};
+
+export type BriefProvenance = string[] | BriefProvenanceObject;
+
+export type BriefEventOutcome =
+  | Omit<DispatchRejected, 'schema'>
+  | { outcome: 'fatal'; message: string; kind?: CaveatErrorKind | null };
+
+export interface BriefExplainEvent {
+  event: string;
+  agent?: string;
+  payload?: unknown;
+  /** Omitted for accepted events; carries the rejection or fatal record without nested `schema`. */
+  outcome?: BriefEventOutcome;
+}
+
+export interface BriefOutcome {
+  value: number;
+  because?: string[];
+  materialized?: string[];
+  sequence: number;
+  event: string;
+  /** Omitted when empty or equal to `because` with no caveats or markers. */
+  lineage?: BriefProvenance;
+}
+
+export interface BriefRevisionChange {
+  change: 'committed' | 'reopened' | 'held' | 'deferred' | 'released' | 'resolved';
+  sequence: number;
+  event: string;
+  agent?: string;
+  because?: string[];
+  caveats?: string[];
+  outcome?: number;
+  materialized?: string[];
+  /** Present only when it differs from the report's top-level `source_sha256` (including `null` for unrecorded entries). */
+  source_sha256?: string | null;
+}
+
+export interface BriefRevision {
+  id: string;
+  status: RevisionStatus;
+  value?: number;
+  grounds?: BriefProvenance;
+  /** Omitted when empty or identical to `grounds`. */
+  lineage?: BriefProvenance;
+  retained?: string[];
+  permission?: PermissionRecord;
+  retention_reasons?: Record<string, string>;
+  /** Evidence IDs withdrawn from `grounds`; details live on the matching `evidence` entry. */
+  withdrawn?: string[];
+  qualified_since?: { evidence: string; caveats: string[] }[];
+  lineage_from?: { evidence: string; revision: string; as: 'grounds' | 'reopening' | 'lineage' }[];
+  outcome?: BriefOutcome;
+  thresholds?: Record<string, number>;
+  history: BriefRevisionChange[];
+  retired_at?: number;
+}
+
+export interface BriefSeries {
+  kind?: 'plain';
+  name: string;
+  limit: number;
+  window?: true;
+  current?: string;
+  /** Present when `currentOnly` pruned one or more revisions from this series. */
+  total_revisions?: number;
+  revisions: BriefRevision[];
+  irreversible?: true;
+  forecloses?: string[];
+  foreclosed_by?: string[];
+}
+
+export interface BriefEvidence {
+  id: string;
+  relation?: 'supports' | 'opposes';
+  claim?: string;
+  value?: number;
+  /** Reading note from `snapshot.reading_streams`, when present. */
+  note?: string;
+  sequence?: number;
+  event?: string;
+  agent?: string;
+  caveats?: string[];
+  taken_back?: TakeBackNote[];
+  withdrawn?: WithdrawalNote;
+  retired_at?: number;
+}
+
+export interface BriefDisplay {
+  name: string;
+  value: BindingValue;
+  cites?: BriefProvenance;
+  /** Omitted when empty or identical to `cites`. */
+  lineage?: BriefProvenance;
+}
+
+/** Compact opt-in explanation (`caveat-explain-brief/0.1`, from 1.9.0). */
+export interface BriefExplainReport {
+  schema: 'caveat-explain-brief/0.1';
+  sequence: number;
+  elapsed?: number;
+  source_sha256?: string;
+  unrecorded_through?: number;
+  current_only?: true;
+  events?: BriefExplainEvent[];
+  decisions: BriefSeries[];
+  displayed: BriefDisplay[];
+  evidence: BriefEvidence[];
+  /** Present when `currentOnly` pruned one or more unreferenced evidence entries. */
+  total_evidence?: number;
+  archive?: ArchivedHistory;
+}
+
 /** A structured explanation of `snapshot`; `events` lists what led to it, in order. */
-export declare function explain(snapshot: Snapshot, events?: ExplainInputEvent[], options?: ExplainOptions): ExplainReport;
+export declare function explain(snapshot: Snapshot, events: ExplainInputEvent[] | undefined, options: ExplainBriefOptions): BriefExplainReport;
+export declare function explain(snapshot: Snapshot, events?: ExplainInputEvent[], options?: ExplainOptions & { brief?: false }): ExplainReport;
+export declare function explain(snapshot: Snapshot, events: ExplainInputEvent[] | undefined, options: ExplainOptions & { brief?: boolean; currentOnly?: boolean; sinceSequence?: number }): ExplainReport | BriefExplainReport;
+
+/** Projects a full `ExplainReport` into `caveat-explain-brief/0.1` (from 1.9.0). */
+export declare function briefExplanation(report: ExplainReport, options?: BriefExplainOptions): BriefExplainReport;
 
 /** The explanation as text for a person. `title` names the program. */
 export declare function formatExplanation(report: ExplainReport, title?: string): string;

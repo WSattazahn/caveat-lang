@@ -14,7 +14,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CaveatError, CaveatSession, createRuntime } from '../lib/session.mjs';
-import { dependents, explain, parseEvents } from '../lib/explain.mjs';
+import { briefExplanation, dependents, explain, parseEvents } from '../lib/explain.mjs';
 import { createServer } from '../lib/serve.mjs';
 import {
   ScenarioFileError, expectAt, firstDifference, groundsViolation, match as matchExpected, parseScenarioFile, report, runScenarioFile,
@@ -593,6 +593,20 @@ test('explain, dependents and check reports have the declared fields', () => {
   assertShape('WithdrawalNote', evidence.flatMap(item => item.withdrawn ?? []), { complete: true });
   assertShape('ExplainedDisplay', explained.flatMap(report => report.displayed), { complete: true });
   assertShape('ExplainEvent', explained.flatMap(report => report.events), { complete: true });
+  const briefed = [
+    ...explained.map(report => briefExplanation(report)),
+    ...explained.map(report => briefExplanation(report, { currentOnly: true, notes: { 'temperature@1': 'n1' } })),
+  ];
+  assertShape('BriefExplainReport', briefed);
+  const briefSeries = briefed.flatMap(report => report.decisions);
+  assertShape('BriefSeries', briefSeries);
+  const briefRevisions = briefSeries.flatMap(item => item.revisions);
+  assertShape('BriefRevision', briefRevisions);
+  assertShape('BriefRevisionChange', briefRevisions.flatMap(rev => rev.history));
+  assertShape('BriefOutcome', briefRevisions.flatMap(rev => (rev.outcome ? [rev.outcome] : [])));
+  assertShape('BriefEvidence', briefed.flatMap(report => report.evidence));
+  assertShape('BriefDisplay', briefed.flatMap(report => report.displayed));
+  assertShape('BriefExplainEvent', briefed.flatMap(report => report.events ?? []));
   const archives = [...explained, ...rests].flatMap(report => report.archive ?? []);
   assertShape('ArchivedHistory', archives, { complete: true });
   assertShape('ArchivedHistoryRecord', archives.flatMap(report => report.records), { complete: true });

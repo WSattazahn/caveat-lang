@@ -284,7 +284,7 @@ test('each tool advertises the arguments the bridge takes, caveat_dispatch its m
     assert.throws(() => validateAuthoringArguments(tool.name, { source: SOURCE, moduleBinding: 'scoped' }), /has no field moduleBinding/);
   }
   const dispatch = MCP_TOOLS.find(tool => tool.name === 'caveat_dispatch').inputSchema;
-  assert.deepEqual(Object.keys(dispatch.properties), ['source', 'save', 'moduleBindings', 'events']);
+  assert.deepEqual(Object.keys(dispatch.properties), ['source', 'save', 'moduleBindings', 'events', 'brief', 'currentOnly']);
   assert.deepEqual(dispatch.properties.moduleBindings.enum, ['scoped', 'legacy-hold-capture']);
   assert.deepEqual(dispatch.required, ['source']);
   for (const name of ['caveat_explain', 'caveat_dependents', 'caveat_dispatch']) {
@@ -344,8 +344,75 @@ on decide commit go because enough using latest(values);`;
     const bad = (await guarded.wait(1)).result;
     assert.equal(bad.isError, true);
     assert.equal(bad.structuredContent.error.kind, 'input');
+    for (const [reqId, toolName, badArgs] of [
+      [2, 'caveat_explain', { source: agentSource, brief: 'yes' }],
+      [3, 'caveat_explain', { source: agentSource, currentOnly: true }],
+      [4, 'caveat_dispatch', { source: agentSource, brief: false, currentOnly: true }],
+      [5, 'caveat_dispatch', { source: agentSource, brief: true, currentOnly: 'yes' }],
+    ]) {
+      guarded.send(call(reqId, toolName, badArgs));
+      const res = (await guarded.wait(reqId)).result;
+      assert.equal(res.isError, true);
+      assert.equal(res.structuredContent.error.kind, 'input');
+    }
     assert.equal(spawns, 0);
   } finally { assert.equal(await guarded.close(), 0); }
+});
+
+test('MCP caveat_explain and caveat_dispatch support opt-in brief and currentOnly without altering defaults', async () => {
+  const prog = `claim ready;
+evidence probe from "sensor";
+readings vals from probe limit 8;
+decisions plan limit 4 reopened by vals;
+state tick = 0;
+event read v min 0 max 100;
+event decide;
+event ping;
+on read sample vals = v supports ready;
+on decide commit plan because enough using latest(vals);
+on ping set tick = tick + 1;
+`;
+  const client = connection();
+  try {
+    await client.initialize();
+    const evs = [
+      { event: 'read', payload: { v: 10 } },
+      { event: 'decide' },
+      { event: 'read', payload: { v: 20 } },
+      { event: 'decide' },
+    ];
+    client.send(call(1, 'caveat_explain', { source: prog, events: evs }));
+    const full = (await client.wait(1)).result.structuredContent;
+    client.send(call(2, 'caveat_explain', { source: prog, events: evs, brief: false }));
+    const fullExplicit = (await client.wait(2)).result.structuredContent;
+    assert.equal(JSON.stringify(fullExplicit.report), JSON.stringify(full.report));
+
+    client.send(call(3, 'caveat_explain', { source: prog, events: evs, brief: true }));
+    const brief = (await client.wait(3)).result.structuredContent;
+    assert.equal(brief.exitCode, 0);
+    assert.equal(brief.report.schema, 'caveat-explain-brief/0.1');
+    assert.equal(brief.report.decisions[0].revisions.length, 2);
+    assert.ok(JSON.stringify(brief.report).length < JSON.stringify(full.report).length);
+
+    // caveat_dispatch with currentOnly keeps a revision superseded in the same call,
+    // then prunes it on a later unrelated call.
+    client.send(call(4, 'caveat_dispatch', { source: prog, events: evs.slice(0, 2), brief: true, currentOnly: true }));
+    const d1 = (await client.wait(4)).result.structuredContent;
+    assert.equal(d1.report.schema, 'caveat-dispatch-step/0.1');
+    assert.equal(d1.report.explainSchema, 'caveat-explain-brief/0.1');
+    assert.equal(d1.report.current_only, true);
+    assert.deepEqual(d1.report.decisions[0].revisions.map(r => r.id), ['plan@1']);
+
+    client.send(call(5, 'caveat_dispatch', { source: prog, save: d1.report.save, events: evs.slice(2), brief: true, currentOnly: true }));
+    const d2 = (await client.wait(5)).result.structuredContent;
+    assert.deepEqual(d2.report.decisions[0].revisions.map(r => r.id), ['plan@1', 'plan@2']);
+    assert.equal(Object.hasOwn(d2.report.decisions[0], 'total_revisions'), false);
+
+    client.send(call(6, 'caveat_dispatch', { source: prog, save: d2.report.save, events: [{ event: 'ping' }], brief: true, currentOnly: true }));
+    const d3 = (await client.wait(6)).result.structuredContent;
+    assert.deepEqual(d3.report.decisions[0].revisions.map(r => r.id), ['plan@2']);
+    assert.equal(d3.report.decisions[0].total_revisions, 2);
+  } finally { assert.equal(await client.close(), 0); }
 });
 
 test('caveat_dispatch takes a module binding reading over MCP and returns a save that names it (D094)', async () => {
