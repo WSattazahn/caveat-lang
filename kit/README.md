@@ -273,6 +273,18 @@ lineageNotes: true })`) marks each such name, as in "old_study (conclude@1
 rested on it)" or "retraction (it reopened conclude@1)", and adds the report's
 `lineage_from`. Without it, the output is as before.
 
+For a smaller machine-readable report, `--json --brief` (from 1.9.0; from code,
+`explain(snapshot, events, { brief: true })` or `briefExplanation(report)` in
+`caveat-lang/explain`, schema `BRIEF_EXPLAIN_SCHEMA` = `caveat-explain-brief/0.1`)
+writes compact single-line JSON that omits `observed_by`, journal
+`source_sha256` entries matching the top-level digest, nested `outcome.schema`,
+accepted event outcomes, empty or `null` defaults, and `lineage` equal to
+`grounds`, while attaching each reading's `note` (when present) on
+`evidence[].note`. Adding `--current` (`currentOnly: true`, requiring `brief`)
+keeps only each series's current revision and transitively referenced evidence,
+recording `total_revisions` and `total_evidence` when pruned. Without `--brief`,
+`caveat-explain/0.1` output is unchanged.
+
 `caveat dependents` asks the reverse question: what rests on one piece of
 evidence, reading stream or caveat. It lists:
 

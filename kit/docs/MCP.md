@@ -59,9 +59,9 @@ The process writes protocol messages on stdout and no startup banner.
 | caveat_validate | source | Whether the program loads and what it declares |
 | caveat_check | source, optional strict | Existing diagnostics and suppressed warnings |
 | caveat_test | source, scenarios | Existing scenario results and invariant checks, with the program's check warnings under `check` (rc.15) |
-| caveat_explain | source, optional events | Decisions, exact grounds, caveats and history |
+| caveat_explain | source, optional events, optional brief, optional currentOnly | Decisions, exact grounds, caveats and history (`brief` / `currentOnly` from 1.9.0) |
 | caveat_dependents | source, subject, optional events | What depends on the named evidence, stream or caveat |
-| caveat_dispatch | source, optional save, optional moduleBindings, optional events | One step of a running ledger: the explanation after the events, and the save to pass back (from 1.5.0) |
+| caveat_dispatch | source, optional save, optional moduleBindings, optional events, optional brief, optional currentOnly | One step of a running ledger: the explanation after the events, and the save to pass back (from 1.5.0; `brief` / `currentOnly` from 1.9.0) |
 | caveat_find | source, records, query | Past decisions in the records whose names, evidence, sources, claims or caveats hold every word, with their standing (from 1.5.0, [Find 0.1](https://github.com/WSattazahn/caveat-lang/blob/main/spec/caveat-find-0.1.md)) |
 
 Choose `caveat_validate` for a load/declaration check, `caveat_check` for static
@@ -142,12 +142,19 @@ ledger's save is about 80 tokens instead of 1,100. The server keeps nothing betw
 so the host or agent holds the ledger, and any number of independent ledgers
 can share one server.
 
-The report is `caveat-dispatch-step/0.1`: the `caveat-explain/0.1` report of
-the state after this call's events (named in `explainSchema`), plus `restored`
-(whether a save was restored) and `save`. Its `events` list only this call's
-events. For a reading observed in an earlier call, `observed_by` names the
-reading with `event`, `payload` and `sequence` set to `null`, since the report
-lists only this call's events; its grounds, caveats and withdrawals are kept.
+The report is `caveat-dispatch-step/0.1`: the `caveat-explain/0.1` report (or,
+with `brief: true` from 1.9.0, `caveat-explain-brief/0.1`) of the state after
+this call's events (named in `explainSchema`), plus `restored` (whether a save
+was restored) and `save`. Its `events` list only this call's events. With
+`brief: true`, the report drops `observed_by`, repeated `source_sha256`, nested
+`outcome.schema`, accepted event outcomes, empty or `null` defaults and
+`lineage` equal to `grounds`, and attaches each reading's `note` (when present)
+on `evidence[].note`; `currentOnly: true` (requiring `brief: true`) also prunes
+superseded revisions untouched by this call and unreferenced evidence, adding
+`total_revisions` and `total_evidence` when pruned. In the full report, for a
+reading observed in an earlier call, `observed_by` names the reading with
+`event`, `payload` and `sequence` set to `null`, since the report lists only
+this call's events; its grounds, caveats and withdrawals are kept.
 The departure archive is not part of a save (Departure 0.1), so archive history
 covers only this call.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // caveat test [--runtime <dir>] [--json] <file.scenarios.json>...
-// caveat explain [--runtime <dir>] [--json] [--later-caveats] [--lineage-notes] <program.cav> [<events.jsonl>]
+// caveat explain [--runtime <dir>] [--json] [--brief] [--current] [--later-caveats] [--lineage-notes] <program.cav> [<events.jsonl>]
 // caveat dependents [--runtime <dir>] [--json] <program.cav> <name> [<events.jsonl>]
 // caveat review [--runtime <dir>] [--json] <program.cav> <revision> <events.jsonl>
 // caveat review [--runtime <dir>] [--json] [--summary] --all <directory>
@@ -40,8 +40,8 @@ const USAGE = `CAVEAT Language — Programs that remember why.
 
 Usage:
   caveat-lang test [--runtime <dir>] [--json] <file.scenarios.json>...
-  caveat-lang explain [--runtime <dir>] [--json] [--later-caveats] [--lineage-notes]
-                      <program.cav> [<events.jsonl>]
+  caveat-lang explain [--runtime <dir>] [--json] [--brief] [--current]
+                      [--later-caveats] [--lineage-notes] <program.cav> [<events.jsonl>]
   caveat-lang dependents [--runtime <dir>] [--json] <program.cav> <name> [<events.jsonl>]
   caveat-lang review [--runtime <dir>] [--json] <program.cav> <revision> <events.jsonl>
   caveat-lang review [--runtime <dir>] [--json] [--summary] --all <directory>
@@ -267,6 +267,11 @@ into a directory (default: the current one). It refuses to overwrite a file.
                    holds without such a caveat
   --withdrawals    (check) also report commits on sources the program can
                    withdraw that nothing guards or reopens
+  --brief          (explain) emit compact caveat-explain-brief/0.1 JSON
+                   (requires --json; drops repeated hashes, observed_by and
+                   empty defaults; attaches reading notes on evidence[].note)
+  --current        (explain) keep only each series's current revision and
+                   referenced evidence (requires --brief)
   --later-caveats  (explain) show live caveat names on grounds absent from
                    each decision's frozen grounds and retained caveats
   --lineage-notes  (explain) mark lineage evidence that came with the
@@ -297,7 +302,7 @@ const COMMANDS = {
 };
 
 // Which command takes each option, as parseArguments reads them.
-const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--log', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--tasks', '--component', '--grant-http', '--grant-dir', '--grant-clock', '--grant-random', '--allow-loopback-http', '--record-try-inputs', '--events', '--id', '--timeout', '--store', '--agent', '--runtime', '--withdrawals', '--later-caveats', '--lineage-notes'];
+const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--log', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--tasks', '--component', '--grant-http', '--grant-dir', '--grant-clock', '--grant-random', '--allow-loopback-http', '--record-try-inputs', '--events', '--id', '--timeout', '--store', '--agent', '--runtime', '--withdrawals', '--later-caveats', '--lineage-notes', '--brief', '--current'];
 function optionFor(option, command) {
   return ({
     '--json': !['replay', 'serve', 'run', 'init', 'mcp'].includes(command),
@@ -305,6 +310,7 @@ function optionFor(option, command) {
     '--all': command === 'review', '--summary': command === 'review', '--strict': command === 'check', '--unused': command === 'check', '--names': command === 'check', '--records': command === 'check', '--save': command === 'check',
     '--from': command === 'types', '--state': command === 'serve', '--log': command === 'serve', '--restore-module-bindings': command === 'serve', '--http': command === 'serve' || command === 'run', '--allow-restore': command === 'serve', '--allow-drain-archive': command === 'serve', '--allow-close': command === 'serve' || command === 'run', '--tasks': command === 'run', '--component': command === 'run' || command === 'verify-try', '--grant-http': command === 'run', '--grant-dir': command === 'run', '--grant-clock': command === 'run', '--grant-random': command === 'run', '--allow-loopback-http': command === 'run', '--record-try-inputs': command === 'run', '--events': command === 'verify-try', '--id': command === 'verify-try', '--timeout': command === 'verify-try', '--store': command === 'run' || command === 'verify-try', '--agent': command === 'run' || command === 'verify-try', '--runtime': command !== 'init' && command !== 'verify-try',
     '--withdrawals': command === 'check', '--later-caveats': command === 'explain', '--lineage-notes': command === 'explain',
+    '--brief': command === 'explain', '--current': command === 'explain',
   })[option];
 }
 
@@ -330,7 +336,7 @@ function parseArguments(argv) {
   if ((command === '--version' || command === '-v' || command === 'version') && rest.length === 0) return { command: 'version' };
   if (!command || command === 'help' || command === '--help' || command === '-h') return { command: 'help' };
   if (!Object.hasOwn(COMMANDS, command)) return { error: `unknown command ${command}${nearest(command, [...Object.keys(COMMANDS), 'help', 'version'])}` };
-  const options = { command, files: [], all: false, summary: false, json: false, python: false, strict: false, unused: false, names: false, records: false, withdrawals: false, laterCaveats: false, lineageNotes: false, save: null, runtime: null, from: null, state: null, log: null, restoreModuleBindings: null, http: null, httpAllow: [], tasks: null, components: [], grantHttp: [], grantDirs: [], grantClock: [], grantRandom: [], allowLoopbackHttp: [], recordTryInputs: false, events: null, id: null, timeout: 30_000, store: null, agent: null };
+  const options = { command, files: [], all: false, summary: false, json: false, python: false, strict: false, unused: false, names: false, records: false, withdrawals: false, laterCaveats: false, lineageNotes: false, brief: false, current: false, save: null, runtime: null, from: null, state: null, log: null, restoreModuleBindings: null, http: null, httpAllow: [], tasks: null, components: [], grantHttp: [], grantDirs: [], grantClock: [], grantRandom: [], allowLoopbackHttp: [], recordTryInputs: false, events: null, id: null, timeout: 30_000, store: null, agent: null };
   for (let index = 0; index < rest.length; index++) {
     const argument = rest[index];
     if (argument === '--json' && !['replay', 'serve', 'run', 'init', 'mcp'].includes(command)) options.json = true;
@@ -344,6 +350,8 @@ function parseArguments(argv) {
     else if (argument === '--withdrawals' && command === 'check') options.withdrawals = true;
     else if (argument === '--later-caveats' && command === 'explain') options.laterCaveats = true;
     else if (argument === '--lineage-notes' && command === 'explain') options.lineageNotes = true;
+    else if (argument === '--brief' && command === 'explain') options.brief = true;
+    else if (argument === '--current' && command === 'explain') options.current = true;
     else if (argument === '--save' && command === 'check') {
       options.save = rest[++index];
       if (!options.save) return { error: '--save needs a save file' };
@@ -460,6 +468,8 @@ function parseArguments(argv) {
   if (options.log !== null && options.state !== null && path.resolve(options.log) === path.resolve(options.state)) {
     return { error: '--log and --state must be different files' };
   }
+  if (options.brief && !options.json) return { error: '--brief requires --json' };
+  if (options.current && !options.brief) return { error: '--current requires --brief' };
   if (options.python && options.json) return { error: '--python and --json cannot be used together' };
   if (options.python && options.from !== null) return { error: '--from is for TypeScript declarations, not --python' };
   if (command === 'run' && ((!options.tasks && options.components.length === 0) || !options.store)) {
@@ -551,8 +561,13 @@ async function explainProgram(options) {
   const opened = await openProgram(options, program, eventsFile);
   if (!opened) return 2;
   const { sent, snapshot, archive, failed } = sendAll(opened.session, opened.events);
-  const result = explain(snapshot, sent, { archive, laterCaveats: options.laterCaveats, lineageNotes: options.lineageNotes });
-  if (options.json) console.log(JSON.stringify({ program, ...result }, null, 2));
+  const result = explain(snapshot, sent, {
+    archive,
+    laterCaveats: options.laterCaveats,
+    lineageNotes: options.lineageNotes,
+    ...(options.brief ? { brief: true, currentOnly: options.current } : {}),
+  });
+  if (options.json) console.log(options.brief ? JSON.stringify({ program, ...result }) : JSON.stringify({ program, ...result }, null, 2));
   else {
     console.log(formatExplanation(result, path.basename(program)));
     if (failed) console.log(`\nEvent ${sent.length} failed; the explanation above is of the session before it.`);

@@ -2,7 +2,7 @@
 // No runtime is loaded until arguments and bridge limits have been checked.
 import { createHash } from 'node:crypto';
 import { loadRuntimeFromDirectory } from './node.mjs';
-import { dependents, explain } from './explain.mjs';
+import { BRIEF_EXPLAIN_SCHEMA, dependents, explain, EXPLAIN_SCHEMA } from './explain.mjs';
 import { findDecisions, queryWords } from './ledgers.mjs';
 import { validateScenarioFile, runScenarioFile, report as scenarioReport, ScenarioFileError } from './scenarios.mjs';
 
@@ -22,8 +22,8 @@ export class AuthoringError extends Error {
 
 const fields = {
   caveat_validate: ['source'], caveat_check: ['source', 'strict'], caveat_test: ['source', 'scenarios'],
-  caveat_explain: ['source', 'events'], caveat_dependents: ['source', 'subject', 'events'],
-  caveat_dispatch: ['source', 'save', 'moduleBindings', 'events'],
+  caveat_explain: ['source', 'events', 'brief', 'currentOnly'], caveat_dependents: ['source', 'subject', 'events'],
+  caveat_dispatch: ['source', 'save', 'moduleBindings', 'events', 'brief', 'currentOnly'],
   caveat_find: ['source', 'records', 'query'],
 };
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -58,6 +58,11 @@ export function validateAuthoringArguments(toolName, args) {
   if (typeof args.source !== 'string') fail('source must be inline Caveat text');
   limit(Buffer.byteLength(args.source, 'utf8') <= AUTHORING_LIMITS.sourceBytes, 'source exceeds 1 MiB UTF-8');
   if ('strict' in args && typeof args.strict !== 'boolean') fail('strict must be a boolean');
+  if ('brief' in args && typeof args.brief !== 'boolean') fail('brief must be a boolean');
+  if ('currentOnly' in args) {
+    if (typeof args.currentOnly !== 'boolean') fail('currentOnly must be a boolean');
+    if (args.currentOnly && !args.brief) fail('currentOnly requires brief: true');
+  }
   if ('save' in args) {
     if (typeof args.save !== 'string') fail('save must be the save text an earlier caveat_dispatch call returned');
     limit(Buffer.byteLength(args.save, 'utf8') <= AUTHORING_LIMITS.saveBytes, 'save exceeds 2 MiB UTF-8');
@@ -147,6 +152,7 @@ function replay(runtime, source, events, open = () => runtime.open(source)) {
   let failed = false;
   try {
     snapshot = session.snapshot();
+    const startSequence = snapshot.sequence;
     for (const { event, payload = {}, agent } of events) {
       const agentField = agent === undefined ? {} : { agent };
       try {
@@ -165,7 +171,7 @@ function replay(runtime, source, events, open = () => runtime.open(source)) {
         break;
       }
     }
-    return { snapshot, sent, archive, failed };
+    return { snapshot, sent, archive, failed, startSequence };
   } finally { session.close(); }
 }
 
@@ -257,8 +263,13 @@ export async function runAuthoringOperation(toolName, args, { runtimeDirectory }
     if (error.kind !== 'load') throw new AuthoringError('runtime', error.message);
     return wrap(2, { program, loads: false, error: error.message });
   }
-  const { snapshot, sent, archive, failed } = replayed;
-  if (operation === 'explain') return wrap(failed ? 1 : 0, { program, ...explain(snapshot, sent, { archive }) });
+  const { snapshot, sent, archive, failed, startSequence } = replayed;
+  if (operation === 'explain') {
+    const explainOptions = args.brief
+      ? { archive, brief: true, ...(args.currentOnly ? { currentOnly: true } : {}) }
+      : { archive };
+    return wrap(failed ? 1 : 0, { program, ...explain(snapshot, sent, explainOptions) });
+  }
   try {
     const events = sent.map(({ event, payload, agent, outcome }) => ({ event, payload, ...(agent === undefined ? {} : { agent }), outcome }));
     return wrap(failed ? 1 : 0, { program, events, ...dependents(snapshot, args.subject, { archive }) });
@@ -330,7 +341,7 @@ function dispatchStep(runtime, args, wrap) {
     if (failure.kind === 'restore') return wrap(2, { schema: DISPATCH_STEP_SCHEMA, program, loads: true, restored: false, error: failure.message });
     throw new AuthoringError('runtime', failure.message);
   }
-  const { snapshot, sent, archive, failed } = replayed;
+  const { snapshot, sent, archive, failed, startSequence } = replayed;
   let save;
   const session = open();
   try {
@@ -346,8 +357,13 @@ function dispatchStep(runtime, args, wrap) {
   if (Buffer.byteLength(save, 'utf8') > AUTHORING_LIMITS.saveBytes) {
     throw new AuthoringError('limit', 'the resulting save exceeds 2 MiB UTF-8 and could not be passed back; keep the ledger with the caveat-lang package instead');
   }
+  const isBrief = Boolean(args.brief);
+  const explainOptions = isBrief
+    ? { archive, brief: true, ...(args.currentOnly ? { currentOnly: true, sinceSequence: startSequence + 1 } : {}) }
+    : { archive };
   return wrap(failed ? 1 : 0, {
-    ...explain(snapshot, sent, { archive }), schema: DISPATCH_STEP_SCHEMA, explainSchema: 'caveat-explain/0.1',
+    ...explain(snapshot, sent, explainOptions), schema: DISPATCH_STEP_SCHEMA,
+    explainSchema: isBrief ? BRIEF_EXPLAIN_SCHEMA : EXPLAIN_SCHEMA,
     program, restored, save,
   });
 }

@@ -6,6 +6,7 @@
 import {archiveResolver, archiveHistory} from './archive.mjs';
 
 export const EXPLAIN_SCHEMA = 'caveat-explain/0.1';
+export const BRIEF_EXPLAIN_SCHEMA = 'caveat-explain-brief/0.1';
 
 const none = () => ({ evidence: [], caveats: [] });
 
@@ -157,7 +158,15 @@ const unobserved = { sequence: null, event: null, payload: null };
 const agentOf = record => (typeof record?.agent === 'string' ? { agent: record.agent } : {});
 const by = item => (typeof item?.agent === 'string' ? ` by ${item.agent}` : '');
 
-export function explain(snapshot, events = [], { archive = [], laterCaveats = false, lineageNotes = false } = {}) {
+export function explain(snapshot, events = [], {
+  archive = [],
+  laterCaveats = false,
+  lineageNotes = false,
+  brief = false,
+  currentOnly = false,
+  sinceSequence = undefined,
+} = {}) {
+  if (currentOnly && !brief) throw new Error('currentOnly requires brief: true');
   const observedBy = observers(events);
   const qualifiedBy = caveatsByEvidence(snapshot);
   const takenBackBy = takeBacksByEvidence(snapshot);
@@ -297,10 +306,222 @@ export function explain(snapshot, events = [], { archive = [], laterCaveats = fa
     })));
 
   const historical = archiveHistory(snapshot, archive, departureMarkers(snapshot));
-  return { schema: EXPLAIN_SCHEMA, sequence: snapshot.sequence, elapsed: snapshot.elapsed,
+  const report = { schema: EXPLAIN_SCHEMA, sequence: snapshot.sequence, elapsed: snapshot.elapsed,
     source: { sha256: snapshot.source_sha256 ?? null, unrecorded_through: snapshot.source_unrecorded_through ?? 0 },
     events: events.map(({ sequence: _sequence, effects: _effects, ...entry }) => entry), decisions, evidence, displayed,
     ...(historical ? {archive: historical} : {}) };
+  if (!brief) return report;
+  const notes = new Map();
+  for (const [id, occurrence] of readings) {
+    if (occurrence?.note !== undefined && occurrence?.note !== null) notes.set(id, occurrence.note);
+  }
+  return briefExplanation(report, { currentOnly, sinceSequence, notes });
+}
+
+const jsonEqual = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+
+function compactProvenance(provenance) {
+  if (!provenance) return undefined;
+  const compact = {};
+  if (provenance.evidence?.length) compact.evidence = provenance.evidence;
+  if (provenance.caveats?.length) compact.caveats = provenance.caveats;
+  if (provenance.departed?.length) compact.departed = provenance.departed;
+  if (provenance.inherited?.length) compact.inherited = provenance.inherited;
+  if (provenance.kept?.length) compact.kept = provenance.kept;
+  const keys = Object.keys(compact);
+  if (keys.length === 0) return undefined;
+  return keys.length === 1 && keys[0] === 'evidence' ? compact.evidence : compact;
+}
+
+function compactOutcome(outcome) {
+  const { lineage, materialized, because, ...rest } = outcome;
+  const out = { ...rest };
+  if (because?.length) out.because = because;
+  if (materialized?.length) out.materialized = materialized;
+  const compactLineage = compactProvenance(lineage);
+  if (compactLineage !== undefined && !jsonEqual(compactLineage, because ?? [])) {
+    out.lineage = compactLineage;
+  }
+  return out;
+}
+
+function noteLookup(notes) {
+  if (!notes) return () => undefined;
+  if (notes instanceof Map) return id => (notes.has(id) ? notes.get(id) : undefined);
+  return id => (Object.hasOwn(notes, id) ? notes[id] : undefined);
+}
+
+/**
+ * Compact, opt-in projection of an `ExplainReport` (`caveat-explain-brief/0.1`,
+ * from 1.9.0). Drops `observed_by`, repeated `source_sha256` on journal entries
+ * matching the top-level digest, nested `outcome.schema`, accepted event
+ * outcomes, empty/null defaults, and `lineage` equal to `grounds`. With
+ * `currentOnly`, keeps only each series's current revision (plus any revision
+ * changed at or after `sinceSequence`) and the transitively referenced evidence.
+ */
+export function briefExplanation(report, { currentOnly = false, sinceSequence = undefined, notes = undefined } = {}) {
+  const topSourceSha = report.source?.sha256 ?? null;
+  const hasSince = Number.isSafeInteger(sinceSequence);
+  const out = {
+    schema: BRIEF_EXPLAIN_SCHEMA,
+    sequence: report.sequence,
+    ...(report.elapsed ? { elapsed: report.elapsed } : {}),
+    ...(topSourceSha !== null ? { source_sha256: topSourceSha } : {}),
+    ...(report.source?.unrecorded_through ? { unrecorded_through: report.source.unrecorded_through } : {}),
+    ...(currentOnly ? { current_only: true } : {}),
+  };
+
+  if (report.events?.length) {
+    out.events = report.events.map(entry => {
+      const item = { event: entry.event };
+      if (entry.agent !== undefined) item.agent = entry.agent;
+      if (entry.payload !== undefined && entry.payload !== null
+        && (typeof entry.payload !== 'object' || Array.isArray(entry.payload) || Object.keys(entry.payload).length > 0)) {
+        item.payload = entry.payload;
+      }
+      if (entry.outcome?.outcome !== 'accepted') {
+        const { schema: _schema, ...rest } = entry.outcome ?? {};
+        item.outcome = rest;
+      }
+      return item;
+    });
+  }
+
+  out.decisions = (report.decisions ?? []).map(series => {
+    const allRevisions = (series.revisions ?? []).map(rev => {
+      const item = { id: rev.id, status: rev.status };
+      if (rev.value !== null && rev.value !== undefined) item.value = rev.value;
+      const grounds = compactProvenance(rev.grounds);
+      const lineage = compactProvenance(rev.lineage);
+      if (grounds !== undefined) item.grounds = grounds;
+      if (lineage !== undefined && !jsonEqual(lineage, grounds)) item.lineage = lineage;
+      if (rev.retained?.length) item.retained = rev.retained;
+      if (rev.permission) item.permission = rev.permission;
+      if (rev.retention_reasons && Object.keys(rev.retention_reasons).length) item.retention_reasons = rev.retention_reasons;
+      if (rev.withdrawn?.length) item.withdrawn = rev.withdrawn.map(entry => entry.evidence);
+      if (rev.qualified_since?.length) item.qualified_since = rev.qualified_since;
+      if (rev.lineage_from?.length) item.lineage_from = rev.lineage_from;
+      if (rev.outcome) item.outcome = compactOutcome(rev.outcome);
+      if (rev.thresholds) item.thresholds = rev.thresholds;
+      item.history = (rev.history ?? []).map(entry => {
+        const row = { change: entry.change, sequence: entry.sequence, event: entry.event };
+        if (entry.agent !== undefined) row.agent = entry.agent;
+        if (entry.because?.length) row.because = entry.because;
+        if (entry.caveats?.length) row.caveats = entry.caveats;
+        if (entry.outcome !== undefined && entry.outcome !== null) row.outcome = entry.outcome;
+        if (entry.materialized?.length) row.materialized = entry.materialized;
+        if (entry.source_sha256 !== topSourceSha) row.source_sha256 = entry.source_sha256;
+        return row;
+      });
+      if (rev.retired_at !== undefined) item.retired_at = rev.retired_at;
+      return item;
+    });
+
+    const revisions = currentOnly
+      ? allRevisions.filter(rev => rev.id === series.current || (hasSince && rev.history.some(entry => entry.sequence >= sinceSequence)))
+      : allRevisions;
+
+    const item = {
+      name: series.name,
+      ...(series.kind !== undefined ? { kind: series.kind } : {}),
+      limit: series.limit,
+      ...(series.window ? { window: true } : {}),
+      ...(series.current !== null && series.current !== undefined ? { current: series.current } : {}),
+      ...(revisions.length < allRevisions.length ? { total_revisions: allRevisions.length } : {}),
+      revisions,
+      ...(series.irreversible ? { irreversible: true } : {}),
+      ...(series.forecloses?.length ? { forecloses: series.forecloses } : {}),
+      ...(series.foreclosed_by?.length ? { foreclosed_by: series.foreclosed_by } : {}),
+    };
+    return item;
+  });
+
+  const getNote = noteLookup(notes);
+  const allEvidence = (report.evidence ?? []).map(entry => {
+    const item = { id: entry.id };
+    if (entry.relation !== null && entry.relation !== undefined) {
+      item.relation = entry.relation;
+      item.claim = entry.claim;
+    }
+    if (entry.value !== null && entry.value !== undefined) item.value = entry.value;
+    const note = getNote(entry.id);
+    if (note !== undefined && note !== null) item.note = note;
+    if (entry.sequence !== null && entry.sequence !== undefined) item.sequence = entry.sequence;
+    if (entry.event !== null && entry.event !== undefined) item.event = entry.event;
+    if (entry.agent !== undefined) item.agent = entry.agent;
+    if (entry.caveats?.length) item.caveats = entry.caveats;
+    if (entry.taken_back?.length) item.taken_back = entry.taken_back;
+    if (entry.withdrawn) item.withdrawn = entry.withdrawn;
+    if (entry.retired_at !== undefined) item.retired_at = entry.retired_at;
+    return item;
+  });
+
+  out.displayed = (report.displayed ?? []).map(entry => {
+    const item = { name: entry.name, value: entry.value };
+    const cites = compactProvenance(entry.cites);
+    const lineage = compactProvenance(entry.lineage);
+    if (cites !== undefined) item.cites = cites;
+    if (lineage !== undefined && !jsonEqual(lineage, cites)) item.lineage = lineage;
+    return item;
+  });
+
+  if (currentOnly) {
+    const kept = new Set();
+    const addProv = value => {
+      if (!value) return;
+      if (Array.isArray(value)) for (const id of value) kept.add(id);
+      else if (Array.isArray(value.evidence)) for (const id of value.evidence) kept.add(id);
+    };
+    for (const series of out.decisions) {
+      for (const rev of series.revisions) {
+        addProv(rev.grounds);
+        addProv(rev.lineage);
+        for (const id of rev.withdrawn ?? []) kept.add(id);
+        for (const row of rev.history) for (const id of row.because ?? []) kept.add(id);
+        if (rev.outcome) {
+          for (const id of rev.outcome.because ?? []) kept.add(id);
+          addProv(rev.outcome.lineage);
+        }
+        if (rev.retention_reasons) for (const id of Object.values(rev.retention_reasons)) kept.add(id);
+        for (const row of rev.qualified_since ?? []) kept.add(row.evidence);
+        for (const row of rev.lineage_from ?? []) kept.add(row.evidence);
+      }
+    }
+    for (const entry of out.displayed) {
+      addProv(entry.cites);
+      addProv(entry.lineage);
+    }
+    if (hasSince) {
+      for (const entry of allEvidence) {
+        if ((entry.sequence !== undefined && entry.sequence >= sinceSequence)
+          || (entry.withdrawn?.sequence !== undefined && entry.withdrawn.sequence >= sinceSequence)) {
+          kept.add(entry.id);
+        }
+      }
+    }
+    const reasonsById = new Map();
+    for (const entry of allEvidence) {
+      if (entry.withdrawn?.because) reasonsById.set(entry.id, entry.withdrawn.because);
+    }
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const id of [...kept]) {
+        const reason = reasonsById.get(id);
+        if (reason && !kept.has(reason)) {
+          kept.add(reason);
+          changed = true;
+        }
+      }
+    }
+    out.evidence = allEvidence.filter(entry => kept.has(entry.id));
+    if (out.evidence.length < allEvidence.length) out.total_evidence = allEvidence.length;
+  } else {
+    out.evidence = allEvidence;
+  }
+
+  if (report.archive) out.archive = report.archive;
+  return out;
 }
 
 // A difference from the whole revision's frozen/retained caveat set, not a

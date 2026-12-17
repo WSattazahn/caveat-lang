@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { explain, formatExplanation, parseEvents, EXPLAIN_SCHEMA } from '../lib/explain.mjs';
+import { explain, briefExplanation, formatExplanation, parseEvents, EXPLAIN_SCHEMA, BRIEF_EXPLAIN_SCHEMA } from '../lib/explain.mjs';
 import { real, repo, thermostat } from './helpers.mjs';
 import { faultingRuntimeDirectory } from './fatal-fixture.mjs';
 
@@ -470,5 +470,140 @@ on back commit undo because enough;
     assert.deepEqual(series.drop.forecloses, ['rollback', 'undo']);
     assert.deepEqual(series.rollback.foreclosed_by, ['drop@1']);
     assert.equal('irreversible' in series.rollback, false);
+  });
+});
+
+test('briefExplanation and explain({ brief }) emit caveat-explain-brief/0.1 without altering defaults', async () => {
+  const source = `identifiers limit 8;
+claim safe;
+claim fast;
+evidence probe from "sensor";
+evidence extra from "unrelated";
+evidence finding from "audit";
+caveat stale consequence low;
+readings vals from probe limit 8;
+decisions plan limit 4 reopened by vals;
+event read v min 0 max 100, doc id;
+event decide;
+event note_extra;
+event flag;
+event bad;
+on read sample vals = v supports safe noting doc;
+on decide commit plan because enough using latest(vals);
+on note_extra reveal extra supports fast;
+on note_extra reveal extra opposes safe;
+on flag reveal finding opposes safe;
+on flag withdraw extra because finding;
+on bad reject "nope";
+`;
+  const session = real.open(source);
+  const traced = [];
+  for (const [event, payload] of [
+    ['read', { v: 10, doc: 'doc-a' }],
+    ['decide', {}],
+    ['note_extra', {}],
+    ['read', { v: 20, doc: 'doc-b' }],
+    ['decide', {}],
+    ['flag', {}],
+    ['bad', {}],
+  ]) {
+    const { snapshot: after, ...outcome } = session.dispatch(event, payload);
+    traced.push({
+      event,
+      payload,
+      outcome,
+      ...(outcome.outcome === 'accepted' ? { sequence: after.sequence, effects: after.effects } : {}),
+    });
+  }
+  const snapshot = session.snapshot();
+  session.close();
+
+  const full = explain(snapshot, traced, { laterCaveats: true, lineageNotes: true });
+  const fullExplicit = explain(snapshot, traced, { laterCaveats: true, lineageNotes: true, brief: false });
+  assert.equal(JSON.stringify(fullExplicit), JSON.stringify(full));
+  assert.equal(full.evidence.every(e => !Object.hasOwn(e, 'note')), true);
+  assert.throws(() => explain(snapshot, traced, { currentOnly: true }), /currentOnly requires brief/);
+
+  const brief = explain(snapshot, traced, { laterCaveats: true, lineageNotes: true, brief: true });
+  assert.equal(brief.schema, BRIEF_EXPLAIN_SCHEMA);
+  assert.equal(BRIEF_EXPLAIN_SCHEMA, 'caveat-explain-brief/0.1');
+  assert.equal(brief.source_sha256, full.source.sha256);
+  assert.equal(Object.hasOwn(brief, 'elapsed'), false);
+  assert.equal(Object.hasOwn(brief, 'unrecorded_through'), false);
+  assert.ok(JSON.stringify(brief).length < JSON.stringify(full).length);
+
+  // Accepted events omit outcome and empty payload; rejected event keeps outcome without nested schema.
+  assert.deepEqual(brief.events[1], { event: 'decide' });
+  const badEv = brief.events.at(-1);
+  assert.equal(badEv.event, 'bad');
+  assert.equal(badEv.outcome.outcome, 'rejected');
+  assert.equal(Object.hasOwn(badEv.outcome, 'schema'), false);
+
+  // Revisions drop observed_by and matching source_sha256; grounds collapse to array when bare; lineage omitted when equal.
+  const [r1, r2] = brief.decisions[0].revisions;
+  assert.equal(Object.hasOwn(r1, 'observed_by'), false);
+  assert.deepEqual(r1.grounds, ['vals@1']);
+  assert.equal(Object.hasOwn(r1, 'lineage'), false);
+  assert.equal(Object.hasOwn(r1.history[0], 'source_sha256'), false);
+  assert.deepEqual(r2.grounds, ['vals@2']);
+  assert.ok(Array.isArray(r2.lineage) && r2.lineage.includes('vals@1'));
+  assert.ok(r2.lineage_from?.some(entry => entry.evidence === 'vals@1'));
+
+  // Reading notes are preserved on evidence[].note, and multi-stance evidence stays distinct.
+  const v1 = brief.evidence.find(e => e.id === 'vals@1');
+  assert.equal(v1.note, 'doc-a');
+  const v2 = brief.evidence.find(e => e.id === 'vals@2');
+  assert.equal(v2.note, 'doc-b');
+  const extraRows = brief.evidence.filter(e => e.id === 'extra');
+  assert.equal(extraRows.length, 2);
+  assert.deepEqual(extraRows.map(e => [e.relation, e.claim]).sort(), [['opposes', 'safe'], ['supports', 'fast']]);
+
+  // Differing history source_sha256 (including null) and non-empty provenance extras are retained.
+  const synthetic = structuredClone(full);
+  synthetic.decisions[0].revisions[0].history[0].source_sha256 = null;
+  synthetic.decisions[0].revisions[0].grounds.kept = ['stale'];
+  synthetic.decisions[0].revisions[0].withdrawn = [{ evidence: 'extra', because: 'finding', sequence: 6, event: 'flag' }];
+  const synBrief = briefExplanation(synthetic, { notes: { 'vals@1': 'manual-note' } });
+  assert.equal(synBrief.decisions[0].revisions[0].history[0].source_sha256, null);
+  assert.deepEqual(synBrief.decisions[0].revisions[0].grounds, { evidence: ['vals@1'], kept: ['stale'] });
+  assert.deepEqual(synBrief.decisions[0].revisions[0].withdrawn, ['extra']);
+  assert.equal(synBrief.evidence.find(e => e.id === 'vals@1').note, 'manual-note');
+
+  // currentOnly prunes superseded revisions and unreferenced evidence, keeping transitive withdrawals.
+  const current = explain(snapshot, traced, { brief: true, currentOnly: true });
+  assert.equal(current.current_only, true);
+  assert.deepEqual(current.decisions[0].revisions.map(r => r.id), ['plan@2']);
+  assert.equal(current.decisions[0].total_revisions, 2);
+  assert.equal(current.evidence.some(e => e.id === 'extra'), false);
+  assert.equal(current.evidence.some(e => e.id === 'finding'), false);
+  assert.equal(current.total_evidence, brief.evidence.length);
+
+  // sinceSequence retains revisions and evidence withdrawn at or after that sequence.
+  const stepped = explain(snapshot, traced, { brief: true, currentOnly: true, sinceSequence: 4 });
+  assert.deepEqual(stepped.decisions[0].revisions.map(r => r.id), ['plan@1', 'plan@2']);
+  assert.equal(stepped.evidence.some(e => e.id === 'extra'), true);
+  assert.equal(stepped.evidence.some(e => e.id === 'finding'), true);
+
+  // CLI --brief and --current emit compact single-line JSON and reject invalid flag combinations.
+  await withFiles({
+    'prog.cav': source,
+    'events.jsonl': traced.map(({ event, payload }) => JSON.stringify({ event, payload })).join('\n'),
+  }, async file => {
+    const cliFull = run('--json', file('prog.cav'), file('events.jsonl'));
+    const cliBrief = run('--json', '--brief', file('prog.cav'), file('events.jsonl'));
+    const cliCurrent = run('--json', '--brief', '--current', file('prog.cav'), file('events.jsonl'));
+    assert.equal(cliBrief.status, 0, cliBrief.stderr);
+    assert.equal(cliBrief.stdout.trim().includes('\n'), false, '--brief emits compact single-line JSON');
+    assert.ok(cliBrief.stdout.length < cliFull.stdout.length);
+    assert.equal(JSON.parse(cliBrief.stdout).schema, BRIEF_EXPLAIN_SCHEMA);
+    assert.equal(cliCurrent.status, 0, cliCurrent.stderr);
+    assert.equal(JSON.parse(cliCurrent.stdout).current_only, true);
+
+    const noJson = run('--brief', file('prog.cav'));
+    assert.equal(noJson.status, 2);
+    assert.match(noJson.stderr, /--brief requires --json/);
+    const noBrief = run('--json', '--current', file('prog.cav'));
+    assert.equal(noBrief.status, 2);
+    assert.match(noBrief.stderr, /--current requires --brief/);
   });
 });
