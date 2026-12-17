@@ -5,19 +5,19 @@
   "platform": "linux",
   "measures": {
     "wasm_bytes": {
-      "value": 5230414,
+      "value": 5232903,
       "unit": "bytes",
       "allowed_growth": 0.02,
       "exact": true
     },
     "wasm_gzip_bytes": {
-      "value": 1385971,
+      "value": 1386388,
       "unit": "bytes",
       "allowed_growth": 0.02,
       "exact": true
     },
     "host_ships_gzip_bytes": {
-      "value": 1408286,
+      "value": 1408703,
       "unit": "bytes",
       "allowed_growth": 0.02,
       "exact": true
@@ -29,19 +29,19 @@
       "exact": true
     },
     "runtime_load_ms": {
-      "value": 31.89,
+      "value": 43.72,
       "unit": "ms",
       "allowed_growth": 0.5,
       "exact": false
     },
     "open_release-gate_ms": {
-      "value": 91.78,
+      "value": 121.39,
       "unit": "ms",
       "allowed_growth": 0.5,
       "exact": false
     },
     "open_ledger_ms": {
-      "value": 12.07,
+      "value": 12.68,
       "unit": "ms",
       "allowed_growth": 0.5,
       "exact": false
@@ -65,17 +65,17 @@
       "exact": true
     },
     "memory_per_session_ledger_bytes": {
-      "value": 2467430,
+      "value": 983040,
       "unit": "bytes",
       "allowed_growth": 0.1,
       "exact": true
     },
     "state_save_ledger_bytes": {
-      "value": 491349,
+      "value": 494169,
       "unit": "bytes",
       "allowed_growth": 0.05,
       "exact": true
     }
   },
-  "recorded_on": "CI run 49846055908 (job 153595033218) on ubuntu-24.04 at main ae4628b2"
+  "recorded_on": "CI run 49926974345 (job 153882711462) on ubuntu-24.04 at main 7a12afdf"
 }
