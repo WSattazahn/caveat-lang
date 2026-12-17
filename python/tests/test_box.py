@@ -3016,9 +3016,9 @@ def run_component(_bytes, mode, _req, bridge, _grant):
             host_file = str(docs_dir / "report.txt")
             msg = (
                 f"read {host_file} (keep {sibling_dir})\n"
-                "GET https://alice:s3cr3t@api.example.com/v1?api_key=k1&ok=1#access_token=t1.\r\n"
-                'Authorization: Bearer eyJtok123, X-Goog-Api-Key: AIzaSecret, api_key=sk_1, '
-                '{"password":"p1"}, Bearer standaloneTok, key: revision'
+                "GET https://alice:s3cr3t@api.example.com/v1?api_key=tok_query_key_991&ok=1#access_token=tok_frag_access_992.\r\n"
+                'Authorization: Bearer eyJtok123, X-Goog-Api-Key: AIzaSecret, api_key=tok_kv_apikey_994, '
+                '{"password":"tok_pw_secret_993"}, Bearer standaloneTok, key: revision'
             )
             err_recs = run_case("_ti_err_redact", f"bridge.waiting(); raise RuntimeError({msg!r})")
             self.assertEqual([r["step"] for r in err_recs], ["perform", "lookup"])
@@ -3028,10 +3028,20 @@ def run_component(_bytes, mode, _req, bridge, _grant):
             self.assertFalse(err_rec["truncated"])
             self.assertNotIn("error_truncated", err_rec)
             self.assertIn(str(sibling_dir), err_rec["error"])
-            self.assertNotIn(str(docs_dir), err_rec["error"].replace(str(sibling_dir), ""))
+            without_sibling = err_rec["error"].replace(str(sibling_dir), "")
+            self.assertNotIn(str(docs_dir), without_sibling)
             self.assertIn("/docs", err_rec["error"])
-            for secret in ("alice:s3cr3t", "k1", "t1", "eyJtok123", "AIzaSecret", "sk_1", "p1", "standaloneTok"):
-                self.assertNotIn(secret, err_rec["error"])
+            for secret in (
+                "alice:s3cr3t",
+                "tok_query_key_991",
+                "tok_frag_access_992",
+                "eyJtok123",
+                "AIzaSecret",
+                "tok_kv_apikey_994",
+                "tok_pw_secret_993",
+                "standaloneTok",
+            ):
+                self.assertNotIn(secret, without_sibling)
             self.assertIn(
                 "https://[REDACTED]@api.example.com/v1?api_key=[REDACTED]&ok=1#access_token=[REDACTED].",
                 err_rec["error"],

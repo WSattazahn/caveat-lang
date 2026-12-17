@@ -2798,7 +2798,7 @@ test('recordTryInputs records bounded, redacted, host-path-scrubbed error only o
     const hostFile = path.join(docsDir, 'report.txt');
     const escapedHost = JSON.stringify(hostFile);
     const escapedSibling = JSON.stringify(siblingDir);
-    const rawMsg = `read ${hostFile} (keep ${siblingDir})\nGET https://alice:s3cr3t@api.example.com/v1?api_key=k1&ok=1#access_token=t1.\r\nAuthorization: Bearer eyJtok123, X-Goog-Api-Key: AIzaSecret, api_key=sk_1, {"password":"p1"}, Bearer standaloneTok, key: revision`;
+    const rawMsg = `read ${hostFile} (keep ${siblingDir})\nGET https://alice:s3cr3t@api.example.com/v1?api_key=tok_query_key_991&ok=1#access_token=tok_frag_access_992.\r\nAuthorization: Bearer eyJtok123, X-Goog-Api-Key: AIzaSecret, api_key=tok_kv_apikey_994, {"password":"tok_pw_secret_993"}, Bearer standaloneTok, key: revision`;
     const [errRec] = await runCase(
       `host.waiting(); throw new Error(${JSON.stringify(rawMsg)});`,
     );
@@ -2806,10 +2806,11 @@ test('recordTryInputs records bounded, redacted, host-path-scrubbed error only o
     assert.equal(errRec.truncated, false);
     assert.equal(Object.hasOwn(errRec, 'error_truncated'), false);
     assert.ok(errRec.error.includes(siblingDir), `sibling dir should not match prefix: ${errRec.error} (${escapedSibling})`);
-    assert.ok(!errRec.error.replaceAll(siblingDir, '').includes(docsDir), `host path leaked: ${errRec.error} (from ${escapedHost})`);
+    const withoutSibling = errRec.error.replaceAll(siblingDir, '');
+    assert.ok(!withoutSibling.includes(docsDir), `host path leaked: ${errRec.error} (from ${escapedHost})`);
     assert.ok(errRec.error.includes('/docs'), `guest path missing: ${errRec.error}`);
-    for (const secret of ['alice:s3cr3t', 'k1', 't1', 'eyJtok123', 'AIzaSecret', 'sk_1', 'p1', 'standaloneTok']) {
-      assert.ok(!errRec.error.includes(secret), `secret ${secret} leaked in: ${errRec.error}`);
+    for (const secret of ['alice:s3cr3t', 'tok_query_key_991', 'tok_frag_access_992', 'eyJtok123', 'AIzaSecret', 'tok_kv_apikey_994', 'tok_pw_secret_993', 'standaloneTok']) {
+      assert.ok(!withoutSibling.includes(secret), `secret ${secret} leaked in: ${errRec.error}`);
     }
     assert.ok(errRec.error.includes('https://[REDACTED]@api.example.com/v1?api_key=[REDACTED]&ok=1#access_token=[REDACTED].'));
     assert.ok(errRec.error.includes('Authorization: Bearer [REDACTED]'));
