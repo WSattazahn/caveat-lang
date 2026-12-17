@@ -45,6 +45,7 @@ import {
   validateTaskComponent,
 } from './box.mjs';
 import { RunnerError, TRY_INPUTS_SCHEMA } from './run.mjs';
+import { MAX_TRY_ERROR_BYTES, recordedHttpUrl, redactHeaders } from './try-redact.mjs';
 
 export const TRY_VERIFY_SCHEMA = 'caveat-try-verify/0.1';
 
@@ -86,10 +87,6 @@ const UNVERSIONED_ALLOWED_IMPORT = /^(?:caveat:task\/host|wasi:(?:io|cli|clocks|
 const FORBIDDEN_GLUE_PATTERN = /\bfrom\s*['"](?:node:|file:)|\bimport\s*\(|\brequire\s*\(/;
 const UTF8_ENCODER = new TextEncoder();
 const UTF8_STRICT_DECODER = new TextDecoder('utf-8', { fatal: true });
-const CAMEL_BOUNDARY = /([a-z0-9])([A-Z])/g;
-const SENSITIVE_HEADER = /(?:^|[-_])(?:auth(?:enticate|orization)?|cookie|token|secret|pass(?:word|wd|phrase)?|pwd|credential|signature|session|api[-_]?key|apikey|access[-_]?key|private[-_]?key|client[-_]?key|secret[-_]?key|signing[-_]?key|subscription[-_]?key)(?:$|[-_])/i;
-const SENSITIVE_QUERY_PARAM = /(?:^|[-_.])(?:key|sig|sid|jwt|pwd|bearer|cookie|auth(?:enticate|orization)?|token|secret|pass(?:word|wd|phrase)?|credential|signature|session|api[-_.]?key|apikey|access[-_.]?key|private[-_.]?key|client[-_.]?key)(?:$|[-_.])/i;
-const URL_USERINFO = /^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^/?#@]+)@/;
 const HEX_SHA256 = /^[a-f0-9]{64}$/;
 const EMPTY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 const STRICT_BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
@@ -203,6 +200,17 @@ function validateTryRecord(record, lineNum) {
     fail('request.grounds must be an array of { name, value, note } entries');
   }
   if (!VALID_TRY_OUTCOMES.has(record.outcome)) fail(`unsupported outcome ${JSON.stringify(record.outcome)}`);
+  if (Object.hasOwn(record, 'error')) {
+    if (record.outcome !== 'error') fail('error is only allowed when outcome is error');
+    if (typeof record.error !== 'string' || !record.error) fail('error must be a non-empty string');
+    if (Buffer.byteLength(record.error, 'utf8') > MAX_TRY_ERROR_BYTES) {
+      fail(`error exceeds ${MAX_TRY_ERROR_BYTES} bytes`);
+    }
+  }
+  if (Object.hasOwn(record, 'error_truncated')) {
+    if (typeof record.error_truncated !== 'boolean') fail('error_truncated must be a boolean');
+    if (!Object.hasOwn(record, 'error')) fail('error_truncated requires error');
+  }
   if (typeof record.truncated !== 'boolean') fail('truncated must be a boolean');
   if (!Array.isArray(record.inputs)) fail('inputs must be an array');
   for (let i = 0; i < record.inputs.length; i++) {
@@ -303,50 +311,6 @@ function recordedReportsOf(record) {
   return record.inputs
     .filter(entry => entry.op === 'report')
     .map(entry => ({ event: entry.event, payload: entry.payload, outcome: entry.outcome }));
-}
-
-function splitCamel(text) {
-  return text.replace(CAMEL_BOUNDARY, '$1_$2');
-}
-
-function redactQueryPairs(raw) {
-  return raw.split('&').map(segment => {
-    const eq = segment.indexOf('=');
-    if (eq <= 0) return segment;
-    const rawName = segment.slice(0, eq);
-    let decoded = rawName;
-    try { decoded = decodeURIComponent(rawName.replace(/\+/g, ' ')); } catch { /* keep raw */ }
-    return SENSITIVE_QUERY_PARAM.test(splitCamel(decoded)) ? `${rawName}=[REDACTED]` : segment;
-  }).join('&');
-}
-
-function recordedHttpUrl(rawUrl, rawPath) {
-  const base = String(rawUrl ?? '');
-  let full = base;
-  if (typeof rawPath === 'string' && rawPath) {
-    full = base.endsWith('/') && rawPath.startsWith('/') ? `${base.slice(0, -1)}${rawPath}` : `${base}${rawPath}`;
-  }
-  full = full.replace(URL_USERINFO, '$1[REDACTED]@');
-  const hashIdx = full.indexOf('#');
-  const beforeHash = hashIdx >= 0 ? full.slice(0, hashIdx) : full;
-  let fragment = hashIdx >= 0 ? full.slice(hashIdx + 1) : null;
-  const queryIdx = beforeHash.indexOf('?');
-  let result = beforeHash;
-  if (queryIdx >= 0) {
-    result = `${beforeHash.slice(0, queryIdx)}?${redactQueryPairs(beforeHash.slice(queryIdx + 1))}`;
-  }
-  if (fragment !== null) {
-    if (fragment.includes('=')) fragment = redactQueryPairs(fragment);
-    result = `${result}#${fragment}`;
-  }
-  return result;
-}
-
-function redactHeaders(headers) {
-  return (headers ?? []).map(([name, value]) => {
-    const key = String(name);
-    return [key, SENSITIVE_HEADER.test(splitCamel(key)) ? '[REDACTED]' : String(value)];
-  });
 }
 
 function captureBytes(raw, recorder) {
@@ -2033,6 +1997,7 @@ export function createJcoBox({
         inspection,
         componentSha256,
         grant: normalizedGrant,
+        resolvedDirs: Object.freeze(resolvedDirs.map(d => Object.freeze({ ...d }))),
         runPerform(request, hooks) {
           return runBoxed('perform', request, hooks);
         },

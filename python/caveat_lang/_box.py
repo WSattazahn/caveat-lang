@@ -77,6 +77,9 @@ _EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b85
 _STRICT_BASE64_RE = re.compile(r"^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$")
 _LINE_SPLIT_RE = re.compile(r"\r?\n")
 _MAX_TRY_INPUT_LINE_BYTES = 1024 * 1024
+_MAX_RECORDED_ERROR_BYTES = 1024
+_MAX_TRY_ERROR_BYTES = 4096
+_MAX_RAW_ERROR_CHARS = 32_768
 _MAX_SAFE_INT = (1 << 53) - 1
 _VALID_TRY_OUTCOMES = frozenset(("returned", "error", "timed_out", "closed"))
 _VALID_TRY_OPS = frozenset((
@@ -605,6 +608,20 @@ _SENSITIVE_QUERY_PARAM_RE = re.compile(
     re.IGNORECASE,
 )
 _URL_USERINFO_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*://)([^/?#@]+)@")
+_URL_IN_TEXT_RE = re.compile(r"""[a-zA-Z][a-zA-Z0-9+.-]*://[^\s"'<>()[\]{}]+""")
+_TRAILING_URL_PUNCT_RE = re.compile(r"[.,;:]+$")
+_CONTROL_RUN_RE = re.compile(r"[\x00-\x1f\x7f]+")
+_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
+_LEADING_TRIM_RE = re.compile(r"^[\s\x00-\x1f\x7f]+")
+_WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
+_PATH_BEFORE_RE = re.compile(r"""^[\s:'",({[<=/\\]$""")
+_PATH_AFTER_RE = re.compile(r"""^[\s/\\:'",;)}\]>?#]$""")
+_SENSITIVE_KV_RE = re.compile(
+    r"""(?<![A-Za-z0-9_.-])(["']?)([A-Za-z][A-Za-z0-9_.-]{0,63})\1(\s*[:=]\s*)"""
+    r"""(?:(Bearer|Basic|Digest)([ \t]+))?("[^"]*"|'[^']*'|[^\s,;'"<>()[\]}]+)""",
+    re.IGNORECASE,
+)
+_BEARER_TOKEN_RE = re.compile(r"\b(Bearer)([ \t]+)[A-Za-z0-9\-._~+/=]+", re.IGNORECASE)
 
 
 def _split_camel(text: str) -> str:
@@ -657,6 +674,130 @@ def _redact_headers(headers: Sequence[Any]) -> List[List[str]]:
         val = "[REDACTED]" if _SENSITIVE_HEADER_RE.search(_split_camel(name)) else str(pair[1])
         result.append([name, val])
     return result
+
+
+def _strip_trailing_separators(value: str) -> str:
+    end = len(value)
+    while end > 1 and value[end - 1] in ("/", "\\"):
+        if end == 3 and _WINDOWS_DRIVE_RE.match(value):
+            break
+        end -= 1
+    return value[:end]
+
+
+def _scrub_host_dirs(text: str, dirs: Sequence[Any]) -> str:
+    if not dirs:
+        return text
+    candidates: List[Tuple[str, str, bool]] = []
+    seen: set[str] = set()
+    for entry in dirs:
+        if entry is None:
+            continue
+        if isinstance(entry, Mapping):
+            guest_val = entry.get("guest")
+            host_values = (entry.get("real_path"), entry.get("realPath"), entry.get("path"))
+        else:
+            guest_val = getattr(entry, "guest", None)
+            host_values = (
+                getattr(entry, "real_path", None),
+                getattr(entry, "realPath", None),
+                getattr(entry, "path", None),
+            )
+        if not isinstance(guest_val, str) or not guest_val:
+            continue
+        raw_guest = _strip_trailing_separators(guest_val)
+        for host_value in host_values:
+            if not isinstance(host_value, str) or not host_value:
+                continue
+            cleaned = _strip_trailing_separators(host_value)
+            variants = (cleaned, cleaned.replace("\\", "/")) if "\\" in cleaned else (cleaned,)
+            for variant in variants:
+                if len(variant) < 2 or variant == raw_guest:
+                    continue
+                case_insensitive = bool(_WINDOWS_DRIVE_RE.match(variant))
+                dedup_key = f"{'i' if case_insensitive else 's'}:{variant.lower() if case_insensitive else variant}"
+                if dedup_key in seen:
+                    continue
+                seen.add(dedup_key)
+                candidates.append((variant, raw_guest, case_insensitive))
+    if not candidates:
+        return text
+    candidates.sort(key=lambda item: (-len(item[0]), item[0]))
+    out = text
+    for needle, guest, case_insensitive in candidates:
+        flags = re.IGNORECASE if case_insensitive else 0
+        pattern = re.compile(re.escape(needle), flags)
+
+        def _replace(match: re.Match[str], _guest: str = guest, _full: str = out) -> str:
+            start, end = match.span()
+            before = _full[start - 1] if start > 0 else ""
+            after = _full[end] if end < len(_full) else ""
+            ok_before = before == "" or bool(_PATH_BEFORE_RE.match(before))
+            ok_after = after == "" or bool(_PATH_AFTER_RE.match(after))
+            return _guest if (ok_before and ok_after) else match.group(0)
+
+        out = pattern.sub(_replace, out)
+    return out
+
+
+def _truncate_utf8(text: str, max_bytes: int) -> Tuple[str, bool]:
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text, False
+    return encoded[:max_bytes].decode("utf-8", errors="ignore"), True
+
+
+def _format_try_error(error: Any, dirs: Sequence[Any] = ()) -> Optional[Dict[str, Any]]:
+    """Format a caught error from a failed boxed try (``outcome == 'error'``).
+
+    Produces a single-line, redacted, host-path-scrubbed UTF-8 string capped at
+    1 KiB (matching ``kit/lib/try-redact.mjs``), or ``None`` when empty.
+    """
+    if error is None:
+        raw = ""
+    elif isinstance(error, str):
+        raw = error
+    else:
+        raw = str(error)
+
+    raw = _LEADING_TRIM_RE.sub("", raw, count=1)
+    was_raw_trimmed = False
+    if len(raw) > _MAX_RAW_ERROR_CHARS:
+        raw = raw[:_MAX_RAW_ERROR_CHARS]
+        was_raw_trimmed = True
+    raw = _SURROGATE_RE.sub("\ufffd", raw)
+
+    text = _CONTROL_RUN_RE.sub(" ", raw).strip()
+    if not text:
+        return None
+
+    text = _scrub_host_dirs(text, dirs)
+
+    def _redact_url_match(match: re.Match[str]) -> str:
+        whole = match.group(0)
+        trail_match = _TRAILING_URL_PUNCT_RE.search(whole)
+        trail = trail_match.group(0) if trail_match else ""
+        core = whole[: -len(trail)] if trail else whole
+        return f"{_recorded_http_url(core, None)}{trail}" if core else whole
+
+    def _redact_kv_match(match: re.Match[str]) -> str:
+        quote, key, sep, scheme, space, value = match.groups()
+        if not _SENSITIVE_HEADER_RE.search(_split_camel(key).replace(".", "_")):
+            return match.group(0)
+        is_double = value.startswith('"') and value.endswith('"') and len(value) >= 2
+        is_single = value.startswith("'") and value.endswith("'") and len(value) >= 2
+        replacement = '"[REDACTED]"' if is_double else "'[REDACTED]'" if is_single else "[REDACTED]"
+        prefix = f"{scheme}{space}" if scheme else ""
+        return f"{quote}{key}{quote}{sep}{prefix}{replacement}"
+
+    text = _URL_IN_TEXT_RE.sub(_redact_url_match, text)
+    text = _SENSITIVE_KV_RE.sub(_redact_kv_match, text)
+    text = _BEARER_TOKEN_RE.sub(r"\1\2[REDACTED]", text)
+
+    sliced, clipped = _truncate_utf8(text, _MAX_RECORDED_ERROR_BYTES)
+    if clipped or was_raw_trimmed:
+        return {"error": sliced, "error_truncated": True}
+    return {"error": sliced}
 
 
 def _capture_bytes(raw: bytes, recorder: Any) -> Dict[str, Any]:
@@ -2748,6 +2889,19 @@ def _validate_try_record(record: Any, line_num: int) -> None:
     outcome = record.get("outcome")
     if not isinstance(outcome, str) or outcome not in _VALID_TRY_OUTCOMES:
         fail(f"unsupported outcome {_js_json(outcome)}")
+    if "error" in record:
+        if outcome != "error":
+            fail("error is only allowed when outcome is error")
+        err_val = record["error"]
+        if not isinstance(err_val, str) or not err_val:
+            fail("error must be a non-empty string")
+        if len(err_val.encode("utf-8", errors="surrogatepass")) > _MAX_TRY_ERROR_BYTES:
+            fail(f"error exceeds {_MAX_TRY_ERROR_BYTES} bytes")
+    if "error_truncated" in record:
+        if not isinstance(record["error_truncated"], bool):
+            fail("error_truncated must be a boolean")
+        if "error" not in record:
+            fail("error_truncated requires error")
     if not isinstance(record.get("truncated"), bool):
         fail("truncated must be a boolean")
     inputs = record.get("inputs")

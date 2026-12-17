@@ -2966,6 +2966,103 @@ def run_component(_bytes, mode, _req, bridge, _grant):
         finally:
             close_srv()
 
+    def test_record_try_inputs_error_message_redacted_and_bounded(self) -> None:
+        from caveat_lang._box import _format_try_error
+
+        with tempfile.TemporaryDirectory(prefix="caveat-py-ti-err-") as tmp:
+            root = pathlib.Path(tmp)
+            docs_dir = root / "docs"
+            docs_dir.mkdir()
+            sibling_dir = root / "docs2"
+            comp = build_component_binary(
+                imports=(HOST_INTERFACE, "wasi:filesystem/preopens@0.2.2", "wasi:filesystem/types@0.2.2"),
+                tag="py-ti-err",
+            )
+
+            def run_case(name: str, body: str) -> list[dict]:
+                eng = write_test_engine_module(
+                    root,
+                    name,
+                    f"def run_component(_bytes, mode, _req, bridge, _grant):\n"
+                    f"    if mode == 'perform':\n"
+                    f"        {body}\n",
+                )
+                mem = caveat.MemoryStore()
+                with caveat.open_runner(
+                    REFUND_PROGRAM,
+                    mem,
+                    agent="runner",
+                    record_try_inputs=True,
+                    on_error=lambda _info: None,
+                    box=caveat.create_wasmtime_box(eng),
+                    tasks=[
+                        {
+                            "agent": "payments",
+                            "answers": "refund",
+                            "start": "refund_started",
+                            "stop": "refund_stopped",
+                            "attempts": 1,
+                            "timeout": 5.0,
+                            "component": comp,
+                            "grant": {"dirs": [{"path": str(docs_dir), "guest": "/docs", "mode": "ro"}]},
+                        }
+                    ],
+                ) as runner:
+                    runner.send("request_refund", {"order": "E1", "amount": 10}, agent="support")
+                    runner.send("approve", {"order": "E1"}, agent="manager")
+                    runner.idle()
+                return [json.loads(line) for line in mem.read_try_inputs()]
+
+            host_file = str(docs_dir / "report.txt")
+            msg = (
+                f"read {host_file} (keep {sibling_dir})\n"
+                "GET https://alice:s3cr3t@api.example.com/v1?api_key=k1&ok=1#access_token=t1.\r\n"
+                'Authorization: Bearer eyJtok123, X-Goog-Api-Key: AIzaSecret, api_key=sk_1, '
+                '{"password":"p1"}, Bearer standaloneTok, key: revision'
+            )
+            (err_rec,) = run_case("_ti_err_redact", f"bridge.waiting(); raise RuntimeError({msg!r})")
+            self.assertEqual(err_rec["outcome"], "error")
+            self.assertFalse(err_rec["truncated"])
+            self.assertNotIn("error_truncated", err_rec)
+            self.assertIn(str(sibling_dir), err_rec["error"])
+            self.assertNotIn(str(docs_dir), err_rec["error"].replace(str(sibling_dir), ""))
+            self.assertIn("/docs", err_rec["error"])
+            for secret in ("alice:s3cr3t", "k1", "t1", "eyJtok123", "AIzaSecret", "sk_1", "p1", "standaloneTok"):
+                self.assertNotIn(secret, err_rec["error"])
+            self.assertIn(
+                "https://[REDACTED]@api.example.com/v1?api_key=[REDACTED]&ok=1#access_token=[REDACTED].",
+                err_rec["error"],
+            )
+            self.assertIn("Authorization: Bearer [REDACTED]", err_rec["error"])
+            self.assertIn("X-Goog-Api-Key: [REDACTED]", err_rec["error"])
+            self.assertIn("api_key=[REDACTED]", err_rec["error"])
+            self.assertIn('"password":"[REDACTED]"', err_rec["error"])
+            self.assertIn("Bearer [REDACTED]", err_rec["error"])
+            self.assertIn("key: revision", err_rec["error"])
+
+            (empty_rec,) = run_case("_ti_err_empty", "raise RuntimeError('   \\n\\t  ')")
+            self.assertEqual(empty_rec["outcome"], "error")
+            self.assertNotIn("error", empty_rec)
+            self.assertNotIn("error_truncated", empty_rec)
+
+            (long_rec,) = run_case("_ti_err_long", "raise RuntimeError('\\U0001F680' * 300)")
+            self.assertEqual(long_rec["outcome"], "error")
+            self.assertEqual(len(long_rec["error"].encode("utf-8")), 1024)
+            self.assertEqual(len(long_rec["error"]), 256)
+            self.assertTrue(long_rec["error_truncated"])
+            self.assertFalse(long_rec["truncated"])
+
+            (ok_rec,) = run_case("_ti_err_ok", 'bridge.report("refunded", \'{"receipt":"re_ok"}\')')
+            self.assertEqual(ok_rec["outcome"], "returned")
+            self.assertNotIn("error", ok_rec)
+
+            self.assertEqual(_format_try_error("bad\ud800pair\x00end"), {"error": "bad\ufffdpair end"})
+            self.assertEqual(
+                _format_try_error("secret=" + ("a" * 40_000)),
+                {"error": "secret=[REDACTED]", "error_truncated": True},
+            )
+            self.assertIsNone(_format_try_error(None))
+
     def test_cli_run_record_try_inputs_flag(self) -> None:
         with tempfile.TemporaryDirectory(prefix="caveat-py-cli-ti-") as tmp:
             root = pathlib.Path(tmp)
@@ -3211,15 +3308,39 @@ def run_component(_bytes, mode, _req, bridge, _grant):
                 runner.send("request_refund", {"order": "E1", "amount": 10}, agent="support")
                 runner.send("approve", {"order": "E1"}, agent="manager")
                 runner.idle()
+            err_lines = mem.read_try_inputs()
+            err_raw = "\n".join(err_lines)
+            err_first = json.loads(err_lines[0])
+            self.assertEqual(err_first["error"], "boom during perform")
+            self.assertNotIn("error_truncated", err_first)
             err_rep = caveat.verify_try_inputs(
                 box=caveat.create_wasmtime_box(err_eng),
-                try_inputs="\n".join(mem.read_try_inputs()),
+                try_inputs=err_raw,
                 components=err_comp,
                 line=1,
             )
             self.assertTrue(err_rep["ok"])
             self.assertEqual(err_rep["tries"][0]["recorded_outcome"], "error")
             self.assertEqual(err_rep["tries"][0]["replayed_outcome"], "error")
+
+            diff_err_eng = write_test_engine_module(
+                eng_dir,
+                "_vt_err_diff_eng",
+                """
+def run_component(_bytes, mode, _req, bridge, _grant):
+    if mode == "perform":
+        bridge.waiting()
+        raise RuntimeError("wasm trap: different wording")
+""",
+            )
+            diff_rep = caveat.verify_try_inputs(
+                box=caveat.create_wasmtime_box(diff_err_eng),
+                try_inputs=err_raw,
+                components=err_comp,
+                line=1,
+            )
+            self.assertTrue(diff_rep["ok"])
+            self.assertEqual(diff_rep["tries"][0]["replayed_outcome"], "error")
 
     def test_verify_try_inputs_failure_and_unreplayable_modes(self) -> None:
         def sha(text: str) -> str:
@@ -3495,6 +3616,11 @@ def run_component(_bytes, _mode, req, bridge, _grant):
             self.assertEqual([t["line"] for t in caveat.verify_try_inputs(box=base_box, try_inputs=text, components={"b": comp_b}, line=4)["tries"]], [4])
 
             rec = mk_rec("s@1", 1, "a", comp_a)
+            self.assertEqual(len(caveat.parse_try_inputs(json.dumps({**rec, "outcome": "error"}))), 1)
+            self.assertEqual(
+                len(caveat.parse_try_inputs(json.dumps({**rec, "outcome": "error", "error": "boom", "error_truncated": True}))),
+                1,
+            )
             for bad_text in (
                 "{not json}",
                 '{"pad":"' + ("x" * (1024 * 1024)) + '"}',
@@ -3506,6 +3632,15 @@ def run_component(_bytes, _mode, req, bridge, _grant):
                 json.dumps({**rec, "inputs": [{"seq": True, "op": "waiting", "result": True}]}),
                 json.dumps({**rec, "inputs": [{"seq": 1, "op": "bogus"}]}),
                 json.dumps({**rec, "inputs": [{"seq": 1, "op": "report", "event": "x", "payload": {}, "outcome": "maybe"}]}),
+                json.dumps({**rec, "outcome": "returned", "error": "boom"}),
+                json.dumps({**rec, "outcome": "timed_out", "error": "boom"}),
+                json.dumps({**rec, "outcome": "closed", "error": "boom"}),
+                json.dumps({**rec, "outcome": "error", "error": ""}),
+                json.dumps({**rec, "outcome": "error", "error": None}),
+                json.dumps({**rec, "outcome": "error", "error": 42}),
+                json.dumps({**rec, "outcome": "error", "error": "x" * 4097}),
+                json.dumps({**rec, "outcome": "error", "error_truncated": True}),
+                json.dumps({**rec, "outcome": "error", "error": "boom", "error_truncated": "yes"}),
                 '{"schema":"caveat-try-inputs/0.1","id":"s@1","series":"s","revision":1,"key":"k","agent":"a","step":"perform","attempt":1,"component_sha256":null,"grant":{"http":[],"dirs":[],"clock":false,"random":false,"memory_mb":64},"request":{"id":"s@1","revision":1,"key":"k","value":NaN,"grounds":[]},"outcome":"returned","inputs":[],"truncated":false}',
             ):
                 with self.assertRaises(caveat.RunnerError) as ctx:

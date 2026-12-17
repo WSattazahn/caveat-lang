@@ -329,6 +329,19 @@ Each completed or terminated boxed try appends one compact JSON line:
   line budget per try, and each try records at most 256 calls; calls that
   exceed either bound are omitted and counted in `omitted_events` with
   `truncated: true`.
+- **Error messages on failed tries (from 1.9.0):** When a try ends with
+  `outcome: "error"` and its caught error yields a non-empty message, the line
+  also carries an optional non-empty `error` string (omitted on `"returned"`,
+  `"timed_out"`, `"closed"`, or empty errors, and in earlier logs). ASCII
+  control characters are collapsed to spaces, lone surrogates are replaced with
+  U+FFFD, granted host directory paths (including resolved real paths) are
+  replaced with their guest mount paths, URLs apply the same redaction rules as
+  HTTP recording, and sensitive header/key-value assignments and `Bearer` tokens
+  are redacted to `"[REDACTED]"`. The stored `error` string is capped at 1 KiB
+  (1,024 UTF-8 bytes) on a Unicode code-point boundary and counts toward the
+  256 KiB total line budget; when clipped, the line includes
+  `error_truncated: true` without setting `truncated: true` (so the recorded
+  `inputs` remain eligible for offline verification).
 - **Replay and failure isolation:** Neither the Caveat runtime, `caveat explain`
   nor `openRunner` startup ever reads `try-inputs.jsonl`. A failed append to
   `try-inputs.jsonl` is reported via `onError` / `on_error` (`step: 'try_inputs'`)
@@ -356,7 +369,9 @@ emit byte-for-byte identical JSON (`caveat-try-verify/0.1`) and formatted text
   1-based physical `line` numbers (leading UTF-8 BOM and `\r\n` are handled).
   Each non-blank line is capped at 1 MiB (UTF-8 bytes; 4× the 256 KiB writer
   cap) and validated against `caveat-try-inputs/0.1` (`grant.memory_mb` in
-  `1..4096`, strictly sequential `seq`, known `op`, valid `report` entries, and
+  `1..4096`, strictly sequential `seq`, known `op`, valid `report` entries,
+  optional non-empty `error` ≤ 4 KiB UTF-8 permitted only when
+  `outcome === "error"` with optional boolean `error_truncated`, and
   strict finite JSON). Structural/config errors (invalid JSON, unsupported
   schema, empty log, zero filter matches, missing component, bad `timeout` or
   `line`) throw/raise `RunnerError('config', ...)`. Pre-aborted or cancelled
@@ -400,7 +415,9 @@ emit byte-for-byte identical JSON (`caveat-try-verify/0.1`) and formatted text
     SHA-256, base64, UTF-8, or digest field mismatch), `call_mismatch`
     (wrong op, path, mode, offset, URL, redacted headers, request/written body
     bytes, random length, fd, or extra call), `report_mismatch` (wrong event
-    name or canonical payload), `outcome_mismatch` (`returned` vs `error`),
+    name or canonical payload), `outcome_mismatch` (`returned` vs `error`; the
+    optional `error` string is diagnostic only and is not compared during
+    verification because Jco and Wasmtime error wording may differ),
     `unconsumed_inputs` (try ended before consuming all recorded inputs),
     `replay_timeout` (exceeded per-try `timeout`; `replayed_outcome` is
     `"timed_out"`), `events_mismatch` (missing accepted report or unaccounted

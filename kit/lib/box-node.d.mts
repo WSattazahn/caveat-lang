@@ -127,6 +127,7 @@ export interface PreparedBoxTask {
   readonly inspection: ComponentInspection;
   readonly componentSha256?: string;
   readonly grant: NormalizedBoxGrant;
+  readonly resolvedDirs?: readonly ResolvedDirGrant[];
   runPerform(request: BoxedRequestData, hooks: BoxedTryHooks): Promise<void>;
   runLookup(request: BoxedRequestData, hooks: BoxedTryHooks): Promise<void>;
   dispose(): Promise<void> | void;

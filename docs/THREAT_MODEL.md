@@ -279,7 +279,12 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
   `*Password*`, `*Credential*`, `*Signature*`, and `*Session*`), URL userinfo,
   and sensitive URL query/fragment parameters (such as `?key=`, `?api_key=`,
   `?access_token=`, `?token=`, `?secret=`, `?sig=`, `#access_token=`) are
-  redacted to `"[REDACTED]"`. However,
+  redacted to `"[REDACTED]"`. From 1.9.0, tries ending with `outcome: "error"`
+  also record an optional single-line `error` string capped at 1 KiB UTF-8
+  (`error_truncated: true` when clipped, counting toward the 256 KiB line cap),
+  with granted host directory paths rewritten to guest mount paths and embedded
+  URL credentials/query secrets, sensitive header/key-value assignments and
+  `Bearer` tokens redacted to `"[REDACTED]"`. However,
   `try-inputs.jsonl` intentionally captures file bytes and HTTP response bodies
   that a boxed task reads so an auditor can inspect what a report rested on;
   operators must protect `try-inputs.jsonl` with the same access controls as the
