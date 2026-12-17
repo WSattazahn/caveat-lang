@@ -44,6 +44,12 @@ export const reviewedSaveChanges = new Set([
   // The fixture-local compare-published.mjs checks rc.15 vs 1.7.0 over
   // 1,255 structured outcome/save/restore pairs, only this reviewed drift.
   'experiments/opaque-action-gate/gate.cav',
+  // D014/D015/D026: reading `committed`, `reopened` and `rests_on_withdrawn`
+  // adds `concern` and `withdrawn` to reopening/lineage/retained caveats
+  // without changing outcomes or frozen `commitment_grounds` (checked across
+  // 1,822 rc.15 vs current events: 0 outcome/grounds/structural diffs,
+  // 0 removed caveats, only `concern` and `withdrawn` added).
+  'experiments/reinstatement-prototype/reinstatement_comparison.cav',
   'kit/examples/agent-evidence/assessment.cav',
   'kit/examples/agent-evidence/grounded_assessment.cav',
   'kit/examples/agent-evidence/qualification.cav',

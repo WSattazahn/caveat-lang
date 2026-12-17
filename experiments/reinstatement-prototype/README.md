@@ -55,3 +55,10 @@ node experiments/reinstatement-prototype/run.mjs --check
 3. **No reinstatement record or predicate.** Snapshots, saves, and `explain`
    contain no `reinstatements` entry linking `p14` to `p14@2`, and the program
    cannot write `reinstated(p14)`.
+
+Note on lineage caveats (D026): because the commit guards on `audit` and
+`approve` read `committed(…)` / `reopened(…)` against the reopened `@1`
+revision, `@2`'s **lineage** retains `withdrawn` from the earlier reopening
+even though `@2`'s frozen **grounds** hold only `{p14@2, corvane_audit}` with
+caveat `concern` (so `rests_on_withdrawn` is false on `@2` until
+`retract_audit` withdraws `corvane_audit`).
