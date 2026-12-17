@@ -5,6 +5,7 @@
 import { explain as computeExplain } from './explain.mjs';
 import { CaveatError, payloadText } from './session.mjs';
 import { openHost, sourceDigest, StarterError } from './starter.mjs';
+import { formatTryError } from './try-redact.mjs';
 
 export const RUNNER_STATE_SCHEMA = 'caveat-runner-state/0.1';
 export const RUN_SCHEMA = 'caveat-run/0.1';
@@ -890,6 +891,13 @@ export async function openRunner({
       if (set.size === 0) runningControllers.delete(id);
       if (tryRecorder && recordedBoxRequest) {
         const step = fnOrMode === 'lookup' ? 'lookup' : 'perform';
+        const effectiveGrant = task.prepared?.grant ?? task.grant;
+        const formattedError = result.outcome === 'error'
+          ? formatTryError(result.error, [
+            ...(task.prepared?.resolvedDirs ?? []),
+            ...(effectiveGrant?.dirs ?? []),
+          ])
+          : null;
         const record = tryRecorder.finish({
           id,
           series: task.answers,
@@ -899,7 +907,7 @@ export async function openRunner({
           step,
           ...(step === 'perform' ? { attempt } : {}),
           component_sha256: task.prepared?.componentSha256 ?? null,
-          grant: sanitizeGrantForRecord(task.prepared?.grant ?? task.grant),
+          grant: sanitizeGrantForRecord(effectiveGrant),
           request: {
             id: recordedBoxRequest.id,
             revision: recordedBoxRequest.revision,
@@ -908,6 +916,7 @@ export async function openRunner({
             grounds: recordedBoxRequest.grounds.map(g => ({ name: g.name, value: g.value, note: g.note })),
           },
           outcome: result.outcome,
+          ...(formattedError ?? {}),
         });
         await appendTryInputRecord(record, { id, series: task.answers, revision });
       }

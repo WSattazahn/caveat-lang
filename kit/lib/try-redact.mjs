@@ -1,0 +1,176 @@
+// Pure redaction and error-message formatting helpers shared by run.mjs and
+// box-node.mjs for optional per-try boxed input logs (caveat-try-inputs/0.1).
+// Performs zero filesystem, subprocess, environment or network I/O.
+
+export const MAX_RECORDED_ERROR_BYTES = 1024;
+export const MAX_TRY_ERROR_BYTES = 4096;
+
+const MAX_RAW_ERROR_CHARS = 32_768;
+const UTF8_ENCODER = new TextEncoder();
+const CAMEL_BOUNDARY = /([a-z0-9])([A-Z])/g;
+const SENSITIVE_HEADER = /(?:^|[-_])(?:auth(?:enticate|orization)?|cookie|token|secret|pass(?:word|wd|phrase)?|pwd|credential|signature|session|api[-_]?key|apikey|access[-_]?key|private[-_]?key|client[-_]?key|secret[-_]?key|signing[-_]?key|subscription[-_]?key)(?:$|[-_])/i;
+const SENSITIVE_QUERY_PARAM = /(?:^|[-_.])(?:key|sig|sid|jwt|pwd|bearer|cookie|auth(?:enticate|orization)?|token|secret|pass(?:word|wd|phrase)?|credential|signature|session|api[-_.]?key|apikey|access[-_.]?key|private[-_.]?key|client[-_.]?key)(?:$|[-_.])/i;
+const URL_USERINFO = /^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^/?#@]+)@/;
+const URL_IN_TEXT = /[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s"'<>()[\]{}]+/g;
+const TRAILING_URL_PUNCT = /[.,;:]+$/;
+const CONTROL_RUN = /[\x00-\x1f\x7f]+/g;
+const LEADING_TRIM = /^[\s\x00-\x1f\x7f]+/;
+const WINDOWS_DRIVE = /^[A-Za-z]:[\\/]/;
+const PATH_BEFORE = /^[\s:'",({[<=/\\]$/;
+const PATH_AFTER = /^[\s/\\:'",;)}\]>?#]$/;
+const SENSITIVE_KV = /(?<![A-Za-z0-9_.-])(["']?)([A-Za-z][A-Za-z0-9_.-]{0,63})\1(\s*[:=]\s*)(?:(Bearer|Basic|Digest)([ \t]+))?("[^"]*"|'[^']*'|[^\s,;'"<>()[\]}]+)/gi;
+const BEARER_TOKEN = /\b(Bearer)([ \t]+)[A-Za-z0-9\-._~+/=]+/gi;
+
+function splitCamel(text) {
+  return text.replace(CAMEL_BOUNDARY, '$1_$2');
+}
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function stripTrailingSeparators(value) {
+  let end = value.length;
+  while (end > 1 && (value[end - 1] === '/' || value[end - 1] === '\\')) {
+    if (end === 3 && WINDOWS_DRIVE.test(value)) break;
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
+export function redactQueryPairs(raw) {
+  return raw.split('&').map(segment => {
+    const eq = segment.indexOf('=');
+    if (eq <= 0) return segment;
+    const rawName = segment.slice(0, eq);
+    let decoded = rawName;
+    try { decoded = decodeURIComponent(rawName.replace(/\+/g, ' ')); } catch { /* keep raw */ }
+    return SENSITIVE_QUERY_PARAM.test(splitCamel(decoded)) ? `${rawName}=[REDACTED]` : segment;
+  }).join('&');
+}
+
+export function recordedHttpUrl(rawUrl, rawPath) {
+  const base = String(rawUrl ?? '');
+  let full = base;
+  if (typeof rawPath === 'string' && rawPath) {
+    full = base.endsWith('/') && rawPath.startsWith('/') ? `${base.slice(0, -1)}${rawPath}` : `${base}${rawPath}`;
+  }
+  full = full.replace(URL_USERINFO, '$1[REDACTED]@');
+  const hashIdx = full.indexOf('#');
+  const beforeHash = hashIdx >= 0 ? full.slice(0, hashIdx) : full;
+  let fragment = hashIdx >= 0 ? full.slice(hashIdx + 1) : null;
+  const queryIdx = beforeHash.indexOf('?');
+  let result = beforeHash;
+  if (queryIdx >= 0) {
+    result = `${beforeHash.slice(0, queryIdx)}?${redactQueryPairs(beforeHash.slice(queryIdx + 1))}`;
+  }
+  if (fragment !== null) {
+    if (fragment.includes('=')) fragment = redactQueryPairs(fragment);
+    result = `${result}#${fragment}`;
+  }
+  return result;
+}
+
+export function redactHeaders(headers) {
+  return (headers ?? []).map(([name, value]) => {
+    const key = String(name);
+    return [key, SENSITIVE_HEADER.test(splitCamel(key)) ? '[REDACTED]' : String(value)];
+  });
+}
+
+function scrubHostDirs(text, dirs) {
+  if (!dirs || dirs.length === 0) return text;
+  const candidates = [];
+  const seen = new Set();
+  for (const dir of dirs) {
+    if (!dir || typeof dir !== 'object') continue;
+    const rawGuest = typeof dir.guest === 'string' && dir.guest ? stripTrailingSeparators(dir.guest) : null;
+    if (!rawGuest) continue;
+    for (const hostValue of [dir.realPath, dir.path]) {
+      if (typeof hostValue !== 'string' || !hostValue) continue;
+      const cleaned = stripTrailingSeparators(hostValue);
+      const variants = cleaned.includes('\\') ? [cleaned, cleaned.replace(/\\/g, '/')] : [cleaned];
+      for (const variant of variants) {
+        if (variant.length < 2 || variant === rawGuest) continue;
+        const caseInsensitive = WINDOWS_DRIVE.test(variant);
+        const dedupKey = `${caseInsensitive ? 'i' : 's'}:${caseInsensitive ? variant.toLowerCase() : variant}`;
+        if (seen.has(dedupKey)) continue;
+        seen.add(dedupKey);
+        candidates.push({ needle: variant, guest: rawGuest, caseInsensitive });
+      }
+    }
+  }
+  if (candidates.length === 0) return text;
+  candidates.sort((a, b) => b.needle.length - a.needle.length || (a.needle < b.needle ? -1 : a.needle > b.needle ? 1 : 0));
+  let out = text;
+  for (const { needle, guest, caseInsensitive } of candidates) {
+    const pattern = new RegExp(escapeRegExp(needle), caseInsensitive ? 'gi' : 'g');
+    out = out.replace(pattern, (match, offset, full) => {
+      const before = offset > 0 ? full[offset - 1] : '';
+      const after = offset + match.length < full.length ? full[offset + match.length] : '';
+      const okBefore = before === '' || PATH_BEFORE.test(before);
+      const okAfter = after === '' || PATH_AFTER.test(after);
+      return okBefore && okAfter ? guest : match;
+    });
+  }
+  return out;
+}
+
+function truncateUtf8(text, maxBytes) {
+  if (UTF8_ENCODER.encode(text).byteLength <= maxBytes) {
+    return { text, truncated: false };
+  }
+  let used = 0;
+  let end = 0;
+  for (const ch of text) {
+    const size = UTF8_ENCODER.encode(ch).byteLength;
+    if (used + size > maxBytes) break;
+    used += size;
+    end += ch.length;
+  }
+  return { text: text.slice(0, end), truncated: true };
+}
+
+/**
+ * Formats a caught error from a failed boxed try (`outcome === 'error'`) into a
+ * single-line, redacted, host-path-scrubbed UTF-8 string capped at 1 KiB.
+ * Returns `null` when the error yields no non-whitespace message.
+ */
+export function formatTryError(error, dirs = []) {
+  let raw = '';
+  if (typeof error === 'string') raw = error;
+  else if (error && typeof error === 'object' && typeof error.message === 'string') raw = error.message;
+  else if (error !== null && error !== undefined) raw = String(error);
+
+  raw = raw.replace(LEADING_TRIM, '');
+  let wasRawTrimmed = false;
+  if (raw.length > MAX_RAW_ERROR_CHARS) {
+    raw = raw.slice(0, MAX_RAW_ERROR_CHARS);
+    wasRawTrimmed = true;
+  }
+  if (typeof raw.toWellFormed === 'function') raw = raw.toWellFormed();
+
+  let text = raw.replace(CONTROL_RUN, ' ').trim();
+  if (!text) return null;
+
+  text = scrubHostDirs(text, dirs);
+  text = text.replace(URL_IN_TEXT, match => {
+    const trailMatch = TRAILING_URL_PUNCT.exec(match);
+    const trail = trailMatch ? trailMatch[0] : '';
+    const core = trail ? match.slice(0, -trail.length) : match;
+    return core ? `${recordedHttpUrl(core, null)}${trail}` : match;
+  });
+  text = text.replace(SENSITIVE_KV, (match, quote, key, sep, scheme, space, value) => {
+    if (!SENSITIVE_HEADER.test(splitCamel(key).replace(/\./g, '_'))) return match;
+    const isDouble = value.startsWith('"') && value.endsWith('"') && value.length >= 2;
+    const isSingle = value.startsWith("'") && value.endsWith("'") && value.length >= 2;
+    const replacement = isDouble ? '"[REDACTED]"' : isSingle ? "'[REDACTED]'" : '[REDACTED]';
+    const prefix = scheme ? `${scheme}${space}` : '';
+    return `${quote}${key}${quote}${sep}${prefix}${replacement}`;
+  });
+  text = text.replace(BEARER_TOKEN, '$1$2[REDACTED]');
+
+  const clipped = truncateUtf8(text, MAX_RECORDED_ERROR_BYTES);
+  const truncated = clipped.truncated || wasRawTrimmed;
+  return truncated ? { error: clipped.text, error_truncated: true } : { error: clipped.text };
+}

@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, List, Literal, Optional, Set, Tuple, Uni
 from . import RunnerError
 from ._box import (
     TRY_VERIFY_SCHEMA,
+    _format_try_error,
     create_wasmtime_box,
     format_try_verify,
     parse_try_inputs,
@@ -1290,8 +1291,9 @@ class Runner:
                     self._open_report_closers.discard(close_report)
                 if try_recorder is not None and recorded_box_request is not None:
                     with ended_lock:
-                        outcome_name = ended[0][0] if ended else "returned"
+                        outcome_name, outcome_error = ended[0] if ended else ("returned", None)
                     step_name = "lookup" if fn_or_mode == "lookup" else "perform"
+                    prepared_grant = getattr(task.prepared, "grant", task.grant)
                     meta: JsonObject = {
                         "id": req_id,
                         "series": task.answers,
@@ -1303,9 +1305,19 @@ class Runner:
                     if step_name == "perform":
                         meta["attempt"] = attempt
                     meta["component_sha256"] = getattr(task.prepared, "component_sha256", None)
-                    meta["grant"] = _sanitize_grant_for_record(getattr(task.prepared, "grant", task.grant))
+                    meta["grant"] = _sanitize_grant_for_record(prepared_grant)
                     meta["request"] = recorded_box_request
                     meta["outcome"] = outcome_name
+                    if outcome_name == "error":
+                        raw_grant_dirs = (
+                            (prepared_grant.get("dirs") or ())
+                            if isinstance(prepared_grant, Mapping)
+                            else (getattr(prepared_grant, "dirs", ()) or ())
+                        )
+                        resolved_dirs = getattr(task.prepared, "_resolved_dirs", ()) or ()
+                        formatted_error = _format_try_error(outcome_error, (*resolved_dirs, *raw_grant_dirs))
+                        if formatted_error is not None:
+                            meta.update(formatted_error)
                     line = _TryInputRecorder._dump_json(try_recorder.finish(meta))
                     try:
                         with self._try_input_lock:
