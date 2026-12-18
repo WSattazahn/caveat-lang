@@ -458,19 +458,13 @@ theorem reinstate_adds_clean_occurrence (before after : ReinstatementLedger) (r 
   unfold reinstateStep at h
   split at h
   · contradiction
-  · split at h
-    · split at h
-      · split at h
-        · contradiction
-        · cases h
-          refine ⟨⟨r.next, r.inherited.filter (· ≠ "withdrawn"), some r.because⟩,
-            List.mem_append_right _ (List.Mem.head []), rfl, rfl, ?_, ?_⟩
-          · intro hmem
-            exact (of_decide_eq_true (List.mem_filter.mp hmem).2) rfl
-          · intro c hc hne
-            exact List.mem_filter.mpr ⟨hc, by simpa using hne⟩
-      · contradiction
-    · contradiction
+  · cases h
+    refine ⟨⟨r.next, r.inherited.filter (· ≠ "withdrawn"), some r.because⟩,
+      List.mem_append_right _ (List.Mem.head []), rfl, rfl, ?_, ?_⟩
+    · intro hmem
+      exact (of_decide_eq_true (List.mem_filter.mp hmem).2) rfl
+    · intro c hc hne
+      exact List.mem_filter.mpr ⟨hc, by simpa using hne⟩
 
 /-- A decision keeps its commitment record through a reinstatement. -/
 theorem reinstate_preserves_commitments (before after : ReinstatementLedger) (r : Reinstatement)
@@ -523,9 +517,7 @@ theorem reinstate_unobserved_reason_rejected (before : ReinstatementLedger) (r :
   unfold reinstateStep
   split
   · contradiction
-  · split
-    · contradiction
-    · rfl
+  · rfl
 
 theorem reinstate_withdrawn_reason_rejected (before : ReinstatementLedger) (r : Reinstatement)
     (hg : r.guard.value ≠ 0) (ho : r.because ∈ before.observations)
@@ -535,13 +527,7 @@ theorem reinstate_withdrawn_reason_rejected (before : ReinstatementLedger) (r : 
   unfold reinstateStep
   split
   · contradiction
-  · split
-    · split
-      · split
-        · rfl
-        · contradiction
-      · contradiction
-    · contradiction
+  · rfl
 
 theorem reinstate_not_withdrawn_is_noop (before : ReinstatementLedger) (r : Reinstatement)
     (hg : r.guard.value ≠ 0) (ho : r.because ∈ before.observations)
@@ -550,11 +536,7 @@ theorem reinstate_not_withdrawn_is_noop (before : ReinstatementLedger) (r : Rein
   unfold reinstateStep
   split
   · contradiction
-  · split
-    · split
-      · contradiction
-      · rfl
-    · contradiction
+  · rfl
 
 theorem reinstate_skipped_is_noop (before : ReinstatementLedger) (r : Reinstatement)
     (hg : r.guard.value = 0) :
@@ -616,6 +598,6 @@ theorem nonempty_reinstatement_preserves_withdrawal_and_commitment :
       some (some ["concern", "withdrawn"], some ["concern"],
         [("p14", "corvane_finding")], [("p14@2", "corvane_audit")],
         some ⟨⟨some 0, ⟨["p14", "corvane_finding"], ["concern", "withdrawn"]⟩⟩,
-          ⟨["p14", "corvane_finding"], ["concern", "withdrawn"]⟩⟩) := by decide
+          ⟨["p14", "corvane_finding"], ["concern", "withdrawn"]⟩⟩) := rfl
 
 end Caveat.Late
