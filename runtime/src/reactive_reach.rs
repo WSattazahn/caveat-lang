@@ -163,6 +163,16 @@ pub(crate) enum Owner {
     /// guards of its skipped withdrawals, which only a withdrawal predicate
     /// reads.
     Withdrawn(String),
+    /// The `reinstated` records of an evidence's records: the guards of its
+    /// skipped reinstatements, which only `reinstated(...)` reads.
+    Reinstated(String),
+    /// What `reinstated(E)`'s lineage takes: the reason of every reinstatement
+    /// of E, read through its records.
+    Reinstatement(String),
+    /// The reason of every reinstatement of E, by name: what a reinstatement
+    /// keeps, what `reinstated(E)`'s grounds take, and what reading E adds to
+    /// its grounds.
+    ReinstatementCauses(String),
     /// The guards of the qualifications scheduled on an evidence, or on a
     /// stream's readings: what each `qualify ... after` of it evaluates.
     Scheduled(String),
@@ -399,6 +409,7 @@ impl<'a> Flows<'a> {
                 | Owner::StreamRecords(_)
                 | Owner::Evidence(_)
                 | Owner::Withdrawn(_)
+                | Owner::Reinstated(_)
                 | Owner::Caveat(_)
                 | Owner::Committed(_)
                 | Owner::Reopened(_)
@@ -486,6 +497,11 @@ impl<'a> Flows<'a> {
             Owner::Parameter(procedure, _) => vec![Owner::Call(procedure.clone())],
             // A withdrawal predicate's lineage names each reason too.
             Owner::WithdrawalReasons => vec![Owner::Withdrawals],
+            // Reading reinstated evidence or `reinstated(E)` names its reason too.
+            Owner::ReinstatementCauses(evidence) => vec![
+                Owner::Reinstatement(evidence.clone()),
+                Owner::Evidence(evidence.clone()),
+            ],
             _ => Vec::new(),
         }
     }
@@ -505,6 +521,11 @@ impl<'a> Flows<'a> {
         match self.histories.get(name) {
             Some(&bit) => {
                 sources.named.insert(bit);
+                if self.session.reinstatable_evidence.contains(name) {
+                    sources
+                        .owners
+                        .insert(self.owner(Owner::ReinstatementCauses(name.into())));
+                }
             }
             None => self.name(name, sources),
         }
@@ -539,6 +560,17 @@ impl<'a> Flows<'a> {
                 sources
                     .owners
                     .insert(self.owner(Owner::Withdrawn(name.into())));
+            }
+            return;
+        }
+        if read == Read::Reinstated {
+            if self.histories.contains_key(name) {
+                sources
+                    .owners
+                    .insert(self.owner(Owner::Reinstatement(name.into())));
+                sources
+                    .owners
+                    .insert(self.owner(Owner::Reinstated(name.into())));
             }
             return;
         }
@@ -592,7 +624,7 @@ impl<'a> Flows<'a> {
                 Owner::Reopened,
                 Owner::SeriesSelection,
             ],
-            Read::Records | Read::Withdrawn => &[
+            Read::Records | Read::Withdrawn | Read::Reinstated => &[
                 Owner::Basis,
                 Owner::Outcome,
                 Owner::Reopening,
@@ -675,6 +707,13 @@ impl<'a> Flows<'a> {
         if grounded.withdrawals {
             sources.owners.insert(self.owner(Owner::WithdrawalReasons));
         }
+        for name in &grounded.reinstated {
+            if self.histories.contains_key(name) {
+                sources
+                    .owners
+                    .insert(self.owner(Owner::ReinstatementCauses(name.clone())));
+            }
+        }
         for name in &grounded.named {
             self.named(name, sources);
         }
@@ -737,7 +776,10 @@ impl<'a> Flows<'a> {
         };
         for &owner in &grounds.owners {
             match &self.keys[owner] {
-                Owner::WithdrawalReasons | Owner::ReopeningCauses(_) | Owner::HoldCauses(_) => {
+                Owner::WithdrawalReasons
+                | Owner::ReopeningCauses(_)
+                | Owner::HoldCauses(_)
+                | Owner::ReinstatementCauses(_) => {
                     continue;
                 }
                 // A cited reading, which a value read or `has_sample` takes
@@ -986,6 +1028,24 @@ impl<'a> Flows<'a> {
             Effect::Renew { evidence }
             | Effect::Observe { evidence }
             | Effect::Reveal { evidence, .. } => vec![session.record_owner(evidence)],
+            Effect::Reinstate { evidence, because } => {
+                // Reinstatement keeps its reason's name in `ReinstatementCauses`
+                // (which grounds of `E` and `reinstated(E)` take), and reads
+                // the reason through its records for lineage of `E` and
+                // `reinstated(E)`. A skipped `reinstate` leaves its guard in
+                // `Reinstated(E)`, and an accepted one leaves it in `Evidence(E)`.
+                let mut reason = Sources::default();
+                self.named(because, &mut reason);
+                self.connect(&reason, Owner::ReinstatementCauses(evidence.clone()));
+                let mut read = Sources::default();
+                self.name(because, &mut read);
+                self.connect(&read, Owner::Reinstatement(evidence.clone()));
+                self.connect(&read, Owner::Evidence(evidence.clone()));
+                vec![
+                    Owner::Evidence(evidence.clone()),
+                    Owner::Reinstated(evidence.clone()),
+                ]
+            }
             Effect::Set {
                 name,
                 value,
@@ -1400,6 +1460,8 @@ pub(crate) enum Place<'a> {
     Reopens(&'a str, &'a str),
     /// A withdrawal's reason, by the record withdrawn.
     Withdrawal(&'a str),
+    /// A reinstatement's reason, by the reinstated occurrence.
+    Reinstatement(&'a str),
 }
 
 impl std::fmt::Display for Place<'_> {
@@ -1422,6 +1484,7 @@ impl std::fmt::Display for Place<'_> {
             Self::Deferral(name) => write!(f, "decision series {name} deferral"),
             Self::Reopens(cause, commitment) => write!(f, "relation {cause} reopens {commitment}"),
             Self::Withdrawal(evidence) => write!(f, "withdrawal of {evidence} because"),
+            Self::Reinstatement(occurrence) => write!(f, "reinstatement of {occurrence} because"),
         }
     }
 }
@@ -1437,7 +1500,10 @@ impl std::fmt::Display for Place<'_> {
 pub(super) fn effect_after_rc11(effect: &Effect, only_if: bool) -> bool {
     let after = |expression: &Expr| expression.has_form_after_rc11(only_if);
     match effect {
-        Effect::Unqualify { .. } | Effect::Unset { .. } | Effect::Resolve(_) => true,
+        Effect::Unqualify { .. }
+        | Effect::Unset { .. }
+        | Effect::Reinstate { .. }
+        | Effect::Resolve(_) => true,
         Effect::Withdraw { target, .. } => matches!(
             target,
             EvidenceSelector::Occurrence { .. } | EvidenceSelector::Every(_)
@@ -1574,7 +1640,9 @@ impl ReactiveSession {
     pub(crate) fn record_history<'n>(&self, record: &'n str) -> &'n str {
         match self.record_parts(record) {
             Some((base, _))
-                if self.reading_streams.contains_key(base) || self.renewals.contains_key(base) =>
+                if self.reading_streams.contains_key(base)
+                    || self.renewals.contains_key(base)
+                    || self.reinstatable_evidence.contains(base) =>
             {
                 base
             }
@@ -1614,6 +1682,7 @@ impl ReactiveSession {
             "committed" => Owner::Committed(self.series_of(name).into()),
             "reopened" => Owner::Reopened(self.series_of(name).into()),
             WITHDRAWN => Owner::Withdrawn(self.record_history(name).into()),
+            reactive_expr::REINSTATED => Owner::Reinstated(self.record_history(name).into()),
             _ => self.record_owner(self.record_history(name)),
         }
     }
@@ -1826,6 +1895,15 @@ impl ReactiveSession {
                     Place::Withdrawal(&withdrawal.evidence),
                     Owner::WithdrawalReasons,
                     withdrawal.because.as_str(),
+                ));
+            }
+        }
+        if !old.is_some_and(|old| Arc::ptr_eq(&*old.reinstatements, &*self.reinstatements)) {
+            for reinstatement in self.reinstatements.iter() {
+                causes.push((
+                    Place::Reinstatement(&reinstatement.occurrence),
+                    Owner::ReinstatementCauses(reinstatement.evidence.clone()),
+                    reinstatement.because.as_str(),
                 ));
             }
         }
@@ -2545,7 +2623,7 @@ on go set s = s + 1;
     /// initial value, an uncalled function, or an unspecialized procedure
     /// template), a nested `for` block, an across-members form, or an
     /// expansion larger than releases before 1.5.0 allowed (D034).
-    const LATER: [(&str, &str); 76] = [
+    const LATER: [(&str, &str); 78] = [
         ("journal window", "journal window 5;"),
         ("readings window", "readings r from e window 3;"),
         ("renewable window", "renewable e window 3;"),
@@ -2560,6 +2638,8 @@ on go set s = s + 1;
         ("unset state", "state u unset;"),
         ("changed trigger", "readings r from e limit 3;\ndecisions d limit 3 reopened by changed r;"),
         ("unqualify", "caveat k consequence low;\non go reveal e supports c;\non go unqualify e with k;"),
+        ("reinstate", "evidence r from \"r\";\non go reveal r supports c;\non go reinstate e because r;"),
+        ("reinstated", "on go when reinstated(e) set s = 1;"),
         ("qualify occurrence", "renewable e limit 2;\ncaveat k consequence low;\non go qualify occurrence(e, 1) with k;"),
         ("qualify latest", "readings r from e limit 2;\ncaveat k consequence low;\non go sample r = s supports c;\non go qualify latest(r) with k;"),
         ("withdraw occurrence", "renewable e limit 2;\nevidence w from \"w\";\non go reveal w supports c;\non go withdraw occurrence(e, 1) because w;"),
@@ -2627,10 +2707,11 @@ on go set s = s + 1;
     /// Lines that keep a program rc.11 loads, each checked against its
     /// binary: names spelled like a later word, functions named like a
     /// later form, and forms rc.11 reads.
-    const OLDER: [(&str, &str); 42] = [
+    const OLDER: [(&str, &str); 44] = [
         ("base", ""),
         ("procedure", "proc p(v) { set s = v; };\non go call p(1);"),
         ("state named unset", "state unset = 0;"),
+        ("event named reinstate", "event reinstate;\non reinstate set s = 1;"),
         ("evidence named threshold", "evidence threshold from \"t\";\nthreshold supports c;"),
         ("evidence named work", "evidence work from \"w\";\nwork supports c;"),
         ("series named strict", "decisions strict limit 3;"),
@@ -2641,6 +2722,7 @@ on go set s = s + 1;
         ("fn carries_any", "fn carries_any(a) = a;\non go set s = carries_any(s);"),
         ("fn in_basis", "state t = 0;\nfn in_basis(a, b) = a + b;\non go set s = in_basis(s, t);"),
         ("fn is_set", "fn is_set(a) = a > 0;\non go when is_set(s) set s = 0;"),
+        ("fn reinstated", "fn reinstated(a) = a > 0;\non go when reinstated(s) set s = 0;"),
         ("fn choose", "fn choose(a, b, c) = a + b + c;\non go set s = choose(s, 1, 2);"),
         ("fn lowest", "fn lowest(a, b) = a + b;\non go set s = lowest(s, 1);"),
         ("fn highest", "fn highest(a, b) = a + b;\non go set s = highest(s, 1);"),

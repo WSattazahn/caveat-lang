@@ -11,6 +11,7 @@ import type {
   Outcome,
   PermissionRecord,
   Provenance,
+  Reinstatement,
   Snapshot,
   Withdrawal,
 } from './session.mjs';
@@ -210,6 +211,10 @@ export interface ExplainedEvidence {
   /** From 1.5: the take-backs recorded against it, in record order; absent when none (spec/caveat-take-back-0.1.md). */
   taken_back?: TakeBackNote[];
   withdrawn: WithdrawalNote | null;
+  /** From 1.9.0: reinstatement record when this occurrence was created by `reinstate`; absent otherwise (spec/caveat-reinstatement-0.1.md). */
+  reinstated?: ReinstatementNote;
+  /** From 1.9.0: the new occurrence that reinstated this withdrawn occurrence; absent otherwise. */
+  reinstated_as?: string;
   /** The sequence at which it retired from its window; absent while live. */
   retired_at?: number;
 }
@@ -227,6 +232,14 @@ export interface WithdrawalNote {
   sequence: number;
   event: string;
   /** From 1.4: the agent the host said sent it; absent when it named none (spec/caveat-agents-0.1.md). */
+  agent?: string;
+}
+
+export interface ReinstatementNote {
+  because: string;
+  sequence: number;
+  event: string;
+  /** The agent the host said sent it; absent when it named none (spec/caveat-agents-0.1.md). */
   agent?: string;
 }
 
@@ -381,6 +394,8 @@ export interface BriefEvidence {
   caveats?: string[];
   taken_back?: TakeBackNote[];
   withdrawn?: WithdrawalNote;
+  reinstated?: ReinstatementNote;
+  reinstated_as?: string;
   retired_at?: number;
 }
 
@@ -435,6 +450,10 @@ export interface DependentsReport {
   reasonForWithdrawals: Withdrawal[];
   /** From 1.5: take-backs of the subject caveat, or of a caveat on the subject evidence; absent when none (D029). */
   taken_back?: DependentTakeBack[];
+  /** From 1.9.0: query-matched reinstatements; absent when none (spec/caveat-reinstatement-0.1.md). */
+  reinstatements?: Reinstatement[];
+  /** From 1.9.0: reinstatements whose reason is selected by the query; absent when none. */
+  reasonForReinstatements?: Reinstatement[];
   /** Supporting/opposing relations from query-matched evidence. */
   claims: DependentClaim[];
   decisions: DependentDecision[];

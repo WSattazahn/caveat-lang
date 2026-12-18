@@ -51,7 +51,7 @@ The origins are `policy`, `input`, `evaluation` and `limit`. The codes in
 `already_committed`, from 1.2.0 `foreclosed` and
 `caveated_irreversible`, from 1.3.0 `already_resolved` and
 `not_retained`, and from 1.4.0 `reason_spent`, `provenance_limit`,
-`evaluation_limit` and `wrong_agent`, and from 1.4.1 `text_limit`, and from 1.5.0 `unset_state`. A 1.x
+`evaluation_limit` and `wrong_agent`, and from 1.4.1 `text_limit`, and from 1.5.0 `unset_state`, and from 1.9.0 `withdrawn_reason`. A 1.x
 release never renames or removes
 one, and never moves an input from one code to another, except by a fix that
 makes behavior match a documented promise, as the route-reading correction
@@ -66,8 +66,8 @@ line, under its title, says which it is, and `kit/test/compatibility.test.mjs`
 checks that the two agree.
 
 - Drafts: `caveat-0.2-draft.md`, `caveat-0.3-draft.md`, `caveat-0.4-draft.md`,
-  `caveat-0.5-draft.md`, `caveat-member-symbols-0.1.md` and
-  `caveat-reinstatement-0.1.md`, which nothing implements yet.
+  `caveat-0.5-draft.md` and `caveat-member-symbols-0.1.md`, which nothing
+  implements yet.
 - Games and presentation: `game-session-0.1.md`, `caveat3d-0.1.md`,
   `caveat3d-0.2.md` and `presentation.md`.
 - Native only: `caveat-rs-0.1.md`, `source-library-0.1.md` and

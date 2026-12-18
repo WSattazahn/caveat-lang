@@ -2435,6 +2435,16 @@ fn bin_effect(out: &mut Vec<u8>, effect: &EffectReport) {
             bin_str(out, history);
             bin_str(out, record);
         }
+        EffectReport::Reinstate {
+            evidence,
+            occurrence,
+            because,
+        } => {
+            out.push(11);
+            bin_str(out, evidence);
+            bin_str(out, occurrence);
+            bin_str(out, because);
+        }
     }
 }
 
@@ -3270,6 +3280,12 @@ mod tests {
                     obj.insert("kind".into(), json!("depart"));
                     obj.insert("history".into(), Value::String(self.str()));
                     obj.insert("record".into(), Value::String(self.str()));
+                }
+                11 => {
+                    obj.insert("kind".into(), json!("reinstate"));
+                    obj.insert("evidence".into(), Value::String(self.str()));
+                    obj.insert("occurrence".into(), Value::String(self.str()));
+                    obj.insert("because".into(), Value::String(self.str()));
                 }
                 other => panic!("unexpected effect kind {other}"),
             }

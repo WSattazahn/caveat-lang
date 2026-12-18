@@ -1253,6 +1253,7 @@ fn tag_offsets(source: &str, reading: Reading) -> Vec<usize> {
     }
     if code.contains("unset")
         || code.contains("any")
+        || code.contains("reinstate")
         || matches!(reading.hold_words, HoldWords::Effects)
     {
         offsets.extend(parsed_keyword_offsets(source, reading.hold_words));
@@ -1324,7 +1325,7 @@ fn effect_keyword_offset(statement: &str, skip: usize, hold_words: HoldWords) ->
         .map(|(start, end)| &statement[*start..*end])
         .collect::<Vec<_>>();
     let effect = crate::reactive::complete_effect_at(&words)?;
-    (words[effect] == "unset"
+    (matches!(words[effect], "unset" | "reinstate")
         || matches!(hold_words, HoldWords::Effects) && matches!(words[effect], "hold" | "release"))
     .then_some(spans[skip + effect].0)
 }

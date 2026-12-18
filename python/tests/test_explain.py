@@ -307,6 +307,110 @@ on step resolve refund = n because latest(receipts) materialized late;
         self.assertEqual(bad_row["status"], "unavailable")
         self.assertNotIn("entry", bad_row)
 
+    def test_reinstatement_explain_dependents_and_archive(self) -> None:
+        source = """
+claim harm;
+caveat concern consequence material;
+evidence p14 from "P14 cohort: liver injury HR 1.9";
+evidence corvane_finding from "the journal: Corvane data not to be relied on";
+evidence corvane_audit from "audit: the 2019-2021 Corvane extract is sound";
+decisions liver_signal limit 8;
+event read;
+event finding;
+event worry;
+event audit;
+event decide;
+on read reveal p14 supports harm;
+on finding reveal corvane_finding;
+on finding withdraw p14 because corvane_finding;
+on worry qualify p14 with concern;
+on audit reveal corvane_audit;
+on audit reinstate p14 because corvane_audit;
+on audit when committed(liver_signal) and not reopened(liver_signal)
+    and in_basis(liver_signal, occurrence(p14, 1))
+    reopen liver_signal because corvane_audit;
+on decide commit liver_signal because enough
+    using if(withdrawn(p14), qualified(0, p14), qualified(1, p14));
+"""
+        events: List[Dict[str, Any]] = []
+        with caveat.open(source) as session:
+            for name in ("read", "worry", "finding", "decide", "audit", "decide"):
+                outcome = session.dispatch(name)
+                self.assertEqual(outcome.outcome, "accepted")
+                events.append({
+                    "event": name,
+                    "payload": {},
+                    "outcome": {"outcome": "accepted"},
+                    "sequence": outcome.snapshot["sequence"],
+                    "effects": outcome.snapshot["effects"],
+                })
+            snapshot = session.snapshot()
+
+        report = caveat.explain(snapshot, events)
+        p14 = next(item for item in report["evidence"] if item["id"] == "p14")
+        p14_2 = next(item for item in report["evidence"] if item["id"] == "p14@2")
+        self.assertEqual(p14["reinstated_as"], "p14@2")
+        self.assertNotIn("reinstated", p14)
+        self.assertEqual(p14_2["reinstated"], {"because": "corvane_audit", "sequence": 5, "event": "audit"})
+        self.assertNotIn("reinstated_as", p14_2)
+
+        text = caveat.format_explanation(report, "p14")
+        self.assertIn("  p14 supports harm  caveats: concern, withdrawn  withdrawn at #3 because corvane_finding", text)
+        self.assertIn("  p14@2 supports harm  caveats: concern  reinstated at #5 because corvane_audit", text)
+
+        dep_p14 = caveat.dependents(snapshot, "p14")
+        self.assertEqual(len(dep_p14["reinstatements"]), 1)
+        self.assertNotIn("reasonForReinstatements", dep_p14)
+        self.assertIn("p14@2 reinstated at #5 during audit because corvane_audit", caveat.format_dependents(dep_p14, "p14", 6))
+
+        dep_audit = caveat.dependents(snapshot, "corvane_audit")
+        self.assertEqual(len(dep_audit["reasonForReinstatements"]), 1)
+        self.assertIn("Reinstatements resting on this reason", caveat.format_dependents(dep_audit, "p14", 6))
+
+        # Windowed reinstatement departure + archive tampering check.
+        win_source = """
+claim ok;
+evidence p from "p";
+renewable p window 2;
+evidence w from "w";
+evidence a from "a";
+state v = 0;
+event init;
+event cycle;
+event clear;
+on init reveal p supports ok;
+on init reveal w;
+on init reveal a;
+on cycle withdraw p because w;
+on cycle reinstate p because a;
+on cycle set v = qualified(1, p);
+on clear set v = 0;
+"""
+        archive: List[Dict[str, Any]] = []
+        with caveat.open(win_source) as win_session:
+            win_session.dispatch("init")
+            for _ in range(4):
+                win_session.dispatch("cycle")
+                archive.extend(win_session.drain_archive())
+            win_session.dispatch("clear")
+            archive.extend(win_session.drain_archive())
+            win_snap = win_session.snapshot()
+
+        win_rep = caveat.explain(win_snap, archive=archive)
+        row = next(item for item in win_rep["archive"]["records"] if item["record"] == "p@2")
+        self.assertEqual(row["status"], "complete")
+        self.assertIn("reinstated at #2 because a during cycle", caveat.format_explanation(win_rep, "win"))
+
+        tampered_win = copy.deepcopy(archive)
+        for item in tampered_win:
+            if item.get("record") == "p@2" and item.get("kind") != "provenance":
+                item["reinstatement"]["occurrence"] = "p@99"
+                break
+        bad_win = caveat.explain(win_snap, archive=tampered_win)
+        bad_win_row = next(item for item in bad_win["archive"]["records"] if item["record"] == "p@2")
+        self.assertEqual(bad_win_row["status"], "unavailable")
+        self.assertNotIn("entry", bad_win_row)
+
 
 class DependentsAndUndoTests(unittest.TestCase):
     def test_dependents_and_undo_list_on_withdrawal(self) -> None:

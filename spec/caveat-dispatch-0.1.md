@@ -163,6 +163,7 @@ and no output changes.
 | `evaluation` | `not_retained` | An executed `resolve … materialized CAVEAT` names a caveat the revision does not retain ([Outcomes 0.1](caveat-outcomes-0.1.md), from 1.3.0). |
 | `evaluation` | `expression` | An expression evaluated by the event, in a rule guard, an effect, a procedure argument or an active binding, divides by zero, produces a nonfinite number, takes the square root of a negative number, reads a history index that is not an integer in `0..256` or is past the history's records, or reads `latest` of a reading stream with no reading or a decision series with no commitment, or `outcome(…)` of a revision with no outcome ([Outcomes 0.1](caveat-outcomes-0.1.md)), or reads a decision committed without a numeric `using` value ([Reactive 0.2](caveat-reactive-0.2.md)), or reads `id_text` of a number other than 0 that is not the handle of an identifier the session holds ([Identifiers 0.1](caveat-identifiers-0.1.md)), or computes a negative `qualify … after` delay ([Renewal 0.1](caveat-renewal-0.1.md#scheduled-qualification)), or one under an integer clock that is not a whole number in `0..2^53 − 1` ([Elapsed 0.1](caveat-elapsed-0.1.md#integer-clocks)). |
 | `evaluation` | `unset_state` | An expression evaluated by the event, in a rule guard, an effect, a procedure argument or an active binding, reads a state declared `unset` that has no value, outside `is_set(…)` ([Unset States 0.1](caveat-unset-states-0.1.md), from 1.5.0). |
+| `evaluation` | `withdrawn_reason` | An executed `reinstate EVIDENCE because REASON` names a reason whose current occurrence is withdrawn ([Reinstatement 0.1](caveat-reinstatement-0.1.md), from 1.9.0). |
 | `evaluation` | `requirement_failed` | An expression evaluated by the event reaches `require(CONDITION, VALUE)` with a false condition, including the prelude's `clamp` with reversed bounds and `wrap` with a period that is not positive. |
 | `limit` | `attention_limit` | An executed `examine` would spend more than the declared attention budget currently has remaining ([Reactive 0.2](caveat-reactive-0.2.md)). |
 | `limit` | `work_limit` | The event's execution-step budget is exhausted, including skipped procedure effects. In a program that declares `work skips other routes;`, a top-level rule whose route the payload makes false counts no step ([Routed Work 0.1](caveat-routed-work-0.1.md), from 1.5.0). |
@@ -483,6 +484,9 @@ from an outcome schema match; the save contract governs restoration.
 - 2026-11-01 (1.5.0): `evaluation/unset_state` refuses a read of a state
   declared `unset` that has no value ([Unset States 0.1](caveat-unset-states-0.1.md)).
   No program that loaded before declares such a state, so no outcome changes.
+- 2026-12-18 (1.9.0): `evaluation/withdrawn_reason` refuses a `reinstate` whose
+  reason is withdrawn ([Reinstatement 0.1](caveat-reinstatement-0.1.md)). No
+  program that loaded before uses `reinstate`, so no outcome changes.
 - 2026-11-01 (1.5.0): `limit/provenance_limit` also classifies an event in
   which a `carries` or `carries_any` read would give its answer a lineage past
   the cap. On 1.4.0 and 1.4.1 such an event was fatal `unclassified`, although

@@ -203,7 +203,15 @@ def _observers(events: Sequence[JsonObject]) -> Optional[Dict[str, JsonObject]]:
             continue
         for effect in entry["effects"]:
             kind = effect.get("kind")
-            item_id = effect.get("evidence") if kind == "reveal" else effect.get("id") if kind == "sample" else None
+            item_id = (
+                effect.get("evidence")
+                if kind == "reveal"
+                else effect.get("id")
+                if kind == "sample"
+                else effect.get("occurrence")
+                if kind == "reinstate"
+                else None
+            )
             if isinstance(item_id, str) and item_id not in found:
                 found[item_id] = {
                     "sequence": entry["sequence"],
@@ -282,6 +290,24 @@ def explain(
         }
         for item in (snapshot.get("withdrawals") or [])
     }
+    reinstatements: Dict[str, JsonObject] = {}
+    reinstated_as: Dict[str, str] = {}
+    for item in snapshot.get("reinstatements") or []:
+        occ = item["occurrence"]
+        reinstatements[occ] = {
+            "because": item["because"],
+            "sequence": item["sequence"],
+            "event": item["event"],
+            **_agent_of(item),
+        }
+        at = occ.rfind("@")
+        if at > 0:
+            tail = occ[at + 1 :]
+            if tail.isdigit():
+                n = int(tail)
+                if n >= 2:
+                    prev = item["evidence"] if n == 2 else f"{item['evidence']}@{n - 1}"
+                    reinstated_as[prev] = occ
     retired: Dict[str, Any] = snapshot.get("retired") or {}
     readings: Dict[str, JsonObject] = {}
     for stream in (snapshot.get("reading_streams") or {}).values():
@@ -328,6 +354,10 @@ def explain(
         if ev_id in taken_back_by:
             ev_item["taken_back"] = taken_back_by[ev_id]
         ev_item["withdrawn"] = withdrawals.get(ev_id)
+        if ev_id in reinstatements:
+            ev_item["reinstated"] = reinstatements[ev_id]
+        if ev_id in reinstated_as:
+            ev_item["reinstated_as"] = reinstated_as[ev_id]
         if ev_id in retired:
             ev_item["retired_at"] = retired[ev_id]
         evidence.append(ev_item)
@@ -526,6 +556,10 @@ def _withdrawn_note(item: JsonObject) -> str:
     return f"withdrawn at #{js_show(item['sequence'])} because {item['because']}"
 
 
+def _reinstated_note(item: JsonObject) -> str:
+    return f"reinstated at #{js_show(item['sequence'])} because {item['because']}"
+
+
 def _retired_note(item: JsonObject) -> str:
     if "retired_at" not in item or item["retired_at"] is None:
         return ""
@@ -602,6 +636,9 @@ def _format_archive(lines: List[str], archive: Optional[JsonObject]) -> None:
         if entry.get("withdrawal") is not None:
             w = entry["withdrawal"]
             lines.append(f"    {_withdrawn_note(w)} during {w['event']}")
+        if entry.get("reinstatement") is not None:
+            r = entry["reinstatement"]
+            lines.append(f"    {_reinstated_note(r)} during {r['event']}")
         if row["dependencies"]:
             lines.append(f"    references {_list_text(row['dependencies'])}")
     for name in archive["unresolved"]:
@@ -798,9 +835,12 @@ def format_explanation(report: JsonObject, title: str = "the program") -> str:
         val_part = "" if item["value"] is None else f" = {js_show(item['value'])}"
         when_part = "" if item["sequence"] is None else f"  (#{js_show(item['sequence'])} {item['event']}{_by(item)})"
         withdrawn_part = f"  {_withdrawn_note(item['withdrawn'])}" if item.get("withdrawn") is not None else ""
+        reinstated_part = f"  {_reinstated_note(item['reinstated'])}" if item.get("reinstated") is not None else ""
         stance = "observed (no stance)" if item["relation"] is None else f"{item['relation']} {item['claim']}"
         cav_part = f"  caveats: {', '.join(item['caveats'])}" if item["caveats"] else ""
-        lines.append(f"  {item['id']}{val_part} {stance}{when_part}{cav_part}{withdrawn_part}{_retired_note(item)}")
+        lines.append(
+            f"  {item['id']}{val_part} {stance}{when_part}{cav_part}{reinstated_part}{withdrawn_part}{_retired_note(item)}"
+        )
         for record in item.get("taken_back") or ():
             lines.append(f"    {_taken_back_note(record)}")
 
@@ -988,6 +1028,30 @@ def dependents(
         for item in (snapshot.get("taken_back") or [])
         if (item["caveat"] == subject if res_kind == "caveat" else item["evidence"] in res_ids)
     ]
+    reinstatements: List[JsonObject] = [
+        {
+            "evidence": item["evidence"],
+            "occurrence": item["occurrence"],
+            "because": item["because"],
+            "sequence": item["sequence"],
+            "event": item["event"],
+            **_agent_of(item),
+        }
+        for item in (snapshot.get("reinstatements") or [])
+        if item["occurrence"] in withdrawal_ids
+    ]
+    reason_for_reinstatements: List[JsonObject] = [
+        {
+            "evidence": item["evidence"],
+            "occurrence": item["occurrence"],
+            "because": item["because"],
+            "sequence": item["sequence"],
+            "event": item["event"],
+            **_agent_of(item),
+        }
+        for item in (snapshot.get("reinstatements") or [])
+        if item["because"] in reason_ids
+    ]
 
     def withdrawn_via(found: JsonObject, provenance: Optional[JsonObject]) -> List[JsonObject]:
         ids = set((provenance or {}).get("evidence") or ()) if res_kind == "caveat" else set(found["via"])
@@ -1113,6 +1177,10 @@ def dependents(
     out["claims"] = claims
     if taken_back:
         out["taken_back"] = taken_back
+    if reinstatements:
+        out["reinstatements"] = reinstatements
+    if reason_for_reinstatements:
+        out["reasonForReinstatements"] = reason_for_reinstatements
     out["decisions"] = decisions
     out["changes"] = changes
     out["values"] = values
@@ -1180,6 +1248,17 @@ def format_dependents(report: JsonObject, title: str = "the program", events: in
                 f"#{js_show(item['sequence'])} {item['event']}{_by(item)}"
             ),
         )
+
+    def reinstatement_text(item: JsonObject) -> str:
+        return (
+            f"{item['occurrence']} reinstated at #{js_show(item['sequence'])} "
+            f"during {item['event']}{_by(item)} because {item['because']}"
+        )
+
+    if report.get("reinstatements"):
+        section("Reinstatements", report["reinstatements"], reinstatement_text)
+    if report.get("reasonForReinstatements"):
+        section("Reinstatements resting on this reason", report["reasonForReinstatements"], reinstatement_text)
     section(
         "Decisions",
         report["decisions"],

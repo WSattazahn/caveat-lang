@@ -144,6 +144,9 @@ pub const ON_HOLD: &str = "on_hold";
 /// `is_set(STATE)`: whether a state declared `unset` has a value. See
 /// spec/caveat-unset-states-0.1.md.
 pub const IS_SET: &str = "is_set";
+/// `reinstated(EVIDENCE)`: whether the evidence's current occurrence was made
+/// by a reinstatement. See spec/caveat-reinstatement-0.1.md.
+pub const REINSTATED: &str = "reinstated";
 
 /// The predicate kind of `resolved(SERIES)`: whether the series' current
 /// revision has an outcome. See spec/caveat-outcomes-0.1.md.
@@ -1533,6 +1536,9 @@ pub enum Read {
     /// of each withdrawal it finds through its records. Nothing else of the
     /// evidence or the decision it asks about.
     Withdrawn,
+    /// `reinstated`: the `reinstated` record of what the predicate asks about,
+    /// and the reason of each reinstatement of it through its records.
+    Reinstated,
 }
 
 /// What an expression's value can carry the lineage of (finding D054): the
@@ -1572,6 +1578,7 @@ impl Carried {
             | "permission_withdrawn"
             | "rests_on_withdrawn"
             | AT_REVISION => Read::Withdrawn,
+            REINSTATED => Read::Reinstated,
             // What `latest` reads, or the selection alone.
             "has_sample" => Read::Value,
             // `observed`, `carries`, `examined` and the rest.
@@ -1599,6 +1606,9 @@ pub struct Grounded {
     /// Asks a withdrawal predicate, whose grounds name the reasons of the
     /// withdrawals it finds.
     pub withdrawals: bool,
+    /// Evidence asked by `reinstated(E)`, whose grounds name the reasons of
+    /// its reinstatements.
+    pub reinstated: BTreeSet<String>,
     /// The evidence or stream `qualified`, `observed` and `carries` name,
     /// with its caveats and without what its records hold.
     pub named: BTreeSet<String>,
@@ -1636,6 +1646,9 @@ impl Grounded {
             | "permission_withdrawn"
             | "rests_on_withdrawn"
             | AT_REVISION => self.withdrawals = true,
+            REINSTATED => {
+                self.reinstated.insert(name.into());
+            }
             "observed" => {
                 self.named.insert(name.into());
             }
@@ -2114,6 +2127,7 @@ impl Expr {
                 kind == RESOLVED
                     || kind == ON_HOLD
                     || kind == IS_SET
+                    || kind == REINSTATED
                     || kind.starts_with(AT_LATEST)
                     || kind
                         .strip_prefix("carries:")
@@ -2193,7 +2207,7 @@ impl Expr {
                 Release::V1_3.max(index.first_release())
             }),
             Node::Predicate(kind, _) => {
-                if kind == IS_SET {
+                if kind == IS_SET || kind == REINSTATED {
                     Release::Later
                 } else if asks_carries_any(kind) {
                     Release::V1_4
@@ -5702,6 +5716,26 @@ impl Parser {
                 ));
             }
         }
+        // `reinstated(EVIDENCE)`. A program may define `fn reinstated` and call
+        // it with any arguments: what is not one plain name is its call
+        // (spec/caveat-reinstatement-0.1.md).
+        if name == REINSTATED {
+            if let (Some(TokenKind::Identifier(target)), Some(TokenKind::RightParen)) = (
+                self.peek().cloned(),
+                self.tokens.get(self.cursor + 1).map(|token| &token.kind),
+            ) {
+                if !target.contains('.') {
+                    self.cursor += 2;
+                    return Ok(Node::Predicate(name, target));
+                }
+            }
+            if !self.allow_user_functions {
+                return Err(format!(
+                    "reinstated requires declared evidence at byte {}",
+                    self.offset()
+                ));
+            }
+        }
         if predicate_name(&name) {
             let offset = self.offset();
             let Some(TokenKind::Identifier(target)) = self.take() else {
@@ -5918,7 +5952,7 @@ fn source_function_call(
             (OUTCOME, vec![revision_call(series, index.as_deref())?])
         }
         Node::Predicate(name, target)
-            if matches!(name.as_str(), RESOLVED | ON_HOLD | IS_SET)
+            if matches!(name.as_str(), RESOLVED | ON_HOLD | IS_SET | REINSTATED)
                 && functions.contains_key(name) =>
         {
             (name.as_str(), vec![revision_call(target, None)?])

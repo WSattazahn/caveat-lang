@@ -225,7 +225,7 @@ export function archiveHistory(snapshot, archive = [], required = [], query = nu
     const leaf = {operation: 'record', source_id: snapshot.source_id, history: entry.history, record: entry.record, departed_at: entry.departed_at};
     const marker = typeof entry.history === 'string' && integer(entry.number) && integer(entry.departed_at)
       ? {history: entry.history, from: entry.number, through: entry.number, read: 1, departed_at: entry.departed_at, archive_ref: archiveNodeId(leaf)} : null;
-    const allowed = ['record', 'history', 'number', 'retired_at', 'departed_at', 'relations', 'qualifications', 'reading', 'journal_entry', 'decision', 'withdrawal', 'holders'];
+    const allowed = ['record', 'history', 'number', 'retired_at', 'departed_at', 'relations', 'qualifications', 'reading', 'journal_entry', 'decision', 'withdrawal', 'reinstatement', 'holders'];
     if (conflicts.has(entry.record) || held.has(entry.record) || !windows.has(entry.history)
       || ((entry.history !== 'journal' || Object.hasOwn(snapshot.reading_streams ?? {}, 'journal') || Object.hasOwn(snapshot.renewals ?? {}, 'journal') || Object.hasOwn(snapshot.decision_series ?? {}, 'journal'))
         && (!newest.has(entry.history) || entry.number >= newest.get(entry.history)
@@ -264,6 +264,14 @@ export function archiveHistory(snapshot, archive = [], required = [], query = nu
       if (!object(withdrawal) || withdrawal.evidence !== entry.record || !integer(withdrawal.sequence)
         || withdrawal.sequence > entry.departed_at || typeof withdrawal.event !== 'string') row.unresolved.add(entry.record);
       else { need(withdrawal.evidence, withdrawal.sequence); need(withdrawal.because, withdrawal.sequence); }
+    }
+    if (entry.reinstatement !== undefined) {
+      const r = entry.reinstatement;
+      if (!object(r) || Object.keys(r).some(k => !['evidence', 'occurrence', 'because', 'sequence', 'event', 'agent'].includes(k))
+        || typeof r.evidence !== 'string' || r.occurrence !== entry.record || typeof r.because !== 'string'
+        || !integer(r.sequence) || r.sequence > entry.retired_at || typeof r.event !== 'string'
+        || (r.agent !== undefined && typeof r.agent !== 'string')) row.unresolved.add(entry.record);
+      else { need(r.occurrence, r.sequence); need(r.because, r.sequence); }
     }
     if (entry.journal_entry !== undefined) {
       const journal = entry.journal_entry;
@@ -373,7 +381,7 @@ export function archiveHistory(snapshot, archive = [], required = [], query = nu
   }
   const matches = name => query?.kind === 'caveat' ? selectedEvidence.has(name) : selects(name);
   for (const row of rows.values()) {
-    if (!query || matches(row.record) || matches(row.entry.withdrawal?.because)) selected.add(row.record);
+    if (!query || matches(row.record) || matches(row.entry.withdrawal?.because) || matches(row.entry.reinstatement?.because)) selected.add(row.record);
   }
   // Include cross-record payloads needed to review each selected record.
   const queue = [...selected];

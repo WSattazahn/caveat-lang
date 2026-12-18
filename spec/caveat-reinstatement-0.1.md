@@ -1,10 +1,9 @@
 # CAVEAT Reinstatement 0.1 — standing behind withdrawn evidence again
 
-**Status:** not part of the [compatibility commitment](../docs/COMPATIBILITY.md#what-is-not-stable); it may change in any release. Proposed for 1.5 and not implemented: it becomes stable when a 1.x release ships it. It adds to
+**Status:** stable from 1.9.0 under the [compatibility commitment](../docs/COMPATIBILITY.md); drafted for 1.5. It adds to
 [Withdrawal 0.1](caveat-withdrawal-0.1.md),
 [Renewal 0.1](caveat-renewal-0.1.md) and
-[In Basis 0.1](caveat-in-basis-0.1.md); it changes no program that loads
-today.
+[In Basis 0.1](caveat-in-basis-0.1.md); it changes no program that loads without `reinstate`.
 
 A withdrawal can itself turn out to be wrong. A data source is found
 unreliable, and every study built on it is withdrawn. A later audit clears
@@ -63,7 +62,7 @@ on audit when committed(liver_signal) and not reopened(liver_signal)
     and in_basis(liver_signal, occurrence(p14, 1))
     reopen liver_signal because corvane_audit;
 on decide commit liver_signal because enough
-    using if(withdrawn(p14), 0, qualified(1, p14));
+    using if(withdrawn(p14), qualified(0, p14), qualified(1, p14));
 ```
 
 After `read, worry, finding, decide, audit, decide`, `liver_signal@1` is 0
@@ -286,24 +285,27 @@ retracted" from "cleared, awaiting a fresh decision".
 - The kit reference, the authoring guide and the VS Code grammar name the
   effect and the predicate.
 
-## Questions for the owner
+## Owner decisions
 
-These are settled above as the recommended choice, and are listed because
-each one changes what programs mean:
+All four open questions were settled by the owner on 2026-12-18 as the
+recommended defaults implemented above:
 
-1. **Inherit added caveats (step 2).** Recommended: yes, because the
-   observation is the same one. The alternative is renewal's rule (declared
-   caveats only), which would drop an expression of concern.
-2. **A new refusal code for a withdrawn reason.** Recommended:
-   `evaluation/withdrawn_reason`. The alternative is to allow it and let the
-   new occurrence carry `withdrawn` from step 3 at once. That loads more
-   programs but hides the mistake.
-3. **The limit for evidence that is not renewable.** Recommended: 16.
-4. **Interaction with Evidence Triggers 0.1.** Recommended: `reinstate` is not
-   a `reveal` and fires no `reopened by any evidence …` trigger, matching
-   [Evidence Triggers 0.1](caveat-evidence-triggers-0.1.md) ("Not in this
-   profile") and "Nothing reopens by itself". The alternative is to treat a
-   reinstatement with a stance like a renewed `reveal` and fire matching
-   triggers automatically, which would reopen decisions made while the evidence
-   was out without an explicit rule, at the cost of also firing on decisions
-   whose policy did not depend on the withdrawal.
+1. **Inherit added caveats (step 2):** yes (live caveats added by `qualify` are
+   inherited alongside declared caveats, minus `withdrawn`, honoring live
+   take-backs).
+2. **Refusal code for a withdrawn reason:** `evaluation/withdrawn_reason`.
+3. **Limit for evidence that is not renewable:** 16 (`E` plus `E@2`..`E@17`;
+   the 17th refuses `limit/renewal_limit`). Renewable targets share their
+   declared `limit N` / `window N`.
+4. **Interaction with Evidence Triggers 0.1:** `reinstate` is not a `reveal`
+   and fires no `reopened by any evidence …` trigger.
+
+## Changes
+
+- 2026-12-18: implemented in the runtime, Lean model (`proofs/lean/Caveat/Late.lean`),
+  View 0.2, kit (`session`, `explain`, `dependents`, `archive`, brief report),
+  Python mirror, docs and VS Code grammar. Corrected line 66 of the opening
+  example from `if(withdrawn(p14), 0, …)` to `if(withdrawn(p14), qualified(0, p14), …)`:
+  `withdrawn(p14)` carries the withdrawal reason (`corvane_finding`), not `p14`,
+  so `qualified(0, p14)` is what puts `occurrence(p14, 1)` into `liver_signal@1`'s
+  basis for `in_basis(liver_signal, occurrence(p14, 1))`.

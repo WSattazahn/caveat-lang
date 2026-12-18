@@ -31,8 +31,10 @@ _ENTRY_KEYS = frozenset({
     "journal_entry",
     "decision",
     "withdrawal",
+    "reinstatement",
     "holders",
 })
+_REINSTATEMENT_KEYS = frozenset({"evidence", "occurrence", "because", "sequence", "event", "agent"})
 _HOLDER_KINDS = frozenset({"state", "commitment", "series", "stream", "scheduled", "cue", "qualification"})
 _PROVENANCE_KEYS = frozenset({"evidence", "caveats", "inherited", "kept", "departed"})
 _JOURNAL_CHANGES = frozenset({"committed", "reopened", "held", "deferred", "released", "resolved"})
@@ -586,6 +588,29 @@ def archive_history(
                 need(withdrawal.get("evidence"), withdrawal["sequence"])
                 need(withdrawal.get("because"), withdrawal["sequence"])
 
+        if "reinstatement" in entry and entry["reinstatement"] is not None:
+            reinstatement = entry["reinstatement"]
+            if (
+                not _is_object(reinstatement)
+                or any(k not in _REINSTATEMENT_KEYS for k in reinstatement)
+                or not isinstance(reinstatement.get("evidence"), str)
+                or reinstatement.get("occurrence") != rec_name
+                or not isinstance(reinstatement.get("because"), str)
+                or not is_pos_safe_integer(reinstatement.get("sequence"))
+                or not is_pos_safe_integer(entry.get("retired_at"))
+                or int(reinstatement["sequence"]) > int(entry["retired_at"])
+                or not isinstance(reinstatement.get("event"), str)
+                or (
+                    "agent" in reinstatement
+                    and reinstatement["agent"] is not None
+                    and not isinstance(reinstatement["agent"], str)
+                )
+            ):
+                row["unresolved"].add(rec_name)
+            else:
+                need(reinstatement.get("occurrence"), reinstatement["sequence"])
+                need(reinstatement.get("because"), reinstatement["sequence"])
+
         if "journal_entry" in entry and entry["journal_entry"] is not None:
             journal = entry["journal_entry"]
             if (
@@ -780,7 +805,9 @@ def archive_history(
     for row in rows.values():
         w = row["entry"].get("withdrawal")
         w_because = w.get("because") if isinstance(w, dict) else None
-        if query is None or matches(row["record"]) or matches(w_because):
+        r = row["entry"].get("reinstatement")
+        r_because = r.get("because") if isinstance(r, dict) else None
+        if query is None or matches(row["record"]) or matches(w_because) or matches(r_because):
             selected.add(row["record"])
 
     queue = list(selected)

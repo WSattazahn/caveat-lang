@@ -218,6 +218,11 @@ the additive order field above) and every refusal code are unchanged.
   first-observed order, as grounds do; caveats stay sorted. View 0.1 is
   unchanged.
 
+- 2026-12-18 (1.9.0): a program with `reinstate` has a `reinstatements` member
+  in the full view and in the delta, applied like `decision_journal` and
+  `taken_back` ([Reinstatement 0.1](caveat-reinstatement-0.1.md)). Every other
+  program's view and delta are unchanged.
+
 - 2026-10-11 (rc.18, specified; implemented in P4): a program with
   `unqualify` has a `taken_back` member in the full view and in the delta,
   applied like `decision_journal` ([Take-back 0.1](caveat-take-back-0.1.md#views)).

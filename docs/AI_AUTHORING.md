@@ -874,6 +874,16 @@ After `clear_r003`, a value computed from `r003` alone no longer carries
 `taken_back` records what was cleared and by which event
 ([Take Back 0.1](../spec/caveat-take-back-0.1.md)).
 
+## Stand behind withdrawn evidence again
+
+When an audit clears previously withdrawn evidence, `reinstate EVIDENCE because REASON;`
+creates a new observed occurrence `EVIDENCE@k+1` carrying the withdrawn
+occurrence's stance and live non-`withdrawn` caveats, grounded on `REASON`.
+Nothing reopens automatically, the withdrawal record stays in place, and
+withdrawing `REASON` later taints values and decisions resting on the reinstated
+occurrence (`reinstated(EVIDENCE)` asks whether the current occurrence came from
+a reinstatement; [Reinstatement 0.1](../spec/caveat-reinstatement-0.1.md)).
+
 ## Record "not ready" with its reasons
 
 A gate whose honest answer is "not ready" can keep that answer with its

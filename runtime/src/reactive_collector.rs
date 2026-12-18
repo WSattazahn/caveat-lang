@@ -828,6 +828,7 @@ impl ReactiveSession {
             Effect::Reveal { evidence, .. }
             | Effect::Observe { evidence }
             | Effect::Renew { evidence }
+            | Effect::Reinstate { evidence, .. }
             | Effect::Qualify { evidence, .. } => {
                 CollectorOwner::Record(self.occurrence(evidence).into())
             }
@@ -1012,6 +1013,12 @@ impl ReactiveSession {
                     }
                 }
                 if let Some(reason) = self.withdrawal_reasons.get(name.as_str()) {
+                    scanned += 1;
+                    if self.collector_target(reason) {
+                        references.push(self.collector.name(reason));
+                    }
+                }
+                if let Some(reason) = self.reinstatement_reasons.get(name.as_str()) {
                     scanned += 1;
                     if self.collector_target(reason) {
                         references.push(self.collector.name(reason));
@@ -1314,19 +1321,22 @@ impl ReactiveSession {
     /// defers established departures. Only a program with a window has a
     /// collector, so the caller asks first and an event elsewhere does not
     /// pay for the call.
-    pub(super) fn collect_withdrawals(&mut self, departing: &mut BTreeMap<String, (String, u64)>) {
+    pub(super) fn collect_withdrawals(
+        &mut self,
+        departing: &mut BTreeMap<String, (String, u64)>,
+    ) -> bool {
         debug_assert!(self.windowed(), "only a windowed program collects");
         if !self.collector.active {
             if !self.collector.pending_activation {
                 #[cfg(debug_assertions)]
                 self.check_collection(departing, &BTreeSet::new());
-                return;
+                return false;
             }
             self.collector.pending_activation = false;
             if !self.has_collectible_withdrawal_reason() {
                 #[cfg(debug_assertions)]
                 self.check_collection(departing, &BTreeSet::new());
-                return;
+                return false;
             }
             #[cfg(feature = "collector-metrics")]
             let metrics = self.collector.metrics;
@@ -1348,7 +1358,7 @@ impl ReactiveSession {
         if self.collector.reasons.is_empty() {
             #[cfg(debug_assertions)]
             self.check_collection(departing, &BTreeSet::new());
-            return;
+            return false;
         }
         let mut known = BTreeMap::new();
         let (candidates, _examined) = self.collector_candidates(queued, departing, &mut known);
@@ -1364,15 +1374,21 @@ impl ReactiveSession {
         #[cfg(debug_assertions)]
         self.check_collection(departing, &additional);
         metric!(self.collector, collected, additional.len());
+        let mut released_reinstatement = false;
         for record in additional {
             let record = record.to_string();
             if let Some(reason) = Arc::make_mut(&mut self.withdrawal_reasons).remove(&record) {
                 self.collector_withdrawal(&record, &reason, false);
                 self.release_pin(&reason);
             }
+            if let Some(reason) = Arc::make_mut(&mut self.reinstatement_reasons).remove(&record) {
+                self.release_pin(&reason);
+                released_reinstatement = true;
+            }
             let place = self.departable(&record).expect("eligible candidate");
             departing.insert(record, place);
         }
+        released_reinstatement
     }
 
     pub(super) fn collector_departed(&mut self, departing: &BTreeMap<String, (String, u64)>) {

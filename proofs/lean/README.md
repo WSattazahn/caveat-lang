@@ -18,7 +18,7 @@ lake env lean Audit.lean
 lake env leanchecker --verbose Caveat
 ```
 
-`Caveat.lean` imports the core model, laws, executable bridge, late-qualification model, reopening model, Caveat Sources model, and runner. `laws.json` records 148 authored theorem declarations, including six inclusion helper lemmas, 26 bridge laws, 12 late-qualification laws, 9 take-back laws, 17 reopening laws and 40 Caveat Sources laws. `theorems.json` inventories all 574 public `Caveat` theorems in the elaborated environment, including compiler-generated declarations. `Audit.lean` prints their transitive axioms, emits the actual environment inventory, and rejects forbidden axioms in every public `Caveat` declaration (including definitions and unused custom axioms).
+`Caveat.lean` imports the core model, laws, executable bridge, late-qualification model, reopening model, Caveat Sources model, and runner. `laws.json` records 161 authored theorem declarations, including six inclusion helper lemmas, 26 bridge laws, 12 late-qualification laws, 9 take-back laws, 13 reinstatement laws, 17 reopening laws and 40 Caveat Sources laws. `theorems.json` inventories all 600 public `Caveat` theorems in the elaborated environment, including compiler-generated declarations. `Audit.lean` prints their transitive axioms, emits the actual environment inventory, and rejects forbidden axioms in every public `Caveat` declaration (including definitions and unused custom axioms).
 A successful build alone does not enforce an axiom allowlist; the repository
 verification gate checks the registry and audit output. The allowed standard
 axioms are `propext`, `Classical.choice`, and `Quot.sound`. No custom,
@@ -99,9 +99,10 @@ fatal outcomes provide no usable session.
 
 Citation failure maps to rejection origin `evaluation`, code
 `ungrounded_citation`. A late qualification of unobserved evidence maps to
-origin `evaluation`, code `unobserved_evidence`, and so does a reopening
-whose cause was not observed. Reopening a commitment that was never made maps
-to origin `evaluation`, code `not_committed`. Provenance capacity overflow is a distinct modeled cause
+origin `evaluation`, code `unobserved_evidence`, and so does a reopening or
+reinstatement whose cause was not observed. Reopening a commitment that was
+never made maps to origin `evaluation`, code `not_committed`. Reinstating with a
+withdrawn reason maps to origin `evaluation`, code `withdrawn_reason`. Provenance capacity overflow is a distinct modeled cause
 but maps to fatal code `unclassified` under the current
 [dispatch contract](../../spec/caveat-dispatch-0.1.md). It must not be treated as
 `limit/identifier_limit`, which concerns the separate interned-identifier

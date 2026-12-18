@@ -62,6 +62,8 @@ pub enum RejectionCode {
     TextLimit,
     /// spec/caveat-unset-states-0.1.md
     UnsetState,
+    /// spec/caveat-reinstatement-0.1.md
+    WithdrawnReason,
 }
 
 impl RejectionCode {
@@ -97,6 +99,7 @@ impl RejectionCode {
             Self::WrongAgent => "wrong_agent",
             Self::TextLimit => "text_limit",
             Self::UnsetState => "unset_state",
+            Self::WithdrawnReason => "withdrawn_reason",
         }
     }
 }
@@ -460,6 +463,7 @@ mod tests {
             RejectionCode::WrongAgent,
             RejectionCode::TextLimit,
             RejectionCode::UnsetState,
+            RejectionCode::WithdrawnReason,
         ];
         for code in all_codes {
             assert_eq!(

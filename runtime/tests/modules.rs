@@ -1805,6 +1805,83 @@ fn only_if_survives_a_module_and_a_module_name_only_if() {
     assert!(source.contains(expected), "{expected}: {source}");
 }
 
+#[test]
+fn modules_keep_reinstate_positional_and_reinstated_shadowable() {
+    // `event reinstate;` + `on reinstate reinstate p14 because audit;`
+    let source = linked(&[
+        (
+            "m",
+            "module m;\n\
+             claim harm;\n\
+             evidence p14 from \"p14\";\n\
+             evidence finding from \"f\";\n\
+             evidence audit from \"a\";\n\
+             state seen = 0;\n\
+             event reinstate;\n\
+             on reinstate reveal p14 supports harm;\n\
+             on reinstate reveal finding;\n\
+             on reinstate withdraw p14 because finding;\n\
+             on reinstate reveal audit;\n\
+             on reinstate reinstate p14 because audit;\n\
+             on reinstate when reinstated(p14) set seen = 1;\n",
+        ),
+        ("main", "use m;\nbudget 1;\n"),
+    ]);
+    assert!(
+        source.contains("on m__reinstate reinstate m__p14 because m__audit;"),
+        "reinstate effect should stay bare while event/evidence scope to m: {source}"
+    );
+    let mut session = ReactiveSession::from_source(&source).unwrap();
+    session.dispatch_json("m__reinstate", "{}").unwrap();
+    let snap = session.snapshot();
+    assert_eq!(snap.values["m__seen"], 1.0);
+    assert_eq!(snap.reinstatements.len(), 1);
+    assert_eq!(snap.reinstatements[0].occurrence, "m__p14@2");
+
+    // `state reinstate = 1;` + guarded `when reinstate == 1 reinstate ...`
+    let with_state = linked(&[
+        (
+            "m",
+            "module m;\n\
+             claim harm;\n\
+             evidence p14 from \"p14\";\n\
+             evidence finding from \"f\";\n\
+             evidence audit from \"a\";\n\
+             state reinstate = 1;\n\
+             event go;\n\
+             on go when reinstate == 1 reveal p14 supports harm;\n\
+             on go reveal finding;\n\
+             on go withdraw p14 because finding;\n\
+             on go reveal audit;\n\
+             on go when reinstate == 1 reinstate p14 because audit;\n",
+        ),
+        ("main", "use m;\nbudget 1;\n"),
+    ]);
+    assert!(
+        with_state.contains("on m__go when m__reinstate == 1 reinstate m__p14 because m__audit;"),
+        "reinstate effect should stay bare while state scopes to m: {with_state}"
+    );
+    let mut session = ReactiveSession::from_source(&with_state).unwrap();
+    session.dispatch_json("m__go", "{}").unwrap();
+    assert_eq!(session.snapshot().reinstatements[0].occurrence, "m__p14@2");
+
+    // A module that defines `fn reinstated` keeps its own function.
+    let shadowed = linked(&[
+        (
+            "m",
+            "module m;\n\
+             fn reinstated(x) = x + 4;\n\
+             state out = 0;\n\
+             event go;\n\
+             on go set out = reinstated(3);\n",
+        ),
+        ("main", "use m;\nbudget 1;\n"),
+    ]);
+    let mut session = ReactiveSession::from_source(&shadowed).unwrap();
+    session.dispatch_json("m__go", "{}").unwrap();
+    assert_eq!(session.snapshot().values["m__out"], 7.0);
+}
+
 // ── The grammar's own words ────────────────────────────────────────────────
 //
 // RESERVED is hand-kept and nothing made it follow the parser. That is not a
@@ -1934,6 +2011,7 @@ const POSITIONAL: &[&str] = &[
     "strict",
     "threshold",
     "unset",
+    "reinstate",
 ];
 
 /// Words that only ever appear in a statement a module may not contain —

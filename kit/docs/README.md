@@ -149,6 +149,10 @@ Features added alongside the profiles:
 - [Evidence Triggers 0.1](../../spec/caveat-evidence-triggers-0.1.md) (1.8
   draft): `reopened by any evidence supporting|opposing|on CLAIM`, reopening a
   series when newly observed declared evidence bears on a claim.
+- [Reinstatement 0.1](../../spec/caveat-reinstatement-0.1.md) (from 1.9.0):
+  `reinstate EVIDENCE because REASON` and `reinstated(EVIDENCE)`, standing
+  behind withdrawn evidence again without erasing its withdrawal or changing
+  prior decision bases.
 - [Standard functions](../../runtime/prelude.cav): the prelude every
   program can call.
 

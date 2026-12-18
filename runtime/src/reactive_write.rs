@@ -156,6 +156,7 @@ pub(super) struct Declared {
     pub(super) observations: Observations,
     pub(super) withdrawals: Sealed<Vec<Withdrawal>>,
     pub(super) taken_back: TakeBacks,
+    pub(super) reinstatements: Reinstatements,
 }
 
 /// The take-backs, in the order they were made, with how many name each
@@ -283,6 +284,99 @@ impl fmt::Debug for TakeBacks {
     }
 }
 
+/// The reinstatements, in the order they were made. Writes bump
+/// `reads::wrote()` because `qualify_checked` reads a reinstated occurrence's
+/// reason. Kept as a single `Arc<Vec<_>>` (no extra `OrdMap` instantiations)
+/// since a session with no reinstatements returns on the empty-list check and
+/// reinstatement histories are small. It reads like the list's `Arc`.
+pub(super) struct Reinstatements {
+    list: Arc<Vec<Reinstatement>>,
+}
+
+impl Reinstatements {
+    fn new(list: Vec<Reinstatement>) -> Self {
+        super::reads::wrote();
+        Self {
+            list: Arc::new(list),
+        }
+    }
+
+    fn empty() -> Self {
+        Self {
+            list: Arc::new(Vec::new()),
+        }
+    }
+
+    fn push(&mut self, record: Reinstatement) {
+        super::reads::wrote();
+        Arc::make_mut(&mut self.list).push(record);
+    }
+
+    fn retain(&mut self, keep: impl FnMut(&Reinstatement) -> bool) {
+        super::reads::wrote();
+        Arc::make_mut(&mut self.list).retain(keep);
+    }
+
+    /// The reason `occurrence` was reinstated for, if a standing reinstatement
+    /// created it.
+    pub(super) fn reason_of(&self, occurrence: &str) -> Option<&str> {
+        if self.list.is_empty() {
+            return None;
+        }
+        self.list
+            .iter()
+            .find(|record| record.occurrence == occurrence)
+            .map(|record| record.because.as_str())
+    }
+
+    /// The latest reinstated occurrence of non-renewable evidence `evidence`,
+    /// if it has been reinstated.
+    pub(super) fn latest_non_renewable(&self, evidence: &str) -> Option<&str> {
+        if self.list.is_empty() {
+            return None;
+        }
+        self.list
+            .iter()
+            .rev()
+            .find(|record| record.evidence == evidence)
+            .map(|record| record.occurrence.as_str())
+    }
+
+    /// All reinstated occurrences (`E@2`, ...) of non-renewable evidence
+    /// `evidence`, in ordinal order.
+    pub(super) fn non_renewable_occurrences<'a>(
+        &'a self,
+        evidence: &'a str,
+    ) -> impl Iterator<Item = &'a str> + 'a {
+        self.list
+            .iter()
+            .filter(move |record| record.evidence == evidence)
+            .map(|record| record.occurrence.as_str())
+    }
+}
+
+impl Deref for Reinstatements {
+    type Target = Arc<Vec<Reinstatement>>;
+
+    fn deref(&self) -> &Arc<Vec<Reinstatement>> {
+        &self.list
+    }
+}
+
+impl Clone for Reinstatements {
+    fn clone(&self) -> Self {
+        Self {
+            list: Arc::clone(&self.list),
+        }
+    }
+}
+
+impl fmt::Debug for Reinstatements {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.list.fmt(formatter)
+    }
+}
+
 /// The graph and names a program declares, sealed for the session it loads.
 pub(super) fn seal_declared(graph: EpistemicGraph, symbols: HashMap<String, NodeId>) -> Declared {
     Declared {
@@ -291,6 +385,7 @@ pub(super) fn seal_declared(graph: EpistemicGraph, symbols: HashMap<String, Node
         observations: Observations::default(),
         withdrawals: Sealed::new(Vec::new()),
         taken_back: TakeBacks::new(Vec::new()),
+        reinstatements: Reinstatements::empty(),
     }
 }
 
@@ -1524,6 +1619,18 @@ impl ReactiveSession {
 
     pub(super) fn retain_taken_back(&mut self, keep: impl FnMut(&TakeBack) -> bool) {
         self.taken_back.retain(keep);
+    }
+
+    pub(super) fn set_reinstatements(&mut self, records: Vec<Reinstatement>) {
+        self.reinstatements = Reinstatements::new(records);
+    }
+
+    pub(super) fn push_reinstatement(&mut self, record: Reinstatement) {
+        self.reinstatements.push(record);
+    }
+
+    pub(super) fn retain_reinstatements(&mut self, keep: impl FnMut(&Reinstatement) -> bool) {
+        self.reinstatements.retain(keep);
     }
 }
 

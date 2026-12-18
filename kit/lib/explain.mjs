@@ -143,7 +143,7 @@ function observers(events) {
   for (const entry of events) {
     if (entry.outcome?.outcome !== 'accepted' || !Array.isArray(entry.effects) || !Number.isSafeInteger(entry.sequence)) continue;
     for (const effect of entry.effects) {
-      const id = effect.kind === 'reveal' ? effect.evidence : effect.kind === 'sample' ? effect.id : null;
+      const id = effect.kind === 'reveal' ? effect.evidence : effect.kind === 'sample' ? effect.id : effect.kind === 'reinstate' ? effect.occurrence : null;
       if (typeof id === 'string' && !found.has(id)) found.set(id, { sequence: entry.sequence, event: entry.event, ...agentOf(entry), payload: entry.payload ?? {} });
     }
   }
@@ -175,6 +175,15 @@ export function explain(snapshot, events = [], {
   // Withdrawn observations (spec/caveat-withdrawal-0.1.md), by evidence.
   const withdrawals = new Map((snapshot.withdrawals ?? []).map(item =>
     [item.evidence, { because: item.because, sequence: item.sequence, event: item.event, ...agentOf(item) }]));
+  // Reinstated observations (spec/caveat-reinstatement-0.1.md), by occurrence and predecessor.
+  const reinstatements = new Map();
+  const reinstatedAs = new Map();
+  for (const item of snapshot.reinstatements ?? []) {
+    reinstatements.set(item.occurrence, { because: item.because, sequence: item.sequence, event: item.event, ...agentOf(item) });
+    const at = item.occurrence.lastIndexOf('@');
+    const n = at > 0 ? Number(item.occurrence.slice(at + 1)) : 0;
+    if (Number.isSafeInteger(n) && n >= 2) reinstatedAs.set(n === 2 ? item.evidence : `${item.evidence}@${n - 1}`, item.occurrence);
+  }
   // Retired records of windowed histories (spec/caveat-windows-0.1.md): shown
   // as they were, with the sequence at which they retired.
   const retired = snapshot.retired ?? {};
@@ -203,6 +212,8 @@ export function explain(snapshot, events = [], {
       caveats: qualifiedBy[relation.from] ?? [],
       ...(takenBackBy[relation.from] ? { taken_back: takenBackBy[relation.from] } : {}),
       withdrawn: withdrawals.get(relation.from) ?? null,
+      ...(reinstatements.has(relation.from) ? { reinstated: reinstatements.get(relation.from) } : {}),
+      ...(reinstatedAs.has(relation.from) ? { reinstated_as: reinstatedAs.get(relation.from) } : {}),
       ...retiredAt(relation.from),
     };
   });
@@ -492,6 +503,8 @@ export function briefExplanation(report, {
     if (entry.caveats?.length) item.caveats = entry.caveats;
     if (entry.taken_back?.length) item.taken_back = entry.taken_back;
     if (entry.withdrawn) item.withdrawn = entry.withdrawn;
+    if (entry.reinstated) item.reinstated = entry.reinstated;
+    if (entry.reinstated_as) item.reinstated_as = entry.reinstated_as;
     if (entry.retired_at !== undefined) item.retired_at = entry.retired_at;
     return item;
   });
@@ -534,23 +547,29 @@ export function briefExplanation(report, {
     if (hasSince) {
       for (const entry of allEvidence) {
         if ((entry.sequence !== undefined && entry.sequence >= sinceSequence)
-          || (entry.withdrawn?.sequence !== undefined && entry.withdrawn.sequence >= sinceSequence)) {
+          || (entry.withdrawn?.sequence !== undefined && entry.withdrawn.sequence >= sinceSequence)
+          || (entry.reinstated?.sequence !== undefined && entry.reinstated.sequence >= sinceSequence)) {
           kept.add(entry.id);
         }
       }
     }
-    const reasonsById = new Map();
+    const relatedById = new Map();
     for (const entry of allEvidence) {
-      if (entry.withdrawn?.because) reasonsById.set(entry.id, entry.withdrawn.because);
+      const refs = [];
+      if (entry.withdrawn?.because) refs.push(entry.withdrawn.because);
+      if (entry.reinstated?.because) refs.push(entry.reinstated.because);
+      if (entry.reinstated_as) refs.push(entry.reinstated_as);
+      if (refs.length) relatedById.set(entry.id, refs);
     }
     let changed = true;
     while (changed) {
       changed = false;
       for (const id of [...kept]) {
-        const reason = reasonsById.get(id);
-        if (reason && !kept.has(reason)) {
-          kept.add(reason);
-          changed = true;
+        for (const ref of relatedById.get(id) ?? []) {
+          if (!kept.has(ref)) {
+            kept.add(ref);
+            changed = true;
+          }
         }
       }
     }
@@ -603,6 +622,7 @@ function notedLineage(revisions, lineageNotes) {
 
 const list = values => (values.length ? values.join(', ') : 'nothing');
 const withdrawnNote = ({ sequence, because }) => `withdrawn at #${sequence} because ${because}`;
+const reinstatedNote = ({ sequence, because }) => `reinstated at #${sequence} because ${because}`;
 const retiredNote = item => (item.retired_at === undefined ? '' : `  retired at #${item.retired_at}`);
 const withCaveats = ({ evidence, caveats, departed = [] }) => {
   const names = [...evidence, ...departed.map(markerText)];
@@ -647,6 +667,7 @@ function formatArchive(lines, archive) {
       }
     }
     if (entry.withdrawal) lines.push(`    ${withdrawnNote(entry.withdrawal)} during ${entry.withdrawal.event}`);
+    if (entry.reinstatement) lines.push(`    ${reinstatedNote(entry.reinstatement)} during ${entry.reinstatement.event}`);
     if (row.dependencies.length) lines.push(`    references ${list(row.dependencies)}`);
   }
   for (const name of archive.unresolved) lines.push(`  ${name}: archive reconstruction unavailable`);
@@ -773,8 +794,9 @@ export function formatExplanation(report, title = 'the program') {
     const value = item.value === null ? '' : ` = ${show(item.value)}`;
     const when = item.sequence === null ? '' : `  (#${item.sequence} ${item.event}${by(item)})`;
     const withdrawn = item.withdrawn ? `  ${withdrawnNote(item.withdrawn)}` : '';
+    const reinstated = item.reinstated ? `  ${reinstatedNote(item.reinstated)}` : '';
     const stance = item.relation === null ? 'observed (no stance)' : `${item.relation} ${item.claim}`;
-    lines.push(`  ${item.id}${value} ${stance}${when}${item.caveats.length ? `  caveats: ${item.caveats.join(', ')}` : ''}${withdrawn}${retiredNote(item)}`);
+    lines.push(`  ${item.id}${value} ${stance}${when}${item.caveats.length ? `  caveats: ${item.caveats.join(', ')}` : ''}${reinstated}${withdrawn}${retiredNote(item)}`);
     for (const record of item.taken_back ?? []) lines.push(`    ${takenBackNote(record)}`);
   }
   lines.push('', 'Displayed');
@@ -901,6 +923,9 @@ export function dependents(snapshot, subject, {archive = []} = {}) {
   const takenBack = (snapshot.taken_back ?? [])
     .filter(item => (resolved.kind === 'caveat' ? item.caveat === subject : resolved.ids.has(item.evidence)))
     .map(item => ({ evidence: item.evidence, caveat: item.caveat, sequence: item.sequence, event: item.event, ...agentOf(item) }));
+  const mapReinstatement = item => ({ evidence: item.evidence, occurrence: item.occurrence, because: item.because, sequence: item.sequence, event: item.event, ...agentOf(item) });
+  const reinstatements = (snapshot.reinstatements ?? []).filter(item => withdrawalIds.has(item.occurrence)).map(mapReinstatement);
+  const reasonForReinstatements = (snapshot.reinstatements ?? []).filter(item => reasonIds.has(item.because)).map(mapReinstatement);
   const withdrawnVia = (found, provenance) => {
     const ids = new Set(resolved.kind === 'caveat' ? provenance?.evidence ?? [] : found.via);
     return withdrawals.filter(item => ids.has(item.evidence));
@@ -957,7 +982,11 @@ export function dependents(snapshot, subject, {archive = []} = {}) {
     schema: DEPENDENTS_SCHEMA, subject, kind: resolved.kind, sequence: snapshot.sequence,
     ...(departedRecord ? { departed: true } : {}),
     ...(retired.length ? { retired } : {}),
-    withdrawals, reasonForWithdrawals, claims, ...(takenBack.length ? { taken_back: takenBack } : {}), decisions, changes, values, displayed,
+    withdrawals, reasonForWithdrawals, claims,
+    ...(takenBack.length ? { taken_back: takenBack } : {}),
+    ...(reinstatements.length ? { reinstatements } : {}),
+    ...(reasonForReinstatements.length ? { reasonForReinstatements } : {}),
+    decisions, changes, values, displayed,
     ...(historical ? {archive: historical} : {}),
   };
 }
@@ -982,6 +1011,9 @@ export function formatDependents(report, title = 'the program', events = 0) {
   if (report.reasonForWithdrawals?.length) section('Withdrawals resting on this reason', report.reasonForWithdrawals, withdrawalText);
   if (report.claims?.length) section('Claims', report.claims, item => `${item.evidence} ${item.relation} ${item.claim}`);
   if (report.taken_back?.length) section('Taken back', report.taken_back, item => `${item.caveat} from ${item.evidence} at #${item.sequence} ${item.event}${by(item)}`);
+  const reinstatementText = item => `${item.occurrence} reinstated at #${item.sequence} during ${item.event}${by(item)} because ${item.because}`;
+  if (report.reinstatements?.length) section('Reinstatements', report.reinstatements, reinstatementText);
+  if (report.reasonForReinstatements?.length) section('Reinstatements resting on this reason', report.reasonForReinstatements, reinstatementText);
   section('Decisions', report.decisions, item => `${item.id} = ${show(item.value)}  ${item.status}  ${label[item.basis]} ${item.basis === 'retained' || item.basis === 'kept' ? list(item.via) : through(item.via)}`);
   section('Decision changes', report.changes, item => `#${item.sequence} ${item.event}${by(item)}: ${item.commitment} ${item.change} ${report.kind === 'caveat' && item.change === 'committed' ? 'retaining:' : 'because'} ${through(item.via)}${item.source_sha256 === null ? '  (source not recorded)' : ''}`);
   section('Values', report.values, item => `${item.name} = ${show(item.value)}  ${label[item.basis]} ${through(item.via)}`);

@@ -47,6 +47,15 @@ pub fn apply(view: &Value, delta: &Value) -> Result<Value, String> {
         (None, None) => {}
         _ => return Err("taken_back is in only one of the view and the delta".into()),
     }
+    // Only in a program that reinstates, in the view and the delta alike.
+    match (next.get("reinstatements"), delta.get("reinstatements")) {
+        (Some(current), Some(change)) => {
+            let value = list(current, change)?;
+            next.insert("reinstatements".into(), value);
+        }
+        (None, None) => {}
+        _ => return Err("reinstatements is in only one of the view and the delta".into()),
+    }
     Ok(Value::Object(next))
 }
 
