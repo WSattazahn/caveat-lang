@@ -456,14 +456,21 @@ theorem reinstate_adds_clean_occurrence (before after : ReinstatementLedger) (r 
       "withdrawn" ∉ occ.caveats ∧
       (∀ c ∈ r.inherited, c ≠ "withdrawn" → c ∈ occ.caveats) := by
   unfold reinstateStep at h
-  rw [if_neg hg, if_pos ho, if_pos ht, if_neg hb] at h
-  cases h
-  refine ⟨⟨r.next, r.inherited.filter (· ≠ "withdrawn"), some r.because⟩,
-    List.mem_append_right _ (List.Mem.head []), rfl, rfl, ?_, ?_⟩
-  · intro hmem
-    exact (of_decide_eq_true (List.mem_filter.mp hmem).2) rfl
-  · intro c hc hne
-    exact List.mem_filter.mpr ⟨hc, by simpa using hne⟩
+  split at h
+  · contradiction
+  · split at h
+    · split at h
+      · split at h
+        · contradiction
+        · cases h
+          refine ⟨⟨r.next, r.inherited.filter (· ≠ "withdrawn"), some r.because⟩,
+            List.mem_append_right _ (List.Mem.head []), rfl, rfl, ?_, ?_⟩
+          · intro hmem
+            exact (of_decide_eq_true (List.mem_filter.mp hmem).2) rfl
+          · intro c hc hne
+            exact List.mem_filter.mpr ⟨hc, by simpa using hne⟩
+      · contradiction
+    · contradiction
 
 /-- A decision keeps its commitment record through a reinstatement. -/
 theorem reinstate_preserves_commitments (before after : ReinstatementLedger) (r : Reinstatement)
@@ -514,7 +521,11 @@ theorem reinstate_unobserved_reason_rejected (before : ReinstatementLedger) (r :
     (hg : r.guard.value ≠ 0) (ho : r.because ∉ before.observations) :
     reinstateStep before r = .rejected .unobservedEvidence := by
   unfold reinstateStep
-  rw [if_neg hg, if_neg ho]
+  split
+  · contradiction
+  · split
+    · contradiction
+    · rfl
 
 theorem reinstate_withdrawn_reason_rejected (before : ReinstatementLedger) (r : Reinstatement)
     (hg : r.guard.value ≠ 0) (ho : r.because ∈ before.observations)
@@ -522,20 +533,36 @@ theorem reinstate_withdrawn_reason_rejected (before : ReinstatementLedger) (r : 
     (hb : isWithdrawn before.withdrawals r.because = true) :
     reinstateStep before r = .rejected .withdrawnReason := by
   unfold reinstateStep
-  rw [if_neg hg, if_pos ho, if_pos ht, if_pos hb]
+  split
+  · contradiction
+  · split
+    · split
+      · split
+        · rfl
+        · contradiction
+      · contradiction
+    · contradiction
 
 theorem reinstate_not_withdrawn_is_noop (before : ReinstatementLedger) (r : Reinstatement)
     (hg : r.guard.value ≠ 0) (ho : r.because ∈ before.observations)
     (ht : isWithdrawn before.withdrawals r.target ≠ true) :
     reinstateStep before r = .accepted before := by
   unfold reinstateStep
-  rw [if_neg hg, if_pos ho, if_neg ht]
+  split
+  · contradiction
+  · split
+    · split
+      · contradiction
+      · rfl
+    · contradiction
 
 theorem reinstate_skipped_is_noop (before : ReinstatementLedger) (r : Reinstatement)
     (hg : r.guard.value = 0) :
     reinstateStep before r = .accepted before := by
   unfold reinstateStep
-  rw [if_pos hg]
+  split
+  · rfl
+  · contradiction
 
 /-- Provenance stays true: a value read from the reinstated occurrence carries
 both the occurrence it read and the reason it came back, in lineage and grounds
@@ -574,18 +601,20 @@ def reinstateAudit : Reinstatement :=
   ⟨"p14", "p14@2", "corvane_audit", ["concern", "withdrawn"], Tracked.plain 1⟩
 
 def reinstateWitnessView : Outcome ReinstatementLedger →
-    Option (List (String × List String × Option String) × List (String × String) × Option Commitment)
+    Option (Option (List String) × Option (List String) × List (String × String) × List (String × String) × Option Commitment)
   | .accepted after =>
-      some (after.occurrences.map (fun o => (o.name, o.caveats, o.reinstatedBecause)),
+      some (
+        (after.occurrences.find? (fun o => o.name == "p14")).map (·.caveats),
+        (after.occurrences.find? (fun o => o.name == "p14@2")).map (·.caveats),
         after.withdrawals.map (fun w => (w.evidence, w.because)),
+        after.reinstatements,
         after.commitments.lookup "liver_signal@1")
   | _ => none
 
 theorem nonempty_reinstatement_preserves_withdrawal_and_commitment :
     reinstateWitnessView (reinstateStep reinstateWitness reinstateAudit) =
-      some ([("p14", ["concern", "withdrawn"], none),
-             ("p14@2", ["concern"], some "corvane_audit")],
-        [("p14", "corvane_finding")],
+      some (some ["concern", "withdrawn"], some ["concern"],
+        [("p14", "corvane_finding")], [("p14@2", "corvane_audit")],
         some ⟨⟨some 0, ⟨["p14", "corvane_finding"], ["concern", "withdrawn"]⟩⟩,
           ⟨["p14", "corvane_finding"], ["concern", "withdrawn"]⟩⟩) := by decide
 

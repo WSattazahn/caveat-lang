@@ -336,7 +336,7 @@ on decide commit liver_signal because enough
         with caveat.open(source) as session:
             for name in ("read", "worry", "finding", "decide", "audit", "decide"):
                 outcome = session.dispatch(name)
-                self.assertEqual(outcome.outcome, "accepted")
+                self.assertIsInstance(outcome, caveat.Accepted)
                 events.append({
                     "event": name,
                     "payload": {},
