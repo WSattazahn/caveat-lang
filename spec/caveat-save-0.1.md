@@ -453,11 +453,10 @@ save is refused with an error, and never crashes the runtime, when:
   journal entry is no node: the journal names its entries `journal@K`
   whatever the program declares, so restore reads a name among the journal's
   records by its spelling (finding D102);
-- the renewals list an occurrence of evidence that no `renew` in a rule, or
-  in a procedure a rule reaches, names, guarded or not: only a renewal makes
-  an occurrence (finding D063). Conditions are not evaluated, so an
-  occurrence of evidence some rule renews restores whether or not an event
-  made it;
+- the renewals list contains a later occurrence of evidence that no
+  reachable `renew` or `reinstate` names (finding D063). This check includes
+  procedures a rule reaches and does not evaluate conditions. From 1.9.0,
+  restore also checks [reinstatement records](caveat-reinstatement-0.1.md#snapshot-save-and-explain).
 - the graph and a reading stream disagree: the graph holds a reading
   `STREAM@N` that is not entry N of that stream's occurrences, or the
   occurrences list a reading the graph does not hold, or out of order;
@@ -474,8 +473,9 @@ save is refused with an error, and never crashes the runtime, when:
   wrong kind (`observed` evidence, `examined` a caveat, `committed` and
   `reopened` an action a rule commits or reopens, a decision series or a
   restored commitment);
-- an observation record is keyed by a name that no `reveal`, `sample` or
-  `renew` in a rule, or in a procedure a rule reaches, leaves a record on. A
+- an observation record is keyed by a name that no `reveal`, `sample`,
+  `renew` or `reinstate` in a rule, or in a procedure a rule reaches, leaves
+  a record on. A `reinstate` always observes its new occurrence. A
   `reveal` leaves one on its evidence's current occurrence when it gives
   that occurrence a stance it lacks or, neutral, finds it unobserved, so on
   evidence a declaration relates to a claim only with a stance no
@@ -487,8 +487,8 @@ save is refused with an error, and never crashes the runtime, when:
   arguments of the calls on the way, and only a read of a state, the graph
   or a history rests on anything: a payload field, a constant, the clock and
   a literal are plain, and a procedure's parameter rests on what its
-  argument does. Conditions are not evaluated: restore takes a `reveal` or
-  `sample` to leave its record whatever its conditions hold, and a `renew`
+  argument does. Conditions are not evaluated: restore takes a `reveal`,
+  `sample` or `reinstate` to leave its record whatever its conditions hold, and a `renew`
   to leave one whenever one of those conditions or arguments reads a state,
   the graph or a history, whatever that rests on. It does not establish that
   an event left the record, or could have;
@@ -700,6 +700,9 @@ validation and host trust mechanisms separately from this contract.
 
 ## Changes
 
+- 2026-12-19: Document how [Reinstatement 0.1](caveat-reinstatement-0.1.md)
+  accounts for later occurrences and observation records in 1.9.0. This
+  clarification leaves the save format and restore behavior unchanged.
 - 2026-12-07 (D089): `may_load_before_rc12` now covers six places the loaded
   program does not keep: state initial values, uncalled function bodies,
   unspecialized procedure templates, source-expanded nested `for` blocks

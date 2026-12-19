@@ -197,10 +197,10 @@ guide</a> shows how to use it.</p>
   <li>An explanation says what a decision read and what could have influenced
   it. It does not show that each item was a cause, that the evidence was
   accurate, or that the rule was sensible.</li>
-  <li>Caveat stores nothing by itself: your code keeps the events or the
-  session's save. A save is not signed; restoring it checks that it is
-  consistent, not that it is genuine. The journal is not a tamper-evident audit
-  log.</li>
+  <li>Your host handles recovery. It can keep the session save or use
+  <code>caveat serve --log FILE</code> to record accepted events. Restore
+  checks a save for consistency. Saves are unsigned and the journal provides
+  no protection against tampering.</li>
   <li>Reading and decision histories have declared limits. An event that would
   exceed a limit is refused, unless the history declares a supported window,
   in which case its oldest record retires. A windowed session can remove eligible
@@ -292,7 +292,9 @@ exact-version installations were verified.</p>
 
 <h2 id="links">Links</h2>
 <ul>
-  <li><a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v1.8.0-mcp-hosted.json">Hosted MCP verification</a> for 1.8.0 covers all seven tools, save restoration and selective reopening.</li>
+  <li><a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v1.9.0-mcp-install.json">Local MCP verification for 1.9.0</a> covers all seven tools.
+  Use the local package for reinstatement and brief explanations.
+  The <a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v1.8.0-mcp-hosted.json">hosted service was last verified on 1.8.0</a>.</li>
   <li><a href="https://www.npmjs.com/package/caveat-lang/v/1.9.0">caveat-lang on npm</a>,
   version 1.9.0.</li>
   <li><a href="https://pypi.org/project/caveat-lang/1.9.0/">caveat-lang on PyPI</a>,

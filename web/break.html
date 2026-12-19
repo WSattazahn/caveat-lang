@@ -259,7 +259,7 @@
     <li><span>Whether the evidence was true, or the reason for withdrawing it was good.
       Caveat records both and judges neither (<a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/LIMITS.md">Limits</a>).</span></li>
     <li><span>A program whose own rules choose not to reopen.</span></li>
-    <li><span>Saves edited by hand, events refused by a resource cap, and undoing a withdrawal.</span></li>
+    <li><span>Saves edited by hand, events refused by a resource cap, and reinstatement.</span></li>
   </ul>
   <details class="box" style="margin-top:.8rem">
     <summary>The details</summary>
@@ -269,8 +269,12 @@
     carry <code>withdrawn</code> through their lineage, and
     <code>has_caveat(STATE, …)</code> answers from grounds. The guard example
     below shows both. Caveat gives the predicate; a program's author decides
-    what it means. Saves are not authenticated, and the language offers no way
-    to undo a withdrawal.</p>
+    what it means. Saves are not authenticated.</p>
+    <p>With Caveat 1.9.0, a rule can
+    <a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v1.9.0.md">reinstate evidence</a>
+    by giving a reason. This creates a new occurrence. The original withdrawal
+    and the grounds of earlier decisions stay on record. The five checks on
+    this page cover withdrawal only.</p>
   </details>
 
   <h2 id="checker">Run it</h2>

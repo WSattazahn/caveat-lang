@@ -1,6 +1,6 @@
 # When an agent's passing tests go stale
 
-*A runnable engineering case study using Caveat 1.7.0 and real Node.js tests.*
+*A runnable engineering case study using Caveat 1.9.0 and real Node.js tests.*
 
 An agent ran the tests, got green results, and reported that a change was ready.
 Then somebody edited one of the files. The old results are still in the chat.
@@ -18,7 +18,7 @@ Use Node.js 20 or later. Copy this entire directory, including `fixture/`, into
 a new empty project directory. Install the published package:
 
 ```sh
-npm install --no-save caveat-lang@1.7.0
+npm install --no-save caveat-lang@1.9.0
 npx --no-install caveat-lang --version
 npx --no-install caveat-lang check --strict readiness.cav
 npx --no-install caveat-lang test readiness.scenarios.json
