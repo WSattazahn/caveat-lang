@@ -176,6 +176,11 @@ program could have left though its events did not.
 
 ## Qualification tables and withdrawals (rc.12)
 
+The checks below describe rc.12. From 1.9.0, a reachable `reinstate` can
+also account for a later evidence occurrence and its observation record.
+Restore checks the withdrawal, reason, sequence and graph against the
+[reinstatement record](../spec/caveat-reinstatement-0.1.md#snapshot-save-and-explain).
+
 The observation, examination and reopening qualification tables, the
 predicate guards kept for skipped effects, and the withdrawal record's
 `event` once restored with their values checked and their keys trusted

@@ -51,13 +51,13 @@
   never rewrites a decision's original grounds. It complements your platform's
   identity, permission and logging controls; see <a href="#limitations">what it
   does not do</a>.</p>
-  <p class="status"><strong>Available now: CAVEAT 1.8.0.</strong>
+  <p class="status"><strong>Available now: CAVEAT 1.9.0.</strong>
   Run CAVEAT in Node.js, the browser, Python, or over MCP.
   <a href="#run">Get started</a> ·
   <a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/tutorials/agent-undo-list/README.md">15-min tutorial</a> ·
   <a href="agents.html">Three agents, one record</a> ·
   <a href="break.html">Try to break this</a> ·
-  <a href="https://github.com/WSattazahn/caveat-lang/releases/tag/v1.8.0">Release notes and downloads</a>.</p>
+  <a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v1.9.0.md">Release notes and installation</a>.</p>
 </header>
 
 <main>
@@ -100,7 +100,7 @@ maintain yourself. In Caveat it is the runtime's job:</p>
 code, or your agent's harness, sends a Caveat program events through the Node
 or browser library, as JSON lines with <code>caveat serve</code> from any
 language, or through the seven-tool MCP server (locally via
-<code>npx -y caveat-lang@1.8.0 mcp</code> or hosted at
+<code>npx -y caveat-lang@1.9.0 mcp</code> or hosted at
 <code>https://caveat-mcp.waltersattazahn.workers.dev/mcp</code>), and acts on
 what the program decides.</p>
 
@@ -129,7 +129,7 @@ issues and include the exact version, a small reproduction, and expected versus
 actual behavior.</p>
 
 <h2 id="example">One example: covering seedlings</h2>
-<p>The <a href="https://github.com/WSattazahn/caveat-lang/blob/v1.8.0/kit/docs/WORKED_EXAMPLE.md">worked
+<p>The <a href="https://github.com/WSattazahn/caveat-lang/blob/v1.9.0/kit/docs/WORKED_EXAMPLE.md">worked
 example</a> is one program of about 60 lines. Two instruments read the soil
 temperature: a probe, and a survey drone whose readings carry the caveat
 <code>uncalibrated</code>. When the probe reads 2&nbsp;°C or colder and the
@@ -163,8 +163,8 @@ change nothing.</p>
 <h2 id="run">Run it</h2>
 <p>You need Node 20 or later. In an empty directory:</p>
 <pre><code>npm init -y
-npm install caveat-lang@1.8.0</code></pre>
-<p>Save the three files shown in the <a href="https://github.com/WSattazahn/caveat-lang/blob/v1.8.0/kit/docs/WORKED_EXAMPLE.md">worked
+npm install caveat-lang@1.9.0</code></pre>
+<p>Save the three files shown in the <a href="https://github.com/WSattazahn/caveat-lang/blob/v1.9.0/kit/docs/WORKED_EXAMPLE.md">worked
 example</a> as <code>frost.cav</code>, <code>frost.scenarios.json</code> and
 <code>events.jsonl</code>. Then:</p>
 <pre><code>npx --no-install caveat test frost.scenarios.json
@@ -179,13 +179,12 @@ guide</a> shows how to use it.</p>
 
 <h2 id="limitations">Limitations</h2>
 <ul>
-  <li>1.8.0 is stable under the
+  <li>1.9.0 is stable under the
   <a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/COMPATIBILITY.md">compatibility
   promise</a>, which says what every 1.x release keeps and what is not covered,
-  such as the games, message wording and timing. npm's <code>latest</code> and
-  <code>next</code>, the MCP Registry entry and PyPI are all verified at 1.8.0. The
-  bundled guides identify their exact package version; this page and the dated
-  release record track publication.</li>
+  such as the games, message wording and timing. Check the
+  <a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v1.9.0-distribution.json">distribution record</a>
+  for the npm tags, PyPI and MCP Registry. The hosted MCP service deploys independently.</li>
   <li>Caveat records what a decision rests on. It does not authenticate
   evidence, inspect a model's internal reasoning, or authorize actions outside
   the program. A source label says where evidence came from; it does not prove
@@ -198,10 +197,10 @@ guide</a> shows how to use it.</p>
   <li>An explanation says what a decision read and what could have influenced
   it. It does not show that each item was a cause, that the evidence was
   accurate, or that the rule was sensible.</li>
-  <li>Caveat stores nothing by itself: your code keeps the events or the
-  session's save. A save is not signed; restoring it checks that it is
-  consistent, not that it is genuine. The journal is not a tamper-evident audit
-  log.</li>
+  <li>Your host handles recovery. It can keep the session save or use
+  <code>caveat serve --log FILE</code> to record accepted events. Restore
+  checks a save for consistency. Saves are unsigned and the journal provides
+  no protection against tampering.</li>
   <li>Reading and decision histories have declared limits. An event that would
   exceed a limit is refused, unless the history declares a supported window,
   in which case its oldest record retires. A windowed session can remove eligible
@@ -222,6 +221,13 @@ WebAssembly conformance with mutation controls, runtime tests and the
 boundaries nothing proves.</p>
 
 <h2 id="releases">Recent releases</h2>
+<p>1.9.0 adds <a href="https://github.com/WSattazahn/caveat-lang/blob/v1.9.0/spec/caveat-reinstatement-0.1.md">reinstatement</a>.
+A museum withdraws an inspection report because the case number looks wrong.
+When the archive confirms the number, the museum can use the inspection again.
+The record keeps the withdrawal, the reason for reinstatement and the original
+low-light restriction. The
+<a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v1.9.0.md">1.9.0 release notes</a>
+show the program, shorter explanations and offline replay of boxed tasks.</p>
 <p>1.8.0 adds <a href="https://github.com/WSattazahn/caveat-lang/blob/v1.8.0/spec/caveat-evidence-triggers-0.1.md">evidence triggers</a>.
 A decision can reopen when new evidence supports or opposes a claim.
 For example, a second review can reopen a museum's display decision
@@ -274,11 +280,11 @@ and reused-view patching, while removing restore's 16 MiB save-size cap.
 Earlier 1.x releases (1.0.0 through 1.4.1) are recorded in each
 <a href="https://github.com/WSattazahn/caveat-lang/tree/main/docs/releases">release
 record</a>, and the
-<a href="https://github.com/WSattazahn/caveat-lang/blob/v1.8.0/kit/docs/HISTORY.md">history
+<a href="https://github.com/WSattazahn/caveat-lang/blob/v1.9.0/kit/docs/HISTORY.md">history
 integration guide</a> covers windows, departure and archives.</p>
 <p>Existing Lean proofs cover their documented model, not the entire Rust
 runtime. No npm runtime dependency is added. The
-<a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v1.8.0.md">1.8.0
+<a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v1.9.0.md">1.9.0
 verified release record</a> identifies the exact tested Linux tarball and PyPI
 distributions. Publication used the repository's workflows with npm provenance
 and PyPI PEP 740 attestations; registry bytes, provenance, signatures and fresh
@@ -286,11 +292,13 @@ exact-version installations were verified.</p>
 
 <h2 id="links">Links</h2>
 <ul>
-  <li><a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v1.8.0-mcp-hosted.json">Hosted MCP verification</a> for 1.8.0 covers all seven tools, save restoration and selective reopening.</li>
-  <li><a href="https://www.npmjs.com/package/caveat-lang/v/1.8.0">caveat-lang on npm</a>,
-  version 1.8.0.</li>
-  <li><a href="https://pypi.org/project/caveat-lang/1.8.0/">caveat-lang on PyPI</a>,
-  the Python package, version 1.8.0.</li>
+  <li><a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v1.9.0-mcp-install.json">Local MCP verification for 1.9.0</a> covers all seven tools.
+  Use the local package for reinstatement and brief explanations.
+  The <a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v1.8.0-mcp-hosted.json">hosted service was last verified on 1.8.0</a>.</li>
+  <li><a href="https://www.npmjs.com/package/caveat-lang/v/1.9.0">caveat-lang on npm</a>,
+  version 1.9.0.</li>
+  <li><a href="https://pypi.org/project/caveat-lang/1.9.0/">caveat-lang on PyPI</a>,
+  the Python package, version 1.9.0.</li>
   <li><a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/tutorials/agent-undo-list/README.md">An
   agent with an undo list</a>: 15-minute hands-on tutorial.</li>
   <li><a href="pr-impact.html">What if a CI check was wrong?</a> Explore 311 real pull requests
@@ -302,17 +310,17 @@ exact-version installations were verified.</p>
   checker running in your browser.</li>
   <li><a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/WHY_CAVEAT.md">Why
   Caveat</a>: side-by-side code comparison and benchmark summary.</li>
-  <li><a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v1.8.0-npm-publication.json">Verified
+  <li><a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v1.9.0-npm-publication.json">Verified
   npm publication record</a> and
-  <a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v1.8.0-pypi-publication.json">PyPI
+  <a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v1.9.0-pypi-publication.json">PyPI
   publication record</a>: exact package identities, checksums and provenance.</li>
-  <li><a href="https://github.com/WSattazahn/caveat-lang/blob/v1.8.0/kit/docs/REFERENCE.md">Caveat
+  <li><a href="https://github.com/WSattazahn/caveat-lang/blob/v1.9.0/kit/docs/REFERENCE.md">Caveat
   on one page</a>: the language in brief. Its links to the specifications work
   in the installed package, under <code>node_modules/caveat-lang/docs/</code>;
   on GitHub, use the specifications link below.</li>
-  <li><a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v1.8.0.md">Release
-  notes for 1.8.0</a>.</li>
-  <li><a href="https://github.com/WSattazahn/caveat-lang/tree/v1.8.0/spec">The
+  <li><a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v1.9.0.md">Release
+  notes for 1.9.0</a>.</li>
+  <li><a href="https://github.com/WSattazahn/caveat-lang/tree/v1.9.0/spec">The
   specifications</a>, including drafts, earlier versions and profiles used only
   by the games.</li>
   <li><a href="https://github.com/WSattazahn/caveat-lang">Source code and
@@ -341,7 +349,7 @@ demonstrations, not part of the package.</p>
 </main>
 
 <footer>
-  <p>Published npm and PyPI release: caveat-lang 1.8.0. The verified publication records identify its exact tested artifacts.</p>
+  <p>Published npm and PyPI release: caveat-lang 1.9.0. The verified publication records identify its exact tested artifacts.</p>
 </footer>
 </body>
 </html>

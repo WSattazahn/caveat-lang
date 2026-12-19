@@ -1,0 +1,114 @@
+{
+  "schema": "caveat-mcp-install-verification/0.1",
+  "status": "verified",
+  "verifiedAt": "2026-12-19T17:40:11.041Z",
+  "name": "caveat-lang",
+  "version": "1.9.0",
+  "tag": "v1.9.0",
+  "revision": "70037b6345c710d359b69347f0e971351a8e7ebb",
+  "command": "npx -y caveat-lang@1.9.0 mcp",
+  "launch": {
+    "platform": "win32",
+    "architecture": "x64",
+    "node": "v24.11.1",
+    "cwd": "isolated consumer after npm ci --offline --ignore-scripts",
+    "thirdPartyLifecycleScripts": false
+  },
+  "package": {
+    "resolved": "https://registry.npmjs.org/caveat-lang/-/caveat-lang-1.9.0.tgz",
+    "integrity": "sha512-ybxBLhAM4vtOhBV0n4RgEWDlZTcWTAR2EYT/49cpajmaLShl59gd0kvz9bAyUMDHZXSnyjvMe8VmEhC9X4kIJA==",
+    "buildRevision": "70037b6345c710d359b69347f0e971351a8e7ebb",
+    "freshInstallFromRegistry": false
+  },
+  "sdkClient": {
+    "client": "@modelcontextprotocol/sdk@1.32.1",
+    "server": {
+      "name": "caveat-lang",
+      "title": "CAVEAT Language",
+      "version": "1.9.0"
+    },
+    "catalog": {
+      "count": 7,
+      "sha256": "bb8150d7881dbf9fdc77e52657f0206cffda785fc36a4b14bfff6f3b040e3d80"
+    },
+    "calls": [
+      {
+        "name": "caveat_validate",
+        "schema": "caveat-validate/0.1",
+        "exitCode": 0
+      },
+      {
+        "name": "caveat_check",
+        "schema": "caveat-check/0.1",
+        "exitCode": 0
+      },
+      {
+        "name": "caveat_test",
+        "schema": "caveat-scenario-report/0.1",
+        "exitCode": 0
+      },
+      {
+        "name": "caveat_explain",
+        "schema": "caveat-explain/0.1",
+        "exitCode": 0
+      },
+      {
+        "name": "caveat_dependents",
+        "schema": "caveat-dependents/0.1",
+        "exitCode": 0
+      },
+      {
+        "name": "caveat_dispatch",
+        "schema": "caveat-dispatch-step/0.1",
+        "exitCode": 0
+      },
+      {
+        "name": "caveat_find",
+        "schema": "caveat-find/0.1",
+        "exitCode": 0
+      }
+    ],
+    "invalidSource": true,
+    "virtualPathRefused": true,
+    "retry": true,
+    "stderr": 0
+  },
+  "stateless": {
+    "protocolVersion": "2026-07-28",
+    "server": {
+      "name": "caveat-lang",
+      "version": "1.9.0",
+      "title": "CAVEAT Language"
+    },
+    "catalog": {
+      "count": 7,
+      "sha256": "66aeec6947298ca9c532e1b08a503b2d7f39a245f15d2cf5473d78b0ac4cc6c2"
+    },
+    "discover": true,
+    "toolsCall": "validate",
+    "unsupportedVersion": -32022
+  },
+  "npx": {
+    "command": "npx -y caveat-lang@1.9.0 mcp",
+    "protocolVersion": "2025-11-25",
+    "serverInfo": {
+      "name": "caveat-lang",
+      "version": "1.9.0",
+      "title": "CAVEAT Language"
+    },
+    "toolNames": [
+      "caveat_validate",
+      "caveat_check",
+      "caveat_test",
+      "caveat_explain",
+      "caveat_dependents",
+      "caveat_dispatch",
+      "caveat_find"
+    ],
+    "catalogSha256": "66aeec6947298ca9c532e1b08a503b2d7f39a245f15d2cf5473d78b0ac4cc6c2"
+  },
+  "limits": [
+    "The offline installation used the tested tarball after checking its SHA-256 and SHA-512 against the npm publication record. The publication workflow separately verified a fresh registry install.",
+    "These probes cover local stdio. The hosted Worker requires separate live verification."
+  ]
+}

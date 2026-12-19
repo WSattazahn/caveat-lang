@@ -3,9 +3,9 @@
 caveat-lang's decisions about caveat-lang, kept in Caveat. `project.cav` is
 the program, `events.jsonl` the record of what happened in the order it
 happened, `project.scenarios.json` the tests of what the ledger must say,
-and `replay-check.mjs` the check that the record still replays. It loads and
-passes across the published 1.x runtimes (from 1.0.0 through 1.8.0) as well as
-on `main`, so every thread that has `caveat` installed can ask it.
+and `replay-check.mjs` the check that the record still replays.
+The 1.9.0 runtime replayed all 754 events through the 1.9.0 release.
+Run `npm run test:ledger` to check the current record on your build.
 
 This exists because the language's claim is that a decision should carry
 what it rested on, with its caveats, and should be found when that evidence
@@ -168,7 +168,7 @@ of the ledger is to find them on the project's own decisions.
   session should also [retain its archive](../kit/docs/HISTORY.md).
   If upgrading from the old fixed limit, replay the log from the start.
   Saves are tied to the exact program source.
-- **Other limits.** After #578, `ci` holds 265 of 1,024 runs and `findings`
+- **Other limits.** After #603, `ci` holds 283 of 1,024 runs and `findings`
   holds 100 of 256 readings. These still use fixed limits. An event past a
   limit is refused with `limit/renewal_limit` or `limit/history_limit`.
   Neither limit counts approvals. The replay check validates one snapshot at
@@ -184,8 +184,8 @@ of the ledger is to find them on the project's own decisions.
   series name says minor because no patch had shipped from main when it was
   written. `minor_release`, `main_tree` and `branch_tree` were raised from 8
   to 64 after 1.6.0 filled `minor_release` at 8 of 8 (still in 1.0 syntax,
-  with total declared history capacity 632 of 1,024); after 1.8.0 they hold
-  10, 9 and 1 of 64.
+  with total declared history capacity 632 of 1,024); after 1.9.0 they hold
+  11, 10 and 1 of 64.
 - **A 1.0 sample needs a stance.** `sample approvals = item` must say what
   claim it bears on; `approved_by_owner` exists for that alone.
 

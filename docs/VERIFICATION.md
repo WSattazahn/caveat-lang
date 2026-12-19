@@ -127,7 +127,8 @@ These are limits, not defects:
 - Declared resource limits refuse an event rather than grow without bound.
 - Synchronous bulk work can exceed a frame budget (rc.16 measured 55–60 ms for
   a bulk release). Hosts set and test their own budgets.
-- Crash recovery is the host's: Caveat stores nothing by itself.
+- Hosts handle crash recovery. They can persist a session save or use
+  `caveat serve --log FILE` to record accepted events for replay.
 - Whether Caveat helps real decision systems is a hypothesis. The
   [glowcap benchmark](../experiments/glowcap/RESULTS.md) records every round,
   including the blind rounds TypeScript won.

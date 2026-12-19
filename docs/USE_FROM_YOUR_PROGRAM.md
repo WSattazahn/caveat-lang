@@ -247,7 +247,7 @@ Regenerate the file whenever the `.cav` program changes.
 Use MCP when an AI agent or IDE tool host needs Caveat without custom host
 glue ([MCP setup and limits](../kit/docs/MCP.md)):
 
-- **Local stdio:** `npx -y caveat-lang@1.8.0 mcp` (or
+- **Local stdio:** `npx -y caveat-lang@1.9.0 mcp` (or
   `node /path/to/node_modules/caveat-lang/bin/caveat.mjs mcp`), speaking MCP
   `2026-07-28` and `2025-11-25`.
 - **Hosted Streamable HTTP:** `https://caveat-mcp.waltersattazahn.workers.dev/mcp`
@@ -263,8 +263,13 @@ The seven tools are:
 Every event-taking tool (`caveat_explain`, `caveat_dependents`,
 `caveat_dispatch`, `caveat_find`) accepts an optional `agent` field on each
 event when the program declares [Agents 0.1](../spec/caveat-agents-0.1.md).
-Each tool call runs in a fresh subprocess with a 10-second cap and no file or
-network access; the MCP server never stores your ledger on disk.
+On version 1.9.0 or later, pass `brief: true` to `caveat_explain` or
+`caveat_dispatch` for a shorter report. Add `currentOnly: true` to focus on
+current decisions and their grounds. The hosted service deploys separately,
+so check its version when you initialize the connection.
+
+The local server runs each tool call in a fresh subprocess with a 10-second
+cap and no file or network access. It never stores your ledger on disk.
 
 ## Trust boundaries and process isolation
 
@@ -287,7 +292,7 @@ for an external side effect ([Threat model](THREAT_MODEL.md)).
 Check which version you have installed (`caveat-lang --version` or
 `python -c "from importlib.metadata import version; print(version('caveat-lang'))"`)
 against the [compatibility commitment](COMPATIBILITY.md) and the latest
-release record ([1.8.0](releases/v1.8.0.md)):
+release record ([1.9.0](releases/v1.9.0.md)):
 
 - **1.5.1** ships the npm CLI, JS/TS session and starter libraries, `caveat
   serve` (stdio and `--state`), `caveat types` (TypeScript), all seven MCP
@@ -305,6 +310,9 @@ release record ([1.8.0](releases/v1.8.0.md)):
 - **1.8.0** adds [evidence triggers](../spec/caveat-evidence-triggers-0.1.md),
   optional event logging with `caveat serve --log`, and the
   `--record-try-inputs` option for boxed tasks.
+- **1.9.0** adds [reinstatement](../spec/caveat-reinstatement-0.1.md),
+  `caveat explain --json --brief` in Node, compact MCP reports and offline
+  replay of recorded boxed tasks with `verify-try` in Node and Python.
 
 ## Further reading
 

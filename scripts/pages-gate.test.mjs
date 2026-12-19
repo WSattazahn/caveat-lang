@@ -1,10 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { selectCandidate, recheckCandidate, validateBuildInfo } from './pages-gate.mjs';
 
 const repository = 'example/caveat';
 const sha = 'a'.repeat(40);
 const otherSha = 'b'.repeat(40);
+
+test('Pages publishes the same agent guide as the repository', async () => {
+  const guide = await readFile(new URL('../llms.txt', import.meta.url), 'utf8');
+  const pages = await readFile(new URL('../web/llms.txt', import.meta.url), 'utf8');
+  assert.equal(pages, guide, 'Keep web/llms.txt in sync with llms.txt');
+});
 
 function fixture() {
   const state = {
