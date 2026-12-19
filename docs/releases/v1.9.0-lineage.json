@@ -1,7 +1,7 @@
 {
   "schema": "caveat-release-lineage/0.1",
   "version": "1.9.0",
-  "state": "npm-and-pypi-verified",
+  "state": "npm-pypi-and-mcp-distribution-verified",
   "published": true,
   "releaseTag": "v1.9.0",
   "tagObject": "1ca8bc30a87593d91105143420fcc2a670fc4653",
@@ -45,14 +45,12 @@
     "record": "v1.9.0-distribution.json",
     "channels": [
       "npm-latest",
+      "npm-next",
+      "registry",
       "pypi"
     ],
     "version": "1.9.0",
-    "installPathRecord": "v1.9.0-mcp-install.json",
-    "pending": [
-      "npm-next",
-      "registry"
-    ]
+    "installPathRecord": "v1.9.0-mcp-install.json"
   },
   "publicationVerifiedAt": "2026-12-19T16:54:29.548Z",
   "publicationRun": "https://github.com/WSattazahn/caveat-lang/actions/runs/50513257733",

@@ -1,6 +1,5 @@
 {
-  "observedAt": "2026-12-19T17:39Z",
-  "source": "Public npm dist-tags and MCP Registry versions/latest responses, read during the release check. The remote URL describes the listing. The hosted runtime deploys separately.",
+  "fetchedAt": "2026-12-19T19:02:35.768Z",
   "version": "1.9.0",
   "rows": [
     {
@@ -10,15 +9,13 @@
     },
     {
       "check": "npm-next",
-      "status": "mismatch",
-      "found": "1.8.0",
-      "expected": "1.9.0"
+      "status": "ok",
+      "found": "1.9.0"
     },
     {
       "check": "registry",
-      "status": "mismatch",
-      "found": "1.8.0",
-      "expected": "1.9.0"
+      "status": "ok",
+      "found": "1.9.0"
     },
     {
       "check": "registry-name",
@@ -56,17 +53,22 @@
       "found": "[{\"type\":\"streamable-http\",\"url\":\"https://caveat-mcp.waltersattazahn.workers.dev/mcp\"}]"
     }
   ],
-  "ok": false,
+  "ok": true,
   "responses": {
     "npm": {
-      "url": "https://registry.npmjs.org/-/package/caveat-lang/dist-tags",
+      "url": "https://registry.npmjs.org/caveat-lang",
+      "status": 200,
       "distTags": {
-        "latest": "1.9.0",
-        "next": "1.8.0"
+        "next": "1.9.0",
+        "latest": "1.9.0"
+      },
+      "time": {
+        "1.9.0": "2026-12-19T16:53:22.755Z"
       }
     },
     "registry": {
       "url": "https://registry.modelcontextprotocol.io/v0/servers/io.github.WSattazahn%2Fcaveat-lang/versions/latest",
+      "status": 200,
       "body": {
         "server": {
           "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
@@ -76,13 +78,13 @@
             "url": "https://github.com/WSattazahn/caveat-lang",
             "source": "github"
           },
-          "version": "1.8.0",
+          "version": "1.9.0",
           "packages": [
             {
               "registryType": "npm",
               "registryBaseUrl": "https://registry.npmjs.org",
               "identifier": "caveat-lang",
-              "version": "1.8.0",
+              "version": "1.9.0",
               "runtimeHint": "npx",
               "transport": {
                 "type": "stdio"
@@ -105,9 +107,9 @@
         "_meta": {
           "io.modelcontextprotocol.registry/official": {
             "status": "active",
-            "statusChangedAt": "2026-12-12T04:52:44.737231Z",
-            "publishedAt": "2026-12-12T04:52:44.737231Z",
-            "updatedAt": "2026-12-12T04:52:44.737231Z",
+            "statusChangedAt": "2026-12-19T19:02:35.606347Z",
+            "publishedAt": "2026-12-19T19:02:35.606347Z",
+            "updatedAt": "2026-12-19T19:02:35.606347Z",
             "isLatest": true
           }
         }
