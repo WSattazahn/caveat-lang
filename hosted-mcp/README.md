@@ -118,16 +118,15 @@ sampling is a reason to review usage and limits.
 
 The free plan allows 3 MB compressed script and 10 ms CPU per request.
 
-- Bundle: 5,353 KiB, 1,410 KiB gzip (`npm run check` dry run on `caveat-lang@1.8.0`).
-- CPU (`npm run measure`, Node, one runtime per process as in the Worker):
-  once warm, validate, check, explain and dependents take under 1 ms each for
-  the starter program, and `caveat_test` with the starter's two scenarios
-  (12 steps) about 6 ms, 7.4 ms at the 95th percentile. The first call of a
-  kind in a new isolate is slower (about 40 ms for `caveat_test`, under 10 ms
-  for the rest) and can exceed the free limit, as can larger scenario files.
-  The runtime is instantiated when the isolate starts, which is not counted
-  against a request. The deployed Worker's real CPU times are in the
-  Cloudflare dashboard.
+- Bundle: 5,469 KiB, 1,436 KiB gzip (`npm run check` dry run on `caveat-lang@1.9.0`).
+- Local timings (`npm run measure`, 1.9.0 on Node 24.11.1, Windows):
+  warm median times for validate, check, explain and dependents were under
+  1 ms each for the starter program. For its two scenarios (12 steps),
+  `caveat_test` took 2.70 ms at the median and 3.81 ms at the 95th percentile.
+  The first calls to `caveat_check` and `caveat_test` took 13.5 ms and 54.2 ms
+  respectively. These elapsed times vary by machine. Check the Cloudflare
+  dashboard for actual Worker CPU usage, especially for cold starts and
+  larger scenario files.
 
 ## Commands
 
@@ -144,7 +143,9 @@ manifests with the verified npm receipt for the checkout's kit version.
 The command checks the version, tag, registry URL and SHA-512 integrity.
 It stops before editing either pin if the receipt is missing or the package
 dependency metadata changed. Review the diff, run `npm ci`, `npm test`
-and `npm run check`. The local Worker test exercises selective reopening
-through `caveat_explain` for versions from 1.8.0. Deployment is separate.
+and `npm run check`. The local Worker tests cover selective
+reopening and evidence reinstatement. They also check that a save returned
+with a brief, current-only explanation restores the full decision history.
+Deployment is separate.
 After deployment, verify the hosted version and all seven advertised tools
 as described in the [release procedure](../docs/CONSOLIDATION_PLAN.md).

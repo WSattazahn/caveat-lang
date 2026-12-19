@@ -41,21 +41,29 @@ test('the server identifies the published package', async () => {
   assert.equal(result.protocolVersion, '2025-06-18');
 });
 
+let id = 10;
+async function rpc(method, params) {
+  const response = await worker.fetch('/mcp', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: id++, method, params }),
+  });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.ok(!body.error, JSON.stringify(body.error));
+  return body.result;
+}
+
+const run = async (name, args) => {
+  const result = await rpc('tools/call', { name, arguments: args });
+  assert.equal(result.isError, false, JSON.stringify(result));
+  assert.equal(result.structuredContent.exitCode, 0, JSON.stringify(result));
+  return result.structuredContent.report;
+};
+
 // Test the exact example displayed to a new client, not a separately written
 // equivalent fixture. Exercise legacy discovery, stateless discovery, and
 // tools/list-only clients against the bundled Worker.
 test('an unfamiliar client can copy the advertised example and inspect a selective correction', async () => {
-  let id = 10;
-  async function rpc(method, params) {
-    const response = await worker.fetch('/mcp', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: id++, method, params }),
-    });
-    assert.equal(response.status, 200);
-    const body = await response.json();
-    assert.ok(!body.error, JSON.stringify(body.error));
-    return body.result;
-  }
   const init = await rpc('initialize', {
     protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fresh-client', version: '1' },
   });
@@ -74,12 +82,6 @@ test('an unfamiliar client can copy the advertised example and inspect a selecti
   const args = extract(init.instructions);
   assert.deepEqual(extract(discover.instructions), args);
   assert.deepEqual(extract(explain.description), args);
-  const run = async (name, args) => {
-    const result = await rpc('tools/call', { name, arguments: args });
-    assert.equal(result.isError, false, JSON.stringify(result));
-    assert.equal(result.structuredContent.exitCode, 0, JSON.stringify(result));
-    return result.structuredContent.report;
-  };
   assert.equal((await run('caveat_validate', { source: args.source })).loads, true);
   assert.deepEqual((await run('caveat_check', { source: args.source, strict: true })).diagnostics, []);
   const before = await run('caveat_explain', { ...args, events: [args.events[0]] });
@@ -148,4 +150,49 @@ test('the bundled kit handles evidence triggers according to its advertised vers
   assert.deepEqual(revision('display').history.map(h => h.change), ['committed', 'reopened']);
   assert.deepEqual(revision('display').history[1].because, ['new_finding']);
   assert.equal(revision('catalog').status, 'in force');
+});
+
+test('a brief save can reinstate evidence and still recover the full decision history', async () => {
+  const source = [
+    'claim fit;', 'caveat low_light consequence material;',
+    'evidence inspection from "condition report";', 'evidence mismatch from "possible case number mismatch";',
+    'evidence audit from "archive confirms the case number";', 'decisions display limit 2;',
+    'event inspect;', 'event question;', 'event confirm;', 'event reapprove;',
+    'on inspect reveal inspection supports fit;',
+    'on inspect qualify inspection with low_light;',
+    'on inspect commit display because enough using qualified(1, inspection);',
+    'on question reveal mismatch;',
+    'on question withdraw inspection because mismatch;',
+    'on question reopen display because mismatch;',
+    'on confirm reveal audit;',
+    'on confirm reinstate inspection because audit;',
+    'on reapprove when reinstated(inspection) commit display because enough using qualified(1, inspection);',
+  ].join('\n');
+  const events = ['inspect', 'question', 'confirm', 'reapprove'].map(event => ({ event }));
+  const view = { brief: true, currentOnly: true };
+  const current = await run('caveat_explain', { source, events, ...view });
+  assert.equal(current.schema, 'caveat-explain-brief/0.1');
+  const [display] = current.decisions;
+  assert.equal(display.total_revisions, 2);
+  assert.deepEqual(display.revisions.map(r => r.id), ['display@2']);
+  assert.deepEqual(display.revisions[0].grounds, { evidence: ['audit', 'inspection@2'], caveats: ['low_light'] });
+
+  const first = await run('caveat_dispatch', { source, events: events.slice(0, 2), brief: true });
+  assert.equal(first.decisions[0].revisions[0].status, 'reopened');
+  const resumed = await run('caveat_dispatch', { source, events: events.slice(2), save: first.save, ...view });
+  assert.equal(resumed.restored, true);
+  assert.equal(resumed.explainSchema, current.schema);
+  assert.deepEqual(resumed.decisions, current.decisions);
+
+  const full = await run('caveat_dispatch', { source, save: resumed.save, events: [] });
+  assert.equal(full.restored, true);
+  assert.equal(full.explainSchema, 'caveat-explain/0.1');
+  const [past, active] = full.decisions[0].revisions;
+  assert.equal(past.id, 'display@1');
+  assert.deepEqual(past.grounds.evidence, ['inspection']);
+  assert.deepEqual(past.history.map(h => h.change), ['committed', 'reopened']);
+  assert.equal(full.evidence.find(e => e.id === 'inspection').withdrawn.because, 'mismatch');
+  assert.equal(full.evidence.find(e => e.id === 'inspection@2').reinstated.because, 'audit');
+  assert.equal(active.status, 'in force');
+  assert.deepEqual(active.grounds, display.revisions[0].grounds);
 });
