@@ -752,3 +752,7 @@
 {"event":"main_run","payload":{"green":1}}
 {"event":"approve","payload":{"item":190}}
 {"event":"ship_minor","payload":{"version":190}}
+{"event":"ci_run","payload":{"green":1}}
+{"event":"approve","payload":{"item":604}}
+{"event":"ci_run","payload":{"green":1}}
+{"event":"approve","payload":{"item":605}}

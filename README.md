@@ -211,7 +211,7 @@ The package includes a local MCP server, `caveat-lang mcp`, that gives an agent 
 }
 ```
 
-The [distribution record](docs/releases/v1.9.0-distribution.json) tracks the MCP Registry listing separately from the npm package. To use the hosted service, connect to `https://caveat-mcp.waltersattazahn.workers.dev/mcp`. It exposes the same seven tools and has [its own limits and privacy terms](hosted-mcp/README.md). The Worker deploys independently of npm. Check the server version during initialization if your program requires a particular runtime.
+The [distribution record](docs/releases/v1.9.0-distribution.json) tracks the MCP Registry listing separately from the npm package. To use the hosted service, connect to `https://caveat-mcp.waltersattazahn.workers.dev/mcp`. The [1.9.0 hosted check](docs/releases/v1.9.0-mcp-hosted.json) verified all seven tools, including reinstatement and full history recovery from a brief response. See the [hosted limits and privacy terms](hosted-mcp/README.md). The Worker deploys independently of npm. Check the server version during initialization if your program requires a particular runtime.
 
 | Tool | Inputs | Result |
 | --- | --- | --- |

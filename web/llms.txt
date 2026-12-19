@@ -18,7 +18,7 @@ Use Caveat when decisions get revisited — agent undo lists after bad tool outp
 
 ## For agents
 
-- [What changed in 1.9.0](https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v1.9.0.md) shows how to reinstate evidence while preserving its withdrawal, request brief explanations and replay recorded boxed tasks offline. For these features use the 1.9.0 package. The hosted MCP service deploys separately.
+- [What changed in 1.9.0](https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v1.9.0.md) shows how to reinstate evidence while preserving its withdrawal, request brief explanations and replay recorded boxed tasks offline. The [hosted MCP check](https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v1.9.0-mcp-hosted.json) verified reinstatement and brief explanations on 1.9.0. Check the version at connection time. Use the local package for offline task replay.
 
 - [AGENTS.md](https://github.com/WSattazahn/caveat-lang/blob/main/AGENTS.md): how to work with the language and repository, and how to report a missing capability.
 - [Authoring card](https://github.com/WSattazahn/caveat-lang/blob/main/kit/docs/AUTHORING_CARD.md): one tested program with the usual parts, scenarios, top mistakes, and a minimal host.
