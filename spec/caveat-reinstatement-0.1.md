@@ -238,7 +238,7 @@ without the evidence must be decided again is the author's call.
 
 ## Snapshot, save and explain
 
-The snapshot lists `reinstatements`, in the order they happened. A save holds
+The snapshot lists `reinstatements`, in the order the session made them. A save holds
 the same list and leaves it out when it is empty, so a save made before this
 profile restores with none, byte for byte. Restoring refuses a list that:
 
@@ -250,6 +250,11 @@ profile restores with none, byte for byte. Restoring refuses a list that:
 - disagrees with the graph: every reinstated occurrence needs the relations
   and caveats step 2 gives it, and no others;
 - appears in a program that has no `reinstate` effect.
+
+Like every restore check, these ask what the program could have written, not
+what a session did ([host trust boundary](caveat-save-0.1.md#host-trust-boundary)).
+A reinstatement whose event reaches a matching `reinstate` restores whether
+or not that rule's guard held, since a save carries no guard values.
 
 `explain` reports and their brief projections record
 `reinstated_as: E@k+1` on the withdrawn occurrence alongside the
@@ -266,6 +271,9 @@ retracted" from "cleared, awaiting a fresh decision".
 - **Judging the reason.** Whether an audit is good enough, or whether a
   retracted paper may ever come back, is the program's policy, written as a
   guard: `on audit when observed(p14_retraction) reject "A retracted paper stays out.";`.
+  A guard governs what a session does. Restore does not re-run it, so a
+  host that accepts saves from others keeps them intact or signs them
+  ([host trust boundary](caveat-save-0.1.md#host-trust-boundary)).
 - **Withdrawn decisions.** Undoing a decision's revision is the separate
   "undo across revisions" item. Reversible foreclosure
   ([Foreclosure 0.2](caveat-foreclosure-0.2.md)) is about a decision ruling
@@ -282,8 +290,10 @@ retracted" from "cleared, awaiting a fresh decision".
 - `withdrawn` is never taken off an occurrence. A reinstatement makes a new
   occurrence instead.
 - A decision keeps the basis, grounds and caveats it was made on.
-- Provenance stays true: a value read from the reinstated evidence names the
-  occurrence it read and the reason it came back.
+- Provenance stays true within a session: a value read from the reinstated
+  evidence names the occurrence it read and the reason it came back. A
+  restored save is held to what the program could have written, not to what
+  happened ([host trust boundary](caveat-save-0.1.md#host-trust-boundary)).
 
 ## Implementation and checks
 
@@ -323,3 +333,7 @@ recommended defaults implemented above:
   `withdrawn(p14)` carries the withdrawal reason (`corvane_finding`), not `p14`,
   so `qualified(0, p14)` is what puts `occurrence(p14, 1)` into `liver_signal@1`'s
   basis for `in_basis(liver_signal, occurrence(p14, 1))`.
+- 2026-12-19: wording only. Said that restore checks a reinstatement against
+  what the program could have written, not against its guard, and that
+  provenance stays true within a session. The runtime is unchanged; the test
+  `a_possible_reinstatement_restores_without_proof_its_guard_held` pins it.
