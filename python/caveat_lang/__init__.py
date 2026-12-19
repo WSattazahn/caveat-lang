@@ -129,7 +129,7 @@ __all__ = [
     "verify_try_inputs",
 ]
 
-__version__ = "1.8.0"
+__version__ = "1.9.0"
 
 DISPATCH_SCHEMA = "caveat-dispatch/0.1"
 
