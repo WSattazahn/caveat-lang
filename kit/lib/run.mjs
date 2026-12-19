@@ -2,7 +2,7 @@
 // Built on the starter host with the event log and single-writer lock on.
 // Pure: performs no direct filesystem, network, subprocess or environment I/O;
 // all persistence goes through the supplied StarterStore.
-import { explain as computeExplain } from './explain.mjs';
+import { explain as computeExplain, undoList } from './explain.mjs';
 import { CaveatError, payloadText } from './session.mjs';
 import { openHost, sourceDigest, StarterError } from './starter.mjs';
 import { formatTryErrorRecord } from './try-redact.mjs';
@@ -1347,6 +1347,7 @@ const RUN_FIELDS = {
   snapshot: [],
   explain: [],
   dependents: ['of'],
+  undoList: [],
   needsAttention: [],
   idle: [],
   close: [],
@@ -1441,6 +1442,9 @@ export function createRunServer({ runner, program = null, storePath = null, runt
         throw error;
       }
     }
+    // Every held revision resting on withdrawn evidence
+    // (spec/caveat-untrusted-sources-0.1.md, section 3). Reads the snapshot only.
+    if (op === 'undoList') return { report: undoList(runner.snapshot()) };
     if (op === 'needsAttention') return { requests: runner.needsAttention() };
     if (op === 'idle') {
       await runner.idle();

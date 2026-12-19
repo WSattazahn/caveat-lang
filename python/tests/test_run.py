@@ -1390,6 +1390,12 @@ class TestRunServerAndCli(unittest.TestCase):
             )
             self.assertEqual(send({"id": 11, "op": "restore", "save": "{}"})["error"]["kind"], "request")
             self.assertEqual(send({"id": 12, "op": "drainArchive"})["error"]["kind"], "request")
+
+            # The undo list of the runner's session (Untrusted Sources 0.1, section 3); it takes no field.
+            undo = send({"id": 14, "op": "undoList"})
+            self.assertEqual(undo, {"id": 14, "ok": True, "report": caveat.undo_list(runner.snapshot())})
+            self.assertEqual((undo["report"]["schema"], undo["report"]["sequence"]), (caveat.UNDO_SCHEMA, runner.sequence))
+            self.assertEqual(send({"id": 15, "op": "undoList", "of": "tickets"})["error"]["kind"], "request")
             closed = server.handle(json.dumps({"id": 13, "op": "close"}))
             self.assertTrue(closed["response"]["ok"])
             self.assertEqual(closed["exit"], 0)

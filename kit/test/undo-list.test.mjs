@@ -8,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { formatUndoList, undoList, UNDO_SCHEMA } from '../lib/explain.mjs';
+import { createServer } from '../lib/serve.mjs';
 import { real } from './helpers.mjs';
 
 const cli = fileURLToPath(new URL('../bin/caveat.mjs', import.meta.url));
@@ -192,4 +193,26 @@ test('each withdrawal names only its own reinstatement across a second round tri
     { id: 'display@1', on: ['inspection'] },
     { id: 'display@2', on: ['inspection@2'] },
   ]);
+});
+
+// caveat serve: a host in another language asks for the list by op.
+test('serve answers undoList with the list of its session and changes nothing', () => {
+  const server = createServer({ runtime: real, source: museum, program: 'display.cav' });
+  const send = request => server.handle(JSON.stringify(request));
+  try {
+    assert.deepEqual(send({ id: 1, op: 'undoList' }),
+      { response: { id: 1, ok: true, report: { schema: UNDO_SCHEMA, sequence: 0, withdrawals: [], decisions: [] } }, exit: null, changed: false });
+    for (const event of ['inspect', 'question', 'confirm', 'reapprove']) {
+      assert.equal(send({ op: 'dispatch', event }).response.outcome, 'accepted', event);
+    }
+    const before = send({ op: 'save' }).response.save;
+    const { response, exit, changed } = send({ id: 'u', op: 'undoList' });
+    assert.deepEqual([response.id, response.ok, exit, changed], ['u', true, null, false]);
+    assert.deepEqual(response.report, undoList(send({ op: 'snapshot' }).response.snapshot));
+    assert.deepEqual(response.report.decisions.map(({ id, status }) => ({ id, status })), [{ id: 'display@1', status: 'superseded' }]);
+    assert.deepEqual(response.report.withdrawals[0].reinstated, cleared);
+    assert.equal(send({ op: 'save' }).response.save, before);
+    const extra = send({ id: 2, op: 'undoList', archive: [] }).response;
+    assert.deepEqual([extra.ok, extra.error.kind, extra.error.message], [false, 'request', 'undoList has no field archive']);
+  } finally { server.close(); }
 });

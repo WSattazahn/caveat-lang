@@ -2,7 +2,7 @@
 // No runtime is loaded until arguments and bridge limits have been checked.
 import { createHash } from 'node:crypto';
 import { loadRuntimeFromDirectory } from './node.mjs';
-import { BRIEF_EXPLAIN_SCHEMA, dependents, explain, EXPLAIN_SCHEMA } from './explain.mjs';
+import { BRIEF_EXPLAIN_SCHEMA, dependents, explain, EXPLAIN_SCHEMA, undoList } from './explain.mjs';
 import { findDecisions, queryWords } from './ledgers.mjs';
 import { validateScenarioFile, runScenarioFile, report as scenarioReport, ScenarioFileError } from './scenarios.mjs';
 
@@ -22,8 +22,8 @@ export class AuthoringError extends Error {
 
 const fields = {
   caveat_validate: ['source'], caveat_check: ['source', 'strict'], caveat_test: ['source', 'scenarios'],
-  caveat_explain: ['source', 'events', 'brief', 'currentOnly'], caveat_dependents: ['source', 'subject', 'events'],
-  caveat_dispatch: ['source', 'save', 'moduleBindings', 'events', 'brief', 'currentOnly'],
+  caveat_explain: ['source', 'events', 'brief', 'currentOnly', 'undoList'], caveat_dependents: ['source', 'subject', 'events'],
+  caveat_dispatch: ['source', 'save', 'moduleBindings', 'events', 'brief', 'currentOnly', 'undoList'],
   caveat_find: ['source', 'records', 'query'],
 };
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -63,6 +63,7 @@ export function validateAuthoringArguments(toolName, args) {
     if (typeof args.currentOnly !== 'boolean') fail('currentOnly must be a boolean');
     if (args.currentOnly && !args.brief) fail('currentOnly requires brief: true');
   }
+  if ('undoList' in args && typeof args.undoList !== 'boolean') fail('undoList must be a boolean');
   if ('save' in args) {
     if (typeof args.save !== 'string') fail('save must be the save text an earlier caveat_dispatch call returned');
     limit(Buffer.byteLength(args.save, 'utf8') <= AUTHORING_LIMITS.saveBytes, 'save exceeds 2 MiB UTF-8');
@@ -266,7 +267,7 @@ export async function runAuthoringOperation(toolName, args, { runtimeDirectory }
   const { snapshot, sent, archive, failed, initialSnapshot } = replayed;
   if (operation === 'explain') {
     const explainOptions = { archive, initialSnapshot, brief: args.brief, currentOnly: args.currentOnly };
-    return wrap(failed ? 1 : 0, { program, ...explain(snapshot, sent, explainOptions) });
+    return wrap(failed ? 1 : 0, { program, ...explain(snapshot, sent, explainOptions), ...undoMember(args, snapshot) });
   }
   try {
     const events = sent.map(({ event, payload, agent, outcome }) => ({ event, payload, ...(agent === undefined ? {} : { agent }), outcome }));
@@ -275,6 +276,13 @@ export async function runAuthoringOperation(toolName, args, { runtimeDirectory }
     return wrap(2, { program, subject: args.subject, error: error.message });
   }
 }
+
+// With undoList: true the report also carries the undo list of the state it
+// explains (spec/caveat-untrusted-sources-0.1.md, section 3): every held
+// revision, current or past, whose grounds hold withdrawn evidence. It is
+// whole whatever brief and currentOnly prune, since a superseded revision
+// that went out on withdrawn evidence is what a pruned explanation drops.
+const undoMember = (args, snapshot) => (args.undoList ? { undo_list: undoList(snapshot) } : {});
 
 // The save an agent passes back costs it tokens twice, read and written, so
 // the step returns the session's smallest save: the positional replay save
@@ -359,6 +367,6 @@ function dispatchStep(runtime, args, wrap) {
   return wrap(failed ? 1 : 0, {
     ...explain(snapshot, sent, explainOptions), schema: DISPATCH_STEP_SCHEMA,
     explainSchema: args.brief ? BRIEF_EXPLAIN_SCHEMA : EXPLAIN_SCHEMA,
-    program, restored, save,
+    program, restored, save, ...undoMember(args, snapshot),
   });
 }

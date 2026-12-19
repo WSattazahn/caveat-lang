@@ -59,9 +59,9 @@ The process writes protocol messages on stdout and no startup banner.
 | caveat_validate | source | Whether the program loads and what it declares |
 | caveat_check | source, optional strict | Existing diagnostics and suppressed warnings |
 | caveat_test | source, scenarios | Existing scenario results and invariant checks, with the program's check warnings under `check` (rc.15) |
-| caveat_explain | source, optional events, optional brief, optional currentOnly | Decisions, exact grounds, caveats and history (`brief` / `currentOnly` from 1.9.0) |
+| caveat_explain | source, optional events, optional brief, optional currentOnly, optional undoList | Decisions, exact grounds, caveats and history (`brief` / `currentOnly` from 1.9.0; `undoList` from 1.10.0) |
 | caveat_dependents | source, subject, optional events | What depends on the named evidence, stream or caveat |
-| caveat_dispatch | source, optional save, optional moduleBindings, optional events, optional brief, optional currentOnly | One step of a running ledger: the explanation after the events, and the save to pass back (from 1.5.0; `brief` / `currentOnly` from 1.9.0) |
+| caveat_dispatch | source, optional save, optional moduleBindings, optional events, optional brief, optional currentOnly, optional undoList | One step of a running ledger: the explanation after the events, and the save to pass back (from 1.5.0; `brief` / `currentOnly` from 1.9.0; `undoList` from 1.10.0) |
 | caveat_find | source, records, query | Past decisions in the records whose names, evidence, sources, claims or caveats hold every word, with their standing (from 1.5.0, [Find 0.1](https://github.com/WSattazahn/caveat-lang/blob/main/spec/caveat-find-0.1.md)) |
 
 Choose `caveat_validate` for a load/declaration check, `caveat_check` for static
@@ -199,6 +199,27 @@ operation may report invalid source (2), failing scenarios or strict warnings
 not a bridge failure. Invalid tool arguments, busy/limit conditions, runtime
 loading failure and worker failure use `isError: true` and a stable error kind.
 No report authorizes an external action or authenticates its evidence.
+
+## The undo list
+
+After a withdrawal, the question for a host is what already went out on the
+withdrawn evidence. With `undoList: true` (from 1.10.0), `caveat_explain` and
+`caveat_dispatch` add `report.undo_list`, the `caveat-undo/0.1` report of the
+state the call explains
+([Untrusted Sources 0.1](../../spec/caveat-untrusted-sources-0.1.md), section 3):
+every decision revision, current or past, whose grounds hold withdrawn
+evidence, with its status (`in force`, `reopened` or `superseded`),
+`irreversible: true` where it cannot be called back, and the withdrawal
+records. A withdrawal whose evidence was since reinstated carries
+`reinstated`. For `caveat_dispatch` the list covers the whole restored ledger,
+not only this call's events.
+
+`brief` and `currentOnly` do not prune the list. A `currentOnly` explanation
+drops superseded revisions, and a superseded revision that acted on withdrawn
+evidence is what the list is for, so ask for both to keep the report short
+without losing it. The list reads the record: it reopens nothing, undoes
+nothing and does not judge whether a withdrawal was right. A source that does
+not load (`exitCode: 2`) has no list.
 
 ## Limits and lifecycle
 

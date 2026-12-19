@@ -1,6 +1,6 @@
 // Types for serve.mjs: one program's session behind the line protocol of
 // spec/caveat-serve-0.1.md. The module does no I/O.
-import type { DependentsReport, ExplainReport } from './explain.mjs';
+import type { DependentsReport, ExplainReport, UndoReport } from './explain.mjs';
 import type {
   ArchiveEntry,
   CaveatErrorKind,
@@ -64,7 +64,8 @@ export interface ServeResponse {
   snapshot?: Snapshot;
   /** From `view`, or from `dispatch` with `view: true`: the View 0.1 of the session. */
   view?: View;
-  report?: ExplainReport | DependentsReport;
+  /** From `explain`, `dependents` or, from 1.10.0, `undoList`. */
+  report?: ExplainReport | DependentsReport | UndoReport;
   save?: string;
   /** Host-owned archive items removed from the runtime by drainArchive. */
   archive?: ArchiveEntry[];

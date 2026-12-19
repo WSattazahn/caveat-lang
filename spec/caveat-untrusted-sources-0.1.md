@@ -298,8 +298,12 @@ record refused it.
 - Spending a permission grant, or any reason other than a retained caveat's.
 - Unspending a reason, or undoing a withdrawal.
 - Withdrawing readings by value, or the readings sampled after the effect.
-- The undo list in `caveat serve` or the MCP tools, and in the views. A host
-  that holds a snapshot calls `undoList`.
+- The undo list in the views. A host that holds a snapshot calls `undoList`.
+  From 1.10.0 a host without the library asks for it: the `undoList` request
+  of `caveat serve` ([Serve 0.1](caveat-serve-0.1.md)) and of `caveat run`
+  ([Runner 0.1](caveat-runner-0.1.md)), and `undoList: true` on the MCP tools
+  `caveat_explain` and `caveat_dispatch`, which adds the report as
+  `undo_list`. Each returns the report of section 3 and changes nothing.
 - Revisions whose lineage, not grounds, holds withdrawn evidence, and revisions
   whose permission grant is withdrawn. Lineage is not what a decision rests on
   (Withdrawal 0.1); a withdrawn grant refuses later commits (Permission 0.1).
@@ -351,3 +355,6 @@ package and on this branch, with the same results.
   withdrawn occurrence (section 3). 1.9.0 listed a revision resting on
   reinstated evidence exactly as one resting on evidence still withdrawn.
   Test: `kit/test/undo-list.test.mjs`.
+- 2026-12-19: from 1.10.0 the undo list is a request of `caveat serve` and
+  `caveat run` and an option of the MCP tools (it was "not in this
+  profile"). The report is unchanged.

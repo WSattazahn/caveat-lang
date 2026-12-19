@@ -10,6 +10,7 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { real } from './helpers.mjs';
+import { undoList } from '../lib/explain.mjs';
 import { MCP_STATELESS_PROTOCOL_VERSION, serveMcp } from '../lib/mcp.mjs';
 import {
   RUN_SCHEMA,
@@ -1633,6 +1634,13 @@ test('createRunServer handles all ops and permanently refuses restore, drainArch
   assert.deepEqual([restore.ok, restore.error.kind], [false, 'request']);
   const drain = await send({ id: 12, op: 'drainArchive' });
   assert.deepEqual([drain.ok, drain.error.kind], [false, 'request']);
+
+  // The undo list of the runner's session (Untrusted Sources 0.1, section 3); it takes no field.
+  const undo = await send({ id: 14, op: 'undoList' });
+  assert.deepEqual(undo, { id: 14, ok: true, report: undoList(runner.snapshot()) });
+  assert.deepEqual([undo.report.schema, undo.report.sequence], ['caveat-undo/0.1', runner.sequence]);
+  const undoExtra = await send({ id: 15, op: 'undoList', of: 'tickets' });
+  assert.deepEqual([undoExtra.ok, undoExtra.error.kind], [false, 'request']);
 
   const closed = await server.handle(JSON.stringify({ id: 13, op: 'close' }));
   assert.equal(closed.response.ok, true);

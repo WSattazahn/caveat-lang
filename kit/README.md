@@ -405,7 +405,9 @@ npx --no-install caveat-lang init my-project
 `caveat serve program.cav` keeps one session open. It reads requests from
 standard input, one JSON object per line, and answers each on standard output.
 The operations are `dispatch`, `snapshot`, `explain`, `dependents`, `save`,
-`restore`, `drainArchive`, `undrained` and `close`.
+`restore`, `drainArchive`, `undrained` and `close`, and from 1.10.0
+`undoList`, the [undo list](https://github.com/WSattazahn/caveat-lang/blob/main/spec/caveat-untrusted-sources-0.1.md#3-the-undo-list)
+of the session.
 
 ```text
 > {"id":1,"op":"dispatch","event":"read_forecast","payload":{"chance":70}}
