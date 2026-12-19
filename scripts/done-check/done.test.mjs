@@ -3,10 +3,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { checkOutcome, decide, gatherFacts, loadKit, report, verification, SWEEP_CHECK, touchesRuntime } from './done.mjs';
+import { checkOutcome, decide, gatherFacts, loadKit, PROGRAM, report, verification, SWEEP_CHECK, touchesRuntime } from './done.mjs';
 import { CARRY_JOB, CARRY_NOTICE } from '../ci-reuse/reuse.mjs';
 
 const kit = await loadKit();
@@ -14,13 +15,13 @@ const repository = 'WSattazahn/caveat-lang';
 const base = 'd'.repeat(40);
 const head = 'e'.repeat(40);
 
-function github({ behind = 0, runs = [], files = ['README.md'], pulls = [], annotations = {} } = {}) {
+function github({ revision = head, behind = 0, runs = [], files = ['README.md'], pulls = [], annotations = {} } = {}) {
   return async url => {
     const path = url.replace(/[?&]per_page=100&page=(\d+)$/, '');
     const first = (/[?&]page=(\d+)$/.exec(url)?.[1] ?? '1') === '1';
-    if (path === `/repos/${repository}/pulls/9`) return { number: 9, title: 't', head: { sha: head }, base: { ref: 'main', sha: base }, changed_files: files.length };
-    if (path === `/repos/${repository}/compare/${base}...${head}`) return { behind_by: behind };
-    if (path === `/repos/${repository}/commits/${head}/check-runs?filter=latest`) return { check_runs: first ? runs : [] };
+    if (path === `/repos/${repository}/pulls/9`) return { number: 9, title: 't', head: { sha: revision }, base: { ref: 'main', sha: base }, changed_files: files.length };
+    if (path === `/repos/${repository}/compare/${base}...${revision}`) return { behind_by: behind };
+    if (path === `/repos/${repository}/commits/${revision}/check-runs?filter=latest`) return { check_runs: first ? runs : [] };
     if (path === `/repos/${repository}/pulls/9/files`) return first ? files.map(file => typeof file === 'string' ? { filename: file } : file) : [];
     const notes = /^\/repos\/[^/]+\/[^/]+\/check-runs\/(\d+)\/annotations$/.exec(path);
     if (notes && annotations[notes[1]]) return first ? annotations[notes[1]] : [];
@@ -178,6 +179,46 @@ test('previous evidence is for comparison only, including a rerun on the same SH
   assert.equal(changed.change.superseded.length, 1);
   assert.equal((await check([], good)).ready, false);
   await assert.rejects(check([pass], { ...good, pull: { ...good.pull, number: 8 } }), /same|this repository/);
+});
+
+test('a local regression reopens a green verdict and a fix needs fresh checks', async t => {
+  const observe = (revision, runs, requireChecks = []) => gatherFacts({ repository, number: 9, requireChecks,
+    api: github({ revision, runs, files: ['runtime/src/reactive.rs'] }) });
+  const green = [run('core semantics'), run(SWEEP_CHECK)];
+  const initial = await observe(head, green);
+  const session = kit.runtime.open(await readFile(PROGRAM, 'utf8'));
+  t.after(() => session.close());
+  const send = (event, payload = {}) => {
+    const result = session.dispatch(event, payload);
+    assert.equal(result.outcome, 'accepted', result.message);
+    return result.snapshot;
+  };
+  for (const { event, payload } of initial.events) send(event, payload);
+  const ready = session.snapshot();
+  assert.equal(ready.bindings.pr.verdict, 'ready');
+
+  // A reviewer supplies this result locally. GitHub still has two green jobs.
+  const reopened = send('check', { outcome: 'failed', sweep: 0 });
+  assert.equal(reopened.bindings.pr.verdict, 'not decided');
+  const entry = reopened.decision_journal.at(-1);
+  assert.equal(entry.commitment, 'done@1');
+  assert.equal(entry.change, 'reopened');
+  assert.deepEqual(entry.because, ['checks@3']);
+  const held = send('decide');
+  assert.equal(held.bindings.pr.verdict, 'not ready');
+  assert.deepEqual(held.commitment_grounds['done@1'], ready.commitment_grounds['done@1']);
+  assert.ok(held.commitment_grounds['not_done@1'].evidence.includes('checks@3'));
+
+  const fix = 'a'.repeat(40);
+  const stale = await observe(fix, green);
+  assert.equal((await decide({ facts: stale, kit })).ready, false);
+  // The reviewer adds the reproducer to CI and names it as a required job.
+  const regression = 'save and restore regression';
+  const reruns = green.map(job => ({ ...job, head_sha: fix }));
+  const incomplete = await observe(fix, reruns, [regression]);
+  assert.equal((await decide({ facts: incomplete, kit })).ready, false);
+  const fresh = await observe(fix, [...reruns, { ...run(regression), head_sha: fix }], [regression]);
+  assert.equal((await decide({ facts: fresh, kit })).ready, true);
 });
 
 test('an external project names its own checks and needs no Caveat project ledger', async () => {

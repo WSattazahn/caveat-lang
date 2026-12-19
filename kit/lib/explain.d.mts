@@ -158,7 +158,7 @@ export interface ExplainedRevision {
   lineage_from?: { evidence: string; revision: string; as: 'grounds' | 'reopening' | 'lineage' }[];
   /**
    * For each grounds evidence, in grounds order, the accepted event whose
-   * `reveal` or `sample` effect first observed it, with its payload. Present
+   * `reveal`, `sample` or `reinstate` effect first observed it, with its payload. Present
    * when the events given to `explain` carry their effects; all null when
    * none of them observed it.
    */
@@ -253,6 +253,12 @@ export interface ExplainedDisplay {
 
 /** What `explain` may be given beside the snapshot. */
 export interface ExplainOptions {
+  /**
+   * Snapshot immediately before the supplied events, e.g. after restore.
+   * A later reveal of an already observed occurrence adds a stance without
+   * becoming the first observer. Only observations and relations are read.
+   */
+  initialSnapshot?: Pick<Snapshot, 'observations' | 'relations'>;
   /**
    * Entries drained from the session's archive. Exact names require the
    * marker's complete, hash-consistent, source-matched provenance graph and

@@ -714,3 +714,31 @@ on decide commit d because enough using qualified(1, doc);
   assert.equal(Object.hasOwn(laterDirect, 'sequence'), false);
   assert.equal(Object.hasOwn(laterDirect, 'event'), false);
 });
+
+test('a declared stance predates a later reveal, even without a neutral observation ledger', async () => {
+  const source = `claim safe; claim fast;
+evidence doc from "audit";
+doc supports safe;
+event update;
+on update reveal doc supports fast;
+on update commit permit because enough using qualified(1, doc);
+`;
+  const session = real.open(source);
+  const initialSnapshot = session.snapshot();
+  assert.equal(initialSnapshot.observations, undefined);
+  const { snapshot, ...outcome } = session.dispatch('update');
+  session.close();
+  assert.equal(outcome.outcome, 'accepted');
+  const trace = [{ event: 'update', payload: {}, outcome, effects: snapshot.effects, sequence: snapshot.sequence }];
+  const full = explain(snapshot, trace, { initialSnapshot });
+  assert.deepEqual(full.decisions[0].revisions[0].observed_by,
+    [{ evidence: 'doc', sequence: null, event: null, payload: null }]);
+  const expected = [{ id: 'doc', relation: 'supports', claim: 'safe' }, { id: 'doc', relation: 'supports', claim: 'fast' }];
+  assert.deepEqual(briefExplanation(full).evidence, expected);
+  assert.deepEqual(explain(snapshot, trace, { initialSnapshot, brief: true }).evidence, expected);
+  await withFiles({ 'doc.cav': source, 'events.jsonl': '{"event":"update"}\n' }, file => {
+    const cli = run('--json', '--brief', file('doc.cav'), file('events.jsonl'));
+    assert.equal(cli.status, 0, cli.stderr);
+    assert.deepEqual(JSON.parse(cli.stdout).evidence, expected);
+  });
+});

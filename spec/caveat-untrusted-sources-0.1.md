@@ -116,6 +116,11 @@ A spent occurrence stays spent: the record that spends it is the commitment's
 unspend it; a confirmation found false is withdrawn, and the decision it backed
 is reopened by the program's own rules, as for any withdrawn grounds.
 
+From 1.9.0, [reinstatement](caveat-reinstatement-0.1.md) preserves the
+confirmation's spent or unspent status across every reinstated occurrence.
+A new `renew` followed by observation starts a separate confirmation.
+This distinction survives decision and evidence windows and save/restore.
+
 ### A confirmation per send
 
 The reason is usually renewable evidence, renewed on each confirmation:

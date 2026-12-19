@@ -10,6 +10,7 @@ import { assertFreshRuntime } from './runtime-build-fingerprint.mjs';
 import { leanRunnerDecoderCases } from './lean-runner-decoder-cases.mjs';
 import { lateCases, renderLateCase, validateLateCase, LATE_SCHEMA, LATE_STATES, LATE_CAVEATS, COMMITMENTS } from './lean-late-qualification-cases.mjs';
 import { reopenCases, renderReopenCase, validateReopenCase, REOPEN_SCHEMA, REOPEN_STATES, REOPEN_COMMITMENTS, EVIDENCE_CAVEATS } from './lean-reopening-cases.mjs';
+import { reinstateCases, renderReinstateCase, REINSTATE_SCHEMA } from './lean-reinstatement-cases.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const suffix = process.platform === 'win32' ? '.exe' : '';
@@ -541,6 +542,120 @@ export function verifyReopenMutation(id, expected, actual, reopening) {
   return difference;
 }
 
+// One neutral report and one prior commitment. The fixtures never take back
+// a qualification, so live qualifiers can be read directly from the graph.
+function reinstateCaveats(snapshot, name) {
+  return sortedSet(snapshot.relations.filter(r => r.to === name && r.relation === 'qualifies')
+    .map(r => r.from), 'occurrence caveats');
+}
+
+function reinstateState(record) {
+  captureShape(record, ['score']);
+  const s = record.snapshot;
+  keys(s.commitment_bases, ['prior'], 'reinstatement bases');
+  keys(s.commitment_grounds, ['prior'], 'reinstatement grounds');
+  const prior = s.commitment_bases.prior;
+  if (!Array.isArray(s.relations) || s.taken_back?.length) throw new InfrastructureFailure('Unexpected reinstatement graph');
+  // The sole commitment was made on the qualified report before withdrawal.
+  if (s.commitments?.length !== 1 || s.commitments[0].action !== 'prior' ||
+      firstDifference(['concern'], sortedSet(s.commitments[0].retained, 'prior retained caveats'))) {
+    throw new InfrastructureFailure('Expected the prior commitment to retain concern');
+  }
+  return {
+    prior: { basis: { value: number(prior.value), ...provenance(prior.provenance) }, grounds: provenance(s.commitment_grounds.prior) },
+    observations: strings(s.observations, 'observations'),
+    withdrawals: (s.withdrawals ?? []).map(({ evidence, because }) => ({ evidence, because })),
+    caveats: reinstateCaveats(s, 'report'), auditCaveats: reinstateCaveats(s, 'audit'),
+  };
+}
+
+export function reinstateRequest(fixture, seed) {
+  if (seed?.outcome?.outcome !== 'accepted' || seed.snapshot?.reinstatements?.length) {
+    throw new InfrastructureFailure('Expected a successful seed without reinstatements');
+  }
+  return { schema: REINSTATE_SCHEMA, id: fixture.id, guard: fixture.guard,
+    indirect: fixture.indirect, before: reinstateState(seed) };
+}
+
+export function reinstateModelFrame(value, fixture) {
+  keys(value, ['schema', 'id', 'after'], 'reinstatement response');
+  if (value.schema !== REINSTATE_SCHEMA || value.id !== fixture.id) throw new InfrastructureFailure('Wrong reinstatement model identity');
+  const frame = value.after;
+  keys(frame, ['outcome', 'prior', 'observations', 'withdrawals', 'caveats', 'reinstatements', 'score'], 'reinstatement frame');
+  if (frame.outcome?.outcome === 'accepted') keys(frame.outcome, ['outcome'], 'reinstatement acceptance');
+  else {
+    keys(frame.outcome, ['outcome', 'origin', 'code'], 'reinstatement refusal');
+    if (frame.outcome.outcome !== 'rejected' || frame.outcome.origin !== 'evaluation' ||
+        !['withdrawn_reason', 'unobserved_evidence'].includes(frame.outcome.code)) {
+      throw new InfrastructureFailure('Unexpected reinstatement outcome');
+    }
+  }
+  keys(frame.prior, ['basis', 'grounds'], 'prior commitment');
+  keys(frame.prior.basis, ['value', 'evidence', 'caveats'], 'prior commitment basis');
+  number(frame.prior.basis.value);
+  strings(frame.prior.basis.evidence, 'prior evidence');
+  strings(frame.prior.basis.caveats, 'prior caveats');
+  provenance(frame.prior.grounds);
+  const observations = strings(frame.observations, 'observations');
+  keys(frame.caveats, observations.includes('report@2') ? ['report', 'report@2'] : ['report'], 'occurrence names');
+  for (const caveats of Object.values(frame.caveats)) strings(caveats, 'occurrence caveats');
+  for (const [records, target] of [[frame.withdrawals, 'evidence'], [frame.reinstatements, 'occurrence']]) {
+    if (!Array.isArray(records)) throw new InfrastructureFailure('Expected a list of ' + target + ' records');
+    for (const record of records) {
+      keys(record, [target, 'because'], target + ' record');
+      strings([record[target], record.because], target + ' and reason');
+    }
+  }
+  keys(frame.score, ['value', 'lineage', 'grounds'], 'reinstatement read');
+  number(frame.score.value);
+  provenance(frame.score.lineage);
+  provenance(frame.score.grounds);
+  return frame;
+}
+
+export function reinstateRuntimeFrame(raw, fixture) {
+  if (raw.events?.length !== 3 || raw.events[0]?.outcome?.outcome !== 'accepted' ||
+      raw.events[2]?.outcome?.outcome !== 'accepted') throw new InfrastructureFailure('Bad reinstatement setup or continuation');
+  const [, cleared, read] = raw.events;
+  const { outcome, schema, origin, code, snapshot } = cleared.outcome;
+  if (schema !== 'caveat-dispatch/0.1' || (outcome === 'accepted' && firstDifference(snapshot, cleared.snapshot))) {
+    throw new InfrastructureFailure('Bad reinstatement dispatch capture');
+  }
+  const state = reinstateState(cleared);
+  const s = cleared.snapshot;
+  captureShape(read, ['score']);
+  const score = read.snapshot.qualified_values.score;
+  const caveats = { report: state.caveats };
+  if (state.observations.includes('report@2')) caveats['report@2'] = reinstateCaveats(s, 'report@2');
+  const after = {
+    outcome: outcome === 'accepted' ? { outcome } : { outcome, origin, code },
+    prior: state.prior, observations: state.observations, withdrawals: state.withdrawals, caveats,
+    reinstatements: (s.reinstatements ?? []).map(({ occurrence, because }) => ({ occurrence, because })),
+    score: { value: number(score.value), lineage: provenance(score.provenance), grounds: provenance(read.snapshot.value_grounds.score) },
+  };
+  return reinstateModelFrame({ schema: REINSTATE_SCHEMA, id: fixture.id, after }, fixture);
+}
+
+const reasonAnchor = '            provenance.merge(&self.qualify_checked(reason, &[])?)?;\n';
+export function reinstateMutation(source) {
+  if (source.split(reasonAnchor).length !== 2) throw new InfrastructureFailure('Expected one reinstatement reason read');
+  return source.replace(reasonAnchor, '            let _ = reason; // deliberate omission of reinstatement grounds\n');
+}
+
+export function verifyReinstateMutation(expected, actual) {
+  const intended = structuredClone(expected);
+  for (const channel of ['lineage', 'grounds']) {
+    const value = intended.score[channel];
+    if (!value.evidence.includes('audit') || !value.caveats.includes('limit_note')) {
+      throw new InfrastructureFailure('Missing audit witness in ' + channel);
+    }
+    value.evidence = value.evidence.filter(name => name !== 'audit');
+    value.caveats = value.caveats.filter(name => name !== 'limit_note');
+  }
+  if (firstDifference(intended, actual)) throw new InfrastructureFailure('Expected only loss of audit provenance in both channels');
+  return firstDifference(expected, actual);
+}
+
 export function compare(expected, actual, caseId, runner) {
   const difference = firstDifference(expected, actual);
   if (difference) throw new SemanticMismatch(caseId, runner, difference);
@@ -757,8 +872,8 @@ export async function verifyConformance({ caseId } = {}) {
   mkdirSync(output, { recursive: true });
   const report = { schema: 'caveat-conformance-report/0.1', startedAt: new Date().toISOString(),
     status: 'failed', mode: caseId ? 'single-case replay' : 'complete gate', fragment: SCHEMA, generatorSeed: GENERATOR_SEED, commands: [], cases: [], mutations: [], decoderControls: [],
-    lateCases: [], reopenCases: [],
-    scope: 'bounded conditional expressions and guarded assignments/citations, and one late-qualification or reopening step from the runtime\'s own state; sampled correspondence, not Rust refinement' };
+    lateCases: [], reopenCases: [], reinstateCases: [],
+    scope: 'bounded conditional expressions and guarded assignments/citations, one late-qualification or reopening step, or a first reinstatement and read from the runtime\'s own state; sampled correspondence, not Rust refinement' };
   writeFileSync(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
   function commandResult(command, args, options = {}) {
     const result = spawnSync(command, args, { cwd: root, encoding: 'utf8',
@@ -795,7 +910,7 @@ export async function verifyConformance({ caseId } = {}) {
         ...['runtime/Cargo.toml', 'runtime/Cargo.lock', 'runtime/prelude.cav',
           'scripts/lean-conformance-cases.mjs',
           'scripts/verify-lean-conformance.mjs', 'scripts/verify-lean-conformance.test.mjs', 'scripts/verify-lean.mjs',
-          'scripts/lean-late-qualification-cases.mjs', 'scripts/lean-reopening-cases.mjs',
+          'scripts/lean-late-qualification-cases.mjs', 'scripts/lean-reopening-cases.mjs', 'scripts/lean-reinstatement-cases.mjs',
           'scripts/runtime-build-fingerprint.mjs', 'scripts/build-web.mjs', 'scripts/lean-runner-decoder-cases.mjs',
           'package.json', 'rust-toolchain.toml', 'dist/pkg-reactive/caveat_runtime.js',
           'dist/pkg-reactive/caveat_runtime_bg.wasm', 'dist/build-info.json'].map(path => join(root, path)),
@@ -838,9 +953,11 @@ export async function verifyConformance({ caseId } = {}) {
     const lateCorpus = caseId ? fullLateCorpus.filter(item => item.id === caseId) : fullLateCorpus;
     const fullReopenCorpus = reopenCases();
     const reopenCorpus = caseId ? fullReopenCorpus.filter(item => item.id === caseId) : fullReopenCorpus;
-    if (!corpus.length && !lateCorpus.length && !reopenCorpus.length) throw new InfrastructureFailure("Unknown or empty corpus/case ID");
-    if (new Set([...fullCorpus, ...fullLateCorpus, ...fullReopenCorpus].map(item => item.id)).size !==
-      fullCorpus.length + fullLateCorpus.length + fullReopenCorpus.length) {
+    const fullReinstateCorpus = reinstateCases();
+    const reinstateCorpus = caseId ? fullReinstateCorpus.filter(item => item.id === caseId) : fullReinstateCorpus;
+    if (!corpus.length && !lateCorpus.length && !reopenCorpus.length && !reinstateCorpus.length) throw new InfrastructureFailure("Unknown or empty corpus/case ID");
+    const allCases = [...fullCorpus, ...fullLateCorpus, ...fullReopenCorpus, ...fullReinstateCorpus];
+    if (new Set(allCases.map(item => item.id)).size !== allCases.length) {
       throw new InfrastructureFailure('Duplicate fixture IDs');
     }
     if (new Set(corpus.map(item => item.id)).size !== corpus.length) throw new InfrastructureFailure('Duplicate fixture IDs');
@@ -965,6 +1082,36 @@ export async function verifyConformance({ caseId } = {}) {
     }
     if (!caseId && (!reopenAccepted || !reopenRejected)) throw new InfrastructureFailure('Reopening corpus must exercise accepted and rejected steps');
     report.reopenEvents = { accepted: reopenAccepted, rejected: reopenRejected };
+
+    // Predict the first reinstatement from the seed, then check its use after
+    // restore. Never put the result of clear or read into the model request.
+    const reinstateWitnesses = new Map();
+    const reinstateOutcomes = new Set();
+    let reinstateAccepted = 0;
+    for (const fixture of reinstateCorpus) {
+      const rendered = renderReinstateCase(fixture);
+      const input = { schema: 'caveat-native-trace/0.1', ...rendered };
+      const nativeRaw = jsonCommand(native, [], input);
+      const wasmRaw = await wasmTrace(runtime, rendered.source, rendered.events);
+      compare(nativeRaw, wasmRaw, fixture.id, 'native/WASM complete captures');
+      const request = reinstateRequest(fixture, nativeRaw.events?.[0]);
+      writeFileSync(join(output, fixture.id + '.input.json'), JSON.stringify(request, null, 2) + '\n');
+      writeFileSync(join(output, fixture.id + '.cav'), rendered.source);
+      const expected = reinstateModelFrame(jsonCommand(lean, [], request), fixture);
+      compare(expected, reinstateRuntimeFrame(nativeRaw, fixture), fixture.id, 'native');
+      compare(expected, reinstateRuntimeFrame(wasmRaw, fixture), fixture.id, 'WASM');
+      reinstateWitnesses.set(fixture.id, { fixture, input, expected });
+      const outcome = expected.outcome.code ?? expected.outcome.outcome;
+      if (outcome === 'accepted') reinstateAccepted++;
+      reinstateOutcomes.add(outcome);
+      report.reinstateCases.push({ id: fixture.id, sourceSha256: digest(rendered.source),
+        inputSha256: digest(JSON.stringify(request)), events: rendered.events, outcomes: [outcome],
+        replay: 'npm run verify:lean-conformance -- --case ' + fixture.id });
+    }
+    if (!caseId && (!reinstateAccepted || !reinstateOutcomes.has('unobserved_evidence') || !reinstateOutcomes.has('withdrawn_reason'))) {
+      throw new InfrastructureFailure('Reinstatement corpus must exercise acceptance and both refusals');
+    }
+    report.reinstateEvents = { accepted: reinstateAccepted, rejected: reinstateCorpus.length - reinstateAccepted };
     if (caseId) {
       report.status = "passed";
       report.summary = "Case replay passed: " + caseId + "; full-corpus mutation gate was not run.";
@@ -1040,6 +1187,16 @@ export async function verifyConformance({ caseId } = {}) {
         report.mutations.push({ id, fixtureId, runner: 'compiled Rust mutation / reopen-' + field, difference });
       }
     }
+    // The same number with both channels missing the audit is still wrong.
+    {
+      const id = 'reinstate-drops-reason';
+      const fixtureId = 'reinstate-inherit';
+      const { fixture, input, expected } = reinstateWitnesses.get(fixtureId);
+      const mutant = buildMutant(id, id, 'reactive.rs', reinstateMutation);
+      const raw = jsonCommand(mutant, [], input);
+      const difference = verifyReinstateMutation(expected, reinstateRuntimeFrame(raw, fixture));
+      report.mutations.push({ id, fixtureId, runner: 'compiled Rust mutation / ' + id, difference });
+    }
     // Separate source-translation mutations drive the unmodified real runtime.
     const translations = [
       ['skip-guard-loss', 'skipped-guard', source => source.replace('when g != 0', 'when false')],
@@ -1062,7 +1219,9 @@ export async function verifyConformance({ caseId } = {}) {
     report.summary = 'Conformance passed: ' + corpus.length + ' cases, ' + accepted + ' accepted / ' + rejected +
       ' rejected modeled steps; ' + lateCorpus.length + ' late-qualification cases, ' + lateAccepted + ' accepted / ' + lateRejected +
       ' rejected qualification steps; ' + reopenCorpus.length + ' reopening cases, ' + reopenAccepted + ' accepted / ' + reopenRejected +
-      ' rejected reopening steps; native/WASM full captures and continuation agree; 12 semantic mutation families detected.';
+      ' rejected reopening steps; ' + reinstateCorpus.length + ' reinstatement cases, ' + reinstateAccepted + ' accepted / ' +
+      report.reinstateEvents.rejected + ' rejected; native/WASM full captures and continuation agree; ' +
+      new Set(report.mutations.map(mutation => mutation.id)).size + ' semantic mutation families detected.';
   } catch (error) {
     report.error = { name: error.constructor.name, message: error.message,
       caseId: error.caseId, runner: error.runner, difference: error.difference };

@@ -32,6 +32,37 @@ on decide commit liver_signal because enough
     using if(withdrawn(p14), qualified(0, p14), qualified(1, p14));
 `;
 
+test('restore a named reviewer’s reinstatement after a guarded stance adds lineage', () => {
+  const source = `
+claim ready;
+evidence receipt from "receipt";
+evidence audit from "audit";
+evidence report from "report";
+evidence finding from "finding";
+state seen = 0;
+event review;
+agent reviewer sends review;
+on review reveal receipt;
+on review reveal audit;
+on review reveal report;
+on review reveal finding;
+on review withdraw report because finding;
+on review reinstate report because audit;
+on review when qualified(1, receipt) > 0 reveal report supports ready;
+on review set seen = if(reinstated(report), 1, 0);
+`;
+  const session = real.open(source);
+  assert.equal(session.dispatch('review', {}, { agent: 'reviewer' }).outcome, 'accepted');
+  const snap = session.snapshot();
+  assert.equal(snap.reinstatements[0].agent, 'reviewer');
+  for (const saved of [session.save(), session.save({ compact: true })]) {
+    const restored = real.restore(source, saved);
+    assert.deepEqual(restored.snapshot(), snap);
+    restored.close();
+  }
+  session.close();
+});
+
 test('spec example: reinstate, binary view patch, view v2 delta, explain, brief, dependents and save/restore', () => {
   const session = real.open(SPEC_PROGRAM);
   const patchSession = real.open(SPEC_PROGRAM);

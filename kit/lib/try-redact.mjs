@@ -33,11 +33,31 @@ const LEADING_TRIM = /^[\s\x00-\x1f\x7f]+/;
 const WINDOWS_DRIVE = /^[A-Za-z]:[\\/]/;
 const PATH_BEFORE = /^[\s:'",({[<=/\\]$/;
 const PATH_AFTER = /^[\s/\\:'",;)}\]>?#]$/;
-const SENSITIVE_KV = /(?<![A-Za-z0-9_.-])(["']?)([A-Za-z][A-Za-z0-9_.-]{0,63})\1(\s*[:=]\s*)(?:(Bearer|Basic|Digest)([ \t]+))?("[^"]*"|'[^']*'|[^\s,;'"<>()[\]}]+)/gi;
+const ASSIGNMENT_KEY = /(?<![A-Za-z0-9_.-])(["']?)([A-Za-z][A-Za-z0-9_.-]{0,63})\1\s*[:=]\s*/g;
 const BEARER_TOKEN = /\b(Bearer)([ \t]+)[A-Za-z0-9\-._~+/=]+/gi;
 
 function splitCamel(text) {
   return text.replace(CAMEL_BOUNDARY, '$1_$2');
+}
+
+function redactAssignments(text) {
+  // Only consume a value after a sensitive key. Otherwise a prefix such as
+  // "Error:" swallows the next assignment in "Error: token=...".
+  // The raw-message cap can cut off a closing quote. Still redact to the end.
+  const valueAt = /(?:(?:Bearer|Basic|Digest)[ \t]+)?("(?:\\[\s\S]|[^"\\])*"?|'(?:\\[\s\S]|[^'\\])*'?|[^\s,;'"<>()[\]}]+)/iy;
+  let out = '';
+  let start = 0;
+  for (const key of text.matchAll(ASSIGNMENT_KEY)) {
+    if (key.index < start || !SENSITIVE_HEADER.test(splitCamel(key[2]).replace(/\./g, '_'))) continue;
+    valueAt.lastIndex = key.index + key[0].length;
+    const match = valueAt.exec(text);
+    if (!match) continue;
+    const value = match[1];
+    const quote = value[0] === '"' || value[0] === "'" ? value[0] : '';
+    out += text.slice(start, valueAt.lastIndex - value.length) + quote + '[REDACTED]' + quote;
+    start = valueAt.lastIndex;
+  }
+  return out + text.slice(start);
 }
 
 function escapeRegExp(text) {
@@ -213,14 +233,7 @@ export function formatTryError(error, dirs = []) {
     const core = trail ? match.slice(0, -trail.length) : match;
     return core ? `${recordedHttpUrl(core, null)}${trail}` : match;
   });
-  text = text.replace(SENSITIVE_KV, (match, quote, key, sep, scheme, space, value) => {
-    if (!SENSITIVE_HEADER.test(splitCamel(key).replace(/\./g, '_'))) return match;
-    const isDouble = value.startsWith('"') && value.endsWith('"') && value.length >= 2;
-    const isSingle = value.startsWith("'") && value.endsWith("'") && value.length >= 2;
-    const replacement = isDouble ? '"[REDACTED]"' : isSingle ? "'[REDACTED]'" : '[REDACTED]';
-    const prefix = scheme ? `${scheme}${space}` : '';
-    return `${quote}${key}${quote}${sep}${prefix}${replacement}`;
-  });
+  text = redactAssignments(text);
   text = text.replace(BEARER_TOKEN, '$1$2[REDACTED]');
 
   const clipped = truncateUtf8(text, MAX_RECORDED_ERROR_BYTES);

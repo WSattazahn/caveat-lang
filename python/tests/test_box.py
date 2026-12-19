@@ -2963,6 +2963,12 @@ def run_component(_bytes, mode, _req, bridge, _grant):
                 rec = json.loads(raw_lines[0])
                 self.assertTrue(rec["truncated"])
                 self.assertGreater(rec["omitted_events"], 0)
+                self.assertEqual([e["seq"] for e in rec["inputs"]], list(range(1, len(rec["inputs"]) + 1)))
+                report = caveat.verify_try_inputs(
+                    box=caveat.create_wasmtime_box(eng), try_inputs=raw_lines[0], components=comp
+                )
+                self.assertEqual(report["tries"][0]["reason"], "truncated_log")
+                self.assertEqual(report["tries"][0]["inputs_replayed"], 0)
         finally:
             close_srv()
 
@@ -3098,6 +3104,25 @@ def run_component(_bytes, mode, _req, bridge, _grant):
             self.assertIn("Bearer [REDACTED]", err_rec["error_detail"])
             self.assertIn("key: revision", err_rec["error_detail"])
 
+            prefixed = (
+                "Error: token=dummy_1, cause: nested: Authorization: Basic dummy_2, "
+                r'details: "password":"dummy_3 with \"quotes\"", context: client.apiKey=dummy_4, code: retry'
+            )
+            prefixed_rec = run_case(
+                "_ti_err_prefix", f"raise RuntimeError({prefixed!r})", record_error_messages=True
+            )[0]
+            self.assertEqual(
+                prefixed_rec["error_detail"],
+                "Error: token=[REDACTED], cause: nested: Authorization: Basic [REDACTED], "
+                'details: "password":"[REDACTED]", context: client.apiKey=[REDACTED], code: retry',
+            )
+            self.assertNotIn("dummy_", json.dumps(prefixed_rec))
+            self.assertNotIn("error_detail", _format_try_error_record(RuntimeError(prefixed)))
+            self.assertEqual(
+                _format_try_error('Error: token="' + ("1" * 40_000) + '"'),
+                {"error": 'Error: token="[REDACTED]"', "error_truncated": True},
+            )
+
             empty_rec = run_case("_ti_err_empty", "raise RuntimeError('   \\n\\t  ')", record_error_messages=True)[0]
             self.assertEqual(empty_rec["outcome"], "error")
             self.assertEqual(empty_rec["error_code"], "task_error")
@@ -3217,7 +3242,7 @@ def run_component(_bytes, mode, _req, bridge, _grant):
         def handle(req: http.server.BaseHTTPRequestHandler) -> None:
             length = int(req.headers.get("Content-Length") or "0")
             body = req.rfile.read(length) if length > 0 else b""
-            payload = json.dumps({"receipt": "re_py_verify_ok", "echoed": body.decode("utf-8")}).encode("utf-8")
+            payload = json.dumps({"receipt": "re_py_verify_ok", "received": len(body)}).encode("utf-8")
             req.send_response(200)
             req.send_header("Content-Type", "application/json")
             req.send_header("Set-Cookie", "sid=secret-cookie-value")
@@ -3235,7 +3260,7 @@ def run_component(_bytes, mode, _req, bridge, _grant):
             eng_dir = root / "eng"
             for folder in (docs_dir, out_dir, eng_dir):
                 folder.mkdir()
-            (docs_dir / "doc.txt").write_bytes(b"hello replay\n")
+            (docs_dir / "doc.txt").write_bytes(b"\xef\xbb\xbfhello replay\n")
             (docs_dir / "blob.bin").write_bytes(b"\x00\x01\x02\xff")
 
             eng = write_test_engine_module(
@@ -3250,12 +3275,12 @@ def run_component(_bytes, mode, req, bridge, _grant):
         return
     assert bridge.waiting() is True
     st = bridge.wasi_fs_stat(0, "doc.txt")
-    assert st["ok"] and st["size"] == 13
+    assert st["ok"] and st["size"] == 16
     rd = bridge.wasi_fs_readdir(0, "")
     assert rd["ok"]
     f = bridge.wasi_fs_open(0, "doc.txt")
     r1 = bridge.wasi_fs_read(f["fd"], 0, 4096)
-    assert r1["bytes"] == b"hello replay\\n"
+    assert r1["bytes"] == b"\\xef\\xbb\\xbfhello replay\\n"
     bridge.wasi_fs_close(f["fd"])
     b = bridge.wasi_fs_open(0, "blob.bin")
     r2 = bridge.wasi_fs_read(b["fd"], 0, 64)
@@ -3277,11 +3302,12 @@ def run_component(_bytes, mode, req, bridge, _grant):
         "POST",
         "{origin}/",
         headers=[("authorization", "Bearer live-secret"), ("x-public", "ok")],
-        body=b'{{"amount":42}}',
+        body=b"B" * 65537,
         path="/pay?order=V1&api_key=url-secret",
     )
     assert res["ok"] and res["status"] == 200
-    assert json.loads(res["body"].decode("utf-8"))["receipt"] == "re_py_verify_ok"
+    response = json.loads(res["body"].decode("utf-8"))
+    assert response["receipt"] == "re_py_verify_ok" and response["received"] == 65537
     denied = bridge.wasi_http_request("GET", "https://denied.invalid/", path="/nope")
     assert not denied["ok"]
     bridge.report("approve", json.dumps({{"order": "FORGED"}}))
@@ -3341,6 +3367,15 @@ def run_component(_bytes, mode, req, bridge, _grant):
                 raise AssertionError("DNS must never be called during offline replay")
 
             offline_box = caveat.create_wasmtime_box(eng, lookup_fn=forbid_dns)
+            perform = caveat.parse_try_inputs(raw_try)[0]["record"]
+            doc = next(e for e in perform["inputs"] if e["op"] == "fs_read" and e["path"] == "doc.txt")
+            self.assertEqual(doc["utf8"], "\ufeffhello replay\n")
+            self.assertEqual(doc["bytes"], len(doc["utf8"].encode("utf-8")))
+            post = next(e for e in perform["inputs"] if e["op"] == "http" and e["method"] == "POST")
+            self.assertEqual(post["request_body"]["bytes"], 65537)
+            self.assertTrue(post["request_body"]["bytes_truncated"])
+            self.assertNotIn("bytes_truncated", post["response_body"])
+            self.assertFalse(perform["truncated"])
             report = caveat.verify_try_inputs(
                 box=offline_box,
                 try_inputs=raw_try,
@@ -3370,6 +3405,18 @@ def run_component(_bytes, mode, req, bridge, _grant):
             )
             self.assertIn("PASS refund@1 lookup (payments) \u2014 1 inputs replayed, 1 report matched (events matched)", text)
             self.assertTrue(text.endswith("Verified 2/2 tries (0 mismatched, 0 unreplayable)."))
+
+            # Older writers also flagged the whole try when only the outgoing body was clipped.
+            def legacy() -> Dict[str, Any]:
+                return caveat.verify_try_inputs(box=offline_box, components=comp, try_inputs=[perform])
+
+            perform["truncated"] = True
+            self.assertEqual(legacy()["verified"], 1)
+            post["response_body"]["bytes_truncated"] = True
+            self.assertEqual(legacy()["tries"][0]["reason"], "truncated_log")
+            del post["response_body"]["bytes_truncated"]
+            post["request_body"]["sha256"] = "0" * 64
+            self.assertEqual(legacy()["tries"][0]["reason"], "call_mismatch")
 
             # Error outcome parity: a try that originally raised verifies when replay raises identically.
             err_eng = write_test_engine_module(
@@ -3731,6 +3778,25 @@ def run_component(_bytes, _mode, req, bridge, _grant):
             self.assertEqual([t["line"] for t in caveat.verify_try_inputs(box=base_box, try_inputs=text, components={"b": comp_b}, line=4)["tries"]], [4])
 
             rec = mk_rec("s@1", 1, "a", comp_a)
+            # A legacy gap must be covered by omitted_events and can never be replayed.
+            with_gap = {
+                **rec, "truncated": True, "omitted_events": 2,
+                "inputs": [{"seq": seq, "op": "waiting", "result": True} for seq in (1, 3, 5)],
+            }
+            mixed = json.dumps(with_gap) + "\n" + json.dumps(rec)
+
+            def verify_mixed(line: int) -> Dict[str, Any]:
+                return caveat.verify_try_inputs(box=base_box, try_inputs=mixed, components=comp_a, line=line)
+
+            self.assertEqual(verify_mixed(1)["tries"][0]["reason"], "truncated_log")
+            self.assertEqual(verify_mixed(2)["verified"], 1)
+            for override in (
+                {"truncated": False}, {"omitted_events": 1}, {"omitted_events": -1}, {"omitted_events": True},
+                *({"inputs": [{"seq": seq, "op": "waiting"} for seq in ids]}
+                  for ids in ((1, 3, 3), (1, 3, 2), (0, 2), (1, 2.5))),
+            ):
+                with self.assertRaises(caveat.RunnerError):
+                    caveat.parse_try_inputs(json.dumps({**with_gap, **override}))
             self.assertEqual(len(caveat.parse_try_inputs(json.dumps({**rec, "outcome": "error"}))), 1)
             self.assertEqual(
                 len(caveat.parse_try_inputs(json.dumps({**rec, "outcome": "error", "error_code": "task_error", "error": "boxed task failed"}))),

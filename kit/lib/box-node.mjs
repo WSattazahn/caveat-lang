@@ -86,7 +86,8 @@ const REQUEST_TARGET = /^\/[\x21-\x7e]*$/;
 const UNVERSIONED_ALLOWED_IMPORT = /^(?:caveat:task\/host|wasi:(?:io|cli|clocks|random|filesystem|sockets|http)\/[a-z][a-z0-9-]*)$/;
 const FORBIDDEN_GLUE_PATTERN = /\bfrom\s*['"](?:node:|file:)|\bimport\s*\(|\brequire\s*\(/;
 const UTF8_ENCODER = new TextEncoder();
-const UTF8_STRICT_DECODER = new TextDecoder('utf-8', { fatal: true });
+// Keep U+FEFF in the capture. The full byte count and digest include its bytes.
+const UTF8_STRICT_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const HEX_SHA256 = /^[a-f0-9]{64}$/;
 const EMPTY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 const STRICT_BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
@@ -230,11 +231,22 @@ function validateTryRecord(record, lineNum) {
     if (!Object.hasOwn(record, 'error')) fail('error_truncated requires error');
   }
   if (typeof record.truncated !== 'boolean') fail('truncated must be a boolean');
+  const omitted = Object.hasOwn(record, 'omitted_events') ? record.omitted_events : 0;
+  if (!Number.isSafeInteger(omitted) || omitted < 0 || (omitted > 0 && !record.truncated)) {
+    fail('omitted_events must be a non-negative integer and requires truncated when positive');
+  }
   if (!Array.isArray(record.inputs)) fail('inputs must be an array');
+  // Older writers also numbered omitted calls. Only allow strictly increasing
+  // gaps covered by the omission count. Such tries never reach replay.
+  let previous = 0;
   for (let i = 0; i < record.inputs.length; i++) {
     const entry = record.inputs[i];
     if (!isObject(entry)) fail(`inputs[${i}] must be an object`);
-    if (entry.seq !== i + 1) fail(`inputs[${i}].seq must be ${i + 1}, got ${JSON.stringify(entry.seq)}`);
+    if (!Number.isSafeInteger(entry.seq) || entry.seq <= previous || entry.seq - (i + 1) > omitted) {
+      if (omitted) fail(`inputs[${i}].seq must increase with gaps covered by omitted_events`);
+      fail(`inputs[${i}].seq must be ${i + 1}, got ${JSON.stringify(entry.seq)}`);
+    }
+    previous = entry.seq;
     if (typeof entry.op !== 'string' || !VALID_TRY_OPS.has(entry.op)) {
       fail(`inputs[${i}] has unsupported op ${JSON.stringify(entry.op)}`);
     }
@@ -273,7 +285,11 @@ export function parseTryInputs(text) {
 }
 
 function inspectTryInputs(record) {
-  if (record.truncated) {
+  // Older writers also flagged a clipped HTTP request as a truncated log.
+  // Its full length and digest must still match when the component sends it.
+  if (record.truncated && (record.omitted_events
+    || !record.inputs.some(e => e.op === 'http' && e.request_body?.bytes_truncated === true)
+    || record.inputs.some(e => e.bytes_truncated || e.response_body?.bytes_truncated === true))) {
     return { status: 'unreplayable', reason: 'truncated_log', detail: 'try input log was truncated' };
   }
   if (record.outcome !== 'returned' && record.outcome !== 'error') {
@@ -287,12 +303,7 @@ function inspectTryInputs(record) {
   let redactedResponseHeaders = false;
   for (const entry of record.inputs) {
     const label = `input seq ${entry.seq} (${entry.op})`;
-    if (entry.op === 'fs_read' && entry.ok === true) {
-      const res = decodeRecordedBytes(entry, label);
-      if (res.unreplayable) return { status: 'unreplayable', reason: 'truncated_input_bytes', detail: res.unreplayable };
-      if (res.corrupted) return { status: 'mismatch', reason: 'corrupted_input', detail: res.corrupted };
-      decoded.set(entry.seq, res.bytes);
-    } else if (entry.op === 'random_bytes') {
+    if ((entry.op === 'fs_read' && entry.ok === true) || entry.op === 'random_bytes') {
       const res = decodeRecordedBytes(entry, label);
       if (res.unreplayable) return { status: 'unreplayable', reason: 'truncated_input_bytes', detail: res.unreplayable };
       if (res.corrupted) return { status: 'mismatch', reason: 'corrupted_input', detail: res.corrupted };

@@ -322,13 +322,17 @@ Each completed or terminated boxed try appends one compact JSON line:
   `clock_monotonic`, `random_bytes`, `insecure_seed`).
 - **Byte encoding and hard bounds:** Captured byte payloads always record the
   full byte count (`bytes`) and SHA-256 of the full bytes (`sha256`), plus
-  inline `utf8` (for valid UTF-8 without NUL bytes) or `base64` capped at
+  inline `utf8` (for valid UTF-8 without NUL bytes, keeping any leading
+  byte order mark) or `base64` capped at
   64 KiB per call (`bytes_truncated: true` when clipped). Every field of every
   recorded entry (URLs, headers, file paths, directory entries, reports,
   captured bodies, and JSON framing) counts against a hard 256 KiB total UTF-8
   line budget per try, and each try records at most 256 calls; calls that
   exceed either bound are omitted and counted in `omitted_events` with
-  `truncated: true`.
+  `truncated: true`. Number the retained calls consecutively starting at 1,
+  even when a smaller call fits after a larger one was omitted. Clipping a file
+  read, random bytes or a response body sets `truncated: true`. Clipping an
+  outgoing HTTP request alone sets only `request_body.bytes_truncated: true`.
 - **Error diagnostics on failed tries (from 1.9.0):** When a try ends with
   `outcome: "error"`, the line carries a closed `error_code` and its fixed, safe
   `error` message (both omitted on `"returned"`, `"timed_out"`, and `"closed"`,
@@ -389,14 +393,20 @@ emit byte-for-byte identical JSON (`caveat-try-verify/0.1`) and formatted text
   1-based physical `line` numbers (leading UTF-8 BOM and `\r\n` are handled).
   Each non-blank line is capped at 1 MiB (UTF-8 bytes; 4× the 256 KiB writer
   cap) and validated against `caveat-try-inputs/0.1` (`grant.memory_mb` in
-  `1..4096`, strictly sequential `seq`, known `op`, valid `report` entries,
+  `1..4096`, strictly sequential `seq` for replay, known `op`, valid `report` entries,
   optional `error_code` in the closed catalog above, optional non-empty `error`
   and `error_detail` each ≤ 4 KiB UTF-8 permitted only when
   `outcome === "error"` with optional boolean `error_detail_truncated` requiring
   `error_detail`, optional legacy boolean `error_truncated` requiring `error`
   (accepted read-only for compatibility with earlier pre-1.9.0
   `caveat-try-inputs/0.1` recordings and never emitted by new writers), and
-  strict finite JSON). Structural/config errors (invalid JSON, unsupported
+  strict finite JSON). Earlier writers numbered omitted calls as well. The
+  reader accepts gaps only for `truncated: true` records with strictly increasing
+  positive sequence numbers and a total gap count no greater than
+  `omitted_events`. This optional count must be a nonnegative integer. Any
+  positive count requires `truncated: true` and prevents replay of that try.
+  Other tries in the same log remain independently selectable.
+  Structural/config errors (invalid JSON, unsupported
   schema, empty log, zero filter matches, missing component, bad `timeout` or
   `line`) throw/raise `RunnerError('config', ...)`. Pre-aborted or cancelled
   `signal` throws/raises `RunnerError('aborted', ...)`.
@@ -405,7 +415,9 @@ emit byte-for-byte identical JSON (`caveat-try-verify/0.1`) and formatted text
   bytes (`fs_read`, `random_bytes`, `http.response_body`) using well-formed
   UTF-8 or strict RFC 4648 base64, verifying exact `bytes` length and `sha256`.
   `http.request_body` is validated by length and `sha256` only, so
-  `request_body.bytes_truncated: true` remains replayable. HTTP request URLs
+  `request_body.bytes_truncated: true` remains replayable. This includes earlier
+  logs with `truncated: true` where only outgoing requests were clipped and no
+  calls were omitted. HTTP request URLs
   and request headers are compared after applying the same redaction rules as
   recording. If any recorded HTTP response header value is `"[REDACTED]"`, the
   verifier sets `redacted_response_headers: true` on that try's result (a
@@ -431,7 +443,8 @@ emit byte-for-byte identical JSON (`caveat-try-verify/0.1`) and formatted text
     `status !== "verified"` and canonical replayed reports differ from
     `reports`), and optional `events_matched` (when `events_checked` is true).
 - **Reason codes:**
-  - `unreplayable`: `truncated_log` (`truncated: true`),
+  - `unreplayable`: `truncated_log` (`truncated: true` except for the
+    outgoing-request case above),
     `truncated_input_bytes` (`bytes_truncated: true` on `fs_read`,
     `random_bytes`, or `http.response_body`), `non_deterministic_outcome`
     (recorded `outcome` is `timed_out` or `closed`).

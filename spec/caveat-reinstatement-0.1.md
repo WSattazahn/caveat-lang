@@ -124,8 +124,9 @@ Otherwise, as part of the event's transaction:
    then on, as after a `renew`, and every rule and binding that names the
    evidence means it.
 2. **The same observation, observed now.** The new occurrence is observed at
-   once, at this event. It takes the withdrawn occurrence's claim relation
-   (`supports` or `opposes` and its claim) and every caveat on it except
+   once, at this event. It takes each distinct claim relation of the withdrawn
+   occurrence (`supports` or `opposes` and its claim) once, in the original
+   order. It also takes every live caveat on that occurrence except
    `withdrawn`: declared caveats and those a `qualify` added. This is where
    reinstatement differs from renewal. A renewal is a new source and
    inherits only declared caveats. A reinstatement is the same observation
@@ -148,6 +149,16 @@ Otherwise, as part of the event's transaction:
 
 It is reported in `effects` as
 `{"kind": "reinstate", "evidence", "occurrence", "because"}`.
+
+### A spent confirmation stays spent
+
+For [one-use retention reasons](caveat-untrusted-sources-0.1.md), all
+reinstatements since the last `renew` refer to the same confirmation. If a
+commitment spent `user_ok`, then withdrawing and reinstating it as
+`user_ok@2` still leaves a second `because once user_ok` refused with
+`evaluation/reason_spent`. If the confirmation was unspent, it keeps its
+one use. Only a fresh confirmation recorded with `renew` and `reveal`
+starts another use. The original commitment keeps its exact reason.
 
 ### Nothing reopens by itself
 
@@ -208,7 +219,10 @@ withdrawal before it, so the limit counts real round trips, not repeats.
 
 - `reinstated(E)` is true when E's current occurrence was made by a
   reinstatement. It carries the reinstatement's reason as its evidence, as
-  `withdrawn(E)` carries the withdrawal's reason.
+  `withdrawn(E)` carries the withdrawal's reason. Its lineage also includes
+  the occurrence's observation guards, including a later stance. Guards
+  contribute to lineage alone. When a reinstated occurrence is itself a
+  withdrawal reason, the same distinction applies through the reason chain.
 - `withdrawn(E)` reads the current occurrence, so it is false after a
   reinstatement. `withdrawn(occurrence(E, 1))` is still true.
 - `rests_on_withdrawn(D)` is unchanged. It is true for a decision made on the
@@ -237,8 +251,8 @@ profile restores with none, byte for byte. Restoring refuses a list that:
   and caveats step 2 gives it, and no others;
 - appears in a program that has no `reinstate` effect.
 
-Once implemented, `explain` reports (and compact brief projections of them) may
-record `reinstated_as: E@k+1` on the withdrawn occurrence alongside the
+`explain` reports and their brief projections record
+`reinstated_as: E@k+1` on the withdrawn occurrence alongside the
 reinstatement record on `E@k+1` (omitted when absent so reports of programs
 without `reinstate` stay unchanged), letting reviewers distinguish "still
 retracted" from "cleared, awaiting a fresh decision".
@@ -271,7 +285,7 @@ retracted" from "cleared, awaiting a fresh decision".
 - Provenance stays true: a value read from the reinstated evidence names the
   occurrence it read and the reason it came back.
 
-## Implementation (when scheduled)
+## Implementation and checks
 
 - The runtime, the snapshot and save, View 0.2 and the kit types, as for
   [Take-back 0.1](caveat-take-back-0.1.md).

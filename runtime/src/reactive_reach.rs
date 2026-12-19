@@ -565,6 +565,14 @@ impl<'a> Flows<'a> {
         }
         if read == Read::Reinstated {
             if self.histories.contains_key(name) {
+                // A successful predicate also reads the occurrence's
+                // observation guards, including a later stance. These
+                // influence lineage alone; grounds still take the reason.
+                if self.session.reinstatable_evidence.contains(name) {
+                    sources
+                        .owners
+                        .insert(self.owner(Owner::Evidence(name.into())));
+                }
                 sources
                     .owners
                     .insert(self.owner(Owner::Reinstatement(name.into())));

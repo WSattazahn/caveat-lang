@@ -8,12 +8,96 @@ import { checkedOutput, firstDifference, modelTrace, compare, dependencyDropMuta
   InfrastructureFailure, SemanticMismatch, runtimeTrace, verifyMutation, wasmTrace, assertSourceHashesUnchanged, checkedDecoderRejection,
   lateModelFrame, lateRuntimeFrame, lateRequest, verifyLateMutation, commitmentQualificationMutation,
   reopenModelFrame, reopenRuntimeFrame, reopenRequest, verifyReopenMutation, reopenMutation, reopenMutationFile,
+  reinstateRequest, reinstateModelFrame, reinstateRuntimeFrame, reinstateMutation, verifyReinstateMutation,
   stageMutantRuntime } from './verify-lean-conformance.mjs';
 import { STATES, SCHEMA } from './lean-conformance-cases.mjs';
 import { LATE_SCHEMA, LATE_STATES, lateCases } from './lean-late-qualification-cases.mjs';
 import { REOPEN_SCHEMA, REOPEN_STATES, reopenCases } from './lean-reopening-cases.mjs';
+import { REINSTATE_SCHEMA, reinstateCases, renderReinstateCase } from './lean-reinstatement-cases.mjs';
 
 const fixture = { id: 'test', steps: [{}] };
+
+test('reinstatement uses six independent bounded fixtures, including both refusals and the guarded audit', () => {
+  const cases = reinstateCases();
+  assert.deepEqual(cases, reinstateCases());
+  assert.equal(new Set(cases.map(c => c.id)).size, 6);
+  const sources = cases.map(f => renderReinstateCase(f).source);
+  assert.equal(new Set(sources).size, 6);
+  assert.ok(sources.some(s => s.includes('withdraw audit because finding;')));
+  assert.ok(sources.some(s => s.includes('on later reveal audit;') && s.includes('on clear reinstate')));
+  assert.ok(sources.some(s => s.includes('when false reinstate')));
+  assert.ok(sources.some(s => s.includes('qualified(1, receipt)') && s.includes('if(withdrawn(another)')));
+});
+
+function reinstateRecords() {
+  const empty = { evidence: [], caveats: [] };
+  const old = { evidence: ['report'], caveats: ['concern'] };
+  const current = { evidence: ['audit', 'report@2'], caveats: ['concern', 'limit_note'] };
+  const events = [1, 2, 3].map(sequence => {
+    const observations = ['report', 'finding', 'audit'];
+    const relations = [['concern', 'report'], ['withdrawn', 'report'], ['limit_note', 'audit']];
+    const reinstatements = [];
+    if (sequence > 1) {
+      observations.push('report@2');
+      relations.push(['concern', 'report@2']);
+      reinstatements.push({ occurrence: 'report@2', because: 'audit' });
+    }
+    const score = sequence === 3 ? 7 : 0;
+    const provenance = score ? current : empty;
+    const common = { sequence, source_id: 'case' };
+    const snapshot = { ...common, schema: 'caveat-reactive/0.1', observations, reinstatements,
+      effects: [], decision_journal: [], withdrawals: [{ evidence: 'report', because: 'finding' }],
+      commitments: [{ action: 'prior', retained: ['concern'] }],
+      relations: relations.map(([from, to]) => ({ relation: 'qualifies', from, to })),
+      commitment_bases: { prior: { value: 3, provenance: old } }, commitment_grounds: { prior: old },
+      values: { score }, qualified_values: { score: { value: score, provenance } }, value_grounds: { score: provenance } };
+    return { snapshot, view: { schema: 'caveat-reactive-view/0.1', sequence, effects: [], decision_journal: [] },
+      save: JSON.stringify({ ...common, schema: 'caveat-reactive-save/0.1' }),
+      outcome: { schema: 'caveat-dispatch/0.1', outcome: 'accepted', snapshot } };
+  });
+  return { events };
+}
+
+test('the reinstatement adapter sends only the seed and checks the successor and the following read', () => {
+  const raw = reinstateRecords();
+  const [f] = reinstateCases();
+  const request = reinstateRequest(f, raw.events[0]);
+  assert.deepEqual(request.before.caveats, ['concern', 'withdrawn']);
+  assert.deepEqual(request.before.auditCaveats, ['limit_note']);
+  assert.ok(!JSON.stringify(request).includes('report@2'));
+  assert.throws(() => reinstateRequest(f, raw.events[1]), InfrastructureFailure);
+  const after = reinstateRuntimeFrame(raw, f);
+  assert.deepEqual(after.prior, request.before.prior);
+  assert.deepEqual(after.caveats['report@2'], ['concern']);
+  assert.deepEqual(after.score.grounds.evidence, ['audit', 'report@2']);
+  const doc = { schema: REINSTATE_SCHEMA, id: f.id, after };
+  for (const code of ['withdrawn_reason', 'unobserved_evidence']) {
+    const outcome = { outcome: 'rejected', origin: 'evaluation', code };
+    assert.deepEqual(reinstateModelFrame({ ...doc, after: { ...after, outcome } }, f).outcome, outcome);
+  }
+  assert.throws(() => reinstateModelFrame({ ...doc, id: 'wrong' }, f), InfrastructureFailure);
+  assert.throws(() => reinstateModelFrame({ ...doc, after: { ...after, withdrawals: [{}] } }, f), InfrastructureFailure);
+  const lost = structuredClone(raw);
+  lost.events[1].snapshot.commitments[0].retained = [];
+  assert.throws(() => reinstateRuntimeFrame(lost, f), /retain concern/);
+  raw.events[1].outcome = { schema: 'caveat-dispatch/0.1', outcome: 'fatal' };
+  assert.throws(() => reinstateRuntimeFrame(raw, f), InfrastructureFailure);
+});
+
+test('the compiled reinstatement mutant must lose exactly the audit evidence and caveat in both channels', () => {
+  const rust = readFileSync(new URL('../runtime/src/reactive.rs', import.meta.url), 'utf8');
+  assert.notEqual(reinstateMutation(rust), rust);
+  for (const invalid of ['', rust + rust]) assert.throws(() => reinstateMutation(invalid), InfrastructureFailure);
+  const clean = reinstateRuntimeFrame(reinstateRecords(), reinstateCases()[0]);
+  const mutated = structuredClone(clean);
+  assert.throws(() => verifyReinstateMutation(clean, mutated), InfrastructureFailure);
+  mutated.score.grounds = { evidence: ['report@2'], caveats: ['concern'] };
+  assert.throws(() => verifyReinstateMutation(clean, mutated), InfrastructureFailure);
+  mutated.score.lineage = structuredClone(mutated.score.grounds);
+  assert.ok(verifyReinstateMutation(clean, mutated).path.startsWith('/score/'));
+  mutated.prior.basis.value = 4;
+  assert.throws(() => verifyReinstateMutation(clean, mutated), InfrastructureFailure);
+});
 function trace() {
   const frame = () => ({ outcome: { outcome: 'accepted' },
     states: Object.fromEntries(STATES.map(name => [name, { value: 0,

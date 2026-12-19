@@ -619,7 +619,6 @@ class _TryInputRecorder:
 
     def __init__(self) -> None:
         self._items: List[JsonObject] = []
-        self._next_seq: int = 0
         self._omitted: int = 0
         self._used_bytes: int = 0
         self._pending_inline_bytes: int = 0
@@ -638,22 +637,21 @@ class _TryInputRecorder:
 
     def record(self, entry: Mapping[str, Any]) -> None:
         self._pending_inline_bytes = 0
-        self._next_seq += 1
         if len(self._items) >= _MAX_RECORDED_EVENTS_PER_TRY:
             self._omitted += 1
             self._truncated = True
             return
-        recorded: JsonObject = {"seq": self._next_seq}
+        # A smaller call may still fit after an omission. Number retained entries.
+        recorded: JsonObject = {"seq": len(self._items) + 1}
         recorded.update(entry)
         entry_bytes = self._json_utf8_bytes(recorded) + (1 if self._items else 0)
         if self._used_bytes + entry_bytes > _MAX_RECORDED_BYTES_PER_TRY:
             self._omitted += 1
             self._truncated = True
             return
-        if (
-            entry.get("bytes_truncated")
-            or (isinstance(entry.get("request_body"), Mapping) and entry["request_body"].get("bytes_truncated"))
-            or (isinstance(entry.get("response_body"), Mapping) and entry["response_body"].get("bytes_truncated"))
+        # Outgoing request bytes are compared by length and digest.
+        if entry.get("bytes_truncated") or (
+            isinstance(entry.get("response_body"), Mapping) and entry["response_body"].get("bytes_truncated")
         ):
             self._truncated = True
         self._used_bytes += entry_bytes
@@ -664,8 +662,6 @@ class _TryInputRecorder:
         avail = max(0, _MAX_RECORDED_BYTES_PER_TRY - self._used_bytes - self._pending_inline_bytes - 512)
         take = min(n, _MAX_INLINE_BYTES_PER_CALL, avail)
         self._pending_inline_bytes += take
-        if take < n:
-            self._truncated = True
         return take
 
     def finish(self, meta: Mapping[str, Any]) -> JsonObject:

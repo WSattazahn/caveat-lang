@@ -587,6 +587,16 @@ impl ReactiveSession {
         for record in self.commitment_permissions.values() {
             pin(&record.grant, "permission");
         }
+        // Keep the first occurrence of the current confirmation through
+        // window rollover. Rebuilding from a save must find the same origin.
+        let mut origins = BTreeMap::new();
+        for base in self.once_evidence.iter() {
+            let origin = self.confirmation_origin(base);
+            if self.windows.contains(base) && origin != self.occurrence(base) {
+                pin(origin, "once confirmation origin");
+            }
+            origins.insert(base.as_str(), origin);
+        }
         for (commitment, reasons) in self.retention_reasons.iter() {
             for evidence in reasons.values() {
                 pin(evidence, "retention reason");
@@ -594,8 +604,9 @@ impl ReactiveSession {
                     let base = self
                         .record_parts(evidence)
                         .map_or(evidence.as_str(), |(base, _)| base);
-                    if self.once_evidence.contains(base)
-                        && self.occurrence(base) == evidence.as_str()
+                    if origins
+                        .get(base)
+                        .is_some_and(|origin| self.same_confirmation(base, origin, evidence))
                     {
                         pin(commitment, "once retention reason");
                     }

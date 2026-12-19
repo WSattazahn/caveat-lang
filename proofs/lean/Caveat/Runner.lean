@@ -452,6 +452,69 @@ def executeReopen (request : ReopenRequest) : Except String Json := do
   pure (Json.mkObj [("schema", toJson reopenSchema), ("id", toJson request.id), ("after", frame)])
 
 
+/-! Reinstatement: one occurrence of report, a plain commitment, and a
+following read. Neither the successor nor the expected outcome is supplied
+by the runtime. This fragment has no renewal, departure, or take-back. -/
+
+def reinstateSchema : String := "caveat-reinstatement/0.1"
+
+def parseWithdrawal (json : Json) : Except String Late.WithdrawalRecord := do
+  exactFields json ["evidence", "because"] []
+  pure ⟨← parseIdentifier (← json.getObjVal? "evidence") "withdrawal target",
+    ← parseIdentifier (← json.getObjVal? "because") "withdrawal reason"⟩
+
+def executeReinstate (json : Json) : Except String Json := do
+  exactFields json ["schema", "id", "before", "guard", "indirect"] []
+  let id ← (← json.getObjVal? "id").getStr?
+  let idChars := id.toList
+  unless 1 ≤ idChars.length && idChars.length ≤ 64 &&
+      ('a' ≤ idChars.head! && idChars.head! ≤ 'z') &&
+      idChars.all (fun c => ('a' ≤ c && c ≤ 'z') || ('0' ≤ c && c ≤ '9') || c == '-') do
+    throw "id requires lowercase ASCII letter followed by up to 63 lowercase letters, digits or hyphens"
+  let state ← json.getObjVal? "before"
+  exactFields state ["prior", "observations", "withdrawals", "caveats", "auditCaveats"] []
+  let prior ← parseCommitment (← state.getObjVal? "prior")
+  let observations ← parseIdentifiers (← state.getObjVal? "observations") 5 "observations"
+  let withdrawals ← (← arrayBetween (← state.getObjVal? "withdrawals") 0 2 "withdrawals").mapM parseWithdrawal
+  let caveats ← parseIdentifiers (← state.getObjVal? "caveats") 2 "target caveats"
+  let auditCaveats ← parseIdentifiers (← state.getObjVal? "auditCaveats") 2 "audit caveats"
+  let enabled ← (← json.getObjVal? "guard").getBool?
+  let indirect ← (← json.getObjVal? "indirect").getBool?
+  let before : Late.ReinstatementLedger :=
+    ⟨[("prior", prior)], observations, [⟨"report", caveats, none⟩], withdrawals, []⟩
+  let step := Late.reinstateStep before
+    ⟨"report", "report@2", "audit", caveats, Tracked.plain (if enabled then 1 else 0)⟩
+  let some after := resumeSession before step
+    | throw "unexpected fatal result in the reinstatement fragment"
+  let outcome ← match step with
+    | .accepted _ => pure (Json.mkObj [("outcome", toJson ("accepted" : String))])
+    | .rejected _ => pure (Json.mkObj [("outcome", toJson ("rejected" : String)),
+        ("origin", toJson step.origin), ("code", toJson step.code)])
+    | .fatal _ => throw "unexpected fatal reinstatement"
+  let some current := after.occurrences.getLast?
+    | throw "missing report occurrence"
+  let some frozen := after.commitments.lookup "prior"
+    | throw "missing prior commitment"
+  -- In the indirect fixture the report is the reason for another withdrawal.
+  -- Reading that predicate reads its reason. The receipt controls the audit
+  -- reveal, so it belongs to lineage alone.
+  let score := match current.reinstatedBecause with
+    | none => (Tracked.plain 7).qualify current.name current.caveats
+    | some reason =>
+        let value := Late.readReinstated (Tracked.plain 7) current.name reason current.caveats auditCaveats
+        if indirect then value.control ((Tracked.plain 1).qualify "receipt" []) else value
+  let frame := Json.mkObj [
+    ("outcome", outcome), ("prior", commitmentJson frozen),
+    ("observations", toJson after.observations),
+    ("withdrawals", toJson (after.withdrawals.map fun w =>
+      Json.mkObj [("evidence", toJson w.evidence), ("because", toJson w.because)])),
+    ("caveats", Json.mkObj (after.occurrences.map fun o =>
+      (o.name, toJson o.caveats.eraseDups.mergeSort))),
+    ("reinstatements", toJson (after.reinstatements.map fun r =>
+      Json.mkObj [("occurrence", toJson r.1), ("because", toJson r.2)])),
+    ("score", trackedJson score)]
+  pure (Json.mkObj [("schema", toJson reinstateSchema), ("id", toJson id), ("after", frame)])
+
 /-! ## Caveat Sources histories -/
 
 def sourcesSchema : String := "caveat-sources/0.1"
@@ -563,6 +626,7 @@ def process (input : String) : Except String Json := do
   | .ok (.str name) =>
       if name == lateSchema then executeLate (← parseLateRequest json)
       else if name == reopenSchema then executeReopen (← parseReopenRequest json)
+      else if name == reinstateSchema then executeReinstate json
       else if name == sourcesSchema then executeSources (← parseSourcesRequest json)
       else execute (← parseRequest json)
   | _ => execute (← parseRequest json)

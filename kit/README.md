@@ -248,6 +248,12 @@ of the session before it), and 2 when the program or the events file cannot be
 used. From code, `explain(snapshot, events)` in `caveat-lang/explain` returns
 the same report as data, and `formatExplanation` renders it as text.
 
+From 1.9, when supplying a trace with event effects, pass the snapshot
+from just before the trace as `explain(snapshot, events, { initialSnapshot })`.
+This lets the report distinguish a new observation from a later stance added
+to evidence already observed by a declaration or before a restore. The CLI
+and MCP bridge supply this snapshot automatically.
+
 A decision keeps the caveats it was made with. `--later-caveats` (from 1.5;
 from code, `explain(snapshot, events, { laterCaveats: true })`) compares that
 record with the live qualifications on its grounds. For each grounds

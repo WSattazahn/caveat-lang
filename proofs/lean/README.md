@@ -4,7 +4,8 @@ This pinned rc.9 verification project contains core dependency and outcome
 proofs plus a narrow executable branch, guard, and citation comparison model.
 Since rc.13 it also models one late-qualification step over recorded
 commitments, since rc.15 one reopening step, and since 1.2 the Caveat Sources
-invariant over whole event histories. The runner executes the same constructors covered by the proofs.
+invariant over whole event histories. Reinstatement 0.1 adds a first
+reinstatement and a subsequent read. The runner executes the same constructors covered by the proofs.
 Its accepted fragments are small and explicit; they are not a model of the
 complete CAVEAT language.
 
@@ -304,6 +305,40 @@ no marked occurrence (`take_back_ignores_unrelated_value`). The witness
 value loses `doubted`, the commitment keeps `{ea; ca}`. Renewal, retirement,
 departure, kept caveats and the save are not modeled, and the take-back has
 no runner schema or conformance cases.
+
+### Reinstatement and the following read
+
+[Late.lean](Caveat/Late.lean) models a single `reinstate` with a proposed
+successor name, a reason, the target's current caveats and a guard. Its
+`reinstateStep` leaves existing commitments and withdrawals in place.
+`readReinstated` adds both the new occurrence and the audit that restored
+it to lineage and grounds.
+
+The [six fixtures](../../scripts/lean-reinstatement-cases.mjs) compare the
+first reinstatement of `report` and a following read. The runner accepts
+`caveat-reinstatement/0.1` with `id`, `guard`, `indirect` and `before`.
+Only the seed supplies `before` — the commitment `prior`, observed names,
+withdrawals and the direct caveats on `report` and `audit`. The runner fixes
+the successor at `report@2`. It predicts acceptance, a skipped or redundant
+step, or refusal for a missing or withdrawn audit. The comparison checks
+the frozen basis and grounds, observation order, withdrawal and
+reinstatement records (names and reasons), caveats on the old and new
+occurrences, and the following value with both provenance channels.
+The runtime adapter also checks that the one prior commitment still
+retains `concern` after the attempted reinstatement.
+
+One fixture reads the reinstated report as the reason for withdrawing
+another observation. The model uses `Tracked.control` to put the receipt
+guarding the audit in lineage alone. This tests the runtime's predicate
+read against that particular expectation. A separate compiled Rust mutant
+must lose only the audit and its caveat in both channels. Use
+`npm run verify:lean-conformance -- --case reinstate-guarded-audit` for
+the predicate case, or omit the case selector to include the mutant.
+
+These fixtures assume neutral reveals and one directly added caveat.
+General name allocation, take-backs, renewal windows, retention permissions
+and save encoding remain outside this model. Each runtime independently
+restores every prefix and checks its continuation.
 
 ## Reopening keeps what a commitment retained and records its cause
 

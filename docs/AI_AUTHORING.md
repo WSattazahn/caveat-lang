@@ -884,6 +884,11 @@ withdrawing `REASON` later taints values and decisions resting on the reinstated
 occurrence (`reinstated(EVIDENCE)` asks whether the current occurrence came from
 a reinstatement; [Reinstatement 0.1](../spec/caveat-reinstatement-0.1.md)).
 
+Reinstating a confirmation preserves its prior use. If an action already
+spent `user_ok`, another `because once user_ok` still fails. For a new
+confirmation, declare the evidence renewable and send a fresh event that
+runs `renew user_ok` and `reveal user_ok`.
+
 ## Record "not ready" with its reasons
 
 A gate whose honest answer is "not ready" can keep that answer with its

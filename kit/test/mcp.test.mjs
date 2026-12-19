@@ -452,6 +452,58 @@ on decide commit d because enough using qualified(1, early);
   } finally { assert.equal(await client.close(), 0); }
 });
 
+test('MCP adding a stance after restore never transfers the first observation to another agent', async () => {
+  const source = `agent alice sends publish, drop, clear;
+agent bob sends stance;
+claim good;
+evidence doc from "report";
+evidence finding from "finding";
+evidence audit from "audit";
+event publish;
+event drop;
+event clear;
+event stance;
+on publish reveal doc;
+on drop reveal finding;
+on drop withdraw doc because finding;
+on clear reveal audit;
+on clear reinstate doc because audit;
+on stance reveal doc supports good;
+`;
+  const client = connection();
+  try {
+    await client.initialize();
+    let id = 0;
+    const step = async (events, args = {}) => {
+      client.send(call(++id, 'caveat_dispatch', { source, events, brief: true, ...args }));
+      const result = (await client.wait(id)).result.structuredContent;
+      assert.equal(result.exitCode, 0, JSON.stringify(result));
+      return result.report;
+    };
+    const later = { event: 'stance', agent: 'bob' };
+    for (const names of [['publish'], ['publish', 'drop', 'clear']]) {
+      const events = names.map(event => ({ event, agent: 'alice' }));
+      const whole = await step([...events, later]);
+      const { save } = await step(events);
+      const split = await step([later], { save, currentOnly: true });
+      assert.equal(whole.save, split.save);
+      const row = report => report.evidence.find(e => e.relation === 'supports');
+      assert.equal(row(whole).agent, 'alice');
+      if (names.length === 1) {
+        assert.deepEqual(row(split), { id: 'doc', relation: 'supports', claim: 'good' });
+      } else {
+        assert.deepEqual(row(split), row(whole));
+        assert.deepEqual(row(split), {
+          id: 'doc@2', relation: 'supports', claim: 'good', sequence: 3, event: 'clear', agent: 'alice',
+          reinstated: { because: 'audit', sequence: 3, event: 'clear', agent: 'alice' },
+        });
+        const resumed = await step([], { save: split.save });
+        assert.deepEqual(row(resumed), row(whole));
+      }
+    }
+  } finally { assert.equal(await client.close(), 0); }
+});
+
 test('caveat_dispatch takes a module binding reading over MCP and returns a save that names it (D094)', async () => {
   const fixture = name => readFileSync(new URL(`../../runtime/tests/fixtures/module-bindings/${name}`, import.meta.url), 'utf8');
   const collision = fixture('collision.bundle');

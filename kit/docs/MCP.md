@@ -150,16 +150,18 @@ was restored) and `save`. Its `events` list only this call's events. With
 `outcome.schema`, accepted event outcomes, empty or `null` defaults and
 `lineage` equal to `grounds`, preserves the first observing event (`event`,
 `sequence`, and `agent` when present) per evidence ID on `evidence[]` whenever
-known from the snapshot or this call's events (matching `observed_by`, not every
-observation; without repeating payloads, and omitted rather than invented for
-`reveal`ed evidence from before a restored save), and attaches each reading's
-`note` (when present) on `evidence[].note`;
-`currentOnly: true` (requiring `brief: true`) also prunes
-superseded revisions untouched by this call and unreferenced evidence, adding
-`total_revisions` and `total_evidence` when pruned. In the full report, for a
-reading observed in an earlier call, `observed_by` names the reading with
-`event`, `payload` and `sequence` set to `null`, since the report lists only
-this call's events; its grounds, caveats and withdrawals are kept.
+known from the snapshot or this call's events, and attaches each reading's
+`note` (when present) on `evidence[].note`. It omits the observer when a
+declaration or an earlier call already established the observation and the
+snapshot lacks its event. A later `reveal` adding a stance does not supply
+the missing observer. A reinstatement records its own event and sender
+(if named), so the brief report can still show them after restore.
+`currentOnly: true` (requiring `brief: true`) keeps evidence whose stance
+changed in this call and prunes untouched superseded revisions and
+unreferenced evidence, adding `total_revisions` and `total_evidence` when
+pruned. For evidence first observed in an earlier call, the full report's
+`observed_by` entry sets `event`, `payload` and `sequence` to `null` because
+only this call's events are listed. Grounds, caveats and withdrawals remain.
 The departure archive is not part of a save (Departure 0.1), so archive history
 covers only this call.
 

@@ -57,6 +57,19 @@ records and must be caught. Reopening has the same structure in
 [Reopen.lean](../proofs/lean/Caveat/Reopen.lean): records and retained caveats
 are preserved, and the cause is appended to the journal.
 
+### Reinstatement and a later read
+
+The [reinstatement comparison](../scripts/lean-reinstatement-cases.mjs)
+uses the runtime state before a first reinstatement. Six cases cover an
+inherited caveat, a guarded audit used through another withdrawal, a live
+target, a skipped rule and both audit refusals. The Lean runner predicts
+the outcome, the old commitment's basis and grounds, the held occurrences
+and their caveats, the withdrawal and reinstatement reasons, and a later
+read's provenance. A compiled mutant must lose exactly the audit and its
+caveat from both provenance channels. The fragment fixes the next name
+and supplies the current caveats. See the
+[model boundaries](../proofs/lean/README.md#reinstatement-and-the-following-read).
+
 ### The Caveat Sources invariant, precisely
 
 [Sources.lean](../proofs/lean/Caveat/Sources.lean) keeps each caveat's routes

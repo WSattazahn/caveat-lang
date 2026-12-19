@@ -979,3 +979,201 @@ bind status.b = "reopened" when reopened(approval_b);
         }
     }
 }
+
+#[test]
+fn nested_withdrawal_keeps_audit_control_out_of_grounds_but_in_lineage() {
+    let source = r#"
+evidence receipt from "receipt";
+evidence a from "audit";
+evidence p from "report";
+evidence q from "another";
+evidence w from "finding";
+state by_guard = 0;
+decisions permit limit 2;
+event go;
+on go reveal receipt;
+on go when qualified(1,receipt) > 0 reveal a;
+on go reveal p;
+on go reveal q;
+on go reveal w;
+on go withdraw p because w;
+on go reinstate p because a;
+on go withdraw q because p;
+on go when withdrawn(q) set by_guard = 1;
+on go commit permit because enough using if(withdrawn(q),1,0);
+"#;
+    let mut session = ReactiveSession::from_source(source).unwrap();
+    dispatch(&mut session, "go");
+    let snap = session.snapshot();
+    let lineage = &snap.commitment_bases["permit@1"].provenance;
+    assert_eq!(lineage, &snap.qualified_values["by_guard"].provenance);
+    assert!(lineage.evidence.contains("receipt"));
+    let grounds = &snap.commitment_grounds["permit@1"].evidence;
+    assert!(grounds.contains("a") && grounds.contains("p@2"));
+    assert!(!grounds.contains("receipt"));
+    assert_save_restore_roundtrip(source, &session);
+}
+
+#[test]
+fn a_later_guarded_stance_can_influence_the_reinstated_predicate() {
+    let program = r#"
+claim c;
+evidence receipt from "receipt";
+evidence a from "audit";
+evidence p from "report";
+evidence w from "finding";
+state yes = 0;
+event go;
+on go reveal receipt;
+on go reveal a;
+on go reveal p;
+on go reveal w;
+on go withdraw p because w;
+on go reinstate p because a;
+on go when qualified(1,receipt)>0 reveal p supports c;
+on go set yes = if(reinstated(p),1,0);
+evidence unrelated from "unrelated";
+event later;
+on go reveal unrelated;
+on later set yes = if(reinstated(p), 2, 0);
+"#;
+    for extra in ["", "renewable p limit 8;"] {
+        let source = format!("{program}{extra}");
+        let mut session = ReactiveSession::from_source(&source).unwrap();
+        dispatch(&mut session, "go");
+        let snap = session.snapshot();
+        assert!(snap.qualified_values["yes"]
+            .provenance
+            .evidence
+            .contains("receipt"));
+        assert!(!snap.value_grounds["yes"].evidence.contains("receipt"));
+        assert!(snap.value_grounds["yes"].evidence.contains("a"));
+        let saved = session.save_json().unwrap();
+        let mut tampered: Value = serde_json::from_str(&saved).unwrap();
+        let lineage = tampered["states"]["yes"]["lineage"]["evidence"]
+            .as_array_mut()
+            .unwrap();
+        *lineage.iter_mut().find(|e| **e == "receipt").unwrap() = "unrelated".into();
+        assert!(ReactiveSession::restore_json(&source, &tampered.to_string()).is_err());
+        for serialized in [saved, session.save_compact_json().unwrap()] {
+            let mut restored = ReactiveSession::restore_json(&source, &serialized).unwrap();
+            assert_eq!(restored.snapshot(), snap);
+            dispatch(&mut restored, "later");
+            assert_eq!(restored.snapshot().values["yes"], 2.);
+        }
+    }
+}
+
+#[test]
+fn duplicate_declared_stances_are_copied_once_per_distinct_relation() {
+    let source = r#"
+claim c;
+claim d;
+evidence p from "p";
+p supports c;
+p opposes c;
+p supports d;
+p supports c;
+evidence w from "w";
+evidence a from "a";
+event cycle;
+on cycle reveal w;
+on cycle withdraw p because w;
+on cycle reveal a;
+on cycle reinstate p because a;
+"#;
+    let mut session = ReactiveSession::from_source(source).unwrap();
+    dispatch(&mut session, "cycle");
+    let snap = session.snapshot();
+    let stances: Vec<_> = snap
+        .relations
+        .iter()
+        .filter(|r| r.from == "p@2")
+        .map(|r| (r.relation.as_str(), r.to.as_str()))
+        .collect();
+    assert_eq!(
+        stances,
+        [("supports", "c"), ("opposes", "c"), ("supports", "d")]
+    );
+    assert_save_restore_roundtrip(source, &session);
+}
+
+#[test]
+fn only_a_fresh_confirmation_can_replenish_a_spent_reason() {
+    let program = r#"
+evidence user_ok from "confirmation";
+evidence finding from "withdrawal";
+evidence audit from "audit";
+caveat k consequence material;
+caveat other consequence low;
+decisions d window 1;
+journal window 2;
+event confirm;
+event use_it;
+event advance;
+event clear;
+on confirm reveal user_ok;
+on clear reveal finding;
+on clear withdraw user_ok because finding;
+on clear reveal audit;
+on clear reinstate user_ok because audit;
+on use_it when committed(d) and not reopened(d) reopen d because audit;
+on use_it commit d because enough using 1 retaining k because once user_ok, other because once user_ok;
+on advance when committed(d) and not reopened(d) reopen d because audit;
+on advance commit d because enough using 1;
+"#;
+    for declaration in [
+        "",
+        "renewable user_ok limit 16;",
+        "renewable user_ok window 1;",
+    ] {
+        let renewable = !declaration.is_empty();
+        let mut source = format!("{program}{declaration}");
+        if renewable {
+            source.push_str("event fresh; on fresh renew user_ok; on fresh reveal user_ok;");
+        }
+        let mut session = ReactiveSession::from_source(&source).unwrap();
+        dispatch(&mut session, "confirm");
+        if renewable {
+            dispatch(&mut session, "fresh");
+        }
+        // Reinstating an unspent confirmation preserves its one use.
+        dispatch(&mut session, "clear");
+        dispatch(&mut session, "use_it");
+        let spent = if renewable { "user_ok@3" } else { "user_ok@2" };
+        for event in ["clear", "clear", "advance", "advance", "advance"] {
+            dispatch(&mut session, event);
+        }
+        let snap = session.snapshot();
+        assert_eq!(snap.retention_reasons["d@1"]["k"], spent);
+        if declaration.ends_with("window 1;") {
+            assert!(!snap.renewals["user_ok"]
+                .occurrences
+                .iter()
+                .any(|n| n.as_str() == "user_ok@4"));
+        }
+        for saved in [
+            session.save_json().unwrap(),
+            session.save_compact_json().unwrap(),
+        ] {
+            let mut restored = ReactiveSession::restore_json(&source, &saved).unwrap();
+            assert_eq!(restored.snapshot(), snap);
+            let result = restored.dispatch_outcome_json("use_it", "{}").unwrap();
+            assert!(matches!(
+                result.result,
+                DispatchResult::Rejected {
+                    origin: RejectionOrigin::Evaluation,
+                    code: RejectionCode::ReasonSpent,
+                    ..
+                }
+            ));
+            assert_eq!(restored.snapshot(), snap, "reopen must also roll back");
+            if renewable {
+                dispatch(&mut restored, "fresh");
+                assert!(!restored.snapshot().retention_reasons.contains_key("d@1"));
+                dispatch(&mut restored, "use_it");
+                assert_save_restore_roundtrip(&source, &restored);
+            }
+        }
+    }
+}

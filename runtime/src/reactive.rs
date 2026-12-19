@@ -8658,30 +8658,15 @@ impl ReactiveSession {
                     self.freeze_observation(&mut guard);
                     self.observation_qualifications.insert(name.clone(), guard);
                 }
-                let previous_occurrence = self
-                    .once_evidence
-                    .contains(evidence)
-                    .then(|| self.occurrence(evidence).to_string());
+                // Only a new observation ends the previous confirmation.
+                if self.windowed() && self.once_evidence.contains(evidence) {
+                    self.release_confirmation(evidence);
+                }
                 Arc::make_mut(&mut self.renewals)
                     .get_mut(evidence)
                     .expect("validated renewable evidence")
                     .occurrences
                     .push(Name::from(&name));
-                if let Some(previous) = previous_occurrence {
-                    let spent = self
-                        .retention_reasons
-                        .iter()
-                        .flat_map(|(commitment, reasons)| {
-                            reasons
-                                .values()
-                                .filter(|occurrence| occurrence.as_str() == previous)
-                                .map(|_| commitment.clone())
-                        })
-                        .collect::<Vec<_>>();
-                    for commitment in spent {
-                        self.release_pin(&commitment);
-                    }
-                }
                 self.effects.push(EffectReport::Renew {
                     evidence: evidence.clone(),
                     occurrence: name,
@@ -8978,13 +8963,13 @@ impl ReactiveSession {
                 // A `once` reason backs one commitment: none the session holds
                 // may have it as a reason already. See
                 // spec/caveat-untrusted-sources-0.1.md.
-                for (caveat, ..) in reasons.iter().filter(|(.., once)| *once) {
+                for (caveat, evidence, ..) in reasons.iter().filter(|(.., once)| *once) {
                     let occurrence = &retention[caveat];
-                    if let Some((by, _)) = self
-                        .retention_reasons
-                        .iter()
-                        .find(|(_, held)| held.values().any(|reason| reason == occurrence))
-                    {
+                    let origin = self.confirmation_origin(evidence);
+                    if let Some((by, _)) = self.retention_reasons.iter().find(|(_, held)| {
+                        held.values()
+                            .any(|reason| self.same_confirmation(evidence, origin, reason))
+                    }) {
                         return Err(DispatchFailure::rejected(
                             RejectionOrigin::Evaluation,
                             RejectionCode::ReasonSpent,
@@ -9117,8 +9102,8 @@ impl ReactiveSession {
                 if !retention.is_empty() {
                     // Pinned like a permission's grant: the record outlives
                     // the revision's turn as current. A commitment spending
-                    // the current occurrence of a `once` evidence also pins
-                    // itself while that occurrence stays current
+                    // a confirmation used with `once` also pins itself until
+                    // a genuine renewal, including across reinstatements
                     // (spec/caveat-decision-windows-0.1.md).
                     for evidence in retention.values() {
                         self.add_pin(evidence);
@@ -10388,6 +10373,66 @@ impl ReactiveSession {
         Ok(())
     }
 
+    /// The first occurrence of this confirmation. Reinstatement stands
+    /// behind the same observation; only a real renewal starts another.
+    /// For windowed evidence the first reinstatement pins that origin, so
+    /// intermediate occurrences can depart without changing the answer.
+    fn confirmation_origin<'a>(&'a self, evidence: &'a str) -> &'a str {
+        let Some(renewal) = self.renewals.get(evidence) else {
+            return evidence;
+        };
+        let current = self.occurrence(evidence);
+        if self.reinstatements.reason_of(current).is_none() {
+            return current;
+        }
+        let reinstated: HashSet<_> = self
+            .reinstatements
+            .iter()
+            .filter(|r| r.evidence == evidence)
+            .map(|r| r.occurrence.as_str())
+            .collect();
+        renewal
+            .occurrences
+            .iter()
+            .rev()
+            .map(Name::as_str)
+            .find(|name| !reinstated.contains(name))
+            .unwrap_or(evidence)
+    }
+
+    // Called with the current observation's origin and a held reason.
+    // Respect literal declarations such as `p@2` (D102).
+    fn same_confirmation(&self, evidence: &str, origin: &str, reason: &str) -> bool {
+        if reason == origin {
+            return true;
+        }
+        if !self.reinstatable_evidence.contains(evidence) {
+            return false;
+        }
+        let first = self.record_parts(origin).map_or(1, |(_, n)| n);
+        self.record_parts(reason)
+            .is_some_and(|(base, n)| base == evidence && n > first)
+    }
+
+    fn release_confirmation(&mut self, evidence: &str) {
+        let origin = self.confirmation_origin(evidence).to_owned();
+        let mut spent = Vec::new();
+        for (commitment, reasons) in self.retention_reasons.iter() {
+            for reason in reasons.values() {
+                if self.same_confirmation(evidence, &origin, reason) {
+                    // One pin per retained caveat, even on a shared reason.
+                    spent.push(commitment.clone());
+                }
+            }
+        }
+        for commitment in spent {
+            self.release_pin(&commitment);
+        }
+        if self.windows.contains(evidence) && origin != self.occurrence(evidence) {
+            self.release_pin(&origin);
+        }
+    }
+
     /// Reinstate withdrawn evidence by creating a new occurrence carrying the
     /// withdrawn occurrence's stance and live non-`withdrawn` caveats, grounded
     /// on `because`. Kept out of `apply_effect`'s stack frame so deep procedure
@@ -10450,12 +10495,15 @@ impl ReactiveSession {
             self.retire_oldest(evidence);
         }
         let old_id = self.symbols[&target];
-        let stances = self
-            .graph
-            .stance(old_id)
-            .iter()
-            .map(|link| (link.relation, link.other))
-            .collect::<Vec<_>>();
+        // Repeated declarations are legal. A generated occurrence has
+        // only one live edge for each distinct stance, in original order.
+        let mut stances = Vec::new();
+        let mut seen = HashSet::default();
+        for link in self.graph.stance(old_id) {
+            if seen.insert((link.relation as u8, link.other)) {
+                stances.push((link.relation, link.other));
+            }
+        }
         let withdrawn_id = self.symbols.get(WITHDRAWN).copied();
         let mut inherited_caveats = Vec::new();
         for link in self.graph.qualifiers(old_id) {
@@ -10496,8 +10544,13 @@ impl ReactiveSession {
         self.freeze_observation(&mut observation);
         self.observation_qualifications
             .insert(name.clone(), observation);
-        let previous_occurrence = self.once_evidence.contains(evidence).then_some(target);
         if renewable {
+            if self.windows.contains(evidence)
+                && self.once_evidence.contains(evidence)
+                && self.reinstatements.reason_of(&target).is_none()
+            {
+                self.add_pin(&target);
+            }
             Arc::make_mut(&mut self.renewals)
                 .get_mut(evidence)
                 .expect("validated renewable evidence")
@@ -10517,21 +10570,6 @@ impl ReactiveSession {
             Arc::make_mut(&mut self.reinstatement_reasons).insert(name.clone(), reason.clone());
         }
         self.push_reinstatement(record);
-        if let Some(previous) = previous_occurrence {
-            let spent = self
-                .retention_reasons
-                .iter()
-                .flat_map(|(commitment, reasons)| {
-                    reasons
-                        .values()
-                        .filter(|occurrence| occurrence.as_str() == previous)
-                        .map(|_| commitment.clone())
-                })
-                .collect::<Vec<_>>();
-            for commitment in spent {
-                self.release_pin(&commitment);
-            }
-        }
         self.effects.push(EffectReport::Reinstate {
             evidence: evidence.to_string(),
             occurrence: name,
@@ -13610,19 +13648,8 @@ impl SessionEvalDual<'_> {
                 Some(withdrawal) => {
                     let core = self.session.qualify_core(&withdrawal.because, &[])?;
                     let mut lin = core.clone();
-                    if let Some(obs) = self
-                        .session
-                        .observation_qualifications
-                        .get(&withdrawal.because)
-                    {
-                        lin.merge(obs)?;
-                    }
-                    if let Some(dep) = self
-                        .session
-                        .predicate_dependency("observed", &withdrawal.because)
-                    {
-                        lin.merge(dep)?;
-                    }
+                    self.session
+                        .merge_observation_lineage(&withdrawal.because, &mut lin)?;
                     (true, core, lin)
                 }
             };

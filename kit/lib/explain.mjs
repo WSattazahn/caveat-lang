@@ -135,15 +135,26 @@ function sourceAt(snapshot) {
 
 // The accepted event that first observed each occurrence (issue #199), from
 // the effects the runtime reported for it: a `reveal` names the evidence
-// occurrence it observed, and a `sample` the reading it recorded. Only events
-// that carry their `sequence` and `effects` count; null when none does.
-function observers(events) {
+// occurrence it observed, a `sample` the reading it recorded, and a
+// `reinstate` the new occurrence. Only events that carry their `sequence`
+// and `effects` count; null when none does.
+function observers(events, initialSnapshot, reinstatements, changedStances, sinceSequence) {
   if (!events.some(entry => Array.isArray(entry.effects))) return null;
+  const prior = new Set(initialSnapshot?.observations);
+  for (const { from, relation } of initialSnapshot?.relations ?? []) {
+    if (relation === 'supports' || relation === 'opposes') prior.add(from);
+  }
   const found = new Map();
   for (const entry of events) {
     if (entry.outcome?.outcome !== 'accepted' || !Array.isArray(entry.effects) || !Number.isSafeInteger(entry.sequence)) continue;
     for (const effect of entry.effects) {
       const id = effect.kind === 'reveal' ? effect.evidence : effect.kind === 'sample' ? effect.id : effect.kind === 'reinstate' ? effect.occurrence : null;
+      if (effect.kind === 'reveal') {
+        // A later stance still changed in this step. Its sender did not
+        // first observe an existing or reinstated occurrence.
+        if (changedStances && entry.sequence >= sinceSequence) changedStances.add(id);
+        if (prior.has(id) || reinstatements.has(id)) continue;
+      }
       if (typeof id === 'string' && !found.has(id)) found.set(id, { sequence: entry.sequence, event: entry.event, ...agentOf(entry), payload: entry.payload ?? {} });
     }
   }
@@ -160,6 +171,7 @@ const by = item => (typeof item?.agent === 'string' ? ` by ${item.agent}` : '');
 
 export function explain(snapshot, events = [], {
   archive = [],
+  initialSnapshot,
   laterCaveats = false,
   lineageNotes = false,
   brief = false,
@@ -167,7 +179,6 @@ export function explain(snapshot, events = [], {
   sinceSequence = undefined,
 } = {}) {
   if (currentOnly && !brief) throw new Error('currentOnly requires brief: true');
-  const observedBy = observers(events);
   const qualifiedBy = caveatsByEvidence(snapshot);
   const takenBackBy = takeBacksByEvidence(snapshot);
   const held = heldRecords(snapshot);
@@ -184,6 +195,8 @@ export function explain(snapshot, events = [], {
     const n = at > 0 ? Number(item.occurrence.slice(at + 1)) : 0;
     if (Number.isSafeInteger(n) && n >= 2) reinstatedAs.set(n === 2 ? item.evidence : `${item.evidence}@${n - 1}`, item.occurrence);
   }
+  const changedStances = currentOnly && Number.isSafeInteger(sinceSequence) ? new Set() : undefined;
+  const observedBy = observers(events, initialSnapshot, reinstatements, changedStances, sinceSequence);
   // Retired records of windowed histories (spec/caveat-windows-0.1.md): shown
   // as they were, with the sequence at which they retired.
   const retired = snapshot.retired ?? {};
@@ -326,7 +339,7 @@ export function explain(snapshot, events = [], {
   for (const [id, occurrence] of readings) {
     if (occurrence?.note !== undefined && occurrence?.note !== null) notes.set(id, occurrence.note);
   }
-  return briefExplanation(report, { currentOnly, sinceSequence, notes, ...(observedBy ? { observed: observedBy } : {}) });
+  return projectBrief(report, { currentOnly, sinceSequence, notes, observed: observedBy }, changedStances);
 }
 
 const jsonEqual = (left, right) => JSON.stringify(left) === JSON.stringify(right);
@@ -356,10 +369,10 @@ function compactOutcome(outcome) {
   return out;
 }
 
-function noteLookup(notes) {
-  if (!notes) return () => undefined;
-  if (notes instanceof Map) return id => (notes.has(id) ? notes.get(id) : undefined);
-  return id => (Object.hasOwn(notes, id) ? notes[id] : undefined);
+function lookupById(records) {
+  if (!records || typeof records !== 'object') return () => undefined;
+  if (records instanceof Map) return id => records.get(id);
+  return id => (Object.hasOwn(records, id) ? records[id] : undefined);
 }
 
 function observerLookup(observed, report) {
@@ -374,11 +387,7 @@ function observerLookup(observed, report) {
       }
     }
   }
-  const fromOption = observed instanceof Map
-    ? id => (observed.has(id) ? observed.get(id) : undefined)
-    : observed && typeof observed === 'object'
-      ? id => (Object.hasOwn(observed, id) ? observed[id] : undefined)
-      : () => undefined;
+  const fromOption = lookupById(observed);
   return id => {
     const direct = fromOption(id);
     if (direct && Number.isSafeInteger(direct.sequence) && typeof direct.event === 'string') return direct;
@@ -398,12 +407,16 @@ function observerLookup(observed, report) {
  * revision (plus any revision changed at or after `sinceSequence`) and the
  * transitively referenced evidence.
  */
-export function briefExplanation(report, {
+export function briefExplanation(report, options) {
+  return projectBrief(report, options);
+}
+
+function projectBrief(report, {
   currentOnly = false,
   sinceSequence = undefined,
   notes = undefined,
   observed = undefined,
-} = {}) {
+} = {}, changedStances) {
   const topSourceSha = report.source?.sha256 ?? null;
   const hasSince = Number.isSafeInteger(sinceSequence);
   const out = {
@@ -480,7 +493,7 @@ export function briefExplanation(report, {
     return item;
   });
 
-  const getNote = noteLookup(notes);
+  const getNote = lookupById(notes);
   const getObserver = observerLookup(observed, report);
   const allEvidence = (report.evidence ?? []).map(entry => {
     const item = { id: entry.id };
@@ -493,7 +506,7 @@ export function briefExplanation(report, {
     if (note !== undefined && note !== null) item.note = note;
     const needsObserver = (entry.sequence === null || entry.sequence === undefined)
       && (entry.event === null || entry.event === undefined);
-    const obs = needsObserver ? getObserver(entry.id) : undefined;
+    const obs = needsObserver ? (entry.reinstated ?? getObserver(entry.id)) : undefined;
     const sequence = entry.sequence ?? obs?.sequence ?? null;
     const event = entry.event ?? obs?.event ?? null;
     if (sequence !== null && sequence !== undefined) item.sequence = sequence;
@@ -519,7 +532,7 @@ export function briefExplanation(report, {
   });
 
   if (currentOnly) {
-    const kept = new Set();
+    const kept = new Set(changedStances);
     const addProv = value => {
       if (!value) return;
       if (Array.isArray(value)) for (const id of value) kept.add(id);
