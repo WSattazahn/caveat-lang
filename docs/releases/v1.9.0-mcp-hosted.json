@@ -1,0 +1,266 @@
+{
+  "status": "verified",
+  "version": "1.9.0",
+  "transport": "streamable-http",
+  "target": "https://caveat-mcp.waltersattazahn.workers.dev/mcp",
+  "deployedFrom": "0a3ace66dcd1f6dac9e6e4909bc361c20e2f4850",
+  "startedAt": "2026-12-19T20:40:28.924Z",
+  "finishedAt": "2026-12-19T20:40:29.896Z",
+  "requests": 20,
+  "toolCalls": 16,
+  "passed": true,
+  "runtimeRevision": "70037b6345c710d359b69347f0e971351a8e7ebb",
+  "reactiveWasmSha256": "3f81e6b21ebc2704beacd31c9838ea593f1d8c81d29f03a582787c805d59069a",
+  "protocols": [
+    "2025-11-25",
+    "2026-07-28"
+  ],
+  "tools": [
+    "caveat_validate",
+    "caveat_check",
+    "caveat_test",
+    "caveat_explain",
+    "caveat_dependents",
+    "caveat_dispatch",
+    "caveat_find"
+  ],
+  "scenariosPassed": 2,
+  "museum": {
+    "loan": "reopened",
+    "cleaning": "in force",
+    "saveRestored": true
+  },
+  "evidenceTrigger": {
+    "display": "reopened once",
+    "grounds": "original",
+    "catalog": "in force"
+  },
+  "reinstatement": {
+    "original": "inspection",
+    "reinstatedAs": "inspection@2",
+    "because": "audit",
+    "current": "display@2",
+    "grounds": [
+      "audit",
+      "inspection@2"
+    ],
+    "caveats": [
+      "low_light"
+    ],
+    "brief": true,
+    "currentOnly": true,
+    "fullHistoryRestored": true
+  },
+  "calls": [
+    {
+      "id": 1,
+      "at": "2026-12-19T20:40:28.924Z",
+      "method": "initialize",
+      "label": "initialize",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 2,
+      "at": "2026-12-19T20:40:29.047Z",
+      "method": "server/discover",
+      "label": "server/discover",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 3,
+      "at": "2026-12-19T20:40:29.072Z",
+      "method": "tools/list",
+      "label": "tools/list",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 4,
+      "at": "2026-12-19T20:40:29.102Z",
+      "method": "tools/list",
+      "label": "tools/list",
+      "scenario": "stateless",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 5,
+      "at": "2026-12-19T20:40:29.152Z",
+      "method": "tools/call",
+      "label": "caveat_validate",
+      "scenario": "museum",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 6,
+      "at": "2026-12-19T20:40:29.226Z",
+      "method": "tools/call",
+      "label": "caveat_check",
+      "scenario": "museum",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 7,
+      "at": "2026-12-19T20:40:29.280Z",
+      "method": "tools/call",
+      "label": "caveat_explain",
+      "scenario": "museum-before",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 8,
+      "at": "2026-12-19T20:40:29.342Z",
+      "method": "tools/call",
+      "label": "caveat_explain",
+      "scenario": "museum-after",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 9,
+      "at": "2026-12-19T20:40:29.396Z",
+      "method": "tools/call",
+      "label": "caveat_dependents",
+      "scenario": "museum",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 10,
+      "at": "2026-12-19T20:40:29.428Z",
+      "method": "tools/call",
+      "label": "caveat_dispatch",
+      "scenario": "museum-save",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 11,
+      "at": "2026-12-19T20:40:29.462Z",
+      "method": "tools/call",
+      "label": "caveat_dispatch",
+      "scenario": "museum-resume",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 12,
+      "at": "2026-12-19T20:40:29.496Z",
+      "method": "tools/call",
+      "label": "caveat_find",
+      "scenario": "museum",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 13,
+      "at": "2026-12-19T20:40:29.546Z",
+      "method": "tools/call",
+      "label": "caveat_explain",
+      "scenario": "selective-reopening",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 14,
+      "at": "2026-12-19T20:40:29.588Z",
+      "method": "tools/call",
+      "label": "caveat_explain",
+      "scenario": "reinstatement",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 15,
+      "at": "2026-12-19T20:40:29.637Z",
+      "method": "tools/call",
+      "label": "caveat_explain",
+      "scenario": "brief",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 16,
+      "at": "2026-12-19T20:40:29.666Z",
+      "method": "tools/call",
+      "label": "caveat_explain",
+      "scenario": "current-only",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 17,
+      "at": "2026-12-19T20:40:29.698Z",
+      "method": "tools/call",
+      "label": "caveat_dispatch",
+      "scenario": "brief-save",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 18,
+      "at": "2026-12-19T20:40:29.746Z",
+      "method": "tools/call",
+      "label": "caveat_dispatch",
+      "scenario": "current-only-resume",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 19,
+      "at": "2026-12-19T20:40:29.774Z",
+      "method": "tools/call",
+      "label": "caveat_dispatch",
+      "scenario": "full-history-restore",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 20,
+      "at": "2026-12-19T20:40:29.802Z",
+      "method": "tools/call",
+      "label": "caveat_test",
+      "scenario": "umbrella",
+      "http": 200,
+      "ok": true
+    }
+  ],
+  "note": "These deliberate release checks used public examples. Exclude the calls, deployment probes and plugin checks from adoption counts. Cloudflare version metadata identified the Worker source commit. Tool responses identified the runtime revision and WebAssembly digest.",
+  "deploymentProbes": [
+    {
+      "at": "2026-12-19T20:40:14.834Z",
+      "method": "initialize",
+      "http": 200,
+      "version": "1.8.0"
+    },
+    {
+      "at": "2026-12-19T20:40:28.499Z",
+      "method": "initialize",
+      "http": 200,
+      "version": "1.9.0"
+    }
+  ],
+  "pluginChecks": [
+    {
+      "at": "2026-12-19T20:30:39.122Z",
+      "tool": "caveat_validate",
+      "sourceSha256": "f0726d830f8eecc19f4ba5f11c9b9d45f957cd0325bad0df34cbf385b4aa84cb",
+      "runtimeRevision": "a703f02d9dd9435a99a021c4162f426aa6a9d5a7",
+      "exitCode": 2,
+      "loads": false
+    },
+    {
+      "at": "2026-12-19T20:40:53.616Z",
+      "tool": "caveat_validate",
+      "sourceSha256": "f0726d830f8eecc19f4ba5f11c9b9d45f957cd0325bad0df34cbf385b4aa84cb",
+      "runtimeRevision": "70037b6345c710d359b69347f0e971351a8e7ebb",
+      "exitCode": 0,
+      "loads": true
+    }
+  ]
+}
