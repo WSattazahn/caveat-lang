@@ -2830,9 +2830,10 @@ on tick set u = only_if( hold , because );
                     "{error}"
                 ),
             }
-            let legacy = ReactiveSession::from_source_with_bindings(
+            let legacy = ReactiveSession::from_source_reading(
                 &source,
                 ModuleBindings::LegacyHoldCapture,
+                Defaults::FRESH,
             )
             .unwrap();
             assert_eq!(legacy.may_load_before_rc12(), expected, "{source}");

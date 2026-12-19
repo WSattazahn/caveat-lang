@@ -1,0 +1,1034 @@
+//! Defaults 0.1 (spec/caveat-defaults-0.1.md): a session reads its program
+//! under Caveat 1's defaults or under Caveat 2's, and keeps the ones it was
+//! opened under through every save and restore. Under Caveat 2's a rule the
+//! payload routes elsewhere costs no work, as under `work skips other
+//! routes;` (spec/caveat-routed-work-0.1.md), and every irreversible series
+//! reads its whole lineage, as one declared `strict` does
+//! (spec/caveat-strict-irreversible-0.1.md). A save names the defaults,
+//! `"defaults":"2"`, only where they are Caveat 2's and the program can read
+//! differently under Caveat 1's. A save that names none continues under
+//! Caveat 1's, so every save a 1.x release wrote goes on as that release read
+//! it. This release opens every session under Caveat 1's and refuses a save
+//! that names Caveat 2's: the tests open and restore under Caveat 2's through
+//! `from_source_under` and `restore_json_under`.
+use caveat_runtime::link::{self, BundlePart};
+use caveat_runtime::reactive::{Defaults, ModuleBindings, ReactiveSession, RestoreOptions};
+use serde_json::Value;
+
+const V1: Defaults = Defaults::Caveat1;
+const V2: Defaults = Defaults::Caveat2;
+
+const DECLARATION: &str = "work skips other routes;\n";
+
+/// The steps of `touch`, the procedure each member's second rule calls.
+const TOUCH_STEPS: usize = 40;
+
+/// Members in the tests that reach the work limit.
+const MEMBERS: usize = 100;
+
+/// Members in the tests that stay under it.
+const PLAY_MEMBERS: usize = 30;
+
+/// The program of `d116_a_true_ends_a_route.rs`: two rules per member, each
+/// guarded by `guard`, which may read the event's `report` and `loud`, with
+/// `head` before the declarations. A copy whose guard is evaluated counts
+/// 2 + `TOUCH_STEPS` steps, so `MEMBERS` members pass the 4,096-step work
+/// limit unless the other members' copies cost nothing. `ping` is an event
+/// no route reaches.
+fn reports(members: usize, declared: bool, head: &str, guard: &str) -> String {
+    let mut source = String::new();
+    if declared {
+        source.push_str(DECLARATION);
+    }
+    source.push_str(head);
+    source.push_str(
+        "place desk kind report;\nclaim ok;\nstate n = 0;\nevent retract report kind report, loud min -1 max 1;\nproc touch() {",
+    );
+    for _ in 0..TOUCH_STEPS {
+        source.push_str(" set n = n + 1;");
+    }
+    source.push_str(" };\n");
+    for index in 0..members {
+        source.push_str(&format!("entity r{index} kind report at desk;\n"));
+    }
+    source.push_str(&format!(
+        "for report as $r {{\n    state $r_v = 1;\n    on retract when {guard} set $r_v = 0;\n    on retract when {guard} call touch();\n}};\nevent ping;\non ping set n = n + 1;\n"
+    ));
+    source
+}
+
+const PAYLOAD: &str = r#"{"report": "r5", "loud": 0}"#;
+const R7: &str = r#"{"report": "r7", "loud": 0}"#;
+const BY_MEMBER: &str = "report == report.$r";
+
+/// Guards whose route, read as Routed Work 0.1 reads it, has a term: the
+/// payload can route a copy elsewhere, so the count depends on the defaults.
+/// Each comes with the definition it needs and whether its route names the
+/// member, so that `PAYLOAD` routes the other members' copies elsewhere.
+const ROUTED: [(&str, &str, bool); 6] = [
+    ("", BY_MEMBER, true),
+    ("", "report == report.$r and true", true),
+    (
+        "define enabled = true;\n",
+        "report == report.$r and enabled",
+        true,
+    ),
+    ("", "report == report.$r and true and loud >= 0", true),
+    ("", "loud == 0 and report == report.$r", true),
+    // The route is `loud == 0`: the `true` ends it before the member term.
+    ("", "loud == 0 and true and report == report.$r", false),
+];
+
+/// Guards with a `true` before the term that names the member. 1.5.0 read
+/// the route past it; Routed Work 0.1 ends the route there, so every copy
+/// counts, under either defaults.
+const ENDS_AT_TRUE: [(&str, &str); 4] = [
+    ("", "true and report == report.$r"),
+    ("", "(true and report == report.$r)"),
+    (
+        "define enabled = true;\n",
+        "enabled and report == report.$r",
+    ),
+    ("", "true and true and report == report.$r"),
+];
+
+/// Guards with no route, so every copy counts under either defaults.
+const UNROUTED: [(&str, &str); 5] = [
+    ("", "1 == 1 and report == report.$r"),
+    ("", "not false and report == report.$r"),
+    ("", "false or report == report.$r"),
+    (
+        "fn enabled() = true;\n",
+        "enabled() and report == report.$r",
+    ),
+    ("", "loud >= 0 and report == report.$r"),
+];
+
+fn every_guard() -> impl Iterator<Item = (&'static str, &'static str)> {
+    ROUTED
+        .into_iter()
+        .map(|(head, guard, _)| (head, guard))
+        .chain(ENDS_AT_TRUE)
+        .chain(UNROUTED)
+}
+
+fn has_route(guard: &str) -> bool {
+    ROUTED.iter().any(|(_, routed, _)| *routed == guard)
+}
+
+/// The refund of `strict_irreversible.rs`. The customer's email only counts
+/// toward the guard of `pay`, so it is control: the payout's grounds never
+/// carry `self_reported`.
+fn refund(payout: &str, retaining: &str) -> String {
+    format!(
+        r#"
+claim refund_warranted;
+evidence order_record from "the order system";
+evidence customer_email from "the customer's own email";
+evidence approval from "a supervisor's approval";
+caveat self_reported consequence material;
+caveat rushed consequence high;
+caveat one_click consequence low;
+self_reported qualifies customer_email;
+rushed qualifies approval;
+one_click qualifies order_record;
+readings approvals from approval limit 4;
+decisions {payout};
+state support = 0 min 0 max 10;
+state amount = 0 min 0 max 200;
+state low_support = 0 min 0 max 10;
+event read_order; event read_email; event approve; event pay; event pay_low; event pay_permitted;
+on read_order reveal order_record supports refund_warranted;
+on read_order set amount = amount + qualified(40, order_record);
+on read_order set low_support = low_support + qualified(3, order_record);
+on read_email reveal customer_email supports refund_warranted;
+on read_email set support = support + qualified(3, customer_email);
+on approve sample approvals = 1 supports refund_warranted;
+on pay when support >= 3 commit payout because enough using 40{retaining};
+on pay_low when low_support >= 3 commit payout because enough using 40;
+on pay_permitted commit payout because enough using 40 permitted by latest(approvals);
+"#
+    )
+}
+
+const PLAIN: &str = "payout limit 1 irreversible";
+const STRICT: &str = "payout limit 1 irreversible strict";
+
+fn open(source: &str, defaults: Defaults) -> ReactiveSession {
+    ReactiveSession::from_source_under(source, defaults)
+        .unwrap_or_else(|error| panic!("{defaults:?}: {error}\n{source}"))
+}
+
+fn outcome(session: &mut ReactiveSession, event: &str, payload: &str) -> Value {
+    serde_json::to_value(session.dispatch_outcome_json(event, payload).unwrap()).unwrap()
+}
+
+fn accept(session: &mut ReactiveSession, event: &str, payload: &str) -> Value {
+    let result = outcome(session, event, payload);
+    assert_eq!(
+        result["outcome"], "accepted",
+        "{event} {payload}: {}",
+        result["message"]
+    );
+    result
+}
+
+/// Refused where the copies of every member count: at rule 196, the call of
+/// the 98th member, whose steps take the count past 4,096.
+fn refused_at_the_limit(result: &Value, what: &str) {
+    assert_eq!(
+        result["outcome"], "rejected",
+        "{what}: {}",
+        result["message"]
+    );
+    assert_eq!(result["origin"], "limit", "{what}");
+    assert_eq!(result["code"], "work_limit", "{what}");
+    let message = result["message"].as_str().unwrap_or_default();
+    assert!(
+        message.starts_with("event retract, rule 196: ")
+            && message.ends_with("event exceeds work limit 4096"),
+        "{what}: {message}"
+    );
+}
+
+/// Refused with `caveated_irreversible`, and nothing changed.
+fn refuse_irreversible(session: &mut ReactiveSession, event: &str) -> String {
+    let before = forms(session);
+    let result = outcome(session, event, "{}");
+    assert_eq!(result["outcome"], "rejected", "{event}: {result}");
+    assert_eq!(result["origin"], "evaluation", "{event}: {result}");
+    assert_eq!(result["code"], "caveated_irreversible", "{event}: {result}");
+    assert_eq!(forms(session), before, "{event}");
+    result["message"].as_str().unwrap().to_string()
+}
+
+/// The state save, the named replay save and the positional replay save of a
+/// session: what `save()`, `save({ compact: true })` and
+/// `save({ compact: true, positional: true })` write.
+fn forms(session: &ReactiveSession) -> [String; 3] {
+    [
+        session.save_json().unwrap(),
+        session.save_compact_json().unwrap(),
+        session.save_compact_positional_json().unwrap(),
+    ]
+}
+
+const FORMS: [&str; 3] = [
+    "caveat-reactive-save/0.1",
+    "caveat-replay-save/0.1",
+    "caveat-replay-save/0.2",
+];
+
+fn schema(saved: &str) -> String {
+    let saved: Value = serde_json::from_str(saved).unwrap();
+    saved["schema"].as_str().unwrap().to_owned()
+}
+
+/// What a session restored from the save of form `form` writes, when the
+/// session that wrote it would have written `written`: a state save restores
+/// no replay log, so every form is then the state save.
+fn rewritten(form: usize, written: &[String; 3]) -> [String; 3] {
+    if form == 0 {
+        [0, 0, 0].map(|_| written[0].clone())
+    } else {
+        written.clone()
+    }
+}
+
+const MARKER: &str = r#","defaults":"2""#;
+
+/// `saved` with the defaults marker where the runtime writes it: after the
+/// route marker, else after the module bindings, else right after the source
+/// digest.
+fn marked(saved: &str) -> String {
+    let after = |key: &str| {
+        saved.find(key).map(|at| {
+            let value = at + key.len();
+            value + saved[value..].find('"').unwrap() + 1
+        })
+    };
+    let end = after("\"routes\":\"")
+        .or_else(|| after("\"module_bindings\":\""))
+        .or_else(|| after("\"source_sha256\":\""))
+        .or_else(|| after("\"sha256\":\""))
+        .unwrap();
+    format!("{}{MARKER}{}", &saved[..end], &saved[end..])
+}
+
+fn unmarked(saved: &str) -> String {
+    let without = saved.replacen(MARKER, "", 1);
+    assert_ne!(without, saved, "{saved}");
+    without
+}
+
+/// `saved` restored by a runtime that continues saves up to `newest`.
+fn restore(source: &str, saved: &str, newest: Defaults) -> Result<ReactiveSession, String> {
+    ReactiveSession::restore_json_under(source, saved, &RestoreOptions::default(), newest)
+}
+
+fn restored(source: &str, saved: &str, newest: Defaults) -> ReactiveSession {
+    restore(source, saved, newest).unwrap_or_else(|error| panic!("{saved} ({newest:?}): {error}"))
+}
+
+const LATER: &str = "cannot restore save: its session reads the program under Caveat 2's defaults, which this release does not read; restore it with Caveat 2";
+
+#[test]
+fn this_release_opens_a_session_under_caveat_1s_defaults() {
+    assert_eq!(Defaults::FRESH, V1);
+    assert!(V1 < V2);
+    // Every copy counts, and a guard's caveat is not asked about.
+    let source = reports(MEMBERS, false, "", BY_MEMBER);
+    for mut session in [
+        ReactiveSession::from_source(&source).unwrap(),
+        ReactiveSession::from_source_cached(&source).unwrap(),
+    ] {
+        refused_at_the_limit(&outcome(&mut session, "retract", PAYLOAD), "fresh");
+    }
+    let source = refund(PLAIN, "");
+    for mut session in [
+        ReactiveSession::from_source(&source).unwrap(),
+        ReactiveSession::from_source_cached(&source).unwrap(),
+    ] {
+        accept(&mut session, "read_email", "{}");
+        accept(&mut session, "pay", "{}");
+        for saved in forms(&session) {
+            assert!(!saved.contains("defaults"), "{saved}");
+        }
+    }
+}
+
+#[test]
+fn under_caveat_2_a_rule_routed_elsewhere_costs_no_work() {
+    for (head, guard, by_member) in ROUTED {
+        let source = reports(MEMBERS, false, head, guard);
+        // Where the route names the member, the other members' copies are
+        // routed elsewhere and one copy runs. Where it is `loud == 0` alone,
+        // a loud event routes every copy elsewhere, and a quiet one none.
+        let payload = if by_member {
+            PAYLOAD
+        } else {
+            r#"{"report": "r5", "loud": 1}"#
+        };
+        refused_at_the_limit(&outcome(&mut open(&source, V1), "retract", payload), guard);
+        let mut session = open(&source, V2);
+        let result = accept(&mut session, "retract", payload);
+        let values = &result["snapshot"]["values"];
+        let ran = if by_member { 1.0 } else { 0.0 };
+        assert_eq!(values["r5_v"], 1.0 - ran, "{guard}");
+        assert_eq!(values["r4_v"], 1.0, "{guard}");
+        assert_eq!(values["r99_v"], 1.0, "{guard}");
+        assert_eq!(values["n"], ran * TOUCH_STEPS as f64, "{guard}");
+        if !by_member {
+            for defaults in [V1, V2] {
+                refused_at_the_limit(
+                    &outcome(&mut open(&source, defaults), "retract", PAYLOAD),
+                    &format!("{guard} ({defaults:?})"),
+                );
+            }
+        }
+        // The program that says so counts the same under either defaults.
+        let declared = reports(MEMBERS, true, head, guard);
+        for defaults in [V1, V2] {
+            let result = accept(&mut open(&declared, defaults), "retract", payload);
+            assert_eq!(&result["snapshot"]["values"], values, "{guard}");
+        }
+    }
+}
+
+#[test]
+fn under_caveat_2_a_route_ends_at_a_true_and_a_rule_without_one_counts() {
+    // Caveat 2's defaults count by the routes Routed Work 0.1 describes, not
+    // by 1.5.0's reading of them: a copy that only a term after a `true`
+    // would route elsewhere counts, as does one with no route.
+    for (head, guard) in ENDS_AT_TRUE.into_iter().chain(UNROUTED) {
+        for declared in [false, true] {
+            let source = reports(MEMBERS, declared, head, guard);
+            for defaults in [V1, V2] {
+                refused_at_the_limit(
+                    &outcome(&mut open(&source, defaults), "retract", PAYLOAD),
+                    &format!("{guard} (declared {declared}, {defaults:?})"),
+                );
+            }
+        }
+    }
+}
+
+/// Every outcome, whole, of three events under the limit and one more that
+/// no route reaches, then the saves.
+fn play(source: &str, defaults: Defaults) -> (Vec<Value>, [String; 3]) {
+    let mut session = open(source, defaults);
+    let outcomes = [
+        ("retract", r#"{"report": "r5", "loud": 0}"#),
+        ("retract", r#"{"report": "r7", "loud": 1}"#),
+        ("ping", "{}"),
+        ("retract", r#"{"report": "r0", "loud": -1}"#),
+    ]
+    .iter()
+    .map(|(event, payload)| accept(&mut session, event, payload))
+    .collect();
+    (outcomes, forms(&session))
+}
+
+#[test]
+fn under_the_limit_the_defaults_change_nothing_but_the_marker() {
+    for (head, guard) in every_guard() {
+        for declared in [false, true] {
+            let source = reports(PLAY_MEMBERS, declared, head, guard);
+            let (outcomes_1, saves_1) = play(&source, V1);
+            let (outcomes_2, saves_2) = play(&source, V2);
+            let what = format!("{guard} (declared {declared})");
+            assert_eq!(outcomes_1, outcomes_2, "{what}");
+            // Only a program that does not say how it counts, and has a
+            // route to count by, names its defaults.
+            let affected = !declared && has_route(guard);
+            for form in 0..3 {
+                assert!(!saves_1[form].contains("defaults"), "{what}");
+                let expected = if affected {
+                    marked(&saves_1[form])
+                } else {
+                    saves_1[form].clone()
+                };
+                assert_eq!(saves_2[form], expected, "{what}: {}", FORMS[form]);
+                assert_eq!(saves_2[form].contains("defaults"), affected, "{what}");
+            }
+        }
+    }
+}
+
+#[test]
+fn under_caveat_2_a_skipped_call_in_a_windowed_program_counts_no_work() {
+    // The withdrawal collector reads a skipped effect and each step of a
+    // procedure it calls; a rule routed elsewhere counts none of that.
+    let mut source = String::from(
+        "journal window 4;\nstate n = 0;\nstate last = -1;\nproc bump(member) { set n = n + 1; set last = member; };\nplace desk kind report;\nclaim ok;\nevent retract report kind report;\n",
+    );
+    for index in 0..4_200 {
+        source.push_str(&format!("entity r{index} kind report at desk;\n"));
+    }
+    source.push_str(
+        "for report as $r routed by report {\n    state $r_v = 1;\n    on retract set $r_v = 0;\n    on retract call bump($index);\n};\n",
+    );
+    let payload = r#"{"report": "r7"}"#;
+    let result = outcome(&mut open(&source, V1), "retract", payload);
+    assert_eq!(result["code"], "work_limit", "{}", result["message"]);
+    let result = accept(&mut open(&source, V2), "retract", payload);
+    assert_eq!(result["snapshot"]["values"]["n"], 1.0);
+    // `$index` counts members from 1, and r7 is the eighth.
+    assert_eq!(result["snapshot"]["values"]["last"], 8.0);
+    assert_eq!(result["snapshot"]["values"]["r7_v"], 0.0);
+    let declared = format!("{DECLARATION}{source}");
+    for defaults in [V1, V2] {
+        let same = accept(&mut open(&declared, defaults), "retract", payload);
+        assert_eq!(
+            same["snapshot"]["values"], result["snapshot"]["values"],
+            "{defaults:?}"
+        );
+    }
+}
+
+#[test]
+fn under_caveat_2_an_irreversible_commit_reads_its_whole_lineage() {
+    const GUARD: &str =
+        "irreversible payout rests on self_reported (material), which its commit does not retain";
+    const GRANT: &str =
+        "irreversible payout rests on rushed (high), which its commit does not retain";
+    // Caveat 1's defaults read only the grounds, as Foreclosure 0.1 says.
+    let mut session = open(&refund(PLAIN, ""), V1);
+    accept(&mut session, "read_email", "{}");
+    accept(&mut session, "pay", "{}");
+    let mut session = open(&refund(PLAIN, ""), V1);
+    accept(&mut session, "approve", "{}");
+    accept(&mut session, "pay_permitted", "{}");
+    // Caveat 2's refuse what `strict` refuses, in the same words.
+    for (payout, defaults) in [(PLAIN, V2), (STRICT, V2), (STRICT, V1)] {
+        let what = format!("{payout} ({defaults:?})");
+        let mut session = open(&refund(payout, ""), defaults);
+        accept(&mut session, "read_email", "{}");
+        let message = refuse_irreversible(&mut session, "pay");
+        assert!(message.ends_with(GUARD), "{what}: {message}");
+        let snapshot = serde_json::to_value(session.snapshot()).unwrap();
+        assert_eq!(
+            snapshot["decision_series"]["payout"]["revisions"],
+            serde_json::json!([]),
+            "{what}"
+        );
+        // A permission grant is lineage too.
+        let mut session = open(&refund(payout, ""), defaults);
+        accept(&mut session, "approve", "{}");
+        let message = refuse_irreversible(&mut session, "pay_permitted");
+        assert!(message.ends_with(GRANT), "{what}: {message}");
+        // A `low` caveat is not read, and a retained one commits on purpose.
+        let mut session = open(&refund(payout, ""), defaults);
+        accept(&mut session, "read_order", "{}");
+        accept(&mut session, "pay_low", "{}");
+        let mut session = open(&refund(payout, " retaining self_reported"), defaults);
+        accept(&mut session, "read_email", "{}");
+        accept(&mut session, "pay", "{}");
+        let snapshot = serde_json::to_value(session.snapshot()).unwrap();
+        assert_eq!(
+            snapshot["commitment_grounds"]["payout@1"]["caveats"],
+            serde_json::json!(["self_reported"]),
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn only_a_program_the_defaults_can_change_names_them() {
+    // The same events, accepted under either defaults: the outcomes are the
+    // same to the byte, and the saves differ by the marker alone, which only
+    // the series that does not say `strict` has.
+    for (payout, affected) in [(PLAIN, true), (STRICT, false)] {
+        let source = refund(payout, " retaining self_reported");
+        let mut one = open(&source, V1);
+        let mut two = open(&source, V2);
+        for (form, saved) in forms(&two).into_iter().enumerate() {
+            let before = &forms(&one)[form];
+            let expected = if affected {
+                marked(before)
+            } else {
+                before.clone()
+            };
+            assert_eq!(saved, expected, "{payout}: {}", FORMS[form]);
+        }
+        for event in ["read_order", "read_email", "approve", "pay"] {
+            assert_eq!(
+                accept(&mut one, event, "{}"),
+                accept(&mut two, event, "{}"),
+                "{payout}: {event}"
+            );
+            for (form, saved) in forms(&two).into_iter().enumerate() {
+                let before = &forms(&one)[form];
+                assert!(!before.contains("defaults"), "{before}");
+                let expected = if affected {
+                    marked(before)
+                } else {
+                    before.clone()
+                };
+                assert_eq!(saved, expected, "{payout} after {event}: {}", FORMS[form]);
+            }
+        }
+    }
+    // A program with nothing the defaults read differently.
+    let source = "claim ok;\nstate n = 0;\nevent ping amount min 0 max 9;\non ping when amount == 3 set n = n + 1;\non ping set n = n + amount;\n";
+    let mut one = open(source, V1);
+    let mut two = open(source, V2);
+    for amount in [3, 9, 9, 0, 3] {
+        let payload = format!(r#"{{"amount": {amount}}}"#);
+        assert_eq!(
+            accept(&mut one, "ping", &payload),
+            accept(&mut two, "ping", &payload)
+        );
+    }
+    // Its first rule has a route, so its count can depend on the defaults.
+    assert_eq!(forms(&two), forms(&one).map(|saved| marked(&saved)));
+    let unrouted = source.replace("when amount == 3 ", "when amount >= 3 ");
+    assert_ne!(unrouted, source);
+    assert_eq!(forms(&open(&unrouted, V2)), forms(&open(&unrouted, V1)));
+}
+
+/// A session that has accepted `ping`, under `defaults`.
+fn pinged(source: &str, defaults: Defaults) -> ReactiveSession {
+    let mut session = open(source, defaults);
+    accept(&mut session, "ping", "{}");
+    session
+}
+
+#[test]
+fn a_session_keeps_the_defaults_it_was_opened_under() {
+    let source = reports(MEMBERS, false, "", BY_MEMBER);
+    let written_1 = forms(&pinged(&source, V1));
+    let written_2 = forms(&pinged(&source, V2));
+    for form in 0..3 {
+        assert_eq!(schema(&written_1[form]), FORMS[form]);
+        assert_eq!(written_2[form], marked(&written_1[form]), "{}", FORMS[form]);
+        // Marked, it goes on under Caveat 2's: the other members' copies
+        // cost nothing, and its saves keep the marker.
+        let mut session = restored(&source, &written_2[form], V2);
+        assert_eq!(
+            forms(&session),
+            rewritten(form, &written_2),
+            "{}",
+            FORMS[form]
+        );
+        let result = accept(&mut session, "retract", PAYLOAD);
+        assert_eq!(result["snapshot"]["values"]["n"], (TOUCH_STEPS + 1) as f64);
+        for saved in forms(&session) {
+            assert!(saved.contains(MARKER), "{saved}");
+            // And so on, through a second restore.
+            let mut again = restored(&source, &saved, V2);
+            accept(&mut again, "retract", R7);
+        }
+        // Unmarked, it is a save a 1.x release wrote, or one of a session
+        // that continued such a save: it goes on under Caveat 1's whatever
+        // the runtime opens fresh sessions under, and writes the bytes that
+        // release would.
+        for newest in [V1, V2] {
+            let mut session = restored(&source, &written_1[form], newest);
+            assert_eq!(
+                forms(&session),
+                rewritten(form, &written_1),
+                "{}",
+                FORMS[form]
+            );
+            refused_at_the_limit(
+                &outcome(&mut session, "retract", PAYLOAD),
+                &format!("unmarked {} ({newest:?})", FORMS[form]),
+            );
+            assert_eq!(
+                forms(&session),
+                rewritten(form, &written_1),
+                "{}",
+                FORMS[form]
+            );
+        }
+    }
+}
+
+#[test]
+fn a_replay_save_is_sent_again_under_its_own_defaults() {
+    // An event only Caveat 2's defaults accept.
+    let source = reports(MEMBERS, false, "", BY_MEMBER);
+    let mut session = pinged(&source, V2);
+    accept(&mut session, "retract", PAYLOAD);
+    let written = forms(&session);
+    for form in 1..3 {
+        assert_eq!(schema(&written[form]), FORMS[form]);
+        let again = restored(&source, &written[form], V2);
+        assert_eq!(forms(&again), written, "{}", FORMS[form]);
+        let error = restore(&source, &unmarked(&written[form]), V2)
+            .err()
+            .unwrap_or_else(|| panic!("{} restored unmarked", FORMS[form]));
+        assert!(
+            error.starts_with("cannot restore save: event 2 (retract) is not accepted: ")
+                && error.ends_with("event exceeds work limit 4096"),
+            "{error}"
+        );
+    }
+    // An event only Caveat 1's accept: a replay save a 1.x release wrote of
+    // a payout that passed a caveated gate restores, payout and all, under a
+    // runtime that opens fresh sessions under Caveat 2's.
+    let source = refund(PLAIN, "");
+    let mut session = open(&source, V1);
+    accept(&mut session, "read_email", "{}");
+    accept(&mut session, "pay", "{}");
+    let written = forms(&session);
+    for form in 1..3 {
+        assert_eq!(schema(&written[form]), FORMS[form]);
+        for newest in [V1, V2] {
+            let again = restored(&source, &written[form], newest);
+            assert_eq!(forms(&again), written, "{} ({newest:?})", FORMS[form]);
+        }
+        let error = restore(&source, &marked(&written[form]), V2)
+            .err()
+            .unwrap_or_else(|| panic!("{} restored marked", FORMS[form]));
+        assert!(
+            error.starts_with("cannot restore save: event 2 (pay) is not accepted: ")
+                && error.ends_with(
+                    "irreversible payout rests on self_reported (material), which its commit does not retain"
+                ),
+            "{error}"
+        );
+    }
+    // The state save holds the payout itself, so it restores either way, and
+    // the marker only says how the session goes on.
+    let state = &written[0];
+    assert_eq!(forms(&restored(&source, state, V2))[0], *state);
+    assert_eq!(
+        forms(&restored(&source, &marked(state), V2))[0],
+        marked(state)
+    );
+}
+
+#[test]
+fn a_restored_session_goes_on_under_the_defaults_its_save_names() {
+    let source = refund(PLAIN, "");
+    let mut one = open(&source, V1);
+    let mut two = open(&source, V2);
+    accept(&mut one, "read_email", "{}");
+    accept(&mut two, "read_email", "{}");
+    let written_1 = forms(&one);
+    let written_2 = forms(&two);
+    for form in 0..3 {
+        assert_eq!(written_2[form], marked(&written_1[form]), "{}", FORMS[form]);
+        let mut session = restored(&source, &written_2[form], V2);
+        refuse_irreversible(&mut session, "pay");
+        assert_eq!(
+            forms(&session),
+            rewritten(form, &written_2),
+            "{}",
+            FORMS[form]
+        );
+        for newest in [V1, V2] {
+            let mut session = restored(&source, &written_1[form], newest);
+            accept(&mut session, "pay", "{}");
+            for saved in forms(&session) {
+                assert!(!saved.contains("defaults"), "{saved}");
+            }
+        }
+    }
+}
+
+#[test]
+fn this_release_refuses_a_save_that_names_caveat_2s_defaults() {
+    for source in [
+        reports(MEMBERS, false, "", BY_MEMBER),
+        refund(PLAIN, ""),
+        // A program the defaults read alike is refused too: the marker says
+        // which runtime the save is for, and this one does not read as it
+        // does.
+        refund(STRICT, ""),
+    ] {
+        let mut session = open(&source, V1);
+        let event = if source.contains("event ping") {
+            "ping"
+        } else {
+            "read_email"
+        };
+        accept(&mut session, event, "{}");
+        for (form, saved) in forms(&session).into_iter().enumerate() {
+            let saved = marked(&saved);
+            for refused in [
+                ReactiveSession::restore_json(&source, &saved),
+                ReactiveSession::restore_json_with_options(
+                    &source,
+                    &saved,
+                    &RestoreOptions {
+                        module_bindings: Some(ModuleBindings::Scoped),
+                    },
+                ),
+                restore(&source, &saved, V1),
+            ] {
+                assert_eq!(refused.err().as_deref(), Some(LATER), "{}", FORMS[form]);
+            }
+            // A save of another source is refused as that first: no runtime
+            // could restore it here.
+            let other = format!("{source}\n");
+            let error = ReactiveSession::restore_json(&other, &saved)
+                .err()
+                .unwrap_or_else(|| panic!("{saved} restored onto another source"));
+            assert!(
+                error == "cannot restore save: it belongs to a different program"
+                    || error == "cannot restore save: its source digest is not this source's",
+                "{}: {error}",
+                FORMS[form]
+            );
+        }
+        // The save as the runtime holds it, not only as text.
+        let mut save = session.save().unwrap();
+        assert_eq!(save.defaults, None);
+        save.defaults = Some(V2);
+        assert_eq!(
+            ReactiveSession::restore(&source, &save).err().as_deref(),
+            Some(LATER)
+        );
+        let options = RestoreOptions::default();
+        assert!(ReactiveSession::restore_under(&source, &save, &options, V2).is_ok());
+    }
+}
+
+#[test]
+fn a_malformed_marker_is_refused() {
+    let source = refund(PLAIN, "");
+    let mut session = open(&source, V2);
+    accept(&mut session, "read_email", "{}");
+    for saved in forms(&session) {
+        for wrong in [
+            r#""defaults":"1""#,
+            r#""defaults":"3""#,
+            r#""defaults":"2.0""#,
+            r#""defaults":"Caveat2""#,
+            r#""defaults":"caveat-2""#,
+            r#""defaults":"""#,
+            r#""defaults":null"#,
+            r#""defaults":2"#,
+            r#""defaults":true"#,
+            r#""defaults":["2"]"#,
+            r#""defaults":"2","defaults":"2""#,
+        ] {
+            let edited = saved.replacen(&MARKER[1..], wrong, 1);
+            assert_ne!(edited, saved);
+            for newest in [V1, V2] {
+                let error = restore(&source, &edited, newest)
+                    .err()
+                    .unwrap_or_else(|| panic!("{edited} restored"));
+                assert!(error.starts_with("cannot restore save: "), "{error}");
+                assert_ne!(error, LATER, "{edited}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_marker_where_the_defaults_agree_is_dropped() {
+    // As for `module_bindings` and `routes`: both defaults read such a
+    // program alike, so a marker on its save changes nothing and is not
+    // written again.
+    for (source, events) in [
+        (
+            reports(PLAY_MEMBERS, true, "", BY_MEMBER),
+            vec![("ping", "{}"), ("retract", PAYLOAD)],
+        ),
+        (
+            reports(PLAY_MEMBERS, false, "", "true and report == report.$r"),
+            vec![("ping", "{}"), ("retract", PAYLOAD)],
+        ),
+        (
+            refund(STRICT, " retaining self_reported"),
+            vec![("read_email", "{}"), ("pay", "{}")],
+        ),
+    ] {
+        let mut session = open(&source, V2);
+        accept(&mut session, events[0].0, events[0].1);
+        let written = forms(&session);
+        for (form, saved) in written.iter().enumerate() {
+            assert!(!saved.contains("defaults"), "{saved}");
+            let mut with = restored(&source, &marked(saved), V2);
+            let mut without = restored(&source, saved, V2);
+            assert_eq!(forms(&with), rewritten(form, &written), "{}", FORMS[form]);
+            assert_eq!(forms(&with), forms(&without), "{}", FORMS[form]);
+            assert_eq!(
+                outcome(&mut with, events[1].0, events[1].1),
+                outcome(&mut without, events[1].0, events[1].1),
+                "{}",
+                FORMS[form]
+            );
+            assert_eq!(forms(&with), forms(&without), "{}", FORMS[form]);
+        }
+    }
+}
+
+#[test]
+fn the_program_cache_keeps_each_defaults_to_their_own_sessions() {
+    // Opening and restoring share the programs this thread loaded, so each
+    // order is tried on a thread of its own.
+    let caveat_1_first = std::thread::spawn(|| {
+        let source = reports(MEMBERS, false, "", BY_MEMBER);
+        let cached = |defaults| ReactiveSession::from_source_cached_under(&source, defaults);
+        refused_at_the_limit(
+            &outcome(&mut cached(V1).unwrap(), "retract", PAYLOAD),
+            "first",
+        );
+        accept(&mut cached(V2).unwrap(), "retract", PAYLOAD);
+        refused_at_the_limit(
+            &outcome(&mut cached(V1).unwrap(), "retract", PAYLOAD),
+            "again",
+        );
+        let saved = forms(&pinged(&source, V2));
+        accept(&mut restored(&source, &saved[1], V2), "retract", PAYLOAD);
+        refused_at_the_limit(
+            &outcome(
+                &mut ReactiveSession::from_source_cached(&source).unwrap(),
+                "retract",
+                PAYLOAD,
+            ),
+            "after a restore",
+        );
+    });
+    let caveat_2_first = std::thread::spawn(|| {
+        let source = refund(PLAIN, "");
+        let cached = |defaults| {
+            let mut session = ReactiveSession::from_source_cached_under(&source, defaults).unwrap();
+            accept(&mut session, "read_email", "{}");
+            session
+        };
+        refuse_irreversible(&mut cached(V2), "pay");
+        accept(&mut cached(V1), "pay", "{}");
+        refuse_irreversible(&mut cached(V2), "pay");
+        let saved = forms(&cached(V1));
+        accept(&mut restored(&source, &saved[0], V2), "pay", "{}");
+        refuse_irreversible(&mut cached(V2), "pay");
+        let saved = forms(&cached(V2));
+        refuse_irreversible(&mut restored(&source, &saved[2], V2), "pay");
+        accept(&mut cached(V1), "pay", "{}");
+    });
+    caveat_1_first.join().unwrap();
+    caveat_2_first.join().unwrap();
+}
+
+#[test]
+fn a_bundle_is_read_under_the_defaults_too() {
+    let bundle = |root: String| {
+        link::bundle(&[
+            BundlePart {
+                name: "notes".into(),
+                source: "module notes;\nclaim noted;\n".into(),
+            },
+            BundlePart {
+                name: "main".into(),
+                source: format!("use notes;\n{root}"),
+            },
+        ])
+    };
+    let source = bundle(reports(MEMBERS, false, "", BY_MEMBER));
+    refused_at_the_limit(
+        &outcome(&mut open(&source, V1), "retract", PAYLOAD),
+        "bundle",
+    );
+    let mut session = pinged(&source, V2);
+    for saved in forms(&session) {
+        assert!(saved.contains(MARKER), "{saved}");
+        assert!(!saved.contains("module_bindings"), "{saved}");
+        accept(&mut restored(&source, &saved, V2), "retract", PAYLOAD);
+        refused_at_the_limit(
+            &outcome(
+                &mut restored(&source, &unmarked(&saved), V2),
+                "retract",
+                PAYLOAD,
+            ),
+            &saved,
+        );
+    }
+    accept(&mut session, "retract", PAYLOAD);
+    let source = bundle(refund(PLAIN, ""));
+    let mut session = open(&source, V2);
+    accept(&mut session, "read_email", "{}");
+    refuse_irreversible(&mut session, "pay");
+}
+
+/// Module `m` of tests/fixtures/module-bindings/collision.bundle. The root
+/// below declares a `hold` too, so the module-binding correction reads the
+/// bundle and its saves say `"module_bindings":"scoped"`.
+const COLLIDING: &str = "module m;\nstate hold = 7;\nstate v = 0;\nfn add(a,b) = a+b;\nevent go;\non go set v = add( hold , because );\n";
+
+/// A bundle every marker applies to: the module-binding correction reads it,
+/// it declares `work skips other routes;` with a route 1.5.0 read past a
+/// `true` (finding D116), and it has an irreversible series that does not
+/// say `strict`.
+fn every_marker() -> String {
+    link::bundle(&[
+        BundlePart {
+            name: "m".into(),
+            source: COLLIDING.into(),
+        },
+        BundlePart {
+            name: "main".into(),
+            source: format!(
+                "use m;\nstate because = 3;\nstate hold = 11;\ndecisions ship limit 1 irreversible;\n{}",
+                reports(
+                    MEMBERS,
+                    true,
+                    "define enabled = true;\n",
+                    "enabled and report == report.$r"
+                )
+            ),
+        },
+    ])
+}
+
+#[test]
+fn the_defaults_marker_follows_the_module_and_route_markers() {
+    const ALL: &str = r#""module_bindings":"scoped","routes":"end-at-true","defaults":"2","#;
+    const LEGACY: &str =
+        r#""module_bindings":"legacy-hold-capture","routes":"end-at-true","defaults":"2","#;
+    let source = every_marker();
+    let before = forms(&pinged(&source, V1));
+    let written = forms(&pinged(&source, V2));
+    for form in 0..3 {
+        assert!(
+            before[form].contains(r#""module_bindings":"scoped","routes":"end-at-true","#),
+            "{}",
+            before[form]
+        );
+        assert!(written[form].contains(ALL), "{}", written[form]);
+        assert_eq!(written[form], marked(&before[form]), "{}", FORMS[form]);
+        let mut session = restored(&source, &written[form], V2);
+        assert_eq!(
+            forms(&session),
+            rewritten(form, &written),
+            "{}",
+            FORMS[form]
+        );
+        // The route marker still chooses the route reading: with it the
+        // copies after the `true` count, and the event passes the limit.
+        let result = outcome(&mut session, "retract", PAYLOAD);
+        assert_eq!(result["code"], "work_limit", "{}", result["message"]);
+        // Each marker chooses its own reading, whatever the others say:
+        // without the route marker the session counts as 1.5.0 did, and
+        // with the other module binding it reads the module's `hold` as the
+        // program's, still under Caveat 2's defaults.
+        let as_1_5_0 = written[form].replacen(r#""routes":"end-at-true","#, "", 1);
+        assert_ne!(as_1_5_0, written[form]);
+        let mut session = restored(&source, &as_1_5_0, V2);
+        accept(&mut session, "retract", PAYLOAD);
+        assert!(!forms(&session)[0].contains("routes"));
+        assert!(forms(&session)[0].contains(MARKER));
+        let legacy = written[form].replacen(
+            r#""module_bindings":"scoped","#,
+            r#""module_bindings":"legacy-hold-capture","#,
+            1,
+        );
+        assert_ne!(legacy, written[form]);
+        let mut session = restored(&source, &legacy, V2);
+        assert!(
+            forms(&session)[0].contains(LEGACY),
+            "{}",
+            forms(&session)[0]
+        );
+        let result = accept(&mut session, "m__go", "{}");
+        assert_eq!(result["snapshot"]["values"]["m__v"], 14.0);
+        let mut session = restored(&source, &written[form], V2);
+        let result = accept(&mut session, "m__go", "{}");
+        assert_eq!(result["snapshot"]["values"]["m__v"], 10.0);
+    }
+}
+
+/// A program whose state save outgrows 4,096 bytes with its first event, so
+/// that its compact save is the replay save for as long as that fits. Its
+/// one routed rule makes its count depend on the defaults.
+fn outgrown() -> String {
+    let mut source = String::from(
+        "claim ok;\nstate z = 0;\nevent fill;\nevent ping;\nevent pong a min 0 max 99999, b min 0 max 99999, c min 0 max 99999, d min 0 max 99999;\non ping set z = z + 1;\non pong when a == 1 set z = 0;\n",
+    );
+    for index in 0..200 {
+        source.push_str(&format!("state s{index} = 0;\non fill set s{index} = 1;\n"));
+    }
+    source
+}
+
+#[test]
+fn the_marker_counts_toward_a_replay_saves_bytes() {
+    // The marker's 15 bytes are among a replay save's 4,096, so near that
+    // bound a session under Caveat 2's defaults writes its state save where
+    // the same session under Caveat 1's still writes a replay save.
+    const BOUND: usize = 4096;
+    const PONG: &str = r#"{"a": 99999, "b": 99999, "c": 99999, "d": 99999}"#;
+    let source = outgrown();
+    for (form, name) in FORMS.into_iter().enumerate().skip(1) {
+        let compact = |session: &ReactiveSession| forms(session)[form].clone();
+        let mut one = open(&source, V1);
+        let mut two = open(&source, V2);
+        accept(&mut one, "fill", "{}");
+        accept(&mut two, "fill", "{}");
+        assert!(forms(&one)[0].len() > BOUND);
+        let mut crossed = false;
+        loop {
+            let (before, saved) = (compact(&one), compact(&two));
+            if schema(&before) != name {
+                break;
+            }
+            assert!(before.len() <= BOUND);
+            if schema(&saved) == name {
+                assert!(saved.len() <= BOUND, "{}", saved.len());
+                assert_eq!(saved, marked(&before), "{}", name);
+            } else {
+                // Only the marker keeps it from fitting.
+                assert_eq!(saved, forms(&two)[0], "{}", name);
+                assert!(before.len() + MARKER.len() > BOUND, "{}", before.len());
+                crossed = true;
+            }
+            assert_eq!(forms(&restored(&source, &saved, V2))[0], forms(&two)[0]);
+            // Long entries up to the bound, then short ones through the
+            // last bytes before it.
+            let (event, payload) = if before.len() + 128 < BOUND {
+                ("pong", PONG)
+            } else {
+                ("ping", "{}")
+            };
+            accept(&mut one, event, payload);
+            accept(&mut two, event, payload);
+        }
+        assert!(crossed, "{}", name);
+        assert_eq!(compact(&two), forms(&two)[0], "{}", name);
+    }
+}
