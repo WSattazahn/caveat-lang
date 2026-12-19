@@ -1,0 +1,210 @@
+{
+  "schema": "caveat-npm-publication-record/0.1",
+  "status": "verified",
+  "verifiedAt": "2026-12-19T16:54:29.548Z",
+  "name": "caveat-lang",
+  "version": "1.9.0",
+  "revision": "70037b6345c710d359b69347f0e971351a8e7ebb",
+  "tag": "v1.9.0",
+  "registry": "https://registry.npmjs.org",
+  "tarball": {
+    "url": "https://registry.npmjs.org/caveat-lang/-/caveat-lang-1.9.0.tgz",
+    "bytes": 2168136,
+    "sha256": "236137dbdc4a9bab9e31ff8e37e867ca9bcd0e490af88ea7c34ab6bad9bdde84",
+    "sha512": "c9bc412e100ce2fb4e8415749f84601160e56537164c04761184ffe3d7296a399a2d2865e7d81dd24bf3f5b03250c0c76574a7ca3bcc7bc5661210bd5f890824",
+    "integrity": "sha512-ybxBLhAM4vtOhBV0n4RgEWDlZTcWTAR2EYT/49cpajmaLShl59gd0kvz9bAyUMDHZXSnyjvMe8VmEhC9X4kIJA=="
+  },
+  "channelsAtVerification": {
+    "latest": "1.9.0",
+    "next": "1.8.0"
+  },
+  "publication": {
+    "method": "workflow",
+    "workflow": ".github/workflows/publish-npm.yml",
+    "run": "https://github.com/WSattazahn/caveat-lang/actions/runs/50513257733",
+    "runAttempt": 1,
+    "authentication": "npm trusted publishing (OIDC), environment npm-publish",
+    "approval": "The owner authorized publication and the WSattazahn account approved npm-publish on GitHub.",
+    "provenance": true,
+    "attestation": {
+      "url": "https://registry.npmjs.org/-/npm/v1/attestations/caveat-lang@1.9.0",
+      "predicateType": "https://slsa.dev/provenance/v1"
+    },
+    "provenanceStatement": {
+      "workflow": {
+        "ref": "refs/tags/v1.9.0",
+        "repository": "https://github.com/WSattazahn/caveat-lang",
+        "path": ".github/workflows/publish-npm.yml"
+      },
+      "revision": "70037b6345c710d359b69347f0e971351a8e7ebb",
+      "builder": "https://github.com/actions/runner/github-hosted"
+    },
+    "testedArtifact": {
+      "runtimeRun": "https://github.com/WSattazahn/caveat-lang/actions/runs/50511476947",
+      "runtimeRunEvent": "push",
+      "runtimeRunBranch": "main",
+      "artifact": "kit-package-candidate",
+      "artifactId": 17318844801,
+      "digest": "sha256:ba85567e7a16e7b2334da0c316cac47a92c8aa284d3b5c790e4c7475d147d7dd",
+      "sha256": "236137dbdc4a9bab9e31ff8e37e867ca9bcd0e490af88ea7c34ab6bad9bdde84",
+      "bytes": 2168136,
+      "workflowChecksumCheck": true
+    },
+    "note": "The workflow published latest. See v1.9.0-distribution.json for a separate check of both npm tags and the MCP Registry."
+  },
+  "verificationArtifact": {
+    "name": "npm-publication-verification",
+    "id": 17320335669,
+    "run": "https://github.com/WSattazahn/caveat-lang/actions/runs/50513257733",
+    "runAttempt": 1,
+    "digest": "sha256:018db69880dfe1ee0b4dcea25347b760c340a710403d94e608f2db023537ec0c",
+    "file": "1.9.0/npm-publication-verification.json",
+    "fileSha256": "b9ef399c0c50095607bc8d57e147967ba4260458d72c604fd6e4b74f078f4be4",
+    "attestationsFile": "1.9.0/attestations.json",
+    "attestationsFileSha256": "dc7519a9d376b66510c8c506714f69b37f0cae306b97db22ed08051f3a394eef"
+  },
+  "checks": {
+    "registryBytesMatch": true,
+    "provenanceAttested": true,
+    "signaturesVerified": true,
+    "freshExactVersionInstall": true,
+    "freshCache": true,
+    "lockIntegrityAndOrigin": true,
+    "cliAliases": [
+      "caveat",
+      "caveat-lang"
+    ],
+    "doctor": true,
+    "demo": true,
+    "umbrellaScenarios": true,
+    "umbrellaExplanation": true,
+    "successfulCommands": 10
+  },
+  "tools": {
+    "node": "v24.22.3",
+    "platform": "linux",
+    "architecture": "x64",
+    "npm": "11.19.1"
+  },
+  "commands": [
+    {
+      "id": "01",
+      "executable": "npm",
+      "args": [
+        "--version"
+      ],
+      "exitCode": 0,
+      "stdoutSha256": "acb90e420303a6e949fec90f74faf64cc372894b3964e310a261689b898f41b0",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "02",
+      "executable": "npm",
+      "args": [
+        "install",
+        "caveat-lang@1.9.0",
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund",
+        "--registry",
+        "https://registry.npmjs.org",
+        "--cache",
+        "<consumer>/cache"
+      ],
+      "exitCode": 0,
+      "stdoutSha256": "2bc1cda12047c006dd73d07cf6766651cf75d9b31d4ec4b34d84522456b56bcd",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "03",
+      "executable": "npm",
+      "args": [
+        "audit",
+        "signatures",
+        "--registry",
+        "https://registry.npmjs.org",
+        "--cache",
+        "<consumer>/cache"
+      ],
+      "exitCode": 0,
+      "stdoutSha256": "d6c98d41303a1d4376e2bcaae38fbf34cdd05591f0902f99a4f485ac18f70c70",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "04",
+      "executable": "caveat",
+      "args": [
+        "--version"
+      ],
+      "exitCode": 0,
+      "stdoutSha256": "1dccf2480e58d98de4e3747a7e68fb7824786a30f5ffb86b730a4716e58c234f",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "05",
+      "executable": "caveat-lang",
+      "args": [
+        "--version"
+      ],
+      "exitCode": 0,
+      "stdoutSha256": "1dccf2480e58d98de4e3747a7e68fb7824786a30f5ffb86b730a4716e58c234f",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "06",
+      "executable": "caveat-lang",
+      "args": [
+        "doctor",
+        "--json"
+      ],
+      "exitCode": 0,
+      "stdoutSha256": "94a2fccdbb4e8665fe05ecfbc1fdd9a8e213871fcca360dfacaafc390da1777b",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "07",
+      "executable": "caveat-lang",
+      "args": [
+        "demo",
+        "agent",
+        "--json"
+      ],
+      "exitCode": 0,
+      "stdoutSha256": "a444964c2bf2ef625f8ec3ca675291fe3c56408722d3ac3e378a90b998cb5a21",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "08",
+      "executable": "caveat-lang",
+      "args": [
+        "init"
+      ],
+      "exitCode": 0,
+      "stdoutSha256": "7e7fbf91fa9eaacd811e2c9ebb9259f5788e88e00c413b723abf07d4967c0078",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "09",
+      "executable": "caveat-lang",
+      "args": [
+        "test",
+        "umbrella.scenarios.json"
+      ],
+      "exitCode": 0,
+      "stdoutSha256": "e046464220ae4e5280a7a31c823652e57e44e173e79347485e7d547620f3fcff",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "10",
+      "executable": "caveat-lang",
+      "args": [
+        "explain",
+        "umbrella.cav",
+        "events.jsonl"
+      ],
+      "exitCode": 0,
+      "stdoutSha256": "d2b557200e490022cdcb9eb539daf73ec1deaac90e2f25f88d8c4592d7605e64",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ]
+}
