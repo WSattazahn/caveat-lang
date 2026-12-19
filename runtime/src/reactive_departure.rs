@@ -382,6 +382,10 @@ pub struct ArchiveEntry {
     pub decision: Option<ArchivedRevision>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub withdrawal: Option<Withdrawal>,
+    /// Its reinstatement record, when this occurrence was created by a
+    /// reinstatement. See spec/caveat-reinstatement-0.1.md.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reinstatement: Option<Reinstatement>,
     /// Its take-back records, in the order they were made. See
     /// spec/caveat-take-back-0.1.md, "Departure and collection".
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -583,6 +587,16 @@ impl ReactiveSession {
         for record in self.commitment_permissions.values() {
             pin(&record.grant, "permission");
         }
+        // Keep the first occurrence of the current confirmation through
+        // window rollover. Rebuilding from a save must find the same origin.
+        let mut origins = BTreeMap::new();
+        for base in self.once_evidence.iter() {
+            let origin = self.confirmation_origin(base);
+            if self.windows.contains(base) && origin != self.occurrence(base) {
+                pin(origin, "once confirmation origin");
+            }
+            origins.insert(base.as_str(), origin);
+        }
         for (commitment, reasons) in self.retention_reasons.iter() {
             for evidence in reasons.values() {
                 pin(evidence, "retention reason");
@@ -590,8 +604,9 @@ impl ReactiveSession {
                     let base = self
                         .record_parts(evidence)
                         .map_or(evidence.as_str(), |(base, _)| base);
-                    if self.once_evidence.contains(base)
-                        && self.occurrence(base) == evidence.as_str()
+                    if origins
+                        .get(base)
+                        .is_some_and(|origin| self.same_confirmation(base, origin, evidence))
                     {
                         pin(commitment, "once retention reason");
                     }
@@ -600,6 +615,9 @@ impl ReactiveSession {
         }
         for withdrawal in self.withdrawals.iter() {
             pin(&withdrawal.because, "withdrawal reason");
+        }
+        for reinstatement in self.reinstatements.iter() {
+            pin(&reinstatement.because, "reinstatement reason");
         }
     }
 
@@ -622,6 +640,17 @@ impl ReactiveSession {
             self.withdrawals
                 .iter()
                 .map(|withdrawal| (withdrawal.evidence.clone(), withdrawal.because.clone()))
+                .collect(),
+        );
+        self.reinstatement_reasons = Arc::new(
+            self.reinstatements
+                .iter()
+                .map(|reinstatement| {
+                    (
+                        reinstatement.occurrence.clone(),
+                        reinstatement.because.clone(),
+                    )
+                })
                 .collect(),
         );
         // rc.15 saves may contain unpinned retired records. Restore does not
@@ -679,6 +708,20 @@ impl ReactiveSession {
                 .map(|withdrawal| (withdrawal.evidence.clone(), withdrawal.because.clone()))
                 .collect::<BTreeMap<_, _>>();
             debug_assert_eq!(*self.withdrawal_reasons, reasons, "withdrawal pin sources");
+            let reinstatement_reasons = self
+                .reinstatements
+                .iter()
+                .map(|reinstatement| {
+                    (
+                        reinstatement.occurrence.clone(),
+                        reinstatement.because.clone(),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>();
+            debug_assert_eq!(
+                *self.reinstatement_reasons, reinstatement_reasons,
+                "reinstatement pin sources"
+            );
         }
     }
 
@@ -712,57 +755,65 @@ impl ReactiveSession {
         // entries are globally ordered, not ordered by cascade depth. Each
         // set is checked before it is written, so an event with nothing
         // queued, or a record with no reason, copies no shared set.
-        while !self.departure_candidates.is_empty() {
-            let record = Arc::make_mut(&mut self.departure_candidates)
-                .pop_first()
-                .expect("not empty");
-            if !self.retired.contains_key(&record) || departing.contains_key(&record) {
-                continue;
-            }
-            if self.journal_entry_name(&record) {
-                journal.insert(record);
-                continue;
-            }
-            if self.pin_counts.contains_key(&record) {
-                continue;
-            }
-            if let Some(place) = self.departable(&record) {
-                if self.withdrawal_reasons.contains_key(&record) {
-                    let reason = Arc::make_mut(&mut self.withdrawal_reasons)
-                        .remove(&record)
-                        .expect("checked above");
-                    self.collector_withdrawal(&record, &reason, false);
-                    self.release_pin(&reason);
+        loop {
+            while !self.departure_candidates.is_empty() {
+                let record = Arc::make_mut(&mut self.departure_candidates)
+                    .pop_first()
+                    .expect("not empty");
+                if !self.retired.contains_key(&record) || departing.contains_key(&record) {
+                    continue;
                 }
-                // A departing decision revision releases its permission,
-                // retention-reason and outcome pins so retired evidence they
-                // kept alive departs in the same atomic batch
-                // (spec/caveat-decision-windows-0.1.md).
-                if let Some(series) = self.decision_series.get(&place.0) {
-                    let mut released = Vec::new();
-                    if let Some(permission) = self.commitment_permissions.get(&record) {
-                        released.push(permission.grant.clone());
+                if self.journal_entry_name(&record) {
+                    journal.insert(record);
+                    continue;
+                }
+                if self.pin_counts.contains_key(&record) {
+                    continue;
+                }
+                if let Some(place) = self.departable(&record) {
+                    if self.withdrawal_reasons.contains_key(&record) {
+                        let reason = Arc::make_mut(&mut self.withdrawal_reasons)
+                            .remove(&record)
+                            .expect("checked above");
+                        self.collector_withdrawal(&record, &reason, false);
+                        self.release_pin(&reason);
                     }
-                    if let Some(reasons) = self.retention_reasons.get(&record) {
-                        released.extend(reasons.values().cloned());
+                    if self.reinstatement_reasons.contains_key(&record) {
+                        let reason = Arc::make_mut(&mut self.reinstatement_reasons)
+                            .remove(&record)
+                            .expect("checked above");
+                        self.release_pin(&reason);
                     }
-                    if let Ok(position) = series
-                        .revisions
-                        .binary_search_by_key(&place.1, |revision| revision.ordinal)
-                    {
-                        if let Some(outcome) = &series.revisions[position].outcome {
-                            released.extend(outcome.because.iter().cloned());
+                    // A departing decision revision releases its permission,
+                    // retention-reason and outcome pins so retired evidence they
+                    // kept alive departs in the same atomic batch
+                    // (spec/caveat-decision-windows-0.1.md).
+                    if let Some(series) = self.decision_series.get(&place.0) {
+                        let mut released = Vec::new();
+                        if let Some(permission) = self.commitment_permissions.get(&record) {
+                            released.push(permission.grant.clone());
+                        }
+                        if let Some(reasons) = self.retention_reasons.get(&record) {
+                            released.extend(reasons.values().cloned());
+                        }
+                        if let Ok(position) = series
+                            .revisions
+                            .binary_search_by_key(&place.1, |revision| revision.ordinal)
+                        {
+                            if let Some(outcome) = &series.revisions[position].outcome {
+                                released.extend(outcome.because.iter().cloned());
+                            }
+                        }
+                        for evidence in released {
+                            self.release_pin(&evidence);
                         }
                     }
-                    for evidence in released {
-                        self.release_pin(&evidence);
-                    }
+                    departing.insert(record, place);
                 }
-                departing.insert(record, place);
             }
-        }
-        if self.windowed() {
-            self.collect_withdrawals(&mut departing);
+            if !self.windowed() || !self.collect_withdrawals(&mut departing) {
+                break;
+            }
         }
         if departing.is_empty() && journal.is_empty() {
             #[cfg(debug_assertions)]
@@ -1082,6 +1133,21 @@ impl ReactiveSession {
                 }
             });
         }
+        let mut reinstatements = BTreeMap::<String, Reinstatement>::new();
+        if self
+            .reinstatements
+            .iter()
+            .any(|record| departing.contains_key(&record.occurrence))
+        {
+            self.retain_reinstatements(|record| {
+                if departing.contains_key(&record.occurrence) {
+                    reinstatements.insert(record.occurrence.clone(), record.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+        }
         // Stage the final boxes so ordering retains handles rather than a
         // full inline record buffer alongside the published archive.
         let mut entries = Vec::with_capacity(departing.len() + journal.len());
@@ -1235,6 +1301,7 @@ impl ReactiveSession {
                 journal_entry: None,
                 decision,
                 withdrawal,
+                reinstatement: reinstatements.remove(record),
                 taken_back: taken_back.remove(record).unwrap_or_default(),
                 holders: entry_holders,
             }));
@@ -1273,6 +1340,7 @@ impl ReactiveSession {
                     journal_entry: Some(entry),
                     decision: None,
                     withdrawal: None,
+                    reinstatement: None,
                     taken_back: Vec::new(),
                     holders: Vec::new(),
                 }));

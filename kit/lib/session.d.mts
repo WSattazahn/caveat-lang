@@ -47,7 +47,9 @@ export type KnownRejectionCode =
   | 'wrong_agent'
   | 'text_limit'
   /** From 1.5.0: a read of a state declared `unset` that has no value (spec/caveat-unset-states-0.1.md). */
-  | 'unset_state';
+  | 'unset_state'
+  /** From 1.9.0: reinstating evidence with a withdrawn reason (spec/caveat-reinstatement-0.1.md). */
+  | 'withdrawn_reason';
 export type RejectionCode = KnownRejectionCode | (string & {});
 
 /** An accepted event, from `dispatch`: the full snapshot after it. */
@@ -255,6 +257,7 @@ export interface ArchiveRecord {
   journal_entry?: DecisionJournalEntry;
   decision?: ArchivedRevision;
   withdrawal?: Withdrawal;
+  reinstatement?: Reinstatement;
   holders: ArchiveHolder[];
 }
 
@@ -574,6 +577,8 @@ export interface Snapshot {
   withdrawals?: Withdrawal[];
   /** Taken-back qualifications, in order; absent when there are none (spec/caveat-take-back-0.1.md). */
   taken_back?: TakeBack[];
+  /** Reinstated observations, in order; absent when there are none (spec/caveat-reinstatement-0.1.md). */
+  reinstatements?: Reinstatement[];
   /** What each permitted commitment was permitted by; absent when there are none. */
   commitment_permissions?: Record<string, PermissionRecord>;
   /**
@@ -668,6 +673,8 @@ export interface ViewV2 extends Omit<View, 'schema' | 'commitments'> {
   commitments: ViewCommitment[];
   /** The snapshot's take-back records; present only in a program with an `unqualify`. */
   taken_back?: TakeBack[];
+  /** The snapshot's reinstatement records; present only in a program with a `reinstate` (spec/caveat-reinstatement-0.1.md). */
+  reinstatements?: Reinstatement[];
 }
 
 /** A commitment as View 0.2 shows it. */
@@ -695,6 +702,8 @@ export interface ViewDelta {
   relations: { removed: number[]; appended: Relation[] };
   /** Present only in a program with an `unqualify`, as the view's member. */
   taken_back?: { removed: number[]; appended: TakeBack[] };
+  /** Present only in a program with a `reinstate`, as the view's member. */
+  reinstatements?: { removed: number[]; appended: Reinstatement[] };
 }
 
 export interface QualifiedValue {
@@ -816,6 +825,17 @@ export interface Withdrawal {
 export interface TakeBack {
   evidence: string;
   caveat: string;
+  sequence: number;
+  event: string;
+  /** The agent the host said sent the event; absent when it named none (spec/caveat-agents-0.1.md). */
+  agent?: string;
+}
+
+/** One reinstated observation: the declared evidence, the new occurrence it created, and the reason it came back (spec/caveat-reinstatement-0.1.md). */
+export interface Reinstatement {
+  evidence: string;
+  occurrence: string;
+  because: string;
   sequence: number;
   event: string;
   /** The agent the host said sent the event; absent when it named none (spec/caveat-agents-0.1.md). */
@@ -945,6 +965,14 @@ export interface EffectWithdraw {
   because: string;
 }
 
+/** A reinstated observation: the declared evidence, the new occurrence it created, and its reason (spec/caveat-reinstatement-0.1.md). */
+export interface EffectReinstate {
+  kind: 'reinstate';
+  evidence: string;
+  occurrence: string;
+  because: string;
+}
+
 /** The oldest live record of a windowed history, retired before the effect that adds a record (spec/caveat-windows-0.1.md). */
 export interface EffectRetire {
   kind: 'retire';
@@ -969,6 +997,7 @@ export type Effect =
   | EffectUnqualify
   | EffectRenew
   | EffectWithdraw
+  | EffectReinstate
   | EffectRetire
   | EffectDepart;
 

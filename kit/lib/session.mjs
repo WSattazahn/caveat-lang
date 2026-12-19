@@ -522,6 +522,7 @@ function decodeBinaryViewPatch(buf, held) {
     if (kind === 8) return Object.freeze({ kind: 'withdraw', evidence: readStr(), because: readStr() });
     if (kind === 9) return Object.freeze({ kind: 'retire', history: readStr(), record: readStr() });
     if (kind === 10) return Object.freeze({ kind: 'depart', history: readStr(), record: readStr() });
+    if (kind === 11) return Object.freeze({ kind: 'reinstate', evidence: readStr(), occurrence: readStr(), because: readStr() });
     throw new TypeError('malformed effect');
   }
 

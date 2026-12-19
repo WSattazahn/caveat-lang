@@ -177,6 +177,14 @@ export const groups = [
     // Evidence, events and decisions may be named `hold` or `release`.
     notKeyword: ['state @ = 1;', 'set x = @;', 'on @ commit d because t;', 'on e commit @ because t;', 'on e reopen d because @;'],
   },
+  {
+    name: 'reinstatements',
+    words: ['reinstate'],
+    probe: ['on e @ p14 because audit;', 'on e when x @ p14 because audit;', 'proc p(e evidence, r evidence) {\n  when true @ e because r;\n};'],
+    scope: 'keyword.other.effect',
+    // Evidence, states and events may be named `reinstate`.
+    notKeyword: ['state @ = 1;', 'set x = @;', 'on @ reveal p14 supports c;', 'on e withdraw @ because r;'],
+  },
   // spec/caveat-unset-states-0.1.md: a clause word after a state's name and
   // an effect before one. A state may itself be named `unset`.
   {
@@ -252,7 +260,7 @@ export const groups = [
       'has_sample', 'history_at', 'history_count', 'fold_history', 'elapsed', 'require', 'text', 'abs', 'atan2', 'ceil',
       'floor', 'round', 'sqrt', 'sin', 'cos', 'clamp', 'wrap', 'number_text', 'percent_text', 'time_second_text',
       'time_total_text', 'time_text', 'min', 'max', 'id_text', 'withdrawn', 'rests_on_withdrawn',
-      'permission_withdrawn', 'occurrence', 'revision', 'reading', 'in_basis', 'on_hold', 'resolved', 'outcome', 'only_if', 'choose', 'lowest', 'highest', 'grounds_of', 'is_set'],
+      'permission_withdrawn', 'occurrence', 'revision', 'reading', 'in_basis', 'on_hold', 'resolved', 'outcome', 'only_if', 'choose', 'lowest', 'highest', 'grounds_of', 'is_set', 'reinstated'],
     probe: 'set x = @(y);',
     scope: 'support.function.builtin',
     notKeyword: ['state @ = 1;'],

@@ -30,7 +30,7 @@ consequence of every caveat. Defined in
 
 | Kind | What it shows | What it does not show | Where |
 | --- | --- | --- | --- |
-| **Model theorems** (Lean) | Laws that hold for *every* input of a small mathematical model: dependency flow, grounds ⊆ lineage, citation checks, outcomes, one late-qualification step, one reopening step, and the Caveat Sources invariant after any history of renew, reveal, set, qualify, unqualify, commit and departure events | That the Rust runtime implements the model. The model is a separate, smaller program | [proofs/lean](../proofs/lean/README.md); CI job `lean` |
+| **Model theorems** (Lean) | Laws that hold for *every* input of a small mathematical model: dependency flow, grounds ⊆ lineage, citation checks, outcomes, one late-qualification step, one take-back step, one reinstatement step, one reopening step, and the Caveat Sources invariant after any history of renew, reveal, set, qualify, unqualify, commit and departure events | That the Rust runtime implements the model. The model is a separate, smaller program | [proofs/lean](../proofs/lean/README.md); CI job `lean` |
 | **Sampled conformance** | For registered programs, the native and WebAssembly runtimes and the Lean model's executable agree on the compared projection, step by step; for 1,000 seeded random histories, the WebAssembly runtime and the Caveat Sources model agree on every event's outcome and every state's caveats | Agreement on programs or states outside the registered samples; a refinement proof | `npm run verify:lean-conformance`; cases in `scripts/lean-*-cases.mjs`; `npm run verify:lean-sources` |
 | **Mutation controls** | The checks above can fail: deliberately broken compiled runtimes, incomplete proofs and Caveat Sources models broken in the shapes of D014, D018 and D020 must be refused for their intended reasons, and altered scenario expectations must fail | That every possible defect would be caught | `scripts/verify-lean-conformance.mjs`, `scripts/verify-lean.mjs`, `experiments/scenario-conversion/mutation-check.mjs` |
 | **Runtime tests** | The production runtime's behavior on Rust unit and integration tests, kit tests, scenario suites, installed-package tests, browser checks and byte-for-byte reproducible builds | Behavior on untested programs or workloads | [runtime workflow](../.github/workflows/runtime.yml) |
@@ -56,6 +56,19 @@ runtimes, plus two compiled mutants that leak the caveat into commitment
 records and must be caught. Reopening has the same structure in
 [Reopen.lean](../proofs/lean/Caveat/Reopen.lean): records and retained caveats
 are preserved, and the cause is appended to the journal.
+
+### Reinstatement and a later read
+
+The [reinstatement comparison](../scripts/lean-reinstatement-cases.mjs)
+uses the runtime state before a first reinstatement. Six cases cover an
+inherited caveat, a guarded audit used through another withdrawal, a live
+target, a skipped rule and both audit refusals. The Lean runner predicts
+the outcome, the old commitment's basis and grounds, the held occurrences
+and their caveats, the withdrawal and reinstatement reasons, and a later
+read's provenance. A compiled mutant must lose exactly the audit and its
+caveat from both provenance channels. The fragment fixes the next name
+and supplies the current caveats. See the
+[model boundaries](../proofs/lean/README.md#reinstatement-and-the-following-read).
 
 ### The Caveat Sources invariant, precisely
 

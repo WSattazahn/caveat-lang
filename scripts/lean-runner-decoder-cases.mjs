@@ -1,5 +1,6 @@
 import { SCHEMA } from './lean-conformance-cases.mjs';
 import { LATE_SCHEMA } from './lean-late-qualification-cases.mjs';
+import { REINSTATE_SCHEMA } from './lean-reinstatement-cases.mjs';
 // Raw negative inputs for the actual compiled Lean decoder. These are protocol
 // refusals, not semantic mutants; a crash or the wrong diagnostic is a failure.
 export function leanRunnerDecoderCases() {
@@ -30,7 +31,15 @@ export function leanRunnerDecoderCases() {
     qualification: { evidence: 'ea', caveat: 'late', qualifiers: ['meta'], guard: 'g' },
   };
   const lateInput = mutate => { const value = structuredClone(late); mutate(value); return JSON.stringify(value); };
+  const reinstate = { schema: REINSTATE_SCHEMA, id: 'reinstate-decoder-control', guard: true, indirect: false,
+    before: { prior: late.before.commitments.plan, observations: ['report', 'finding', 'audit'],
+      withdrawals: [{ evidence: 'report', because: 'finding' }], caveats: ['concern', 'withdrawn'], auditCaveats: [] } };
   return [
+    { id: 'reinstate-supplied-successor', input: JSON.stringify({ ...reinstate, next: 'report@2' }), diagnostic: 'unknown field: next' },
+    { id: 'reinstate-missing-cause', input: JSON.stringify({ ...reinstate,
+      before: { ...reinstate.before, withdrawals: [{ evidence: 'report' }] } }), diagnostic: 'missing field: because' },
+    { id: 'reinstate-oversized-caveats', input: JSON.stringify({ ...reinstate,
+      before: { ...reinstate.before, caveats: ['a', 'b', 'c'] } }), diagnostic: 'target caveats requires 0..2 entries' },
     { id: 'missing-guard', input: encode(v => { delete v.steps[0].actions[0].guard; }), diagnostic: 'missing field: guard' },
     { id: 'missing-citations', input: encode(v => { delete v.steps[0].actions[0].citations; }), diagnostic: 'missing field: citations' },
     { id: 'unknown-field', input: encode(v => { v.seed.extra = 0; }), diagnostic: 'unknown field: extra' },

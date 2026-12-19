@@ -529,6 +529,7 @@ function sendAll(session, events, each = () => {}) {
   const sent = [];
   const archive = [];
   let snapshot = session.snapshot();
+  const initialSnapshot = { observations: snapshot.observations, relations: snapshot.relations };
   for (const { event, payload, agent, line } of events) {
     // An event an agent sent keeps its agent (spec/caveat-agents-0.1.md).
     const from = agent === undefined ? {} : { agent };
@@ -547,11 +548,11 @@ function sendAll(session, events, each = () => {}) {
       const outcome = { outcome: 'fatal', kind: error.kind ?? null, message: error.message };
       sent.push({ event, payload, ...from, outcome });
       each({ event, payload, line, outcome, snapshot: null });
-      return { sent, snapshot, archive, failed: true };
+      return { sent, snapshot, initialSnapshot, archive, failed: true };
     }
   }
   session.close();
-  return { sent, snapshot, archive, failed: false };
+  return { sent, snapshot, initialSnapshot, archive, failed: false };
 }
 
 async function openProgram(options, program, eventsFile) {
@@ -569,9 +570,9 @@ async function explainProgram(options) {
   const [program, eventsFile] = options.files;
   const opened = await openProgram(options, program, eventsFile);
   if (!opened) return 2;
-  const { sent, snapshot, archive, failed } = sendAll(opened.session, opened.events);
+  const { sent, snapshot, initialSnapshot, archive, failed } = sendAll(opened.session, opened.events);
   const result = explain(snapshot, sent, {
-    archive,
+    archive, initialSnapshot,
     laterCaveats: options.laterCaveats,
     lineageNotes: options.lineageNotes,
     ...(options.brief ? { brief: true, currentOnly: options.current } : {}),

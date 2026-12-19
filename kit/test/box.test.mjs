@@ -2871,6 +2871,20 @@ test('recordTryInputs records fixed safe error_code/error by default and opt-in 
     assert.ok(errRec.error_detail.includes('key: revision'));
     assert.equal(/[\x00-\x1f\x7f]/.test(errRec.error_detail), false);
 
+    const prefixed = 'Error: token=dummy_1, cause: nested: Authorization: Basic dummy_2, ' +
+      'details: "password":"dummy_3 with \\"quotes\\"", context: client.apiKey=dummy_4, code: retry';
+    const [prefixedRec] = await runCase('throw new Error(' + JSON.stringify(prefixed) + ');', {
+      recordTryErrorMessages: true,
+    });
+    assert.equal(prefixedRec.error_detail,
+      'Error: token=[REDACTED], cause: nested: Authorization: Basic [REDACTED], ' +
+      'details: "password":"[REDACTED]", context: client.apiKey=[REDACTED], code: retry');
+    assert.ok(!JSON.stringify(prefixedRec).includes('dummy_'));
+    assert.equal(formatTryErrorRecord(new Error(prefixed)).error_detail, undefined);
+    assert.deepEqual(formatTryError('Error: token="' + '1'.repeat(40_000) + '"'), {
+      error: 'Error: token="[REDACTED]"', error_truncated: true,
+    });
+
     // 3. Opt-in empty/whitespace error keeps fixed code/message and omits error_detail.
     const [emptyRec] = await runCase(`throw new Error('   \\n\\t  ');`, { recordTryErrorMessages: true });
     assert.equal(emptyRec.outcome, 'error');
@@ -3030,6 +3044,14 @@ test('recordTryInputs counts long URLs, headers and file paths toward the 256 Ki
       const rec = JSON.parse(rawLines[0]);
       assert.equal(rec.truncated, true);
       assert.ok(rec.omitted_events > 0, 'expected oversized metadata calls to be omitted');
+      assert.ok(rec.inputs.every((entry, i) => entry.seq === i + 1));
+      const report = await verifyTryInputs({
+        box: createJcoBox({ jco: makeTestJco({ 'try-inputs-meta-cap': { glue } }) }),
+        tryInputs: rawLines[0],
+        components: componentBytes,
+      });
+      assert.equal(report.tries[0].reason, 'truncated_log');
+      assert.equal(report.tries[0].inputs_replayed, 0);
     });
   } finally {
     await server.close();
@@ -3129,7 +3151,7 @@ test('verifyTryInputs replays all 15 ops strictly offline after removing host di
         'set-cookie': 'sid=secret-cookie-value',
         'x-trace': 'trace-verify-1',
       });
-      res.end(JSON.stringify({ receipt: 're_verify_ok', echoed: Buffer.concat(chunks).toString('utf8') }));
+      res.end(JSON.stringify({ receipt: 're_verify_ok', received: Buffer.concat(chunks).length }));
     });
   });
   let rawTryInputs;
@@ -3143,7 +3165,7 @@ test('verifyTryInputs replays all 15 ops strictly offline after removing host di
       const storeDir = path.join(dir, 'store');
       await mkdir(docsDir, { recursive: true });
       await mkdir(outDir, { recursive: true });
-      await writeFile(path.join(docsDir, 'doc.txt'), 'hello replay\n');
+      await writeFile(path.join(docsDir, 'doc.txt'), '\uFEFFhello replay\n');
       await writeFile(path.join(docsDir, 'blob.bin'), Buffer.from([0x00, 0x01, 0x02, 0xff]));
 
       glue = `
@@ -3163,12 +3185,12 @@ test('verifyTryInputs replays all 15 ops strictly offline after removing host di
               const docs = dirs.get('/docs');
               const out = dirs.get('/out');
               const st = docs.statAt({}, 'doc.txt');
-              if (st.size !== 13n) throw new Error('unexpected size');
+              if (st.size !== 16n) throw new Error('unexpected size');
               const rd = docs.readDirectory();
               while (rd.readDirectoryEntry()) {}
               const f = docs.openAt({}, 'doc.txt', {}, { read: true });
               const [txt] = f.read(4096n, 0n);
-              if (new TextDecoder().decode(txt) !== 'hello replay\\n') throw new Error('bad doc');
+              if (txt.length !== 16 || new TextDecoder().decode(txt) !== 'hello replay\\n') throw new Error('bad doc');
               f.close();
               const b = docs.openAt({}, 'blob.bin', {}, { read: true });
               const [bin] = b.read(64n, 0n);
@@ -3196,10 +3218,10 @@ test('verifyTryInputs replays all 15 ops strictly offline after removing host di
               outReq.setAuthority('127.0.0.1:${server.port}');
               outReq.setPathWithQuery('/pay?order=V1&api_key=url-secret');
               const body = outReq.body();
-              body.write().blockingWriteAndFlush(new TextEncoder().encode('{"amount":42}'));
+              body.write().blockingWriteAndFlush(new TextEncoder().encode('B'.repeat(65537)));
               const res = httpOut.handle(outReq).get().val.val;
               const parsed = JSON.parse(new TextDecoder().decode(res.consume().stream().blockingRead(4096n)));
-              if (parsed.receipt !== 're_verify_ok') throw new Error('bad receipt');
+              if (parsed.receipt !== 're_verify_ok' || parsed.received !== 65537) throw new Error('bad receipt');
 
               // Also hit an ungranted origin so the http ok:false path is exercised.
               const deniedReq = new httpTypes.OutgoingRequest(new httpTypes.Fields());
@@ -3279,6 +3301,15 @@ test('verifyTryInputs replays all 15 ops strictly offline after removing host di
   }
 
   // Server is closed and host dirs are gone; lookupFn must never be called.
+  const { record: perform } = parseTryInputs(rawTryInputs)[0];
+  const doc = perform.inputs.find(e => e.op === 'fs_read' && e.path === 'doc.txt');
+  assert.equal(doc.utf8, '\uFEFFhello replay\n');
+  assert.equal(doc.bytes, Buffer.byteLength(doc.utf8));
+  const post = perform.inputs.find(e => e.op === 'http' && e.method === 'POST');
+  assert.equal(post.request_body.bytes, 65537);
+  assert.equal(post.request_body.bytes_truncated, true);
+  assert.equal(post.response_body.bytes_truncated, undefined);
+  assert.equal(perform.truncated, false);
   const offlineBox = createJcoBox({
     jco: makeTestJco({ 'verify-all-15': { glue } }),
     lookupFn: () => { throw new Error('DNS must never be called during offline replay'); },
@@ -3309,6 +3340,16 @@ test('verifyTryInputs replays all 15 ops strictly offline after removing host di
   assert.ok(formatted.includes(`PASS refund@1 perform#1 (payments) — ${report.tries[0].inputs_replayed} inputs replayed, 1 report matched (events matched)`));
   assert.ok(formatted.includes('PASS refund@1 lookup (payments) — 1 inputs replayed, 1 report matched (events matched)'));
   assert.ok(formatted.endsWith('Verified 2/2 tries (0 mismatched, 0 unreplayable).'));
+
+  // Older writers also flagged the whole try when only the outgoing body was clipped.
+  const legacy = async () => verifyTryInputs({ box: offlineBox, components: componentBytes, tryInputs: [perform] });
+  perform.truncated = true;
+  assert.equal((await legacy()).verified, 1);
+  post.response_body.bytes_truncated = true;
+  assert.equal((await legacy()).tries[0].reason, 'truncated_log');
+  delete post.response_body.bytes_truncated;
+  post.request_body.sha256 = '0'.repeat(64);
+  assert.equal((await legacy()).tries[0].reason, 'call_mismatch');
 
   // A try that originally threw (outcome: 'error') also verifies when replay throws identically.
   const errComp = buildComponentBinary({ imports: [HOST_INTERFACE], tag: 'verify-err-parity' });
@@ -3738,6 +3779,21 @@ test('parseTryInputs and verifyTryInputs validate limits, blank lines, filters, 
   await bad(async () => parseTryInputs('{not json}'));
   await bad(async () => parseTryInputs(`${' '.repeat(0)}{"pad":"${'x'.repeat(1024 * 1024)}"}`));
   const rec = mkRec('s@1', 1, 'a', compA);
+  // A legacy gap must be covered by omitted_events and can never be replayed.
+  const withGap = {
+    ...rec, truncated: true, omitted_events: 2,
+    inputs: [1, 3, 5].map(seq => ({ seq, op: 'waiting', result: true })),
+  };
+  const mixed = [withGap, rec].map(r => JSON.stringify(r)).join('\n');
+  const verifyMixed = line => verifyTryInputs({ box: baseBox, tryInputs: mixed, components: compA, line });
+  assert.equal((await verifyMixed(1)).tries[0].reason, 'truncated_log');
+  assert.equal((await verifyMixed(2)).verified, 1);
+  for (const override of [
+    { truncated: false }, { omitted_events: 1 }, { omitted_events: -1 }, { omitted_events: true },
+    ...[[1, 3, 3], [1, 3, 2], [0, 2], [1, 2.5]].map(ids => ({ inputs: ids.map(seq => ({ seq, op: 'waiting' })) })),
+  ]) {
+    await bad(async () => parseTryInputs(JSON.stringify({ ...withGap, ...override })));
+  }
   await bad(async () => parseTryInputs(JSON.stringify({ ...rec, schema: 'wrong/0.1' })));
   await bad(async () => parseTryInputs(JSON.stringify({ ...rec, grant: { ...rec.grant, memory_mb: 0 } })));
   await bad(async () => parseTryInputs(JSON.stringify({ ...rec, grant: { ...rec.grant, memory_mb: 4097 } })));

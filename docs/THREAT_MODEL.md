@@ -310,9 +310,11 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
   verify SHA-256 digests on the supplied component (when recorded) and on
   decoded input bytes (strict base64 and well-formed UTF-8), abort immediately
   on the first call/report divergence or timeout, optionally cross-check
-  accepted reports 1-to-1 against `events.jsonl`, and mark truncated logs,
-  truncated input bytes and `timed_out`/`closed` outcomes as `unreplayable`
-  rather than verified.
+  accepted reports 1-to-1 against `events.jsonl`, and mark omitted calls,
+  truncated input bytes and `timed_out`/`closed` outcomes as `unreplayable`.
+  A clipped outgoing HTTP request can still be checked against its full byte
+  count and digest, including when an earlier writer flagged the whole log as
+  truncated solely for this reason.
 - **Local HTTP (`caveat run --http` and `python -m caveat_lang run --http`).**
   Both enforce loopback binding (`127.0.0.1`), 256-bit constant-time bearer
   token authentication, `Host` and `Origin` checks, and `POST /` UTF-8 JSON

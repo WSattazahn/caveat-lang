@@ -1,10 +1,9 @@
 # CAVEAT Reinstatement 0.1 — standing behind withdrawn evidence again
 
-**Status:** not part of the [compatibility commitment](../docs/COMPATIBILITY.md#what-is-not-stable); it may change in any release. Proposed for 1.5 and not implemented: it becomes stable when a 1.x release ships it. It adds to
+**Status:** stable from 1.9.0 under the [compatibility commitment](../docs/COMPATIBILITY.md); drafted for 1.5. It adds to
 [Withdrawal 0.1](caveat-withdrawal-0.1.md),
 [Renewal 0.1](caveat-renewal-0.1.md) and
-[In Basis 0.1](caveat-in-basis-0.1.md); it changes no program that loads
-today.
+[In Basis 0.1](caveat-in-basis-0.1.md); it changes no program that loads without `reinstate`.
 
 A withdrawal can itself turn out to be wrong. A data source is found
 unreliable, and every study built on it is withdrawn. A later audit clears
@@ -63,7 +62,7 @@ on audit when committed(liver_signal) and not reopened(liver_signal)
     and in_basis(liver_signal, occurrence(p14, 1))
     reopen liver_signal because corvane_audit;
 on decide commit liver_signal because enough
-    using if(withdrawn(p14), 0, qualified(1, p14));
+    using if(withdrawn(p14), qualified(0, p14), qualified(1, p14));
 ```
 
 After `read, worry, finding, decide, audit, decide`, `liver_signal@1` is 0
@@ -125,8 +124,9 @@ Otherwise, as part of the event's transaction:
    then on, as after a `renew`, and every rule and binding that names the
    evidence means it.
 2. **The same observation, observed now.** The new occurrence is observed at
-   once, at this event. It takes the withdrawn occurrence's claim relation
-   (`supports` or `opposes` and its claim) and every caveat on it except
+   once, at this event. It takes each distinct claim relation of the withdrawn
+   occurrence (`supports` or `opposes` and its claim) once, in the original
+   order. It also takes every live caveat on that occurrence except
    `withdrawn`: declared caveats and those a `qualify` added. This is where
    reinstatement differs from renewal. A renewal is a new source and
    inherits only declared caveats. A reinstatement is the same observation
@@ -149,6 +149,16 @@ Otherwise, as part of the event's transaction:
 
 It is reported in `effects` as
 `{"kind": "reinstate", "evidence", "occurrence", "because"}`.
+
+### A spent confirmation stays spent
+
+For [one-use retention reasons](caveat-untrusted-sources-0.1.md), all
+reinstatements since the last `renew` refer to the same confirmation. If a
+commitment spent `user_ok`, then withdrawing and reinstating it as
+`user_ok@2` still leaves a second `because once user_ok` refused with
+`evaluation/reason_spent`. If the confirmation was unspent, it keeps its
+one use. Only a fresh confirmation recorded with `renew` and `reveal`
+starts another use. The original commitment keeps its exact reason.
 
 ### Nothing reopens by itself
 
@@ -209,7 +219,10 @@ withdrawal before it, so the limit counts real round trips, not repeats.
 
 - `reinstated(E)` is true when E's current occurrence was made by a
   reinstatement. It carries the reinstatement's reason as its evidence, as
-  `withdrawn(E)` carries the withdrawal's reason.
+  `withdrawn(E)` carries the withdrawal's reason. Its lineage also includes
+  the occurrence's observation guards, including a later stance. Guards
+  contribute to lineage alone. When a reinstated occurrence is itself a
+  withdrawal reason, the same distinction applies through the reason chain.
 - `withdrawn(E)` reads the current occurrence, so it is false after a
   reinstatement. `withdrawn(occurrence(E, 1))` is still true.
 - `rests_on_withdrawn(D)` is unchanged. It is true for a decision made on the
@@ -238,8 +251,8 @@ profile restores with none, byte for byte. Restoring refuses a list that:
   and caveats step 2 gives it, and no others;
 - appears in a program that has no `reinstate` effect.
 
-Once implemented, `explain` reports (and compact brief projections of them) may
-record `reinstated_as: E@k+1` on the withdrawn occurrence alongside the
+`explain` reports and their brief projections record
+`reinstated_as: E@k+1` on the withdrawn occurrence alongside the
 reinstatement record on `E@k+1` (omitted when absent so reports of programs
 without `reinstate` stay unchanged), letting reviewers distinguish "still
 retracted" from "cleared, awaiting a fresh decision".
@@ -272,7 +285,7 @@ retracted" from "cleared, awaiting a fresh decision".
 - Provenance stays true: a value read from the reinstated evidence names the
   occurrence it read and the reason it came back.
 
-## Implementation (when scheduled)
+## Implementation and checks
 
 - The runtime, the snapshot and save, View 0.2 and the kit types, as for
   [Take-back 0.1](caveat-take-back-0.1.md).
@@ -286,24 +299,27 @@ retracted" from "cleared, awaiting a fresh decision".
 - The kit reference, the authoring guide and the VS Code grammar name the
   effect and the predicate.
 
-## Questions for the owner
+## Owner decisions
 
-These are settled above as the recommended choice, and are listed because
-each one changes what programs mean:
+All four open questions were settled by the owner on 2026-12-18 as the
+recommended defaults implemented above:
 
-1. **Inherit added caveats (step 2).** Recommended: yes, because the
-   observation is the same one. The alternative is renewal's rule (declared
-   caveats only), which would drop an expression of concern.
-2. **A new refusal code for a withdrawn reason.** Recommended:
-   `evaluation/withdrawn_reason`. The alternative is to allow it and let the
-   new occurrence carry `withdrawn` from step 3 at once. That loads more
-   programs but hides the mistake.
-3. **The limit for evidence that is not renewable.** Recommended: 16.
-4. **Interaction with Evidence Triggers 0.1.** Recommended: `reinstate` is not
-   a `reveal` and fires no `reopened by any evidence …` trigger, matching
-   [Evidence Triggers 0.1](caveat-evidence-triggers-0.1.md) ("Not in this
-   profile") and "Nothing reopens by itself". The alternative is to treat a
-   reinstatement with a stance like a renewed `reveal` and fire matching
-   triggers automatically, which would reopen decisions made while the evidence
-   was out without an explicit rule, at the cost of also firing on decisions
-   whose policy did not depend on the withdrawal.
+1. **Inherit added caveats (step 2):** yes (live caveats added by `qualify` are
+   inherited alongside declared caveats, minus `withdrawn`, honoring live
+   take-backs).
+2. **Refusal code for a withdrawn reason:** `evaluation/withdrawn_reason`.
+3. **Limit for evidence that is not renewable:** 16 (`E` plus `E@2`..`E@17`;
+   the 17th refuses `limit/renewal_limit`). Renewable targets share their
+   declared `limit N` / `window N`.
+4. **Interaction with Evidence Triggers 0.1:** `reinstate` is not a `reveal`
+   and fires no `reopened by any evidence …` trigger.
+
+## Changes
+
+- 2026-12-18: implemented in the runtime, Lean model (`proofs/lean/Caveat/Late.lean`),
+  View 0.2, kit (`session`, `explain`, `dependents`, `archive`, brief report),
+  Python mirror, docs and VS Code grammar. Corrected line 66 of the opening
+  example from `if(withdrawn(p14), 0, …)` to `if(withdrawn(p14), qualified(0, p14), …)`:
+  `withdrawn(p14)` carries the withdrawal reason (`corvane_finding`), not `p14`,
+  so `qualified(0, p14)` is what puts `occurrence(p14, 1)` into `liver_signal@1`'s
+  basis for `in_basis(liver_signal, occurrence(p14, 1))`.

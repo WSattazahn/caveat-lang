@@ -162,6 +162,21 @@ const RENEWAL = `claim safe; evidence bite from "a bite"; caveat faded consequen
 const TAKE_BACK = `claim safe; evidence taste from "a taste"; caveat doubted consequence low;
   event sip; event doubt; event undoubt;
   on sip reveal taste supports safe; on doubt qualify taste with doubted; on undoubt unqualify taste with doubted;`;
+// A reinstatement creates a fresh occurrence and records it in reinstatements
+// (spec/caveat-reinstatement-0.1.md).
+const REINSTATEMENT = `claim harm; caveat concern consequence material;
+  evidence p14 from "p14"; evidence finding from "finding"; evidence audit from "audit";
+  decisions liver_signal limit 4;
+  agent reviewer sends audit;
+  event read; event worry; event find; event decide; event audit;
+  on read reveal p14 supports harm;
+  on worry qualify p14 with concern;
+  on find reveal finding; on find withdraw p14 because finding;
+  on audit reveal audit; on audit reinstate p14 because audit;
+  on audit when committed(liver_signal) and not reopened(liver_signal) and in_basis(liver_signal, occurrence(p14, 1))
+    reopen liver_signal because audit;
+  on decide commit liver_signal because enough using if(withdrawn(p14), qualified(0, p14), qualified(1, p14));`;
+const REINSTATEMENT_EVENTS = [['read'], ['worry'], ['find'], ['decide'], ['audit', {}, 'reviewer'], ['decide']];
 // spec/caveat-foreclosure-0.1.md: an irreversible decision and what it forecloses.
 const FORECLOSURE = 'claim c; evidence e from "check"; decisions drop limit 1 irreversible forecloses rollback; decisions rollback limit 2; event go; on go reveal e supports c; on go commit drop because enough using qualified(1, e);';
 // spec/caveat-foreclosure-0.2.md: a decision that forecloses while in force.
@@ -214,6 +229,7 @@ function sessionsOf() {
     ['identifiers limit 4; evidence probe from "probe"; readings r from probe limit 2; event go word id; on go sample r = 3 noting word;', [['go', { word: '^22.22.2' }]]],
     [WINDOWED, WINDOWED_EVENTS],
     [TAKE_BACK, [['sip'], ['doubt'], ['undoubt']]],
+    [REINSTATEMENT, REINSTATEMENT_EVENTS],
     // A retained caveat's reason (spec/caveat-retention-reasons-0.1.md).
     [RETENTION_REASON, [['go']]],
     [FORECLOSURE, [['go']]],
@@ -423,6 +439,7 @@ const RUST_STRUCTS = {
   CommitmentBasis: 'CommitmentBasis', ReadingOccurrence: 'ReadingOccurrence', ReadingStream: 'ReadingStream',
   DecisionRevision: 'DecisionRevision', DecisionSeries: 'DecisionSeries', DecisionJournalEntry: 'JournalEntry',
   Renewal: 'Renewal', ScheduledQualification: 'ScheduledQualification', Withdrawal: 'Withdrawal',
+  Reinstatement: 'Reinstatement',
   PermissionRecord: 'PermissionRecord', PermissionScope: 'PermissionScope', EventSignature: 'EventSignature',
   EventParameter: 'Parameter', Control: 'Control', Clock: 'Clock', World: 'MapWorld', Place: 'MapPlace',
   Entity: 'MapEntity', Connection: 'MapConnection', SnapshotSymbol: 'GameSymbol', Relation: 'MapRelation',
@@ -462,6 +479,7 @@ test('snapshot and view types have the fields the runtime serializes', async () 
   assertShape('ReadingOccurrence', snapshots.flatMap(snapshot => Object.values(snapshot.reading_streams).flatMap(stream => stream.occurrences)), { complete: true });
   assertShape('EffectSample', snapshots.flatMap(snapshot => snapshot.effects.filter(effect => effect.kind === 'sample')), { complete: true });
   assertShape('EffectReveal', snapshots.flatMap(snapshot => snapshot.effects.filter(effect => effect.kind === 'reveal')), { complete: true });
+  assertShape('EffectReinstate', snapshots.flatMap(snapshot => snapshot.effects.filter(effect => effect.kind === 'reinstate')), { complete: true });
   assertShape('EffectRetire', snapshots.flatMap(snapshot => snapshot.effects.filter(effect => effect.kind === 'retire')), { complete: true });
 });
 
@@ -552,6 +570,8 @@ test('explain, dependents and check reports have the declared fields', () => {
     [OUTCOME, [['go'], ['close']], 'e'],
     [THRESHOLDS, [['go']], 'probe'],
     [AGENTS, AGENTS_EVENTS, 'reports'],
+    [REINSTATEMENT, REINSTATEMENT_EVENTS, 'p14'],
+    [REINSTATEMENT, REINSTATEMENT_EVENTS, 'audit'],
     // Before the last decide sighting@1 is retired; after it, departed
     // (spec/caveat-departure-0.1.md).
     [WINDOWED, WINDOWED_EVENTS.slice(0, 4), 'sighting'],
@@ -591,6 +611,8 @@ test('explain, dependents and check reports have the declared fields', () => {
   const evidence = explained.flatMap(report => report.evidence);
   assertShape('ExplainedEvidence', evidence, { complete: true });
   assertShape('WithdrawalNote', evidence.flatMap(item => item.withdrawn ?? []), { complete: true });
+  assertShape('ReinstatementNote', evidence.flatMap(item => item.reinstated ?? []), { complete: true });
+  assertShape('Reinstatement', rests.flatMap(item => [...(item.reinstatements ?? []), ...(item.reasonForReinstatements ?? [])]), { complete: true });
   assertShape('ExplainedDisplay', explained.flatMap(report => report.displayed), { complete: true });
   assertShape('ExplainEvent', explained.flatMap(report => report.events), { complete: true });
   const briefed = [

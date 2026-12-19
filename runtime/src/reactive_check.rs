@@ -890,6 +890,7 @@ fn effect_expressions(effect: &Effect) -> Vec<&Expr> {
         | Effect::Reject { .. }
         | Effect::Unset { .. }
         | Effect::Renew { .. }
+        | Effect::Reinstate { .. }
         | Effect::Observe { .. }
         | Effect::Reveal { .. }
         | Effect::Examine { .. } => Vec::new(),

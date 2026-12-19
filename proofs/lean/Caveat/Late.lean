@@ -331,4 +331,273 @@ theorem round8_take_back_spares_commitment :
       some (some ["calibration", "ca"], some ["calibration", "ca"],
         some ⟨⟨some 7, ⟨["ea"], ["ca"]⟩⟩, ⟨["ea"], ["ca"]⟩⟩, []) := by decide
 
+/-! ## Reinstatement
+
+`reinstate EVIDENCE because REASON` (spec/caveat-reinstatement-0.1.md). A
+reinstatement never removes a withdrawal record, never removes `withdrawn` from
+the withdrawn occurrence, and never changes any recorded commitment. Instead it
+records a new occurrence carrying the target's live caveats other than
+`withdrawn`, plus the reinstatement record naming the reason. Any value read
+from the reinstated occurrence carries both the new occurrence and the reason
+it came back, in its lineage and its grounds alike. -/
+
+/-- One live occurrence's caveats and optional reinstatement reason. -/
+structure Occurrence where
+  name : String
+  caveats : List String
+  reinstatedBecause : Option String := none
+
+/-- One withdrawal record: the withdrawn occurrence and its reason. -/
+structure WithdrawalRecord where
+  evidence : String
+  because : String
+
+/-- Ledger with occurrences, withdrawal records, commitments and reinstatement
+records. Commitments keep the frozen `Commitment` structure from `Late`. -/
+structure ReinstatementLedger where
+  commitments : List (String × Commitment)
+  observations : List String
+  occurrences : List Occurrence
+  withdrawals : List WithdrawalRecord
+  reinstatements : List (String × String)
+
+/-- `[when GUARD] reinstate TARGET because REASON`, producing `next` when
+`target` is withdrawn and `reason` is observed and not withdrawn. `inherited`
+is the list of live caveats on `target` (which may include `withdrawn`; the
+step filters `withdrawn` out). -/
+structure Reinstatement where
+  target : String
+  next : String
+  because : String
+  inherited : List String
+  guard : Tracked
+
+def isWithdrawn (withdrawals : List WithdrawalRecord) (name : String) : Bool :=
+  withdrawals.any (fun w => w.evidence == name)
+
+/-- Reinstatement 0.1 step:
+- skipped guard: no-op;
+- unobserved reason: refused `evaluation/unobserved_evidence`;
+- target not withdrawn: no-op;
+- withdrawn reason: refused `evaluation/withdrawn_reason`;
+- otherwise: adds `next` (carrying `inherited` minus `"withdrawn"` and linked
+  to `because`) to `observations`, `occurrences` and `reinstatements`, leaving
+  `withdrawals`, every existing occurrence, and `commitments` untouched. -/
+def reinstateStep (before : ReinstatementLedger) (r : Reinstatement) :
+    Outcome ReinstatementLedger :=
+  if r.guard.value = 0 then .accepted before
+  else if r.because ∈ before.observations then
+    if isWithdrawn before.withdrawals r.target = true then
+      if isWithdrawn before.withdrawals r.because = true then .rejected .withdrawnReason
+      else
+        .accepted
+          { before with
+            observations := before.observations ++ [r.next]
+            occurrences := before.occurrences ++
+              [⟨r.next, r.inherited.filter (· ≠ "withdrawn"), some r.because⟩]
+            reinstatements := before.reinstatements ++ [(r.next, r.because)] }
+    else .accepted before
+  else .rejected .unobservedEvidence
+
+/-- Reading a value from a reinstated occurrence carries both the occurrence
+and the reinstatement reason (plus their caveats) in lineage and grounds alike,
+preserving `Tracked.grounded`. -/
+def readReinstated (value : Tracked) (occurrence reason : String)
+    (occCaveats reasonCaveats : List String) : Tracked :=
+  (value.qualify occurrence occCaveats).qualify reason reasonCaveats
+
+theorem withdrawn_reason_classification {State : Type} :
+    (Outcome.rejected (State := State) .withdrawnReason).origin = some "evaluation" ∧
+    (Outcome.rejected (State := State) .withdrawnReason).code = some "withdrawn_reason" :=
+  ⟨rfl, rfl⟩
+
+/-- A withdrawal record is never removed or changed. -/
+theorem reinstate_preserves_withdrawals (before after : ReinstatementLedger) (r : Reinstatement)
+    (h : reinstateStep before r = .accepted after) :
+    after.withdrawals = before.withdrawals := by
+  unfold reinstateStep at h
+  split at h
+  · cases h; rfl
+  · split at h
+    · split at h
+      · split at h
+        · cases h
+        · cases h; rfl
+      · cases h; rfl
+    · cases h
+
+/-- `withdrawn` is never taken off an occurrence: every existing occurrence stays
+in the ledger with its exact caveats unchanged. -/
+theorem reinstate_preserves_existing_occurrences (before after : ReinstatementLedger)
+    (r : Reinstatement) (o : Occurrence)
+    (ho : o ∈ before.occurrences) (h : reinstateStep before r = .accepted after) :
+    o ∈ after.occurrences := by
+  unfold reinstateStep at h
+  split at h
+  · cases h; exact ho
+  · split at h
+    · split at h
+      · split at h
+        · cases h
+        · cases h; exact List.mem_append_left _ ho
+      · cases h; exact ho
+    · cases h
+
+/-- A reinstatement makes a new occurrence without `withdrawn` carrying every
+other inherited caveat and naming the reason it came back. -/
+theorem reinstate_adds_clean_occurrence (before after : ReinstatementLedger) (r : Reinstatement)
+    (hg : r.guard.value ≠ 0) (ho : r.because ∈ before.observations)
+    (ht : isWithdrawn before.withdrawals r.target = true)
+    (hb : isWithdrawn before.withdrawals r.because ≠ true)
+    (h : reinstateStep before r = .accepted after) :
+    ∃ occ ∈ after.occurrences,
+      occ.name = r.next ∧
+      occ.reinstatedBecause = some r.because ∧
+      "withdrawn" ∉ occ.caveats ∧
+      (∀ c ∈ r.inherited, c ≠ "withdrawn" → c ∈ occ.caveats) := by
+  unfold reinstateStep at h
+  split at h
+  · contradiction
+  · cases h
+    refine ⟨⟨r.next, r.inherited.filter (· ≠ "withdrawn"), some r.because⟩,
+      List.mem_append_right _ (List.Mem.head []), rfl, rfl, ?_, ?_⟩
+    · intro hmem
+      exact (of_decide_eq_true (List.mem_filter.mp hmem).2) rfl
+    · intro c hc hne
+      exact List.mem_filter.mpr ⟨hc, by simpa using hne⟩
+
+/-- A decision keeps its commitment record through a reinstatement. -/
+theorem reinstate_preserves_commitments (before after : ReinstatementLedger) (r : Reinstatement)
+    (h : reinstateStep before r = .accepted after) :
+    after.commitments = before.commitments := by
+  unfold reinstateStep at h
+  split at h
+  · cases h; rfl
+  · split at h
+    · split at h
+      · split at h
+        · cases h
+        · cases h; rfl
+      · cases h; rfl
+    · cases h
+
+/-- Each recorded commitment keeps the exact basis and grounds it was made on. -/
+theorem reinstate_preserves_basis_and_grounds (before after : ReinstatementLedger)
+    (r : Reinstatement) (name : String) (h : reinstateStep before r = .accepted after) :
+    (after.commitments.lookup name).map Commitment.basis =
+        (before.commitments.lookup name).map Commitment.basis ∧
+    (after.commitments.lookup name).map Commitment.grounds =
+        (before.commitments.lookup name).map Commitment.grounds := by
+  rw [reinstate_preserves_commitments before after r h]
+  exact ⟨rfl, rfl⟩
+
+/-- Whatever the outcome, the session that continues keeps its commitments and
+its withdrawal records. -/
+theorem reinstate_session_preserves_commitments_and_withdrawals
+    (before resumed : ReinstatementLedger) (r : Reinstatement)
+    (h : resumeSession before (reinstateStep before r) = some resumed) :
+    resumed.commitments = before.commitments ∧
+    resumed.withdrawals = before.withdrawals := by
+  cases hs : reinstateStep before r with
+  | accepted after =>
+      rw [hs] at h
+      cases h
+      exact ⟨reinstate_preserves_commitments before resumed r hs,
+        reinstate_preserves_withdrawals before resumed r hs⟩
+  | rejected reason =>
+      rw [hs] at h
+      cases h; exact ⟨rfl, rfl⟩
+  | fatal reason =>
+      rw [hs] at h
+      cases h
+
+theorem reinstate_unobserved_reason_rejected (before : ReinstatementLedger) (r : Reinstatement)
+    (hg : r.guard.value ≠ 0) (ho : r.because ∉ before.observations) :
+    reinstateStep before r = .rejected .unobservedEvidence := by
+  unfold reinstateStep
+  split
+  · contradiction
+  · rfl
+
+theorem reinstate_withdrawn_reason_rejected (before : ReinstatementLedger) (r : Reinstatement)
+    (hg : r.guard.value ≠ 0) (ho : r.because ∈ before.observations)
+    (ht : isWithdrawn before.withdrawals r.target = true)
+    (hb : isWithdrawn before.withdrawals r.because = true) :
+    reinstateStep before r = .rejected .withdrawnReason := by
+  unfold reinstateStep
+  split
+  · contradiction
+  · rfl
+
+theorem reinstate_not_withdrawn_is_noop (before : ReinstatementLedger) (r : Reinstatement)
+    (hg : r.guard.value ≠ 0) (ho : r.because ∈ before.observations)
+    (ht : isWithdrawn before.withdrawals r.target ≠ true) :
+    reinstateStep before r = .accepted before := by
+  unfold reinstateStep
+  split
+  · contradiction
+  · rfl
+
+theorem reinstate_skipped_is_noop (before : ReinstatementLedger) (r : Reinstatement)
+    (hg : r.guard.value = 0) :
+    reinstateStep before r = .accepted before := by
+  unfold reinstateStep
+  split
+  · rfl
+  · contradiction
+
+/-- Provenance stays true: a value read from the reinstated occurrence carries
+both the occurrence it read and the reason it came back, in lineage and grounds
+alike, while preserving `Tracked.grounded`. -/
+theorem read_reinstated_carries_occurrence_and_reason (value : Tracked)
+    (occurrence reason : String) (occCaveats reasonCaveats : List String) :
+    let res := readReinstated value occurrence reason occCaveats reasonCaveats
+    occurrence ∈ res.lineage.evidence ∧
+    reason ∈ res.lineage.evidence ∧
+    occurrence ∈ res.grounds.evidence ∧
+    reason ∈ res.grounds.evidence ∧
+    res.grounds.Included res.lineage := by
+  refine ⟨
+    List.mem_append_left [reason]
+      (List.mem_append_right value.lineage.evidence (List.Mem.head [])),
+    List.mem_append_right (value.lineage.evidence ++ [occurrence]) (List.Mem.head []),
+    List.mem_append_left [reason]
+      (List.mem_append_right value.grounds.evidence (List.Mem.head [])),
+    List.mem_append_right (value.grounds.evidence ++ [occurrence]) (List.Mem.head []),
+    (readReinstated value occurrence reason occCaveats reasonCaveats).grounded
+  ⟩
+
+/-- Nonempty witness matching the Reinstatement 0.1 example: `p14` stays
+withdrawn with `concern` and `withdrawn`, `p14@2` carries `concern` without
+`withdrawn`, the withdrawal record stays intact, and `liver_signal@1` keeps its
+frozen basis and grounds. -/
+def reinstateWitness : ReinstatementLedger :=
+  ⟨[("liver_signal@1", ⟨⟨some 0, ⟨["p14", "corvane_finding"], ["concern", "withdrawn"]⟩⟩,
+      ⟨["p14", "corvane_finding"], ["concern", "withdrawn"]⟩⟩)],
+    ["p14", "corvane_finding", "corvane_audit"],
+    [⟨"p14", ["concern", "withdrawn"], none⟩],
+    [⟨"p14", "corvane_finding"⟩],
+    []⟩
+
+def reinstateAudit : Reinstatement :=
+  ⟨"p14", "p14@2", "corvane_audit", ["concern", "withdrawn"], Tracked.plain 1⟩
+
+def reinstateWitnessView : Outcome ReinstatementLedger →
+    Option (Option (List String) × Option (List String) × List (String × String) × List (String × String) × Option Commitment)
+  | .accepted after =>
+      some (
+        (after.occurrences.find? (fun o => o.name == "p14")).map (·.caveats),
+        (after.occurrences.find? (fun o => o.name == "p14@2")).map (·.caveats),
+        after.withdrawals.map (fun w => (w.evidence, w.because)),
+        after.reinstatements,
+        after.commitments.lookup "liver_signal@1")
+  | _ => none
+
+theorem nonempty_reinstatement_preserves_withdrawal_and_commitment :
+    reinstateWitnessView (reinstateStep reinstateWitness reinstateAudit) =
+      some (some ["concern", "withdrawn"], some ["concern"],
+        [("p14", "corvane_finding")], [("p14@2", "corvane_audit")],
+        some ⟨⟨some 0, ⟨["p14", "corvane_finding"], ["concern", "withdrawn"]⟩⟩,
+          ⟨["p14", "corvane_finding"], ["concern", "withdrawn"]⟩⟩) := rfl
+
 end Caveat.Late

@@ -101,6 +101,10 @@ pub struct ReactiveSave {
     /// spec/caveat-take-back-0.1.md have none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub taken_back: Vec<TakeBack>,
+    /// Reinstated observations. Saves made before
+    /// spec/caveat-reinstatement-0.1.md have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reinstatements: Vec<Reinstatement>,
     /// Each permitted commitment's frozen permission record. Saves made
     /// before spec/caveat-permission-0.1.md have none.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -609,6 +613,9 @@ struct ObservationSources<'a> {
     /// only reads that put anything in its guard. A renewal leaves a record,
     /// on the occurrence it makes, only when its guard holds something.
     renewed: HashMap<&'a str, bool>,
+    /// Evidence a `reinstate` names. Every reinstatement observes its new
+    /// occurrence and leaves an observation record on it.
+    reinstated: HashSet<&'a str>,
 }
 
 /// The evidence a save may name, read once for every record restore checks.
@@ -657,6 +664,7 @@ fn effect_kind(effect: &EffectReport) -> &'static str {
         EffectReport::Unqualify { .. } => "unqualify",
         EffectReport::Renew { .. } => "renew",
         EffectReport::Withdraw { .. } => "withdraw",
+        EffectReport::Reinstate { .. } => "reinstate",
         EffectReport::Retire { .. } => "retire",
         EffectReport::Depart { .. } => "depart",
     }
@@ -951,6 +959,7 @@ impl ReactiveSession {
             identifiers: self.identifiers.texts().to_vec(),
             withdrawals: (**self.withdrawals).clone(),
             taken_back: (**self.taken_back).clone(),
+            reinstatements: (**self.reinstatements).clone(),
             commitment_permissions: (*self.commitment_permissions).clone(),
             retention_reasons: (*self.retention_reasons).clone(),
             scheduled_qualifications: (*self.scheduled).clone(),
@@ -1141,6 +1150,7 @@ impl ReactiveSession {
         let observed = self.restore_graph(save, &declared)?;
         self.restore_withdrawals(save, &observed.evidence)?;
         self.restore_taken_back(save)?;
+        self.restore_reinstatements(save, &observed.evidence, &declared)?;
         self.restore_states(&save.states, &observed, &caveats)?;
         self.restore_records(save, &observed, &caveats, &declared, declared_spent)?;
         self.restore_retired(save)?;
@@ -1202,6 +1212,13 @@ impl ReactiveSession {
             )
         }));
         records.extend(save.taken_back.iter().map(|record| {
+            (
+                record.sequence,
+                record.event.as_str(),
+                record.agent.as_deref(),
+            )
+        }));
+        records.extend(save.reinstatements.iter().map(|record| {
             (
                 record.sequence,
                 record.event.as_str(),
@@ -1951,7 +1968,9 @@ impl ReactiveSession {
             .reached_effects(None)
             .into_iter()
             .filter_map(|effect| match effect {
-                Effect::Renew { evidence } => Some(evidence.as_str()),
+                Effect::Renew { evidence } | Effect::Reinstate { evidence, .. } => {
+                    Some(evidence.as_str())
+                }
                 _ => None,
             })
             .collect::<HashSet<_>>();
@@ -2072,6 +2091,11 @@ impl ReactiveSession {
                     .map(move |name| (name.as_str(), evidence.as_str()))
             })
             .collect::<HashMap<_, _>>();
+        let reinstated = self
+            .reinstatements
+            .iter()
+            .map(|record| (record.occurrence.as_str(), record.evidence.as_str()))
+            .collect::<HashMap<_, _>>();
         let mut held = HashSet::default();
         for [from, relation, claim] in &save.graph.relations {
             let stance = match relation.as_str() {
@@ -2099,8 +2123,13 @@ impl ReactiveSession {
                 }
                 continue;
             }
-            let source = renewed.get(from.as_str()).copied().unwrap_or(from.as_str());
-            if !revealed.contains(&(source, relation.as_str(), claim.as_str())) {
+            let reinstated_source = reinstated.get(from.as_str()).copied();
+            let source = reinstated_source
+                .or_else(|| renewed.get(from.as_str()).copied())
+                .unwrap_or(from.as_str());
+            if !revealed.contains(&(source, relation.as_str(), claim.as_str()))
+                && !(reinstated_source.is_some() && declared.gives(source, stance, claim))
+            {
                 return Err(format!(
                     "relation {from} {relation} {claim}: no rule of this program, or procedure \
                      one calls, reveals {source} {relation} {claim}"
@@ -2740,6 +2769,7 @@ impl ReactiveSession {
             if source != record.evidence
                 && !self.renewals.contains_key(source)
                 && !self.reading_streams.contains_key(source)
+                && !self.reinstatable_evidence.contains(source)
             {
                 return Err(format!("{what} names no occurrence of renewable evidence"));
             }
@@ -2802,6 +2832,259 @@ impl ReactiveSession {
             }
         }
         self.set_taken_back(save.taken_back.clone());
+        Ok(())
+    }
+
+    /// Reinstatements must agree with the program, withdrawals, observations
+    /// and graph: see spec/caveat-reinstatement-0.1.md, "Snapshot, save and
+    /// explain".
+    fn restore_reinstatements(
+        &mut self,
+        save: &ReactiveSave,
+        observed: &HashSet<NodeId>,
+        declared: &Declared,
+    ) -> Result<(), String> {
+        if save.reinstatements.is_empty() {
+            return Ok(());
+        }
+        if !self.has_reinstate {
+            return Err("save holds reinstatements but the program does not reinstate".into());
+        }
+        let withdrawals = save
+            .withdrawals
+            .iter()
+            .map(|withdrawal| (withdrawal.evidence.as_str(), withdrawal))
+            .collect::<HashMap<_, _>>();
+        let mut late_qualifiable: HashSet<(&str, &str)> = HashSet::default();
+        let mut post_reinstate_qualifiable: HashSet<(&str, &str)> = HashSet::default();
+        for effect in self.reached_effects(None) {
+            if let Effect::Qualify {
+                evidence,
+                caveat,
+                after,
+                index,
+                ..
+            } = effect
+            {
+                late_qualifiable.insert((caveat.as_str(), evidence.as_str()));
+                if after.is_some() || index.is_some() {
+                    post_reinstate_qualifiable.insert((caveat.as_str(), evidence.as_str()));
+                }
+            }
+        }
+        let mut taken_names: HashMap<&str, usize> = HashMap::default();
+        for (name, id) in self.symbols.iter() {
+            if *id > self.loaded.last_node {
+                continue;
+            }
+            if let Some((evidence, number)) = occurrence_parts(name) {
+                if number >= 2 && self.reinstatable_evidence.contains(evidence) {
+                    let least = taken_names.entry(evidence).or_insert(number);
+                    *least = (*least).min(number);
+                }
+            }
+        }
+        let withdrawn_id = self.symbols.get(WITHDRAWN).copied();
+        let mut last_seq = 0u64;
+        let mut seen = HashSet::default();
+        let mut non_renewable_counts: HashMap<&str, usize> = HashMap::default();
+        for record in &save.reinstatements {
+            let what = format!(
+                "the reinstatement of {} as {}",
+                record.evidence, record.occurrence
+            );
+            if !self.declares(&record.evidence)
+                || self.require_kind(&record.evidence, "evidence").is_err()
+            {
+                return Err(format!("{what} names unknown evidence {}", record.evidence));
+            }
+            if !self.reinstatable_evidence.contains(&record.evidence) {
+                return Err(format!(
+                    "{what}: no reinstate of this program reinstates {}",
+                    record.evidence
+                ));
+            }
+            self.require_kind(&record.occurrence, "evidence")
+                .map_err(|_| format!("{what} names an occurrence the save does not hold"))?;
+            let Some((base, ordinal)) = self.record_parts(&record.occurrence) else {
+                return Err(format!(
+                    "{what} is not an occurrence of {}",
+                    record.evidence
+                ));
+            };
+            if base != record.evidence || ordinal < 2 {
+                return Err(format!(
+                    "{what} is not an occurrence of {}",
+                    record.evidence
+                ));
+            }
+            if !seen.insert(record.occurrence.as_str()) {
+                return Err(format!("{} is reinstated twice", record.occurrence));
+            }
+            if record.sequence == 0 || record.sequence > save.sequence || record.sequence < last_seq
+            {
+                return Err(format!("{what} is out of sequence"));
+            }
+            last_seq = record.sequence;
+            if !self.events.contains_key(&record.event) {
+                return Err(format!("{what} names unknown event {}", record.event));
+            }
+            self.require_kind(&record.because, "evidence")
+                .map_err(|_| format!("{what} names unknown evidence {}", record.because))?;
+            self.require_observed(&record.because, observed)
+                .map_err(|error| format!("{what}: {error}"))?;
+            self.require_observed(&record.occurrence, observed)
+                .map_err(|error| format!("{what}: {error}"))?;
+            let reason_source = self.source_evidence(&record.because);
+            if !self
+                .reached_effects(Some(&record.event))
+                .iter()
+                .any(|effect| {
+                    matches!(effect, Effect::Reinstate { evidence, because }
+                        if *evidence == record.evidence && because == reason_source)
+                })
+            {
+                return Err(format!(
+                    "{what} by {}: no reinstate of that event reinstates {} because {reason_source}",
+                    record.event, record.evidence
+                ));
+            }
+            if let Some(withdrawal) = withdrawals.get(record.because.as_str()) {
+                if withdrawal.sequence < record.sequence {
+                    return Err(format!(
+                        "{what}: reason {} was withdrawn before sequence {}",
+                        record.because, record.sequence
+                    ));
+                }
+            }
+            if self.renewals.contains_key(&record.evidence) {
+                if !save
+                    .renewals
+                    .get(&record.evidence)
+                    .is_some_and(|occurrences| occurrences.contains(&record.occurrence))
+                {
+                    return Err(format!("{what} is not in its renewals"));
+                }
+            } else {
+                let count = non_renewable_counts
+                    .entry(record.evidence.as_str())
+                    .or_insert(0);
+                *count += 1;
+                if *count > MAX_NON_RENEWABLE_REINSTATEMENTS {
+                    return Err(format!(
+                        "{what}: exceeds reinstatement limit {MAX_NON_RENEWABLE_REINSTATEMENTS}"
+                    ));
+                }
+                if ordinal != *count + 1 {
+                    return Err(format!("{what} is out of occurrence order"));
+                }
+                if let Some(&least) = taken_names.get(record.evidence.as_str()) {
+                    if ordinal >= least {
+                        return Err(format!(
+                            "{what}: no reinstatement gets past {}@{least}, which the program declares",
+                            record.evidence
+                        ));
+                    }
+                }
+            }
+            let predecessor = if ordinal == 2 {
+                record.evidence.clone()
+            } else {
+                format!("{}@{}", record.evidence, ordinal - 1)
+            };
+            if record.because == predecessor {
+                return Err(format!(
+                    "{what}: reason {} was withdrawn before the reinstatement",
+                    record.because
+                ));
+            }
+            let pred_departed = self.departed_record(save, &predecessor).as_deref()
+                == Some(record.evidence.as_str());
+            if !pred_departed {
+                let Some(withdrawal) = withdrawals.get(predecessor.as_str()) else {
+                    return Err(format!(
+                        "{what}: predecessor {predecessor} has no withdrawal record"
+                    ));
+                };
+                if withdrawal.sequence > record.sequence {
+                    return Err(format!(
+                        "{what}: predecessor {predecessor} was withdrawn after sequence {}",
+                        record.sequence
+                    ));
+                }
+                let pred_id = self.symbols[&predecessor];
+                let occ_id = self.symbols[&record.occurrence];
+                // Step 2: every stance of the predecessor is carried onto the
+                // reinstated occurrence.
+                let occ_stances = self.graph.stance(occ_id);
+                for link in self.graph.stance(pred_id) {
+                    if !occ_stances
+                        .iter()
+                        .any(|other| other.relation == link.relation && other.other == link.other)
+                    {
+                        return Err(format!(
+                            "{what} disagrees with the graph: missing stance from {predecessor}"
+                        ));
+                    }
+                }
+                // Step 2: every live non-`withdrawn` caveat on `predecessor`
+                // (unless added after reinstatement by a targeted or scheduled
+                // `qualify`) must be present on `occurrence`.
+                let occ_caveats: HashSet<NodeId> = self
+                    .graph
+                    .qualifiers(occ_id)
+                    .iter()
+                    .filter(|link| {
+                        Some(link.other) != withdrawn_id
+                            && matches!(
+                                self.graph.nodes.get(&link.other),
+                                Some(NodeKind::Caveat { .. })
+                            )
+                    })
+                    .map(|link| link.other)
+                    .collect();
+                let mut pred_caveats: HashSet<NodeId> = HashSet::default();
+                for link in self.graph.qualifiers(pred_id) {
+                    if Some(link.other) == withdrawn_id
+                        || !matches!(
+                            self.graph.nodes.get(&link.other),
+                            Some(NodeKind::Caveat { .. })
+                        )
+                    {
+                        continue;
+                    }
+                    pred_caveats.insert(link.other);
+                    let caveat_name = self
+                        .symbols
+                        .name_of(link.other)
+                        .expect("caveat node is named");
+                    let is_declared = declared.qualifies(caveat_name, &record.evidence);
+                    let must_inherit = is_declared
+                        || (self.has_live_relation(link.other, pred_id)
+                            && !post_reinstate_qualifiable
+                                .contains(&(caveat_name, record.evidence.as_str())));
+                    if must_inherit && !occ_caveats.contains(&link.other) {
+                        return Err(format!(
+                            "{what} disagrees with the graph: missing caveat {caveat_name} from {predecessor}"
+                        ));
+                    }
+                }
+                for caveat_id in &occ_caveats {
+                    if !pred_caveats.contains(caveat_id) {
+                        let caveat_name = self
+                            .symbols
+                            .name_of(*caveat_id)
+                            .expect("caveat node is named");
+                        if !late_qualifiable.contains(&(caveat_name, record.evidence.as_str())) {
+                            return Err(format!(
+                                "{what} disagrees with the graph: unexpected caveat {caveat_name}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        self.set_reinstatements(save.reinstatements.clone());
         Ok(())
     }
 
@@ -3092,6 +3375,9 @@ impl ReactiveSession {
                 }
                 Effect::Renew { evidence } => {
                     *sources.renewed.entry(evidence.as_str()).or_default() |= guarded;
+                }
+                Effect::Reinstate { evidence, .. } => {
+                    sources.reinstated.insert(evidence.as_str());
                 }
                 _ => {}
             }
@@ -3425,7 +3711,9 @@ impl ReactiveSession {
     fn source_evidence<'a>(&self, evidence: &'a str) -> &'a str {
         match self.record_parts(evidence) {
             Some((base, _))
-                if self.reading_streams.contains_key(base) || self.renewals.contains_key(base) =>
+                if self.reading_streams.contains_key(base)
+                    || self.renewals.contains_key(base)
+                    || self.reinstatable_evidence.contains(base) =>
             {
                 base
             }
@@ -3453,7 +3741,10 @@ impl ReactiveSession {
                                 stream.template.clone(),
                                 format!("({base} reading {ordinal})"),
                             )
-                        } else if self.renewals.contains_key(base) && ordinal >= 2 {
+                        } else if (self.renewals.contains_key(base)
+                            || self.reinstatable_evidence.contains(base))
+                            && ordinal >= 2
+                        {
                             (base.to_string(), format!("(occurrence {ordinal})"))
                         } else {
                             return Err(format!(
@@ -3665,7 +3956,9 @@ impl ReactiveSession {
         let neutral_target = |name: &str| {
             targets.contains(name)
                 || self.record_parts(name).is_some_and(|(base, _)| {
-                    (self.renewals.contains_key(base) || self.reading_streams.contains_key(base))
+                    (self.renewals.contains_key(base)
+                        || self.reading_streams.contains_key(base)
+                        || self.reinstatable_evidence.contains(base))
                         && targets.contains(base)
                 })
         };
@@ -4320,6 +4613,16 @@ impl ReactiveSession {
                 return Err(format!(
                     "renewable {base} occurrence {name} is not in its renewals"
                 ));
+            } else if !self.renewals.contains_key(base)
+                && self.reinstatable_evidence.contains(base)
+                && !save
+                    .reinstatements
+                    .iter()
+                    .any(|reinstatement| reinstatement.occurrence == *name)
+            {
+                return Err(format!(
+                    "evidence {base} occurrence {name} has no reinstatement record"
+                ));
             }
         }
         if save.scheduled_qualifications.len() > MAX_SCHEDULED_QUALIFICATIONS {
@@ -4456,12 +4759,16 @@ impl ReactiveSession {
                     let missing = if self.reading_streams.contains_key(source) {
                         (!sources.sampled.contains(source)).then(|| format!("samples {source}"))
                     } else if source != name {
-                        match (revealed, sources.renewed.get(source)) {
-                            (true, _) | (_, Some(true)) => None,
-                            (false, Some(false)) => {
+                        match (
+                            revealed,
+                            sources.renewed.get(source),
+                            sources.reinstated.contains(source),
+                        ) {
+                            (true, _, _) | (_, Some(true), _) | (_, _, true) => None,
+                            (false, Some(false), false) => {
                                 Some(format!("reveals {source}, or renews it with a guard"))
                             }
-                            (false, None) => Some(format!("reveals or renews {source}")),
+                            (false, None, false) => Some(format!("reveals or renews {source}")),
                         }
                     } else if sources.own.contains(source) {
                         None
@@ -4498,7 +4805,9 @@ impl ReactiveSession {
             // A skipped withdrawal keeps its guard under "withdrawn" with no
             // withdrawal record, since none happened; its target is evidence.
             let withdrawal = kind == WITHDRAWN && self.withdraws();
+            let reinstatement = kind == reactive_expr::REINSTATED && self.has_reinstate;
             if !withdrawal
+                && !reinstatement
                 && !matches!(
                     kind.as_str(),
                     "observed" | "examined" | "committed" | "reopened"
@@ -4510,6 +4819,10 @@ impl ReactiveSession {
                 if withdrawal {
                     self.require_kind(name, "evidence")
                         .map_err(|_| format!("withdrawn({name}) names unknown evidence"))?;
+                }
+                if reinstatement {
+                    self.require_kind(name, "evidence")
+                        .map_err(|_| format!("reinstated({name}) names unknown evidence"))?;
                 }
                 // The target of the skipped effect the guard was kept for.
                 let expected = match kind.as_str() {
@@ -4687,6 +5000,11 @@ impl ReactiveSession {
                 } => vec![evidence, caveat],
                 EffectReport::Renew { occurrence, .. } => vec![occurrence],
                 EffectReport::Withdraw { evidence, because } => vec![evidence, because],
+                EffectReport::Reinstate {
+                    occurrence,
+                    because,
+                    ..
+                } => vec![occurrence, because],
                 // A journal entry is no symbol, and a departed record no
                 // longer one; checked against the save below.
                 EffectReport::Retire { .. } | EffectReport::Depart { .. } => Vec::new(),
@@ -5599,6 +5917,29 @@ impl ReactiveSession {
                     return Err(fail("has no matching withdrawal record"));
                 }
             }
+            EffectReport::Reinstate {
+                evidence,
+                occurrence,
+                because,
+            } => {
+                let departed = self.departed_in_last_event(save, occurrence);
+                if !departed {
+                    named(self.require_observed(occurrence, observed))?;
+                }
+                if !self.departed_in_last_event(save, because) {
+                    named(self.require_observed(because, observed))?;
+                }
+                if !departed
+                    && !self.reinstatements.iter().any(|reinstatement| {
+                        reinstatement.evidence == *evidence
+                            && reinstatement.occurrence == *occurrence
+                            && reinstatement.because == *because
+                            && reinstatement.sequence == save.sequence
+                    })
+                {
+                    return Err(fail("has no matching reinstatement record"));
+                }
+            }
             EffectReport::Retire { history, record } => {
                 // A record can retire and depart in the same event.
                 let departed_now = save.effects.iter().any(|effect| {
@@ -5855,6 +6196,17 @@ impl ReactiveSession {
                     because: reason,
                 },
             ) => selects(evidence, target) && named(because, reason),
+            (
+                EffectReport::Reinstate {
+                    evidence,
+                    occurrence,
+                    because,
+                },
+                Effect::Reinstate {
+                    evidence: source,
+                    because: reason,
+                },
+            ) => evidence == source && named(occurrence, source) && named(because, reason),
             // A journal entry retires when a commit, reopen or resolve adds
             // one past `journal window N`, and a sample when its reading
             // reopens a series; a record when its history adds one. Without
@@ -5889,9 +6241,10 @@ impl ReactiveSession {
             (EffectReport::Retire { history, .. }, Effect::Commit { action, .. }) => {
                 history == action
             }
-            (EffectReport::Retire { history, .. }, Effect::Renew { evidence }) => {
-                history == evidence
-            }
+            (
+                EffectReport::Retire { history, .. },
+                Effect::Renew { evidence } | Effect::Reinstate { evidence, .. },
+            ) => history == evidence,
             _ => false,
         }) || matches!(effect, EffectReport::Depart { .. })
             // Any accepted event can release a pin, and a restored session's

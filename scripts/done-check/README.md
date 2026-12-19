@@ -57,3 +57,18 @@ It is advisory: it exits 0 whatever the verdict, unless `--strict` is given. Str
 Any later fact reopens the verdict, so a session kept open across a PR's life
 decides again on what it now knows. `npm run test:done-check` runs the
 program's scenarios and the host's tests.
+
+## Replay a review offline
+
+After `npm run build`, run this example from the repository root.
+
+```sh
+node --test --test-name-pattern="a local regression" scripts/done-check/done.test.mjs
+```
+
+Two passing GitHub checks in the fixture make the PR ready. A reviewer then
+sends a failed check directly to the same Caveat session. This reopens
+`done@1` because of `checks@3` and preserves the original grounds. The next
+decision is `not ready`. For the fix, the reviewer adds the regression test
+to CI and requires it by name. Only fresh results for the new commit count.
+The CLI reads GitHub checks and does not discover local test results.

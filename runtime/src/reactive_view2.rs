@@ -8,7 +8,7 @@
 use super::outcome::{DispatchFailure, DispatchFatal, RejectionCode, RejectionOrigin};
 use super::{
     relation_name, BindingValue, Cue, DecisionSeries, EffectReport, JournalEntry, NameTable,
-    ObservationRanks, ReactiveSession, TakeBack, DISPATCH_SCHEMA,
+    ObservationRanks, ReactiveSession, Reinstatement, TakeBack, DISPATCH_SCHEMA,
 };
 use crate::chunked::Chunked;
 use crate::fast_hash::HashMap;
@@ -43,6 +43,10 @@ pub struct ReactiveViewV2<'a> {
     /// See spec/caveat-take-back-0.1.md, "Views".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub taken_back: Option<&'a [TakeBack]>,
+    /// The snapshot's reinstatement records, only in a program that reinstates.
+    /// See spec/caveat-reinstatement-0.1.md.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reinstatements: Option<&'a [Reinstatement]>,
 }
 
 /// A commitment as View 0.2 shows it: `reopened` in place of 0.1's `open`.
@@ -188,6 +192,9 @@ pub struct ViewDelta {
     /// Only in a program that takes back, as the view's member.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub taken_back: Option<ListChanges>,
+    /// Only in a program that reinstates, as the view's member.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reinstatements: Option<ListChanges>,
 }
 
 /// Changed `[target, property]` values, and the pairs that went.
@@ -249,6 +256,7 @@ impl ReactiveSession {
             decision_journal: &self.journal,
             relations: self.relation_records(),
             taken_back: (!self.take_back_caveats.is_empty()).then_some(self.taken_back.as_slice()),
+            reinstatements: self.has_reinstate.then_some(self.reinstatements.as_slice()),
         }
     }
 
@@ -311,6 +319,7 @@ impl ReactiveSession {
             graph: Arc::clone(&self.graph),
             symbols: self.symbols.clone(),
             taken_back: (!self.take_back_caveats.is_empty()).then(|| Arc::clone(&self.taken_back)),
+            reinstatements: self.has_reinstate.then(|| Arc::clone(&self.reinstatements)),
         }
     }
 
@@ -425,6 +434,7 @@ pub(super) struct ViewParts {
     graph: Arc<EpistemicGraph>,
     symbols: NameTable,
     taken_back: Option<Arc<Vec<TakeBack>>>,
+    reinstatements: Option<Arc<Vec<Reinstatement>>>,
 }
 
 fn text<T: Serialize + ?Sized>(value: &T) -> String {
@@ -534,6 +544,19 @@ fn view_delta(
                     value,
                 ),
             }),
+        reinstatements: after.reinstatements.as_deref().map(|records| {
+            match &before.reinstatements {
+                Some(old) if std::ptr::eq(old.as_slice(), records.as_slice()) => {
+                    ListChanges::default()
+                }
+                old => list_changes(
+                    old.as_deref().map(Vec::as_slice).unwrap_or_default(),
+                    records,
+                    same,
+                    value,
+                ),
+            }
+        }),
     }
 }
 

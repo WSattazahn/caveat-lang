@@ -429,6 +429,13 @@ pub enum Effect {
     Renew {
         evidence: String,
     },
+    /// `reinstate EVIDENCE because REASON;`: stand behind withdrawn evidence
+    /// again by creating a new observed occurrence grounded on `because`.
+    /// See spec/caveat-reinstatement-0.1.md.
+    Reinstate {
+        evidence: String,
+        because: String,
+    },
     /// `withdraw EVIDENCE because REASON;` or `withdraw latest(STREAM) …`:
     /// record that an observation is no longer stood behind. The target is
     /// `Named`, `Latest`, `Occurrence` or `Every`. See
@@ -1505,6 +1512,13 @@ impl<'a> OrderStep<'a> {
                     format!("withdraw because {because}"),
                 ));
             }
+            Effect::Reinstate { because, .. } => {
+                uses.push((
+                    because.clone(),
+                    guard.clone(),
+                    format!("reinstate because {because}"),
+                ));
+            }
             _ => {}
         }
         for expression in expressions {
@@ -1825,7 +1839,8 @@ impl Changes {
                 || !same(&old.renewals, &new.renewals)
                 || !same(&old.retired, &new.retired)
                 || !same(&old.taken_back, &new.taken_back)
-                || !same(&old.withdrawals, &new.withdrawals));
+                || !same(&old.withdrawals, &new.withdrawals)
+                || !same(&old.reinstatements, &new.reinstatements));
         let (histories, requalified) = if graph && new.bindings_scoped_to_histories {
             match Self::histories_between(old, new) {
                 Some((histories, requalified)) => (Some(histories), requalified),
@@ -1917,6 +1932,17 @@ impl Changes {
                 push_unique(
                     &mut requalified.withdrawals,
                     consulted_key("", &withdrawal.evidence),
+                );
+            }
+        }
+        if !Arc::ptr_eq(&*old.reinstatements, &*new.reinstatements) {
+            for reinstatement in new
+                .reinstatements
+                .strip_prefix(old.reinstatements.as_slice())?
+            {
+                push_unique(
+                    &mut requalified.renewals,
+                    consulted_key("", &reinstatement.evidence),
                 );
             }
         }
@@ -2212,6 +2238,13 @@ pub enum EffectReport {
         evidence: String,
         because: String,
     },
+    /// A withdrawn observation was stood behind again as a new occurrence.
+    /// See spec/caveat-reinstatement-0.1.md.
+    Reinstate {
+        evidence: String,
+        occurrence: String,
+        because: String,
+    },
     /// The oldest live record of a windowed history left the live graph.
     /// See spec/caveat-windows-0.1.md.
     Retire {
@@ -2358,6 +2391,27 @@ pub struct Withdrawal {
 pub struct TakeBack {
     pub evidence: String,
     pub caveat: String,
+    pub sequence: u64,
+    pub event: String,
+    /// The agent the host said sent the event, in a program that declares
+    /// agents. See spec/caveat-agents-0.1.md.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+}
+
+/// How many times evidence not declared `renewable` may be reinstated.
+/// See spec/caveat-reinstatement-0.1.md.
+pub(crate) const MAX_NON_RENEWABLE_REINSTATEMENTS: usize = 16;
+
+/// One reinstated observation: the declared evidence, the new occurrence it
+/// created, the reason it came back, and the event that reinstated it. See
+/// spec/caveat-reinstatement-0.1.md.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reinstatement {
+    pub evidence: String,
+    pub occurrence: String,
+    pub because: String,
     pub sequence: u64,
     pub event: String,
     /// The agent the host said sent the event, in a program that declares
@@ -2538,6 +2592,9 @@ pub struct ReactiveSnapshot {
     /// Taken-back qualifications, in the order they were taken back.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub taken_back: Vec<TakeBack>,
+    /// Reinstated observations, in the order they were reinstated.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reinstatements: Vec<Reinstatement>,
     /// What each permitted commitment was permitted by, frozen.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub commitment_permissions: BTreeMap<String, PermissionRecord>,
@@ -2721,6 +2778,12 @@ pub struct ReactiveSession {
     withdrawals: Sealed<Vec<Withdrawal>>,
     /// Taken-back qualifications, in the order they were taken back.
     taken_back: write::TakeBacks,
+    /// Reinstated observations, in the order they were reinstated.
+    reinstatements: write::Reinstatements,
+    /// Whether this program has any `reinstate` effect, fixed at load.
+    has_reinstate: bool,
+    /// Declared evidence targeted by any `reinstate` effect, fixed at load.
+    reinstatable_evidence: Arc<BTreeSet<String>>,
     /// The caveats some `unqualify` names, fixed at load; empty in a program
     /// that does not take back.
     take_back_caveats: Arc<BTreeSet<String>>,
@@ -2846,6 +2909,7 @@ pub struct ReactiveSession {
     /// session state. Shared by transaction clones; never serialized.
     pin_counts: Arc<BTreeMap<String, usize>>,
     withdrawal_reasons: Arc<BTreeMap<String, String>>,
+    reinstatement_reasons: Arc<BTreeMap<String, String>>,
     /// New retirements and retired records whose final pin was released.
     departure_candidates: Arc<BTreeSet<String>>,
     /// Decision series a rule or binding reads through
@@ -3252,6 +3316,7 @@ impl ReactiveSession {
             observations,
             withdrawals,
             taken_back,
+            reinstatements,
         } = write::seal_declared(evaluation.graph, evaluation.symbols);
         let mut session = Self {
             source_id: Arc::from(source_identity(source)),
@@ -3275,6 +3340,9 @@ impl ReactiveSession {
             identifiers: Arc::default(),
             withdrawals,
             taken_back,
+            reinstatements,
+            has_reinstate: false,
+            reinstatable_evidence: Arc::default(),
             take_back_caveats: Arc::default(),
             late_caveats: Arc::default(),
             late_caveat_nodes: Arc::default(),
@@ -3327,6 +3395,7 @@ impl ReactiveSession {
             archive: Vec::new(),
             pin_counts: Arc::default(),
             withdrawal_reasons: Arc::default(),
+            reinstatement_reasons: Arc::default(),
             departure_candidates: Arc::default(),
             revision_series: Arc::default(),
             once_evidence: Arc::default(),
@@ -3859,6 +3928,7 @@ impl ReactiveSession {
         session.specialize_procedures()?;
         session.declare_withdrawal_caveat()?;
         session.declare_take_backs(&initializer_extras.into_inner())?;
+        session.declare_reinstatements();
         // A retirement names its history; `journal` names the journal's.
         if session.journal_window.is_some() && session.windows.contains("journal") {
             return Err(
@@ -4587,6 +4657,7 @@ impl ReactiveSession {
                 "committed" | "reopened" if commitments.contains(symbol) => Ok(()),
                 "committed" | "reopened" => Err(format!("unknown reactive commitment {symbol}")),
                 reactive_expr::IS_SET => self.require_unset_state(symbol),
+                reactive_expr::REINSTATED => self.require_kind(symbol, "evidence"),
                 reactive_expr::ON_HOLD if self.decision_series.contains_key(symbol) => Ok(()),
                 reactive_expr::ON_HOLD => Err(format!(
                     "on_hold names a decision series; {symbol} is not one"
@@ -4781,6 +4852,19 @@ impl ReactiveSession {
                     if !self.renewals.contains_key(evidence) {
                         return Err(format!(
                             "renew {evidence}: declare it renewable first (renewable {evidence} limit N;)"
+                        ));
+                    }
+                }
+                Effect::Reinstate { evidence, because } => {
+                    self.require_kind(evidence, "evidence")?;
+                    self.require_kind(because, "evidence")?;
+                    if let Some((stream, _)) = self
+                        .reading_streams
+                        .iter()
+                        .find(|(_, stream)| stream.template == *evidence)
+                    {
+                        return Err(format!(
+                            "reinstate {evidence} because {because}: {evidence} is the template of reading stream {stream}"
                         ));
                     }
                 }
@@ -5448,7 +5532,10 @@ impl ReactiveSession {
     /// spec/caveat-earlier-occurrence-0.1.md and
     /// spec/caveat-reading-index-0.1.md.
     fn require_renewable_occurrence(&self, evidence: &str) -> Result<(), String> {
-        if self.renewals.contains_key(evidence) || self.reading_streams.contains_key(evidence) {
+        if self.renewals.contains_key(evidence)
+            || self.reading_streams.contains_key(evidence)
+            || self.reinstatable_evidence.contains(evidence)
+        {
             Ok(())
         } else {
             Err(format!(
@@ -6045,6 +6132,10 @@ impl ReactiveSession {
             Effect::Withdraw { target, .. } => self
                 .withdrawal_target(target)
                 .map(|occurrence| (WITHDRAWN, occurrence)),
+            Effect::Reinstate { evidence, .. } => Some((
+                reactive_expr::REINSTATED,
+                self.occurrence(evidence).to_string(),
+            )),
             Effect::Examine { caveat, .. } => Some(("examined", caveat.clone())),
             Effect::Commit { action, .. } => Some(("committed", action.clone())),
             Effect::Reopen { action, .. } => {
@@ -7262,6 +7353,9 @@ impl ReactiveSession {
         if kind == reactive_expr::RESOLVED {
             return self.resolved_predicate(name);
         }
+        if kind == reactive_expr::REINSTATED {
+            return self.reinstatement_predicate(name, true);
+        }
         if let Some(result) = self.withdrawal_predicate(kind, name, true)? {
             return Ok(result);
         }
@@ -7359,6 +7453,7 @@ impl ReactiveSession {
                 self.graph.nodes.get(id),
                 Some(NodeKind::Commitment { open: true, .. })
             ),
+            reactive_expr::REINSTATED => self.reinstatements.reason_of(name).is_some(),
             _ if kind.starts_with(CARRIES) => {
                 self.predicate("observed", name)?
                     && self.carried(
@@ -7467,12 +7562,7 @@ impl ReactiveSession {
         // traces identically to `carries_twice`). Then the dependency of this
         // predicate.
         if observed {
-            if let Some(observation) = self.observation_qualifications.get(name) {
-                provenance.merge(observation)?;
-            }
-            if let Some(dependency) = self.predicate_dependency("observed", name) {
-                provenance.merge(dependency)?;
-            }
+            self.merge_observation_lineage(name, &mut provenance)?;
         }
         if let Some(dependency) = self.predicate_dependency("observed", name) {
             provenance.merge(dependency)?;
@@ -7660,13 +7750,27 @@ impl ReactiveSession {
 
     fn qualify(&self, evidence: &str, extras: &[String]) -> Result<Provenance, EvalError> {
         let mut provenance = self.qualify_core(evidence, extras)?;
+        self.merge_observation_lineage(evidence, &mut provenance)?;
+        Ok(provenance)
+    }
+
+    /// Observation and skipped-`observed` lineage of `evidence`, and of its
+    /// reinstatement reason chain when `evidence` was created by `reinstate`.
+    fn merge_observation_lineage(
+        &self,
+        evidence: &str,
+        provenance: &mut Provenance,
+    ) -> Result<(), EvalError> {
         if let Some(observation) = self.observation_qualifications.get(evidence) {
             provenance.merge(observation)?;
         }
         if let Some(dependency) = self.predicate_dependency("observed", evidence) {
             provenance.merge(dependency)?;
         }
-        Ok(provenance)
+        if let Some(reason) = self.reinstatements.reason_of(evidence) {
+            self.merge_observation_lineage(reason, provenance)?;
+        }
+        Ok(())
     }
 
     /// `qualified(VALUE, EVIDENCE)` in an expression: unobserved evidence is a
@@ -7765,10 +7869,12 @@ impl ReactiveSession {
         evidence: &str,
         extras: &[String],
     ) -> Result<Provenance, EvalError> {
-        // Common fast path: no explicit extras and no caveats on any claims
-        // the evidence bears on. Handles both 0 live caveats and 1 direct live
-        // caveat (with no meta-caveats) with zero Vec/HashSet/String allocations.
-        if extras.is_empty() {
+        // Common fast path: no explicit extras, not a reinstated occurrence,
+        // and no caveats on any claims the evidence bears on. Handles both 0
+        // live caveats and 1 direct live caveat (with no meta-caveats) with
+        // zero Vec/HashSet/String allocations.
+        let reinstated_reason = self.reinstatements.reason_of(evidence);
+        if extras.is_empty() && reinstated_reason.is_none() {
             let ev_name = || self.record_name(id, evidence);
             if !self.graph.qualifies_any() {
                 consult(|record| {
@@ -7919,7 +8025,11 @@ impl ReactiveSession {
             .caveats_reaching(roots, true, 1)
             .into_iter()
             .chain(extras);
-        Provenance::from_shared([name], caveats)
+        let mut provenance = Provenance::from_shared([name], caveats)?;
+        if let Some(reason) = reinstated_reason {
+            provenance.merge(&self.qualify_checked(reason, &[])?)?;
+        }
+        Ok(provenance)
     }
 
     /// The name of `id`'s record, `name`, as the names index holds it, so a
@@ -7962,6 +8072,9 @@ impl ReactiveSession {
         }
         if kind == reactive_expr::RESOLVED {
             return self.resolved_predicate(name);
+        }
+        if kind == reactive_expr::REINSTATED {
+            return self.reinstatement_predicate(name, false);
         }
         if let Some(mut result) = self.withdrawal_predicate(kind, name, false)? {
             if let Some(dependency) = self.predicate_dependency(WITHDRAWN, name) {
@@ -8545,34 +8658,22 @@ impl ReactiveSession {
                     self.freeze_observation(&mut guard);
                     self.observation_qualifications.insert(name.clone(), guard);
                 }
-                let previous_occurrence = self
-                    .once_evidence
-                    .contains(evidence)
-                    .then(|| self.occurrence(evidence).to_string());
+                // Only a new observation ends the previous confirmation.
+                if self.windowed() && self.once_evidence.contains(evidence) {
+                    self.release_confirmation(evidence);
+                }
                 Arc::make_mut(&mut self.renewals)
                     .get_mut(evidence)
                     .expect("validated renewable evidence")
                     .occurrences
                     .push(Name::from(&name));
-                if let Some(previous) = previous_occurrence {
-                    let spent = self
-                        .retention_reasons
-                        .iter()
-                        .flat_map(|(commitment, reasons)| {
-                            reasons
-                                .values()
-                                .filter(|occurrence| occurrence.as_str() == previous)
-                                .map(|_| commitment.clone())
-                        })
-                        .collect::<Vec<_>>();
-                    for commitment in spent {
-                        self.release_pin(&commitment);
-                    }
-                }
                 self.effects.push(EffectReport::Renew {
                     evidence: evidence.clone(),
                     occurrence: name,
                 });
+            }
+            Effect::Reinstate { evidence, because } => {
+                self.reinstate_evidence(evidence, because, guard)?;
             }
             Effect::Emit { name } => {
                 self.cues.push(self.cue_definitions[name].clone());
@@ -8862,13 +8963,13 @@ impl ReactiveSession {
                 // A `once` reason backs one commitment: none the session holds
                 // may have it as a reason already. See
                 // spec/caveat-untrusted-sources-0.1.md.
-                for (caveat, ..) in reasons.iter().filter(|(.., once)| *once) {
+                for (caveat, evidence, ..) in reasons.iter().filter(|(.., once)| *once) {
                     let occurrence = &retention[caveat];
-                    if let Some((by, _)) = self
-                        .retention_reasons
-                        .iter()
-                        .find(|(_, held)| held.values().any(|reason| reason == occurrence))
-                    {
+                    let origin = self.confirmation_origin(evidence);
+                    if let Some((by, _)) = self.retention_reasons.iter().find(|(_, held)| {
+                        held.values()
+                            .any(|reason| self.same_confirmation(evidence, origin, reason))
+                    }) {
                         return Err(DispatchFailure::rejected(
                             RejectionOrigin::Evaluation,
                             RejectionCode::ReasonSpent,
@@ -9001,8 +9102,8 @@ impl ReactiveSession {
                 if !retention.is_empty() {
                     // Pinned like a permission's grant: the record outlives
                     // the revision's turn as current. A commitment spending
-                    // the current occurrence of a `once` evidence also pins
-                    // itself while that occurrence stays current
+                    // a confirmation used with `once` also pins itself until
+                    // a genuine renewal, including across reinstatements
                     // (spec/caveat-decision-windows-0.1.md).
                     for evidence in retention.values() {
                         self.add_pin(evidence);
@@ -9660,7 +9761,13 @@ impl ReactiveSession {
                 .iter()
                 .map(|name| name.as_str().to_owned())
                 .collect(),
-            (None, None) => vec![evidence.to_string()],
+            (None, None) => std::iter::once(evidence.to_string())
+                .chain(
+                    self.reinstatements
+                        .non_renewable_occurrences(evidence)
+                        .map(str::to_owned),
+                )
+                .collect(),
         };
         let marked = occurrences
             .into_iter()
@@ -9933,13 +10040,19 @@ impl ReactiveSession {
     }
 
     /// What a source name means now: the current occurrence of renewable
-    /// evidence, and the name itself for everything else.
+    /// or reinstated evidence, and the name itself for everything else.
     fn occurrence<'a>(&'a self, name: &'a str) -> &'a str {
-        let Some(renewal) = self.renewals.get(name) else {
-            return name;
-        };
-        consult(|record| record.renewals.push(consulted_key("", name)));
-        renewal.occurrences.last().map_or(name, Name::as_str)
+        if let Some(renewal) = self.renewals.get(name) {
+            consult(|record| record.renewals.push(consulted_key("", name)));
+            return renewal.occurrences.last().map_or(name, Name::as_str);
+        }
+        if !self.reinstatable_evidence.is_empty() && self.reinstatable_evidence.contains(name) {
+            consult(|record| record.renewals.push(consulted_key("", name)));
+            if let Some(latest) = self.reinstatements.latest_non_renewable(name) {
+                return latest;
+            }
+        }
+        name
     }
 
     /// A predicate's target as the source names it, resolved: predicates on
@@ -10164,6 +10277,29 @@ impl ReactiveSession {
         Ok(())
     }
 
+    /// Record whether this program has any `reinstate` effect and which
+    /// declared evidence names it targets, before rules are validated.
+    /// See spec/caveat-reinstatement-0.1.md.
+    fn declare_reinstatements(&mut self) {
+        let mut has_reinstate = false;
+        let mut targets = BTreeSet::new();
+        for effect in self.program_effects() {
+            if let Effect::Reinstate { evidence, .. } = effect {
+                has_reinstate = true;
+                if self.require_kind(evidence, "evidence").is_ok()
+                    && !self
+                        .reading_streams
+                        .values()
+                        .any(|stream| stream.template == *evidence)
+                {
+                    targets.insert(evidence.clone());
+                }
+            }
+        }
+        self.has_reinstate = has_reinstate;
+        self.reinstatable_evidence = Arc::new(targets);
+    }
+
     fn not_a_take_back_caveat(&self, caveat: &str, place: &str) -> Result<(), String> {
         if self.take_back_caveats.contains(caveat) {
             return Err(format!(
@@ -10237,6 +10373,211 @@ impl ReactiveSession {
         Ok(())
     }
 
+    /// The first occurrence of this confirmation. Reinstatement stands
+    /// behind the same observation; only a real renewal starts another.
+    /// For windowed evidence the first reinstatement pins that origin, so
+    /// intermediate occurrences can depart without changing the answer.
+    fn confirmation_origin<'a>(&'a self, evidence: &'a str) -> &'a str {
+        let Some(renewal) = self.renewals.get(evidence) else {
+            return evidence;
+        };
+        let current = self.occurrence(evidence);
+        if self.reinstatements.reason_of(current).is_none() {
+            return current;
+        }
+        let reinstated: HashSet<_> = self
+            .reinstatements
+            .iter()
+            .filter(|r| r.evidence == evidence)
+            .map(|r| r.occurrence.as_str())
+            .collect();
+        renewal
+            .occurrences
+            .iter()
+            .rev()
+            .map(Name::as_str)
+            .find(|name| !reinstated.contains(name))
+            .unwrap_or(evidence)
+    }
+
+    // Called with the current observation's origin and a held reason.
+    // Respect literal declarations such as `p@2` (D102).
+    fn same_confirmation(&self, evidence: &str, origin: &str, reason: &str) -> bool {
+        if reason == origin {
+            return true;
+        }
+        if !self.reinstatable_evidence.contains(evidence) {
+            return false;
+        }
+        let first = self.record_parts(origin).map_or(1, |(_, n)| n);
+        self.record_parts(reason)
+            .is_some_and(|(base, n)| base == evidence && n > first)
+    }
+
+    fn release_confirmation(&mut self, evidence: &str) {
+        let origin = self.confirmation_origin(evidence).to_owned();
+        let mut spent = Vec::new();
+        for (commitment, reasons) in self.retention_reasons.iter() {
+            for reason in reasons.values() {
+                if self.same_confirmation(evidence, &origin, reason) {
+                    // One pin per retained caveat, even on a shared reason.
+                    spent.push(commitment.clone());
+                }
+            }
+        }
+        for commitment in spent {
+            self.release_pin(&commitment);
+        }
+        if self.windows.contains(evidence) && origin != self.occurrence(evidence) {
+            self.release_pin(&origin);
+        }
+    }
+
+    /// Reinstate withdrawn evidence by creating a new occurrence carrying the
+    /// withdrawn occurrence's stance and live non-`withdrawn` caveats, grounded
+    /// on `because`. Kept out of `apply_effect`'s stack frame so deep procedure
+    /// calls do not grow their debug frame. See spec/caveat-reinstatement-0.1.md.
+    #[inline(never)]
+    fn reinstate_evidence(
+        &mut self,
+        evidence: &str,
+        because: &str,
+        guard: &Provenance,
+    ) -> Result<(), DispatchFailure> {
+        let target = self.occurrence(evidence).to_string();
+        let reason = self.occurrence(because).to_string();
+        if !self.predicate("observed", &reason)? {
+            return Err(DispatchFailure::rejected(
+                RejectionOrigin::Evaluation,
+                RejectionCode::UnobservedEvidence,
+                format!("cannot reinstate {target} because unobserved evidence {reason}"),
+            ));
+        }
+        if self.find_withdrawal(&target).is_none() {
+            return Ok(());
+        }
+        if self.find_withdrawal(&reason).is_some() {
+            return Err(DispatchFailure::rejected(
+                RejectionOrigin::Evaluation,
+                RejectionCode::WithdrawnReason,
+                format!("cannot reinstate {target} because withdrawn evidence {reason}"),
+            ));
+        }
+        let renewable = self.renewals.contains_key(evidence);
+        let ordinal = if renewable {
+            self.history_room(evidence)?;
+            self.next_renewal_ordinal(evidence)
+        } else {
+            let count = self
+                .reinstatements
+                .non_renewable_occurrences(evidence)
+                .count();
+            if count >= MAX_NON_RENEWABLE_REINSTATEMENTS {
+                return Err(DispatchFailure::rejected(
+                    RejectionOrigin::Limit,
+                    RejectionCode::RenewalLimit,
+                    format!(
+                        "reinstatement of {evidence} reached its limit {MAX_NON_RENEWABLE_REINSTATEMENTS}"
+                    ),
+                ));
+            }
+            count + 2
+        };
+        let name = format!("{evidence}@{ordinal}");
+        if self.symbols.contains_key(&name) {
+            return Err(DispatchFailure::rejected(
+                RejectionOrigin::Limit,
+                RejectionCode::RenewalLimit,
+                format!("generated occurrence {name} already exists"),
+            ));
+        }
+        if renewable {
+            self.retire_oldest(evidence);
+        }
+        let old_id = self.symbols[&target];
+        // Repeated declarations are legal. A generated occurrence has
+        // only one live edge for each distinct stance, in original order.
+        let mut stances = Vec::new();
+        let mut seen = HashSet::default();
+        for link in self.graph.stance(old_id) {
+            if seen.insert((link.relation as u8, link.other)) {
+                stances.push((link.relation, link.other));
+            }
+        }
+        let withdrawn_id = self.symbols.get(WITHDRAWN).copied();
+        let mut inherited_caveats = Vec::new();
+        for link in self.graph.qualifiers(old_id) {
+            if Some(link.other) == withdrawn_id {
+                continue;
+            }
+            if matches!(
+                self.graph.nodes.get(&link.other),
+                Some(NodeKind::Caveat { .. })
+            ) && self.has_live_relation(link.other, old_id)
+                && !inherited_caveats.contains(&link.other)
+            {
+                inherited_caveats.push(link.other);
+            }
+        }
+        let NodeKind::Evidence {
+            description,
+            source,
+        } = self.graph.nodes[&self.symbols[evidence]].clone()
+        else {
+            unreachable!("validated reinstatable evidence")
+        };
+        let new_id = self.add_named(
+            name.clone(),
+            NodeKind::Evidence {
+                description: format!("{description} (occurrence {ordinal})"),
+                source,
+            },
+        );
+        self.record_observation(new_id, stances.is_empty());
+        for (relation, claim) in stances {
+            self.relate(new_id, relation, claim);
+        }
+        for caveat in inherited_caveats {
+            self.relate(caveat, Relation::Qualifies, new_id);
+        }
+        let mut observation = guard.clone();
+        self.freeze_observation(&mut observation);
+        self.observation_qualifications
+            .insert(name.clone(), observation);
+        if renewable {
+            if self.windows.contains(evidence)
+                && self.once_evidence.contains(evidence)
+                && self.reinstatements.reason_of(&target).is_none()
+            {
+                self.add_pin(&target);
+            }
+            Arc::make_mut(&mut self.renewals)
+                .get_mut(evidence)
+                .expect("validated renewable evidence")
+                .occurrences
+                .push(Name::from(&name));
+        }
+        let record = Reinstatement {
+            evidence: evidence.to_string(),
+            occurrence: name.clone(),
+            because: reason.clone(),
+            sequence: self.sequence,
+            event: self.last_event.clone().unwrap_or_default(),
+            agent: self.last_agent.clone(),
+        };
+        self.add_pin(&reason);
+        if self.windowed() {
+            Arc::make_mut(&mut self.reinstatement_reasons).insert(name.clone(), reason.clone());
+        }
+        self.push_reinstatement(record);
+        self.effects.push(EffectReport::Reinstate {
+            evidence: evidence.to_string(),
+            occurrence: name,
+            because: reason,
+        });
+        Ok(())
+    }
+
     /// What `withdraw every NAME` lists: a reading stream's held readings,
     /// oldest first; or evidence's held occurrences, first to current, then
     /// the held readings of each stream that reads from it, in name order.
@@ -10253,7 +10594,14 @@ impl ReactiveSession {
                         .iter()
                         .map(|name| name.as_str().to_owned()),
                 ),
-                None => listed.push(name.to_string()),
+                None => {
+                    listed.push(name.to_string());
+                    listed.extend(
+                        self.reinstatements
+                            .non_renewable_occurrences(name)
+                            .map(str::to_owned),
+                    );
+                }
             }
             self.reading_streams
                 .iter()
@@ -10860,6 +11208,39 @@ impl ReactiveSession {
         Tracked::new(found_any, provenance).map(Some)
     }
 
+    /// `reinstated(E)`: true when `name` (the evidence's current occurrence)
+    /// was created by a reinstatement. Carries the reinstatement's reason, as
+    /// `withdrawn(E)` carries the withdrawal's reason.
+    /// See spec/caveat-reinstatement-0.1.md.
+    fn reinstatement_predicate(
+        &self,
+        name: &str,
+        grounds: bool,
+    ) -> Result<Tracked<bool>, EvalError> {
+        let mut result = match self.reinstatements.reason_of(name) {
+            None => Tracked::plain(false),
+            Some(because) => {
+                let provenance = if grounds {
+                    self.qualify_core(because, &[])?
+                } else {
+                    self.qualify(because, &[])?
+                };
+                Tracked::new(true, provenance)?
+            }
+        };
+        if !grounds {
+            if result.value {
+                if let Some(observation) = self.observation_qualifications.get(name) {
+                    result.provenance.merge(observation)?;
+                }
+            }
+            if let Some(dependency) = self.predicate_dependency(reactive_expr::REINSTATED, name) {
+                result.provenance.merge(dependency)?;
+            }
+        }
+        Ok(result)
+    }
+
     /// A predicate asked of `occurrence(EVIDENCE, INDEX)` arrives as kind
     /// `occurrence:KIND` and target `EVIDENCE#INDEX`, and one asked of
     /// `latest(NAME)` as kind `latest:KIND` and target `NAME`. Returns `None` for any
@@ -10954,15 +11335,30 @@ impl ReactiveSession {
                 .filter(|occurrence| !self.is_retired(&occurrence.id))
                 .map(|occurrence| occurrence.id.clone());
         }
-        let renewal = self.renewals.get(evidence)?;
-        consult(|record| record.renewals.push(consulted_key("", evidence)));
-        let name = if index == 1.0 {
-            evidence.to_string()
-        } else {
-            format!("{evidence}@{index}")
-        };
-        (renewal.occurrences.iter().any(|held| *held == name) && !self.is_retired(&name))
-            .then_some(name)
+        if let Some(renewal) = self.renewals.get(evidence) {
+            consult(|record| record.renewals.push(consulted_key("", evidence)));
+            let name = if index == 1.0 {
+                evidence.to_string()
+            } else {
+                format!("{evidence}@{index}")
+            };
+            return (renewal.occurrences.iter().any(|held| *held == name)
+                && !self.is_retired(&name))
+            .then_some(name);
+        }
+        if self.reinstatable_evidence.contains(evidence) {
+            consult(|record| record.renewals.push(consulted_key("", evidence)));
+            if index == 1.0 {
+                return Some(evidence.to_string());
+            }
+            let name = format!("{evidence}@{index}");
+            return self
+                .reinstatements
+                .non_renewable_occurrences(evidence)
+                .any(|held| held == name)
+                .then_some(name);
+        }
+        None
     }
 
     /// `occurrence(EVIDENCE, INDEX)` in an effect: the held occurrence the
@@ -10990,7 +11386,11 @@ impl ReactiveSession {
     }
 
     fn predicate_target<'a>(&'a self, kind: &str, name: &'a str) -> &'a str {
-        if kind == "observed" || kind == WITHDRAWN || kind.starts_with(CARRIES) {
+        if kind == "observed"
+            || kind == WITHDRAWN
+            || kind == reactive_expr::REINSTATED
+            || kind.starts_with(CARRIES)
+        {
             self.occurrence(name)
         } else {
             name
@@ -11080,6 +11480,7 @@ impl ReactiveSession {
             identifiers: self.identifiers.texts().to_vec(),
             withdrawals: (**self.withdrawals).clone(),
             taken_back: (**self.taken_back).clone(),
+            reinstatements: (**self.reinstatements).clone(),
             commitment_permissions: (*self.commitment_permissions).clone(),
             retention_reasons: (*self.retention_reasons).clone(),
             scheduled_qualifications: (*self.scheduled).clone(),
@@ -11228,6 +11629,10 @@ fn rename_effect(effect: &Effect, names: &HashMap<String, String>) -> Effect {
         },
         Effect::Renew { evidence } => Effect::Renew {
             evidence: rename(evidence),
+        },
+        Effect::Reinstate { evidence, because } => Effect::Reinstate {
+            evidence: rename(evidence),
+            because: rename(because),
         },
         Effect::Unset { name } => Effect::Unset { name: name.clone() },
         Effect::Set {
@@ -12041,6 +12446,16 @@ fn effect_candidates(words: &[&str]) -> Vec<usize> {
         // effect word only two words before a `because`, so a rule that does
         // not load reports the error it reported before
         // (spec/caveat-holds-0.1.md).
+        // `reinstate` is positional: an effect word only when written
+        // `reinstate EVIDENCE because EVIDENCE` at the end of the rule
+        // (spec/caveat-reinstatement-0.1.md).
+        if depth == 0
+            && *token == "reinstate"
+            && index + 4 == words.len()
+            && words.get(index + 2) == Some(&"because")
+        {
+            candidates.push(index);
+        }
         if depth == 0
             && matches!(*token, "hold" | "release")
             && words.get(index + 2) == Some(&"because")
@@ -12680,6 +13095,15 @@ fn parse_effect(words: &[&str]) -> Result<Effect, String> {
                 because: identifier(reason)?,
             })
         }
+        ["reinstate", rest @ ..] => {
+            let [evidence, "because", reason] = rest else {
+                return Err("reinstate expects EVIDENCE because EVIDENCE".into());
+            };
+            Ok(Effect::Reinstate {
+                evidence: identifier(evidence)?,
+                because: identifier(reason)?,
+            })
+        }
         ["reject", rest @ ..] if !rest.is_empty() => {
             let text = rest.join(" ");
             let (message, trailing) = quoted_prefix(&text)?;
@@ -13165,18 +13589,34 @@ impl SessionEvalDual<'_> {
             let grounds = core.unwrap_or_default();
             let mut lineage = grounds.clone();
             if observed {
-                if let Some(observation) = self.session.observation_qualifications.get(name) {
-                    lineage.merge(observation)?;
-                }
-                if let Some(dependency) = self.session.predicate_dependency("observed", name) {
-                    lineage.merge(dependency)?;
-                }
+                self.session.merge_observation_lineage(name, &mut lineage)?;
             }
             if let Some(dependency) = self.session.predicate_dependency("observed", name) {
                 lineage.merge(dependency)?;
             }
             if let Some(dependency) = self.session.predicate_dependency(kind, name) {
                 lineage.merge(dependency)?;
+            }
+            return Ok((value, lineage, grounds));
+        }
+        if kind == reactive_expr::REINSTATED {
+            let (value, grounds, mut lineage) = match self.session.reinstatements.reason_of(name) {
+                None => (false, Provenance::default(), Provenance::default()),
+                Some(because) => {
+                    let core = self.session.qualify_core(because, &[])?;
+                    let mut lin = core.clone();
+                    self.session.merge_observation_lineage(because, &mut lin)?;
+                    if let Some(observation) = self.session.observation_qualifications.get(name) {
+                        lin.merge(observation)?;
+                    }
+                    (true, core, lin)
+                }
+            };
+            if let Some(dep) = self
+                .session
+                .predicate_dependency(reactive_expr::REINSTATED, name)
+            {
+                lineage.merge(dep)?;
             }
             return Ok((value, lineage, grounds));
         }
@@ -13208,19 +13648,8 @@ impl SessionEvalDual<'_> {
                 Some(withdrawal) => {
                     let core = self.session.qualify_core(&withdrawal.because, &[])?;
                     let mut lin = core.clone();
-                    if let Some(obs) = self
-                        .session
-                        .observation_qualifications
-                        .get(&withdrawal.because)
-                    {
-                        lin.merge(obs)?;
-                    }
-                    if let Some(dep) = self
-                        .session
-                        .predicate_dependency("observed", &withdrawal.because)
-                    {
-                        lin.merge(dep)?;
-                    }
+                    self.session
+                        .merge_observation_lineage(&withdrawal.because, &mut lin)?;
                     (true, core, lin)
                 }
             };
@@ -13400,12 +13829,7 @@ impl reactive_expr::DualEvalHost for SessionEvalDual<'_> {
             core.clone()
         };
         let mut lin = core;
-        if let Some(obs) = self.session.observation_qualifications.get(target) {
-            lin.merge(obs)?;
-        }
-        if let Some(dep) = self.session.predicate_dependency("observed", target) {
-            lin.merge(dep)?;
-        }
+        self.session.merge_observation_lineage(target, &mut lin)?;
         Ok((lin, gnd))
     }
 

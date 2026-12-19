@@ -293,7 +293,7 @@ fn effect_first_release(effect: &Effect) -> Release {
             .max(target_first_release(index.as_deref(), *latest)),
         Effect::Unqualify { index, latest, .. } => target_first_release(index.as_deref(), *latest),
         Effect::Withdraw { target, .. } => selector_first_release(target),
-        Effect::Unset { .. } => Release::Later,
+        Effect::Unset { .. } | Effect::Reinstate { .. } => Release::Later,
         Effect::Set { value, because, .. } => {
             let mut first = value.first_release();
             if let Some(because) = because {

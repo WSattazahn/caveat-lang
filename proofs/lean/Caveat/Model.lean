@@ -84,6 +84,7 @@ inductive RejectionReason where
   | ungroundedCitation
   | unobservedEvidence
   | notCommitted
+  | withdrawnReason
   deriving Repr, DecidableEq
 
 inductive FatalReason where
@@ -103,6 +104,7 @@ def Outcome.code {State : Type} : Outcome State → Option String
   | .rejected .ungroundedCitation => some "ungrounded_citation"
   | .rejected .unobservedEvidence => some "unobserved_evidence"
   | .rejected .notCommitted => some "not_committed"
+  | .rejected .withdrawnReason => some "withdrawn_reason"
   | .fatal _ => some "unclassified"
 
 def Outcome.origin {State : Type} : Outcome State → Option String
@@ -111,6 +113,7 @@ def Outcome.origin {State : Type} : Outcome State → Option String
   | .rejected .ungroundedCitation => some "evaluation"
   | .rejected .unobservedEvidence => some "evaluation"
   | .rejected .notCommitted => some "evaluation"
+  | .rejected .withdrawnReason => some "evaluation"
   | .fatal _ => none
 
 /-- This models the host contract: only a classified rejection retains the prior session. -/

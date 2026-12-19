@@ -152,7 +152,7 @@ function replay(runtime, source, events, open = () => runtime.open(source)) {
   let failed = false;
   try {
     snapshot = session.snapshot();
-    const startSequence = snapshot.sequence;
+    const { sequence: startSequence, observations, relations } = snapshot;
     for (const { event, payload = {}, agent } of events) {
       const agentField = agent === undefined ? {} : { agent };
       try {
@@ -171,7 +171,7 @@ function replay(runtime, source, events, open = () => runtime.open(source)) {
         break;
       }
     }
-    return { snapshot, sent, archive, failed, startSequence };
+    return { snapshot, sent, archive, failed, startSequence, initialSnapshot: { observations, relations } };
   } finally { session.close(); }
 }
 
@@ -263,11 +263,9 @@ export async function runAuthoringOperation(toolName, args, { runtimeDirectory }
     if (error.kind !== 'load') throw new AuthoringError('runtime', error.message);
     return wrap(2, { program, loads: false, error: error.message });
   }
-  const { snapshot, sent, archive, failed, startSequence } = replayed;
+  const { snapshot, sent, archive, failed, initialSnapshot } = replayed;
   if (operation === 'explain') {
-    const explainOptions = args.brief
-      ? { archive, brief: true, ...(args.currentOnly ? { currentOnly: true } : {}) }
-      : { archive };
+    const explainOptions = { archive, initialSnapshot, brief: args.brief, currentOnly: args.currentOnly };
     return wrap(failed ? 1 : 0, { program, ...explain(snapshot, sent, explainOptions) });
   }
   try {
@@ -341,7 +339,7 @@ function dispatchStep(runtime, args, wrap) {
     if (failure.kind === 'restore') return wrap(2, { schema: DISPATCH_STEP_SCHEMA, program, loads: true, restored: false, error: failure.message });
     throw new AuthoringError('runtime', failure.message);
   }
-  const { snapshot, sent, archive, failed, startSequence } = replayed;
+  const { snapshot, sent, archive, failed, startSequence, initialSnapshot } = replayed;
   let save;
   const session = open();
   try {
@@ -357,13 +355,10 @@ function dispatchStep(runtime, args, wrap) {
   if (Buffer.byteLength(save, 'utf8') > AUTHORING_LIMITS.saveBytes) {
     throw new AuthoringError('limit', 'the resulting save exceeds 2 MiB UTF-8 and could not be passed back; keep the ledger with the caveat-lang package instead');
   }
-  const isBrief = Boolean(args.brief);
-  const explainOptions = isBrief
-    ? { archive, brief: true, ...(args.currentOnly ? { currentOnly: true, sinceSequence: startSequence + 1 } : {}) }
-    : { archive };
+  const explainOptions = { archive, initialSnapshot, brief: args.brief, currentOnly: args.currentOnly, sinceSequence: startSequence + 1 };
   return wrap(failed ? 1 : 0, {
     ...explain(snapshot, sent, explainOptions), schema: DISPATCH_STEP_SCHEMA,
-    explainSchema: isBrief ? BRIEF_EXPLAIN_SCHEMA : EXPLAIN_SCHEMA,
+    explainSchema: args.brief ? BRIEF_EXPLAIN_SCHEMA : EXPLAIN_SCHEMA,
     program, restored, save,
   });
 }

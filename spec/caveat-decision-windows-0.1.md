@@ -202,12 +202,17 @@ A retired revision `D@K` is pinned by, and only by:
      is unpinned and departs.
 2. **A current `once` retention reason.** In a program that writes `retaining C
    because once E` ([Untrusted Sources 0.1](caveat-untrusted-sources-0.1.md)),
-   a retired revision `D@K` whose `retention_reasons` names the **current**
-   occurrence of an evidence `E` that any rule or procedure names with `once`
-   stays pinned while that occurrence remains current.
+   a retired revision `D@K` whose `retention_reasons` names the current
+   confirmation of evidence `E` that any rule or procedure names with `once`
+   stays pinned while that confirmation remains current.
+   - [Reinstatement](caveat-reinstatement-0.1.md) preserves the confirmation.
+     A windowed `E` also keeps the original occurrence of the current
+     confirmation while a reinstatement is current. This records where the
+     confirmation started even if intermediate reinstatements depart. The
+     next genuine renewal releases that extra pin.
    - When `E` is renewed to a newer occurrence, the pin releases and `D@K` is
      queued as a departure candidate.
-   - If `E` is not renewable, its single occurrence stays current for the
+   - If `E` is not renewable, its single confirmation stays current for the
      session, pinning at most the one revision that spent it (bounded by the
      source).
    - This preserves `Untrusted Sources 0.1`'s guarantee that a spent `once`
@@ -511,7 +516,7 @@ From [Caveat's invariants](../docs/CAVEAT_ESSENCE.md):
 - **Current decisions stay pinned.** The current revision (`N >= 1`) never
   retires or departs, and its own grounds stay exact and pinned.
 - **No `once` confirmation is unspent.** A retired revision holding the current
-  occurrence of a `once` retention reason stays pinned until that evidence
+  confirmation of a `once` retention reason stays pinned until that evidence
   renews.
 - **Atomic rollback.** Retirement, departure, pin cascade and archive append
   all roll back cleanly on any event refusal or failure.

@@ -418,7 +418,6 @@ function sanitizeGrantForRecord(grant) {
 
 function createTryInputRecorder() {
   const inputs = [];
-  let nextSeq = 0;
   let omittedEvents = 0;
   let usedBytes = 0;
   let pendingInlineBytes = 0;
@@ -427,20 +426,21 @@ function createTryInputRecorder() {
   return {
     record(entry) {
       pendingInlineBytes = 0;
-      nextSeq += 1;
       if (inputs.length >= MAX_RECORDED_EVENTS_PER_TRY) {
         omittedEvents += 1;
         truncated = true;
         return;
       }
-      const recorded = { seq: nextSeq, ...entry };
+      // A smaller call may still fit after an omission. Number retained entries.
+      const recorded = { seq: inputs.length + 1, ...entry };
       const entryBytes = utf8Bytes(JSON.stringify(recorded)) + (inputs.length > 0 ? 1 : 0);
       if (usedBytes + entryBytes > MAX_RECORDED_BYTES_PER_TRY) {
         omittedEvents += 1;
         truncated = true;
         return;
       }
-      if (entry?.bytes_truncated || entry?.request_body?.bytes_truncated || entry?.response_body?.bytes_truncated) {
+      // Outgoing request bytes are compared by length and digest.
+      if (entry?.bytes_truncated || entry?.response_body?.bytes_truncated) {
         truncated = true;
       }
       usedBytes += entryBytes;
@@ -451,7 +451,6 @@ function createTryInputRecorder() {
       const avail = Math.max(0, MAX_RECORDED_BYTES_PER_TRY - usedBytes - pendingInlineBytes - 512);
       const take = Math.min(n, MAX_INLINE_BYTES_PER_CALL, avail);
       pendingInlineBytes += take;
-      if (take < n) truncated = true;
       return take;
     },
     finish(meta) {

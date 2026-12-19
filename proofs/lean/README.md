@@ -4,7 +4,8 @@ This pinned rc.9 verification project contains core dependency and outcome
 proofs plus a narrow executable branch, guard, and citation comparison model.
 Since rc.13 it also models one late-qualification step over recorded
 commitments, since rc.15 one reopening step, and since 1.2 the Caveat Sources
-invariant over whole event histories. The runner executes the same constructors covered by the proofs.
+invariant over whole event histories. Reinstatement 0.1 adds a first
+reinstatement and a subsequent read. The runner executes the same constructors covered by the proofs.
 Its accepted fragments are small and explicit; they are not a model of the
 complete CAVEAT language.
 
@@ -18,7 +19,7 @@ lake env lean Audit.lean
 lake env leanchecker --verbose Caveat
 ```
 
-`Caveat.lean` imports the core model, laws, executable bridge, late-qualification model, reopening model, Caveat Sources model, and runner. `laws.json` records 148 authored theorem declarations, including six inclusion helper lemmas, 26 bridge laws, 12 late-qualification laws, 9 take-back laws, 17 reopening laws and 40 Caveat Sources laws. `theorems.json` inventories all 574 public `Caveat` theorems in the elaborated environment, including compiler-generated declarations. `Audit.lean` prints their transitive axioms, emits the actual environment inventory, and rejects forbidden axioms in every public `Caveat` declaration (including definitions and unused custom axioms).
+`Caveat.lean` imports the core model, laws, executable bridge, late-qualification model, reopening model, Caveat Sources model, and runner. `laws.json` records 161 authored theorem declarations, including six inclusion helper lemmas, 26 bridge laws, 12 late-qualification laws, 9 take-back laws, 13 reinstatement laws, 17 reopening laws and 40 Caveat Sources laws. `theorems.json` inventories all 600 public `Caveat` theorems in the elaborated environment, including compiler-generated declarations. `Audit.lean` prints their transitive axioms, emits the actual environment inventory, and rejects forbidden axioms in every public `Caveat` declaration (including definitions and unused custom axioms).
 A successful build alone does not enforce an axiom allowlist; the repository
 verification gate checks the registry and audit output. The allowed standard
 axioms are `propext`, `Classical.choice`, and `Quot.sound`. No custom,
@@ -99,9 +100,10 @@ fatal outcomes provide no usable session.
 
 Citation failure maps to rejection origin `evaluation`, code
 `ungrounded_citation`. A late qualification of unobserved evidence maps to
-origin `evaluation`, code `unobserved_evidence`, and so does a reopening
-whose cause was not observed. Reopening a commitment that was never made maps
-to origin `evaluation`, code `not_committed`. Provenance capacity overflow is a distinct modeled cause
+origin `evaluation`, code `unobserved_evidence`, and so does a reopening or
+reinstatement whose cause was not observed. Reopening a commitment that was
+never made maps to origin `evaluation`, code `not_committed`. Reinstating with a
+withdrawn reason maps to origin `evaluation`, code `withdrawn_reason`. Provenance capacity overflow is a distinct modeled cause
 but maps to fatal code `unclassified` under the current
 [dispatch contract](../../spec/caveat-dispatch-0.1.md). It must not be treated as
 `limit/identifier_limit`, which concerns the separate interned-identifier
@@ -303,6 +305,40 @@ no marked occurrence (`take_back_ignores_unrelated_value`). The witness
 value loses `doubted`, the commitment keeps `{ea; ca}`. Renewal, retirement,
 departure, kept caveats and the save are not modeled, and the take-back has
 no runner schema or conformance cases.
+
+### Reinstatement and the following read
+
+[Late.lean](Caveat/Late.lean) models a single `reinstate` with a proposed
+successor name, a reason, the target's current caveats and a guard. Its
+`reinstateStep` leaves existing commitments and withdrawals in place.
+`readReinstated` adds both the new occurrence and the audit that restored
+it to lineage and grounds.
+
+The [six fixtures](../../scripts/lean-reinstatement-cases.mjs) compare the
+first reinstatement of `report` and a following read. The runner accepts
+`caveat-reinstatement/0.1` with `id`, `guard`, `indirect` and `before`.
+Only the seed supplies `before` — the commitment `prior`, observed names,
+withdrawals and the direct caveats on `report` and `audit`. The runner fixes
+the successor at `report@2`. It predicts acceptance, a skipped or redundant
+step, or refusal for a missing or withdrawn audit. The comparison checks
+the frozen basis and grounds, observation order, withdrawal and
+reinstatement records (names and reasons), caveats on the old and new
+occurrences, and the following value with both provenance channels.
+The runtime adapter also checks that the one prior commitment still
+retains `concern` after the attempted reinstatement.
+
+One fixture reads the reinstated report as the reason for withdrawing
+another observation. The model uses `Tracked.control` to put the receipt
+guarding the audit in lineage alone. This tests the runtime's predicate
+read against that particular expectation. A separate compiled Rust mutant
+must lose only the audit and its caveat in both channels. Use
+`npm run verify:lean-conformance -- --case reinstate-guarded-audit` for
+the predicate case, or omit the case selector to include the mutant.
+
+These fixtures assume neutral reveals and one directly added caveat.
+General name allocation, take-backs, renewal windows, retention permissions
+and save encoding remain outside this model. Each runtime independently
+restores every prefix and checks its continuation.
 
 ## Reopening keeps what a commitment retained and records its cause
 

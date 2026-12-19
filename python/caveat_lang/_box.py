@@ -634,9 +634,10 @@ _LEADING_TRIM_RE = re.compile(r"^[\s\x00-\x1f\x7f]+")
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
 _PATH_BEFORE_RE = re.compile(r"""^[\s:'",({[<=/\\]$""")
 _PATH_AFTER_RE = re.compile(r"""^[\s/\\:'",;)}\]>?#]$""")
-_SENSITIVE_KV_RE = re.compile(
-    r"""(?<![A-Za-z0-9_.-])(["']?)([A-Za-z][A-Za-z0-9_.-]{0,63})\1(\s*[:=]\s*)"""
-    r"""(?:(Bearer|Basic|Digest)([ \t]+))?("[^"]*"|'[^']*'|[^\s,;'"<>()[\]}]+)""",
+_ASSIGNMENT_KEY_RE = re.compile(r"""(?<![A-Za-z0-9_.-])(["']?)([A-Za-z][A-Za-z0-9_.-]{0,63})\1\s*[:=]\s*""")
+# The raw-message cap can cut off a closing quote. Still redact to the end.
+_ASSIGNMENT_VALUE_RE = re.compile(
+    r"""(?:(?:Bearer|Basic|Digest)[ \t]+)?("(?:\\[\s\S]|[^"\\])*"?|'(?:\\[\s\S]|[^'\\])*'?|[^\s,;'"<>()[\]}]+)""",
     re.IGNORECASE,
 )
 _BEARER_TOKEN_RE = re.compile(r"\b(Bearer)([ \t]+)[A-Za-z0-9\-._~+/=]+", re.IGNORECASE)
@@ -644,6 +645,25 @@ _BEARER_TOKEN_RE = re.compile(r"\b(Bearer)([ \t]+)[A-Za-z0-9\-._~+/=]+", re.IGNO
 
 def _split_camel(text: str) -> str:
     return _CAMEL_BOUNDARY_RE.sub(r"\1_\2", text)
+
+
+def _redact_assignments(text: str) -> str:
+    # Only consume a value after a sensitive key. Otherwise a prefix such as
+    # "Error:" swallows the next assignment in "Error: token=...".
+    out: List[str] = []
+    start = 0
+    for key in _ASSIGNMENT_KEY_RE.finditer(text):
+        if key.start() < start or not _SENSITIVE_HEADER_RE.search(_split_camel(key.group(2)).replace(".", "_")):
+            continue
+        match = _ASSIGNMENT_VALUE_RE.match(text, key.end())
+        if not match:
+            continue
+        value = match.group(1)
+        quote = value[0] if value[0] in ("'", '"') else ""
+        out.append(text[start : match.start(1)] + quote + "[REDACTED]" + quote)
+        start = match.end()
+    out.append(text[start:])
+    return "".join(out)
 
 
 def _redact_query_pairs(raw: str) -> str:
@@ -837,18 +857,8 @@ def _format_try_error(error: Any, dirs: Sequence[Any] = ()) -> Optional[Dict[str
         core = whole[: -len(trail)] if trail else whole
         return f"{_recorded_http_url(core, None)}{trail}" if core else whole
 
-    def _redact_kv_match(match: re.Match[str]) -> str:
-        quote, key, sep, scheme, space, value = match.groups()
-        if not _SENSITIVE_HEADER_RE.search(_split_camel(key).replace(".", "_")):
-            return match.group(0)
-        is_double = value.startswith('"') and value.endswith('"') and len(value) >= 2
-        is_single = value.startswith("'") and value.endswith("'") and len(value) >= 2
-        replacement = '"[REDACTED]"' if is_double else "'[REDACTED]'" if is_single else "[REDACTED]"
-        prefix = f"{scheme}{space}" if scheme else ""
-        return f"{quote}{key}{quote}{sep}{prefix}{replacement}"
-
     text = _URL_IN_TEXT_RE.sub(_redact_url_match, text)
-    text = _SENSITIVE_KV_RE.sub(_redact_kv_match, text)
+    text = _redact_assignments(text)
     text = _BEARER_TOKEN_RE.sub(r"\1\2[REDACTED]", text)
 
     sliced, clipped = _truncate_utf8(text, _MAX_RECORDED_ERROR_BYTES)
@@ -2987,15 +2997,24 @@ def _validate_try_record(record: Any, line_num: int) -> None:
             fail("error_truncated requires error")
     if not isinstance(record.get("truncated"), bool):
         fail("truncated must be a boolean")
+    omitted = record.get("omitted_events", 0)
+    if not _is_safe_int(omitted) or omitted < 0 or (omitted > 0 and not record["truncated"]):
+        fail("omitted_events must be a non-negative integer and requires truncated when positive")
     inputs = record.get("inputs")
     if not isinstance(inputs, list):
         fail("inputs must be an array")
+    # Older writers also numbered omitted calls. Only allow strictly increasing
+    # gaps covered by the omission count. Such tries never reach replay.
+    previous = 0
     for idx, entry in enumerate(inputs):
         if not isinstance(entry, Mapping):
             fail(f"inputs[{idx}] must be an object")
         seq = entry.get("seq")
-        if not _is_safe_int(seq) or seq != idx + 1:
+        if not _is_safe_int(seq) or seq <= previous or seq - (idx + 1) > omitted:
+            if omitted:
+                fail(f"inputs[{idx}].seq must increase with gaps covered by omitted_events")
             fail(f"inputs[{idx}].seq must be {idx + 1}, got {_js_json(seq)}")
+        previous = seq
         op = entry.get("op")
         if not isinstance(op, str) or op not in _VALID_TRY_OPS:
             fail(f"inputs[{idx}] has unsupported op {_js_json(op)}")
@@ -3040,7 +3059,16 @@ def parse_try_inputs(text: str) -> List[Dict[str, Any]]:
 
 
 def _inspect_try_inputs(record: Mapping[str, Any]) -> Dict[str, Any]:
-    if record["truncated"]:
+    # Older writers also flagged a clipped HTTP request as a truncated log.
+    # Replay checks its full length and digest against the component's request.
+    def clipped(body: Any) -> bool:
+        return isinstance(body, Mapping) and body.get("bytes_truncated") is True
+
+    if record["truncated"] and (
+        record.get("omitted_events")
+        or not any(e["op"] == "http" and clipped(e.get("request_body")) for e in record["inputs"])
+        or any(e.get("bytes_truncated") or clipped(e.get("response_body")) for e in record["inputs"])
+    ):
         return {"status": "unreplayable", "reason": "truncated_log", "detail": "try input log was truncated"}
     if record["outcome"] not in ("returned", "error"):
         return {
@@ -3053,14 +3081,7 @@ def _inspect_try_inputs(record: Mapping[str, Any]) -> Dict[str, Any]:
     for entry in record["inputs"]:
         label = f"input seq {entry['seq']} ({entry['op']})"
         op = entry["op"]
-        if op == "fs_read" and entry.get("ok") is True:
-            raw, unrep, corr = _decode_recorded_bytes(entry, label)
-            if unrep is not None:
-                return {"status": "unreplayable", "reason": "truncated_input_bytes", "detail": unrep}
-            if corr is not None or raw is None:
-                return {"status": "mismatch", "reason": "corrupted_input", "detail": corr or f"{label}: invalid bytes"}
-            decoded[entry["seq"]] = raw
-        elif op == "random_bytes":
+        if (op == "fs_read" and entry.get("ok") is True) or op == "random_bytes":
             raw, unrep, corr = _decode_recorded_bytes(entry, label)
             if unrep is not None:
                 return {"status": "unreplayable", "reason": "truncated_input_bytes", "detail": unrep}
