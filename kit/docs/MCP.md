@@ -221,6 +221,11 @@ without losing it. The list reads the record: it reopens nothing, undoes
 nothing and does not judge whether a withdrawal was right. A source that does
 not load (`exitCode: 2`) has no list.
 
+When the host has called a listed action back, the program records it as that
+revision's outcome (`resolve revision(SERIES, K) = VALUE because EVIDENCE`,
+[Outcomes 0.1](../../spec/caveat-outcomes-0.1.md)), and the entry then carries
+`outcome`.
+
 ## Limits and lifecycle
 
 Each call starts a fresh subprocess and runtime and retains no session handle,

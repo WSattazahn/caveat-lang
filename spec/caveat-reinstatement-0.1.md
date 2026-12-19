@@ -272,11 +272,14 @@ its status, as its basis is frozen on the withdrawn occurrence.
 - **Judging the reason.** Whether an audit is good enough, or whether a
   retracted paper may ever come back, is the program's policy, written as a
   guard: `on audit when observed(p14_retraction) reject "A retracted paper stays out.";`.
-- **Withdrawn decisions.** Undoing a decision's revision is the separate
-  "undo across revisions" item. Reversible foreclosure
+- **Withdrawn decisions.** A decision is not withdrawn or reinstated. A
+  program reopens it, the undo list
+  ([Untrusted Sources 0.1](caveat-untrusted-sources-0.1.md), section 3) lists
+  every revision made on withdrawn evidence, and what became of one is its
+  outcome ([Outcomes 0.1](caveat-outcomes-0.1.md)). Reversible foreclosure
   ([Foreclosure 0.2](caveat-foreclosure-0.2.md)) is about a decision ruling
-  options out, not about evidence. Neither covers this profile, and this
-  profile covers neither.
+  options out, not about evidence. None of these covers this profile, and
+  this profile covers none of them.
 - **A whole source.** `withdraw every` ([Untrusted Sources 0.1](caveat-untrusted-sources-0.1.md))
   withdraws everything a source said. Reinstating names one piece of evidence
   at a time, because a partial clearance is the usual case: an audit clears
@@ -331,3 +334,6 @@ recommended defaults implemented above:
   basis for `in_basis(liver_signal, occurrence(p14, 1))`.
 - 2026-12-19: from 1.10.0 the undo list names a reinstatement on the
   withdrawal it clears (`reinstated`), in the kit and the Python mirror.
+- 2026-12-19: "Not in this profile" named undoing a decision's revision as a
+  pending item. It is not pending: the undo list (1.4.0) and outcomes
+  (1.3.0) already cover it, and the bullet now points to them.

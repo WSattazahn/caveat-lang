@@ -195,6 +195,40 @@ test('each withdrawal names only its own reinstatement across a second round tri
   ]);
 });
 
+// Closing the loop: what the host did about a listed revision is that
+// revision's outcome (spec/caveat-outcomes-0.1.md), and the list carries it.
+test('a call-back recorded as the revision\'s outcome shows on the list, and a rule can wait for it', () => {
+  const source = `claim fit;
+evidence inspection from "condition report";
+evidence mismatch from "possible case number mismatch";
+evidence takedown from "registrar confirms the drawing is back in storage";
+decisions display limit 4;
+event inspect; event question; event taken_down; event again;
+on inspect reveal inspection supports fit;
+on inspect commit display because enough using qualified(1, inspection);
+on question reveal mismatch;
+on question withdraw inspection because mismatch;
+on question reopen display because mismatch;
+on taken_down reveal takedown;
+on taken_down resolve revision(display, 1) = 0 because takedown;
+on again when not resolved(revision(display, 1)) reject "Take the drawing down first.";
+on again commit display because enough using qualified(0, mismatch);
+`;
+  const session = real.open(source);
+  try {
+    for (const name of ['inspect', 'question']) assert.equal(session.dispatch(name, {}).outcome, 'accepted', name);
+    assert.equal(undoList(session.snapshot()).decisions[0].outcome, undefined);
+    const early = session.dispatch('again', {});
+    assert.deepEqual([early.outcome, early.origin, early.code], ['rejected', 'policy', 'reject']);
+    for (const name of ['taken_down', 'again']) assert.equal(session.dispatch(name, {}).outcome, 'accepted', name);
+    const report = undoList(session.snapshot());
+    assert.deepEqual(report.decisions.map(({ id, status }) => ({ id, status })), [{ id: 'display@1', status: 'superseded' }]);
+    const { value, because, sequence, event } = report.decisions[0].outcome;
+    assert.deepEqual({ value, because, sequence, event }, { value: 0, because: ['takedown'], sequence: 3, event: 'taken_down' });
+    assert.match(formatUndoList(report), /Superseded\n {2}display@1 = 1 {2}outcome 0 at #3\n {4}rests on inspection withdrawn at #2/);
+  } finally { session.close(); }
+});
+
 // caveat serve: a host in another language asks for the list by op.
 test('serve answers undoList with the list of its session and changes nothing', () => {
   const server = createServer({ runtime: real, source: museum, program: 'display.cav' });
