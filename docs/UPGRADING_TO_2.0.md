@@ -179,17 +179,22 @@ Three cases are easy to miss:
 
 Under 2.0 `session.dispatchView(event, payload)` returns the reused view.
 Its JSON text is the same, byte for byte. What differs is the object: it is
-frozen, and its unchanged parts are shared with the view before it.
+frozen, and its unchanged parts are shared with the view before it. A scope
+(`scopeSession`) sends through its session, so its `dispatchView` changes
+with it.
 
 - A host that only reads the view needs nothing, and gets faster.
 - A host that writes into the view, or relies on each view being a separate
   copy, passes `{ reuse: false }`. Every release from 1.5.0 on accepts that
-  and returns what `dispatchView` returns today.
+  and returns what `dispatchView` returns today. In TypeScript the option
+  compiles from 1.10.0, whose declarations are the first to name it.
 - A call that names `fields` is unchanged.
 - In TypeScript the default return type becomes read-only, so code that
   assigns into the view stops compiling until it passes `{ reuse: false }`.
 
-`dispatch`, `view`, `snapshot` and `dispatchViewDelta` are unchanged.
+`dispatch`, `view`, `snapshot`, `whatIf` and `dispatchViewDelta` are
+unchanged. So is the view a starter host returns from `send` (`openHost`):
+it stays a new object each time, which the caller may write to.
 
 ## When you upgrade
 

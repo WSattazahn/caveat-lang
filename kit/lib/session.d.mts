@@ -197,7 +197,18 @@ export declare class CaveatSession {
    * `last_event`), each exactly as `view()` has it. The runtime builds no
    * other field. An unknown or repeated name throws `TypeError`.
    */
-  dispatchView(event: string, payload: object, options: DispatchOptions & { fields: readonly ViewField[] }): DispatchViewOutcome<ViewSelection>;
+  dispatchView(event: string, payload: object, options: DispatchOptions & { fields: readonly ViewField[]; reuse?: false }): DispatchViewOutcome<ViewSelection>;
+  /**
+   * The view as a new object each time, which the host may write to: what
+   * `dispatchView` returns in every 1.x release where a call names no
+   * `reuse`. Under Caveat 2.0 such a call returns the reused view, and
+   * `{ reuse: false }` goes on returning this one
+   * (docs/UPGRADING_TO_2.0.md). Accepted since 1.5.0, and by these
+   * declarations from 1.10.0.
+   */
+  dispatchView(event: string, payload: object, options: DispatchOptions & { reuse: false }): DispatchViewOutcome;
+  /** Either, chosen by a value: read it as the read-only one. */
+  dispatchView(event: string, payload: object, options: DispatchOptions & { reuse: boolean }): DispatchViewOutcome<DeepReadonly<View>>;
   /**
    * The same transaction as `dispatch`, with the View 0.2 delta in place of
    * the snapshot. See spec/caveat-view-0.2.md.

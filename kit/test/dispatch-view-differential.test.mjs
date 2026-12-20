@@ -6,6 +6,11 @@
 // event the two must give the same outcome and the same view, save and
 // snapshot. A fatal outcome must be the same on both, and both start again.
 //
+// The twin asks for the view as a new object each time, { reuse: false },
+// which is what a call that names no reuse returns in a 1.x release. Under
+// Caveat 2.0 such a call returns the reused view, and that view is held to
+// this one by kit/test/dispatch-view-reuse.test.mjs.
+//
 // DISPATCH_VIEW_EVENTS sets the random events per program (default 120) and
 // DISPATCH_VIEW_SEED the seed (default 20260929).
 import test from 'node:test';
@@ -83,7 +88,7 @@ function play(label, source, steps, count) {
       let expected;
       const oldFatal = fatalOf(() => { expected = old.dispatch(event, payload); });
       let outcome;
-      const newFatal = fatalOf(() => { outcome = viewed.dispatchView(event, payload); });
+      const newFatal = fatalOf(() => { outcome = viewed.dispatchView(event, payload, { reuse: false }); });
       tally.events += 1;
       if (oldFatal || newFatal) {
         assert.ok(oldFatal && newFatal, `${at}: fatal on one path only: ${oldFatal?.message ?? newFatal?.message}`);
