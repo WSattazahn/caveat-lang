@@ -12,6 +12,65 @@ Review this page whenever a change adds an input, a capability (filesystem,
 subprocess, environment or network), a dependency, a hosted service or a
 release channel. The release checklist asks for that review each release.
 
+## In short
+
+This summary is for a reader deciding whether to rely on a Caveat record. The
+sections below, [what is checked](VERIFICATION.md) and [the limits](LIMITS.md)
+have the details, and decide where they differ from it.
+
+**What an accepted event promises.** Once a program loads and the runtime
+accepts an event:
+
+- every decision already made keeps exactly the basis and grounds it was made
+  on; later caveats, withdrawals and reopenings are added to the record and
+  never rewrite it;
+- a decision's grounds are what its expression read, and never more than its
+  lineage;
+- a refused event leaves nothing behind;
+- no host code ran, and no file, process or network was touched. The task
+  runner is the one part that runs code, and only the caller's own tasks.
+
+**What you still have to trust.**
+
+- **Whoever supplies events, evidence and saves.** Caveat does not check that
+  evidence is true, who sent an event, or that a save's history happened. The
+  journal is not tamper-evident.
+- **The program.** A record says what the program's rules made it say. Read
+  the rules, not only the record. A program can pass every scenario and still
+  decide on less than it seems; the
+  [caveat-author skill](../skills/caveat-author/SKILL.md) says how to break a
+  program on purpose to see whether its scenarios notice.
+- **The runtime.** The Lean theorems are about a small model of the language,
+  not the Rust runtime that ships. The runtime is held to the model by
+  sampled comparison and tests, not by proof.
+- **The release.** The npm and PyPI packages are built by CI from the named
+  revision, with provenance; see [supply chain](#supply-chain-and-release).
+
+**Where a record can read differently than it seems.** These hold under the
+1.x defaults; the [2.0 list](2.0-CANDIDATES.md) records the ones a later
+default may change.
+
+- `min`, `max` and `if` rest on every value they compared, not only the one
+  they returned, so a withdrawn reading that never won still marks the result.
+  `lowest`, `highest` and `choose` rest only on the value returned.
+- An irreversible commit is refused for an unnamed caveat on its grounds, but
+  not for one on the evidence that only opened its gate (its guard or grant)
+  unless its series says `strict`.
+- A decision that reads `withdrawn(…)` in its expression rests on the
+  withdrawal's reason as well.
+- A procedure's arguments pass their evidence to everything the procedure
+  does, even steps that never read them.
+- What a guard read is lineage, not grounds; `explain` lists it under "could
+  also have been influenced by".
+
+**How it has been tested.** Lean theorems about the model, sampled
+conformance between the runtimes and the model, mutation controls that the
+checks must catch, and the runtime's Rust, kit, scenario, browser and
+installed-package tests ([what is checked](VERIFICATION.md)). Reviews and
+randomized bug hunts have found and fixed defects numbered up to D138 in the
+release records, and new reviews still find them, so expect more. Report one
+through the [security policy](../SECURITY.md).
+
 ## What Caveat protects
 
 1. **The meaning of a decision record.** A recorded decision keeps exactly the
