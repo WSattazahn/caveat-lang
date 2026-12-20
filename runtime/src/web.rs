@@ -1,5 +1,7 @@
 use crate::map::to_json_pretty;
-use crate::reactive::{ReactiveSession, RestoreOptions, ViewDeltaBase, ViewPatchBase};
+use crate::reactive::{
+    Defaults, OpenOptions, ReactiveSession, RestoreOptions, ViewDeltaBase, ViewPatchBase,
+};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
@@ -477,6 +479,42 @@ impl WebReactiveSession {
         })
     }
 
+    /// The defaults a session opened without asking reads its program under
+    /// in this release, as the number `open_options` names them by: 1 for
+    /// Caveat 1's, 2 for Caveat 2's. They are also the latest this release
+    /// opens a session under.
+    pub fn fresh_defaults() -> u8 {
+        Defaults::FRESH.number()
+    }
+
+    /// A session of `source` opened fresh as a host asks. `options` is JSON:
+    /// `{"defaults":1}` reads the program under Caveat 1's defaults and
+    /// `{"defaults":2}` under Caveat 2's (spec/caveat-defaults-0.1.md), and
+    /// `{}` is `new`. Unknown options, and defaults this release does not
+    /// open a session under, are errors.
+    pub fn open_options(source: &str, options: &str) -> Result<WebReactiveSession, String> {
+        // As `restore_options`: an object, decoded from the original text
+        // so that a repeated field is refused rather than collapsed.
+        if !options.trim_start().starts_with('{') {
+            return Err("invalid open options: expected an object".into());
+        }
+        let options: OpenOptions = serde_json::from_str(options)
+            .map_err(|error| format!("invalid open options: {error}"))?;
+        Ok(Self {
+            inner: ReactiveSession::from_source_cached_with_options(source, &options)?,
+            delta_base: ViewDeltaBase::default(),
+            patch_base: ViewPatchBase::default(),
+        })
+    }
+
+    /// The defaults `open_options` is asked for to open a session of the
+    /// same source that reads the program as this one does: 2 where this
+    /// session's saves name Caveat 2's defaults, and 1 where they name none,
+    /// as under Caveat 1's defaults and for a program both read alike.
+    pub fn defaults(&self) -> u8 {
+        self.inner.named_defaults().number()
+    }
+
     /// `dispatch_view_outcome` with the View 0.1 patch of an accepted event
     /// in place of the view: what changed since the view as of `held`, the
     /// sequence of the view the host holds from the last call, or every
@@ -599,6 +637,7 @@ impl WebReactiveSession {
 #[cfg(test)]
 mod restore_options_tests {
     use super::WebReactiveSession;
+    use crate::reactive::Defaults;
 
     #[test]
     fn malformed_options_are_refused_before_source_or_save_loading() {
@@ -619,6 +658,79 @@ mod restore_options_tests {
                 error.starts_with("invalid restore options:"),
                 "{options}: {error}"
             );
+        }
+    }
+
+    #[test]
+    fn malformed_open_options_are_refused_before_the_source_is_read() {
+        for options in [
+            "not JSON",
+            "[]",
+            "[1]",
+            "null",
+            r#"{"unknown":true}"#,
+            r#"{"defaults":"1"}"#,
+            r#"{"defaults":null}"#,
+            r#"{"defaults":0}"#,
+            r#"{"defaults":3}"#,
+            r#"{"defaults":1.5}"#,
+            r#"{"defaults":-1}"#,
+            r#"{"defaults":1,"defaults":1}"#,
+            r#"{"moduleBindings":"scoped"}"#,
+        ] {
+            let error = WebReactiveSession::open_options("not a program", options)
+                .err()
+                .expect("invalid options must fail");
+            assert!(
+                error.starts_with("invalid open options:"),
+                "{options}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn open_options_open_the_session_new_opens() {
+        let source = include_str!("../tests/fixtures/only-if-functions/v1.0.0-numeric.cav");
+        let session = WebReactiveSession::new(source).unwrap();
+        // Asked for nothing, or for the defaults `new` opens under.
+        let fresh = WebReactiveSession::fresh_defaults();
+        let asked = format!(r#"{{"defaults":{fresh}}}"#);
+        let spaced = format!(r#" {{ "defaults" : {fresh} }} "#);
+        for options in ["{}", asked.as_str(), spaced.as_str()] {
+            let opened = WebReactiveSession::open_options(source, options).unwrap();
+            assert_eq!(opened.snapshot(), session.snapshot(), "{options}");
+            assert_eq!(opened.save().unwrap(), session.save().unwrap(), "{options}");
+            assert_eq!(opened.defaults(), session.defaults(), "{options}");
+        }
+        // A session asked for Caveat 1's says so, as one restored from its
+        // save does.
+        let first = WebReactiveSession::open_options(source, r#"{"defaults":1}"#).unwrap();
+        assert_eq!(first.defaults(), 1);
+        let restored = WebReactiveSession::restore(source, &first.save().unwrap()).unwrap();
+        assert_eq!(restored.defaults(), 1);
+        // A program that does not load fails as it does for `new`.
+        assert_eq!(
+            WebReactiveSession::open_options("not a program", "{}").err(),
+            WebReactiveSession::new("not a program").err()
+        );
+    }
+
+    #[test]
+    fn open_options_open_under_no_later_defaults_than_fresh_ones() {
+        let source = include_str!("../tests/fixtures/only-if-functions/v1.0.0-numeric.cav");
+        let fresh = WebReactiveSession::fresh_defaults();
+        assert_eq!(fresh, Defaults::FRESH.number());
+        for (defaults, number) in [(Defaults::Caveat1, 1), (Defaults::Caveat2, 2)] {
+            assert_eq!(defaults.number(), number);
+            let opened =
+                WebReactiveSession::open_options(source, &format!(r#"{{"defaults":{number}}}"#));
+            assert_eq!(opened.is_ok(), number <= fresh, "{number}");
+            if let Err(error) = opened {
+                assert!(
+                    error.starts_with("cannot open a session under Caveat 2's defaults"),
+                    "{error}"
+                );
+            }
         }
     }
 

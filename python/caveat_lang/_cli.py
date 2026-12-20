@@ -28,7 +28,7 @@ _MAX_SAFE_INT = (1 << 53) - 1
 USAGE = """CAVEAT Language for Python — task runner
 
 Usage:
-  python -m caveat_lang run [--tasks <module_or_file>]
+  python -m caveat_lang run [--defaults <1|2>] [--tasks <module_or_file>]
                             [--component <agent>:<answers>:<start>:<stop>=<file.wasm>]...
                             [--grant-http <agent>=<origin>]...
                             [--grant-dir <agent>=<ro|rw>:<host_dir>:<guest_dir>]...
@@ -40,6 +40,12 @@ Usage:
                                    [--id <rev>] [--agent <name>]
                                    [--component <file.wasm> | --component <agent>=<file.wasm>]...
                                    [--store <dir> | <try-inputs.jsonl>]
+
+  --defaults <1|2>  (run) the defaults a new store's session reads its program
+                    under: 1 for Caveat 1's, as every 1.x release reads it, or
+                    2 for Caveat 2's (spec/caveat-defaults-0.1.md). Without it
+                    the session has this release's own. A session resumed from
+                    the store keeps the defaults it has
 """
 
 
@@ -242,6 +248,7 @@ def _parse_args(argv: Sequence[str]) -> Dict[str, Any]:
         "agent": None,
         "http": None,
         "allow_close": False,
+        "defaults": None,
         "files": [],
     }
     index = 1
@@ -250,7 +257,12 @@ def _parse_args(argv: Sequence[str]) -> Dict[str, Any]:
         if arg in ("-h", "--help"):
             options["help"] = True
             return options
-        if arg == "--tasks":
+        if arg == "--defaults":
+            if index + 1 >= len(argv) or argv[index + 1] not in ("1", "2"):
+                raise ValueError("--defaults needs 1 or 2")
+            options["defaults"] = int(argv[index + 1])
+            index += 2
+        elif arg == "--tasks":
             if index + 1 >= len(argv):
                 raise ValueError("--tasks requires a module name or .py file path")
             options["tasks"] = argv[index + 1]
@@ -409,7 +421,7 @@ def _load_tasks_module(target: str) -> Any:
 
 
 def run_cli(argv: Optional[Sequence[str]] = None) -> int:
-    from . import __version__
+    from . import DEFAULTS, __version__
 
     raw_args: List[str] = list(sys.argv[1:] if argv is None else argv)
     try:
@@ -428,6 +440,16 @@ def run_cli(argv: Optional[Sequence[str]] = None) -> int:
         source = read_text_file(program)
     except BaseException as error:  # noqa: BLE001
         return _fail_ready("read", f"cannot read {program}: {error}")
+
+    # As `caveat run` reports a runtime that opens no session under the
+    # defaults asked for, before anything else is loaded.
+    asked_defaults: Optional[int] = options["defaults"]
+    if asked_defaults is not None and asked_defaults > DEFAULTS:
+        return _fail_ready(
+            "runtime",
+            f"--defaults {asked_defaults}: this runtime reads a program under Caveat {DEFAULTS}'s defaults "
+            f"and opens no session under Caveat {asked_defaults}'s",
+        )
 
     tasks_module: Any = None
     tasks_path: Optional[str] = None
@@ -504,6 +526,7 @@ def run_cli(argv: Optional[Sequence[str]] = None) -> int:
                 record_try_inputs=bool(options["record_try_inputs"]),
                 record_try_error_messages=bool(options["record_try_error_messages"]),
                 on_error=_write_run_failure,
+                defaults=options["defaults"],
             )
         else:
             runner = open_runner(
@@ -517,6 +540,7 @@ def run_cli(argv: Optional[Sequence[str]] = None) -> int:
                 record_try_inputs=bool(options["record_try_inputs"]),
                 record_try_error_messages=bool(options["record_try_error_messages"]),
                 on_error=_write_run_failure,
+                defaults=options["defaults"],
             )
             try:
                 for entry in cli_component_tasks:

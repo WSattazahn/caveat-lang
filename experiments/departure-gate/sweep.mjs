@@ -97,7 +97,7 @@ function record(name, results) {
 }
 
 if (process.argv.includes('--help')) {
-  console.log('Build locked release runtimes at pinned rc.15 and the current checkout, then compare all tracked .cav programs plus new departure-gate/002-decision fixtures on identical current source bytes. Requires git, tar, Cargo and the pinned Rust toolchain. Writes test-results/; retains a temporary rc.15 checkout for diagnosis.');
+  console.log('Build locked release runtimes at pinned rc.15 and the current checkout, then compare all tracked .cav programs plus new departure-gate/002-decision fixtures on identical current source bytes. The current checkout opens every program under Caveat 1\'s defaults. Requires git, tar, Cargo and the pinned Rust toolchain. Writes test-results/; retains a temporary rc.15 checkout for diagnosis.');
   process.exit(0);
 }
 assert.equal(process.argv.length, 2, 'No arguments are accepted (except --help).');
@@ -135,25 +135,36 @@ if (present.status !== 0) {
 // worktree. Both binaries below nevertheless read programs from root.
 const archive = run('git', ['archive', baselineRevision, 'runtime', 'game', 'rust-toolchain.toml']).stdout;
 run('tar', ['-xf', '-', '-C', baseline], { input: archive });
-for (const example of ['save_sweep', 'outcome_sweep']) {
+// rc.15 builds the two sweep files as they are, copied from this checkout, so
+// both sides run one driver. This checkout builds each file's `_caveat_1`
+// twin: that same file, included whole, with every program opened under
+// Caveat 1's defaults (spec/caveat-defaults-0.1.md, "Asking for the
+// defaults"), which rc.15 has no way to ask for. What the gate compares with
+// rc.15 is then a session that reads its program as rc.15 did, also in a
+// release whose fresh sessions read it under later defaults. While this
+// release's own defaults are Caveat 1's, a twin prints what its file prints.
+const sharedSweeps = ['save_sweep', 'outcome_sweep'];
+const currentSweep = example => `${example}_caveat_1`;
+for (const example of sharedSweeps) {
   copyFileSync(join(root, `runtime/examples/${example}.rs`), join(baseline, `runtime/examples/${example}.rs`));
 }
-const buildArgs = ['build', '--locked', '--release', '--manifest-path', 'runtime/Cargo.toml', '--example', 'save_sweep', '--example', 'outcome_sweep'];
+const buildArgs = examples => ['build', '--locked', '--release', '--manifest-path', 'runtime/Cargo.toml',
+  ...examples.flatMap(example => ['--example', example])];
 // The two builds are independent, and each spends most of its time in one
 // single-codegen-unit LTO step, so they run side by side.
 await Promise.all([
-  loggedAsync('cargo', buildArgs, 'compatibility-rc15-build.log', baseline),
-  loggedAsync('cargo', buildArgs, 'compatibility-rc16-build.log'),
+  loggedAsync('cargo', buildArgs(sharedSweeps), 'compatibility-rc15-build.log', baseline),
+  loggedAsync('cargo', buildArgs(sharedSweeps.map(currentSweep)), 'compatibility-rc16-build.log'),
 ]);
 const extension = process.platform === 'win32' ? '.exe' : '';
 const executable = (directory, example) => join(directory, `runtime/target/release/examples/${example}${extension}`);
 const sweeps = [
   ['rc15-save-sweep', executable(baseline, 'save_sweep'), noWindow, [8, 150]],
-  ['rc16-save-sweep', executable(root, 'save_sweep'), noWindow, [8, 150]],
+  ['rc16-save-sweep', executable(root, currentSweep('save_sweep')), noWindow, [8, 150]],
   ['rc15-outcome-sweep', executable(baseline, 'outcome_sweep'), windowed, [32, 400]],
-  ['rc16-outcome-sweep', executable(root, 'outcome_sweep'), windowed, [32, 400]],
+  ['rc16-outcome-sweep', executable(root, currentSweep('outcome_sweep')), windowed, [32, 400]],
   ['rc15-modern-sweep', executable(baseline, 'save_sweep'), modernSavePrograms, [8, 150]],
-  ['rc16-modern-sweep', executable(root, 'save_sweep'), modernSavePrograms, [8, 150]],
+  ['rc16-modern-sweep', executable(root, currentSweep('save_sweep')), modernSavePrograms, [8, 150]],
 ];
 const tasks = sweeps.map(([name, binary, programs, args]) => sweepTasks(binary, programs, args, name));
 const results = await pool(tasks.flat(), availableParallelism());
@@ -194,7 +205,8 @@ const report = {
   corpus_sha256: corpusDigest,
   modern_tutorial: modern.find(row => row.path === staleTestTutorial),
   modern_programs: modern,
-  sweep_examples: Object.fromEntries(['save_sweep', 'outcome_sweep'].map(name => [name, digest(readFileSync(join(root, `runtime/examples/${name}.rs`)))])),
+  sweep_examples: Object.fromEntries([...sharedSweeps, ...sharedSweeps.map(currentSweep)].map(name => [name, digest(readFileSync(join(root, `runtime/examples/${name}.rs`)))])),
+  current_defaults: 'Every current-checkout sweep opens its programs under Caveat 1\'s defaults; rc.15 has no other.',
   no_window: { programs: noWindow.length, executed: newSave.filter(row => row.includes(' saves=')).length, skipped: newSave.filter(row => row.endsWith(' skipped')).length, runs: 8, events: 150, sha256: digest(newSave.join('\n') + '\n') },
   windowed: { programs: windowed.length, rows: newOutcome.length, runs: 32, events: 400, sha256: digest(newOutcome.join('\n') + '\n') },
 };

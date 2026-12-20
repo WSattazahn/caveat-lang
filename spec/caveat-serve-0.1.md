@@ -147,6 +147,21 @@ explicit restore atomically checkpoints the marked save before the ready
 line, even without a new event. A refused restore leaves the file unchanged.
 Later starts use the saved marker without the flag.
 
+## Defaults
+
+From 1.10.0, `caveat serve --defaults 1 PROGRAM` opens the session under
+Caveat 1's defaults, as every 1.x release opens it, whatever the runtime's
+own are ([Defaults 0.1](caveat-defaults-0.1.md#asking-for-the-defaults), a
+draft for Caveat 2.0). `--defaults 2` asks for Caveat 2's. A runtime that
+opens no session under the defaults asked for cannot serve: as for a
+`--runtime` directory that holds no runtime, the command writes one line to
+standard error and exits with status 2, with no ready line.
+
+The option chooses for a session the server opens fresh. A session restored
+from `--state FILE` keeps the defaults its save names, and a `restore`
+request likewise. A server started without the option answers byte for byte
+as before.
+
 ## Event log
 
 `caveat serve --log FILE PROGRAM` keeps an append-only event log of accepted
@@ -182,7 +197,9 @@ can read a `serve` session's full history directly. It combines with
     session before the ready line (every logged event must be accepted).
   - With an existing `--state` file at sequence `S`, `FILE` must exist and hold
     at least `S` events; replaying its first `S` events in a fresh session must
-    produce the exact state save restored from `--state`. Any complete lines
+    produce the exact state save restored from `--state`. That session is
+    opened under the restored session's [defaults](#defaults), so a state
+    file and a log that an earlier release wrote still agree. Any complete lines
     past `S` (from a stop after logging an event and before updating `--state`)
     are replayed onto the session and `--state` is rewritten before the ready
     line.
@@ -294,6 +311,12 @@ their size first.
 
 ## Changes
 
+- 2026-12-20 (for 1.10.0): `--defaults <1|2>` opens the session under the
+  defaults it names ([Defaults 0.1](caveat-defaults-0.1.md#asking-for-the-defaults)),
+  and the check of `--log` against `--state` replays the log under the
+  restored session's defaults. Additive: every 1.x session has Caveat 1's
+  defaults, so a server started without the option, or with `--defaults 1`,
+  answers byte for byte as before. Tests: `kit/test/defaults.test.mjs`.
 - 2026-12-07: `--log FILE` keeps an append-only, synced JSONL event log of
   accepted `dispatch` events (`{ event, payload, [agent] }`) directly readable
   by `caveat review` and `caveat explain`, replays and reconciles with `--state`

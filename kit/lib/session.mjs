@@ -109,6 +109,21 @@ function agentOption(options) {
   return agent;
 }
 
+// The defaults a host asks a fresh session to read its program under
+// (spec/caveat-defaults-0.1.md), as the runtime's open_options takes them, or
+// null where it names none: empty options keep the ordinary open path,
+// including on runtime builds without this feature.
+function openOptionsText(options) {
+  if (options === undefined) return null;
+  if (!isPlainObject(options)) throw new TypeError('open options must be an object');
+  const unknown = Reflect.ownKeys(options).find(key => key !== 'defaults');
+  if (unknown !== undefined) throw new TypeError(`unknown open option ${String(unknown)}`);
+  const defaults = Object.hasOwn(options, 'defaults') ? options.defaults : undefined;
+  if (defaults === undefined) return null;
+  if (defaults !== 1 && defaults !== 2) throw new TypeError('defaults must be 1 or 2');
+  return JSON.stringify({ defaults });
+}
+
 // A historical interpretation is an explicit host choice. Empty options keep
 // the ordinary restore path, including on runtime builds without this feature.
 function restoreOptionsText(options) {
@@ -1397,6 +1412,21 @@ export class CaveatSession {
     return this.#call(() => this.#inner.undrained());
   }
 
+  // The defaults to ask runtime.open for, to open a session of the same
+  // source that reads the program as this one does
+  // (spec/caveat-defaults-0.1.md, "Asking for the defaults"): 2 where this
+  // session's saves name Caveat 2's defaults, and 1 where they name none,
+  // as under Caveat 1's and for a program both read alike. So it is the same
+  // before a save and after its restore. A runtime build that cannot say
+  // predates Caveat 2's defaults.
+  get defaults() {
+    if (typeof this.#inner.defaults !== 'function') {
+      this.#usable();
+      return 1;
+    }
+    return this.#call(() => this.#inner.defaults());
+  }
+
   // After a fatal outcome, or once the runtime has trapped, the session is
   // abandoned without calling into the runtime, including free(). A trap
   // during free() marks the runtime trapped for every other session.
@@ -1440,8 +1470,10 @@ function lifecycleOf(SessionClass) {
 // snapshot_compact (a faster snapshot()), SessionClass.check(source),
 // optionally SessionClass.check_with(source, unused) and
 // SessionClass.check_options(source, optionsJson) (for check's options), and
-// SessionClass.interface(source) and SessionClass.restore_options(source,
-// saved, optionsJson) (for an explicit historical module interpretation).
+// SessionClass.interface(source), SessionClass.restore_options(source,
+// saved, optionsJson) (for an explicit historical module interpretation) and
+// SessionClass.open_options(source, optionsJson) (for the defaults a fresh
+// session is asked to read its program under).
 export function createRuntime(SessionClass, identity = {}) {
   const lifecycle = lifecycleOf(SessionClass);
   const refuse = () => new CaveatError('fatal', 'this runtime instance trapped; load a fresh one');
@@ -1468,6 +1500,13 @@ export function createRuntime(SessionClass, identity = {}) {
     // How many sessions made through this runtime instance are neither
     // closed nor collected.
     get openSessions() { return lifecycle.open; },
+    // The defaults a session opened without asking reads its program under,
+    // 1 or 2, which are also the latest this runtime opens one under
+    // (spec/caveat-defaults-0.1.md). A runtime build that cannot say
+    // predates Caveat 2's.
+    get defaults() {
+      return typeof SessionClass.fresh_defaults !== 'function' ? 1 : SessionClass.fresh_defaults();
+    },
     released(session) {
       if (lifecycle.collected?.unregister(session) ?? true) lifecycle.open -= 1;
     },
@@ -1498,10 +1537,23 @@ export function createRuntime(SessionClass, identity = {}) {
         + `(trap: ${messageOf(error)}). Close each session with close() once it is no longer needed. `
         + 'This runtime instance is now unusable; load it again.';
     },
-    open(source) {
+    // `{ defaults: 1 }` or `{ defaults: 2 }` asks for the defaults the
+    // session reads its program under (spec/caveat-defaults-0.1.md): how a
+    // record of events is sent again as the release that accepted them read
+    // the program. Without it the session has the runtime's own. A runtime
+    // build without open_options has no defaults but Caveat 1's, so asked
+    // for those it opens as it always does.
+    open(source, options) {
       if (lifecycle.trapped) throw refuse();
       if (typeof source !== 'string') throw new TypeError('source must be text');
-      try { return opened(new SessionClass(source)); } catch (error) {
+      const optionsText = openOptionsText(options);
+      const older = typeof SessionClass.open_options !== 'function';
+      if (optionsText !== null && older && options.defaults !== 1) {
+        throw new CaveatError('load', "this runtime build has no open_options; it predates Caveat 2's defaults");
+      }
+      try {
+        return opened(optionsText === null || older ? new SessionClass(source) : SessionClass.open_options(source, optionsText));
+      } catch (error) {
         throw failure(error, 'load');
       }
     },
@@ -1585,6 +1637,25 @@ export function createRuntime(SessionClass, identity = {}) {
     },
   };
   return runtime;
+}
+
+// `runtime`, with an open() that asks for `defaults` wherever its caller
+// names none. For what opens its own sessions from a runtime it is handed:
+// runScenarioFile, carrySave, openHost, serve, the task runner and the
+// command line's --defaults. Everything else is the runtime's own, so a
+// trap, the sessions it counts and its restores are shared with it; a
+// restore still reads under the defaults its save names.
+export function withDefaults(runtime, defaults) {
+  if (!runtime || typeof runtime.open !== 'function') throw new TypeError('runtime must be a loaded Caveat runtime');
+  if (defaults !== 1 && defaults !== 2) throw new TypeError('defaults must be 1 or 2');
+  return Object.create(runtime, {
+    defaults: { value: defaults, enumerable: true },
+    open: {
+      value: (source, options) => runtime.open(source,
+        options === undefined || (isPlainObject(options) && options.defaults === undefined) ? { ...options, defaults } : options),
+      enumerable: true,
+    },
+  });
 }
 
 let freshInstances = 0;

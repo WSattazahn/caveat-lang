@@ -192,6 +192,10 @@ class Host {
 
   get state() { return this.#state === 'open' ? this.#session.state : this.#state; }
   get sourceSha256() { return this.#digest; }
+  // The defaults to open a session under that reads the program as the
+  // host's does (session.defaults): what sends the host's event log again
+  // as the host read it.
+  get defaults() { this.#usable(); return this.#session.defaults; }
   get sequence() { return this.#sequence; }
   /**
    * Without the log: whether the store holds a checkpoint at the session's

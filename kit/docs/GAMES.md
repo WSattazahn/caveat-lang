@@ -113,6 +113,14 @@ if 1.1.0 did. A positional save that a release wrote never needs one: only
 releases from 1.2.0 to 1.4.1 wrote that format without naming the reading,
 and restore reads it as they did.
 
+The session a carry returns is a fresh one, so it has the runtime's
+[defaults](../../spec/caveat-defaults-0.1.md#asking-for-the-defaults), not
+the save's: Caveat 1's in every 1.x release. From 1.10.0,
+`carrySave(withDefaults(runtime, 1), …)`, with `withDefaults` from
+`caveat-lang/session`, asks for Caveat 1's whatever the runtime's are, so a
+save a 1.x release wrote is carried into a session that reads the patched
+program as 1.x does.
+
 ## Explaining a choice to the player
 
 `decisionHistory(view, series)` lists every revision with what it was

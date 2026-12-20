@@ -1,7 +1,7 @@
 //! `choose(CONDITION, YES, NO)`, `lowest(A, B)` and `highest(A, B)`:
 //! comparison enters lineage, not grounds. See spec/caveat-choices-0.1.md.
 use caveat_runtime::link::{self, BundlePart};
-use caveat_runtime::reactive::{check_source, ReactiveSession};
+use caveat_runtime::reactive::{check_source, Defaults, ReactiveSession};
 use caveat_runtime::source_library::{FunctionValue, SourceLibrary};
 use serde_json::{json, Value};
 
@@ -259,7 +259,10 @@ on commit_normal commit normal_irrev because enough using lowest(latest(a), late
 on commit_strict commit strict_irrev because enough using lowest(latest(a), latest(b));
 on commit_strict_retained commit strict_irrev because enough using lowest(latest(a), latest(b)) retaining stale;
 "#;
-    let mut session = ReactiveSession::from_source(source).unwrap();
+    // Under Caveat 1's defaults, where only a series declared `strict` reads
+    // its lineage; under Caveat 2's every irreversible series does
+    // (spec/caveat-defaults-0.1.md).
+    let mut session = ReactiveSession::from_source_under(source, Defaults::Caveat1).unwrap();
     run(&mut session, &[("load", "{}")]);
     // Non-strict irreversible succeeds without retaining `stale`, because `b@1` is only in lineage.
     run(&mut session, &[("commit_normal", "{}")]);

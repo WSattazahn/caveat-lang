@@ -198,6 +198,14 @@ export interface TypedScopedHost<T extends ProgramTypes, Allowed extends keyof T
 export interface CaveatHost<V = View> {
   readonly state: 'open' | 'closed' | 'fatal';
   readonly sourceSha256: string;
+  /**
+   * The session's `defaults`: what to ask `runtime.open` for, to open a
+   * session that reads the program as the host's does, such as one the
+   * host's event log is sent to again (spec/caveat-defaults-0.1.md). A new
+   * store's session has the runtime's own defaults, and a session opened
+   * from a checkpoint keeps those its save names.
+   */
+  readonly defaults: 1 | 2;
   readonly sequence: number;
   readonly durable: boolean;
   readonly pendingChunks: number;

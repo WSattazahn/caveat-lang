@@ -183,5 +183,10 @@ export function createServer({
     }
   }
 
-  return { ready, handle, save, close: () => session.close() };
+  return {
+    ready, handle, save, close: () => session.close(),
+    // The defaults to open a session under that reads the program as the
+    // served one does: session.defaults, of the session as it is now.
+    get defaults() { return session.defaults; },
+  };
 }

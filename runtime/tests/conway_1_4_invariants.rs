@@ -298,7 +298,11 @@ fn what_if_answers_an_agents_event_as_sent_by_nobody() {
 /// not ask for it and a strict one does.
 #[test]
 fn strict_reads_the_caveat_an_only_if_condition_read() {
-    let mut game = session();
+    // Asked for Caveat 1's defaults, where the plain series does not read
+    // its lineage; under Caveat 2's every irreversible series does
+    // (spec/caveat-defaults-0.1.md).
+    let mut game = WebReactiveSession::open_options(SOURCE, r#"{"defaults":1}"#)
+        .unwrap_or_else(|error| panic!("fixture failed: {error}"));
     for event in ["read_mail", "ask"] {
         accept(&mut game, event);
     }

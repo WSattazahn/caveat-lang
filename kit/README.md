@@ -473,6 +473,23 @@ does not convert old decisions to new semantics.
 [The save contract](https://github.com/WSattazahn/caveat-lang/blob/main/spec/caveat-save-0.1.md#module-binding-interpretation)
 explains the ambiguity and the corresponding `serve` option.
 
+From 1.10.0, `runtime.open(source, { defaults: 1 })` names the defaults the
+session reads its program under: `1` for Caveat 1's, as every 1.x release
+reads a program, or `2` for Caveat 2's, drafted for Caveat 2.0. In 1.x the
+first asks for what is already so, and the second throws
+`CaveatError("load")`. It is for a host that keeps a record of events, not
+saves: with `defaults: 1` it can go on sending a record that a 1.x release
+accepted to a session that reads it the same way under a later release.
+`runtime.defaults` is the runtime's own number. `session.defaults` is the
+number to ask for, to open a session that reads the program as that one
+does, so keep it beside a record of events. `withDefaults(runtime, 1)`, from
+`caveat-lang/session`, is the runtime with that choice made for every session
+it opens fresh: pass it wherever a runtime goes, to `runScenarioFile`,
+`carrySave`, `createServer`, `openHost` or the task runner. A save needs none
+of this, because a restored session keeps the defaults it had.
+[Defaults 0.1](https://github.com/WSattazahn/caveat-lang/blob/main/spec/caveat-defaults-0.1.md#asking-for-the-defaults)
+has the rules.
+
 To store a short session, call `session.save({ compact: true })` instead of
 keeping your own list of events. While the session's accepted events fit in
 4,096 bytes and are smaller than the state save, it returns them as a
