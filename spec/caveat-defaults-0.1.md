@@ -198,6 +198,8 @@ route; C015 for the second, at each such series; C016 for the third, at each
 statement that writes such a call. Each is the loader's own answer, so a
 program is affected exactly when it gets one of them, and a program that
 gets none needs nothing for the upgrade.
+[Upgrading to Caveat 2.0](../docs/UPGRADING_TO_2.0.md) says what to do about
+each.
 
 ## What differs for an affected program
 

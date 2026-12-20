@@ -395,7 +395,8 @@ npx --no-install caveat-lang init my-project
   with a route where the program does not declare
   `work skips other routes;`, an irreversible series declared without
   `strict`, and a call of `min` or `max` outside a function body. A program
-  that gets none of the three reads the same under both.
+  that gets none of the three reads the same under both
+  ([Upgrading to Caveat 2.0](https://github.com/WSattazahn/caveat-lang/blob/main/docs/UPGRADING_TO_2.0.md)).
   [Check 0.1](https://github.com/WSattazahn/caveat-lang/blob/main/spec/caveat-check-0.1.md) lists the checks and
   their limits.
 - `replay` prints one JSON record per line. First comes the initial snapshot.
