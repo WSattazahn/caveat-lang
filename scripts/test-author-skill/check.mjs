@@ -40,7 +40,9 @@ const loadCases = [
   ['; did you mean', 'claim ok;\nevidence memo from "m";\ncaveat stale consequence material;\nevent note;\non note reveal memo;\non note qualify memo with stal;\n'],
   ['is declared in this part, so the block cannot tell whether it names a', water.replace('on decide commit', 'on decid commit')],
   ['unknown commit reason citing', `${small}on decide commit d because citing memo;\n`],
-  ['unknown numeric identifier', `${small}on decide commit d because enough citing memo;\n`],
+  ['is declared evidence, which is not an expression', `${small}on decide commit d because enough citing memo;\n`],
+  ['; its form is', 'claim ok;\ncaveat stale;\n'],
+  ['did you mean', water.replace('latest($s_$a), $d) reject "Already flagged."', 'latest($s_$a), $dd) reject "Already flagged."')],
   ['must name a declared reading stream', small.replace('limit 4;', 'limit 4 reopened by memo;')],
   ['event parameter must be NAME min NUMBER max NUMBER, NAME kind KIND, NAME in NAME..., or NAME id', 'claim ok;\nstate n = 0 min 0 max 10;\nevent go x;\non go set n = x;\n'],
 ];
