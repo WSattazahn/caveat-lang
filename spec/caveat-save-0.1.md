@@ -240,6 +240,26 @@ strip the marker to move a save back to it: the session would continue on
 data, not proof of origin, and every other restore check still applies. See
 the [correction record](../docs/reviews/2026-11-28-route-reading-correction.md).
 
+## Defaults
+
+No 1.x release writes the optional field `"defaults":"2"`, and every 1.x
+release refuses a save that has it. It is the marker of
+[Defaults 0.1](caveat-defaults-0.1.md), a draft for Caveat 2.0: a session
+that reads its program under Caveat 2's defaults names them in its saves,
+after `routes` or `module_bindings` where they are present and otherwise
+right after the source digest, where the program can read differently under
+Caveat 1's. A save without the marker is continued under Caveat 1's
+defaults, by this and every later runtime: as the release that wrote it read
+the program.
+
+A runtime that reads the marker and does not continue it refuses the save,
+once it is known to be a save of the source, with "its session reads the
+program under Caveat 2's defaults, which this release does not read; restore
+it with Caveat 2". An earlier release refuses it as a save with a field its
+schema lacks. Either way, do not strip the marker to move a save back: the
+session would go on under Caveat 1's defaults, counting and deciding
+otherwise than it has so far.
+
 ## Restore validation
 
 A save is data a host stored and may hand back changed. Restoring loads the
@@ -651,6 +671,12 @@ evidence that a save is genuine. The boundary below applies unchanged.
 
 ## Host trust boundary
 
+Restore is a capability check, not a provenance check. It asks whether the
+loaded program could have written the supplied save, and never whether a
+session did. The record a session keeps of why it decided is true of that
+session; a save handed back by a host is an account the program could have
+produced, not proof that it happened.
+
 A save is not signed. Restore checks the names, kinds, ranges and cross-record
 relationships listed above; it does not authenticate the historical inputs,
 guards or source effects that produced the supplied data. Acceptance means
@@ -678,6 +704,15 @@ cost 1;` and nothing spent, `"attention": {"stale": "examined"}` is refused;
 once the budget has spent 1 it is accepted, whether or not `check` ran, and
 `examined(stale)` then holds.
 
+The same holds for every later record. A reinstatement
+([Reinstatement 0.1](caveat-reinstatement-0.1.md)) is accepted when its event
+reaches a `reinstate` of that evidence for that reason, whether or not the
+rule's guard held, and a reopening an evidence trigger
+([Evidence Triggers 0.1](caveat-evidence-triggers-0.1.md)) made is accepted
+when its event could reveal matching evidence for the first time, whether or
+not that reveal was a first observation. A guard is the program's policy for
+what a session does; restore does not re-run it.
+
 Sparse state entries have a similar boundary. Deleting a changed state's
 entry can be accepted and restore that state from its source initializer,
 while earlier commitments keep their frozen bases and grounds. This differs
@@ -700,6 +735,11 @@ validation and host trust mechanisms separately from this contract.
 
 ## Changes
 
+- 2026-12-19: restore reads the optional `defaults` marker of
+  [Defaults 0.1](caveat-defaults-0.1.md), a draft for Caveat 2.0, and refuses
+  a save that names Caveat 2's defaults with a message that says so
+  ([Defaults](#defaults)). No 1.x release writes the marker, so no save a 1.x
+  release writes changes, and none it restored before is refused.
 - 2026-12-19: Document how [Reinstatement 0.1](caveat-reinstatement-0.1.md)
   accounts for later occurrences and observation records in 1.9.0. This
   clarification leaves the save format and restore behavior unchanged.

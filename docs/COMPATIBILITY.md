@@ -68,6 +68,11 @@ checks that the two agree.
 - Drafts: `caveat-0.2-draft.md`, `caveat-0.3-draft.md`, `caveat-0.4-draft.md`,
   `caveat-0.5-draft.md` and `caveat-member-symbols-0.1.md`, which nothing
   implements yet.
+- Caveat 2.0 preparation: `caveat-defaults-0.1.md`, a draft of how 2.0 changes
+  what a program means where it does not say, and of the save marker that
+  keeps a 1.x save on the 1.x reading. No 1.x release opens a session under
+  Caveat 2's defaults or writes the marker, and every 1.x release refuses a
+  save that has it.
 - Games and presentation: `game-session-0.1.md`, `caveat3d-0.1.md`,
   `caveat3d-0.2.md` and `presentation.md`.
 - Native only: `caveat-rs-0.1.md`, `source-library-0.1.md` and

@@ -49,6 +49,17 @@ pub struct ReactiveSave {
         deserialize_with = "deserialize_route_reading"
     )]
     pub routes: Option<RouteReading>,
+    /// The defaults the session reads its program under, where they are
+    /// Caveat 2's and the program can read differently under Caveat 1's
+    /// (spec/caveat-defaults-0.1.md). Absent in every save a 1.x release
+    /// wrote, in the saves of a session restored from one, and in those of
+    /// every program both defaults read alike.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_defaults"
+    )]
+    pub defaults: Option<Defaults>,
     /// The last sequence whose decisions have no recorded source digest.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub source_unrecorded_through: u64,
@@ -893,6 +904,7 @@ impl ReactiveSession {
             source_sha256: Some(self.source_sha256.to_string()),
             module_bindings: self.module_bindings,
             routes: self.routes,
+            defaults: self.saved_defaults(),
             source_unrecorded_through: self.source_unrecorded_through,
             sequence: self.sequence,
             last_event: self.last_event.clone(),
@@ -1016,6 +1028,25 @@ impl ReactiveSession {
         save: &ReactiveSave,
         options: &RestoreOptions,
     ) -> Result<Self, String> {
+        Self::restore_under(source, save, options, Defaults::FRESH)
+    }
+
+    /// The defaults a save of this session names: Caveat 2's, where the
+    /// program can read differently under Caveat 1's, and otherwise none.
+    pub(super) fn saved_defaults(&self) -> Option<Defaults> {
+        self.marks_defaults.then_some(self.defaults)
+    }
+
+    /// `restore_with_options`, continuing a save that names defaults up to
+    /// `newest` rather than up to this release's (`Defaults::FRESH`). Not a
+    /// host interface (`from_source_cached_under`).
+    #[doc(hidden)]
+    pub fn restore_under(
+        source: &str,
+        save: &ReactiveSave,
+        options: &RestoreOptions,
+        newest: Defaults,
+    ) -> Result<Self, String> {
         // Every release wrote state saves, and from rc.17 on each wrote its
         // source's digest in them: only release candidates before rc.17,
         // all before 1.2.0, wrote one without it (finding D095).
@@ -1024,17 +1055,15 @@ impl ReactiveSession {
         } else {
             Release::Before1_1..=Release::Before1_1
         };
-        let mut session = Self::load_for_restore(
-            source,
-            save.module_bindings,
-            save.routes,
-            options,
-            format,
-            || {
-                Self::save_identity(save, &source_identity(source), &source_digest(source))
-                    .map_err(|error| format!("cannot restore save: {error}"))
-            },
-        )?;
+        let saved = SavedReading {
+            bindings: save.module_bindings,
+            routes: save.routes,
+            defaults: save.defaults,
+        };
+        let mut session = Self::load_for_restore(source, saved, newest, options, format, || {
+            Self::save_identity(save, &source_identity(source), &source_digest(source))
+                .map_err(|error| format!("cannot restore save: {error}"))
+        })?;
         // The bound restore checks the save by comes from the program as it
         // loaded, so it is computed before the save is applied (D061).
         session.history_reach_bound();
@@ -1058,8 +1087,20 @@ impl ReactiveSession {
         save: &str,
         options: &RestoreOptions,
     ) -> Result<Self, String> {
+        Self::restore_json_under(source, save, options, Defaults::FRESH)
+    }
+
+    /// `restore_json_with_options`, continuing a save that names defaults up
+    /// to `newest` (`restore_under`).
+    #[doc(hidden)]
+    pub fn restore_json_under(
+        source: &str,
+        save: &str,
+        options: &RestoreOptions,
+        newest: Defaults,
+    ) -> Result<Self, String> {
         if Self::is_replay_save(save) {
-            return Self::restore_replay_json(source, save, options);
+            return Self::restore_replay_json(source, save, options, newest);
         }
         // A state save of any length is parsed (D070). Nothing bounds the save
         // a session writes, so a fixed limit here refused saves the runtime
@@ -1067,7 +1108,7 @@ impl ReactiveSession {
         // trust bounds their size itself, as the MCP server does at 2 MiB.
         let save: ReactiveSave =
             serde_json::from_str(save).map_err(|error| format!("cannot restore save: {error}"))?;
-        Self::restore_with_options(source, &save, options)
+        Self::restore_under(source, &save, options, newest)
     }
 
     /// What a save is checked for before anything in it is read against the
