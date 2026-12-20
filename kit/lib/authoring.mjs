@@ -5,6 +5,7 @@ import { loadRuntimeFromDirectory } from './node.mjs';
 import { BRIEF_EXPLAIN_SCHEMA, dependents, explain, EXPLAIN_SCHEMA, undoList } from './explain.mjs';
 import { findDecisions, queryWords } from './ledgers.mjs';
 import { validateScenarioFile, runScenarioFile, report as scenarioReport, ScenarioFileError } from './scenarios.mjs';
+import { withDefaults } from './session.mjs';
 
 export const AUTHORING_SCHEMA = 'caveat-authoring/0.1';
 export const AUTHORING_LIMITS = Object.freeze({
@@ -21,10 +22,10 @@ export class AuthoringError extends Error {
 }
 
 const fields = {
-  caveat_validate: ['source'], caveat_check: ['source', 'strict'], caveat_test: ['source', 'scenarios'],
-  caveat_explain: ['source', 'events', 'brief', 'currentOnly', 'undoList'], caveat_dependents: ['source', 'subject', 'events'],
-  caveat_dispatch: ['source', 'save', 'moduleBindings', 'events', 'brief', 'currentOnly', 'undoList'],
-  caveat_find: ['source', 'records', 'query'],
+  caveat_validate: ['source'], caveat_check: ['source', 'strict', 'caveat2'], caveat_test: ['source', 'scenarios', 'defaults'],
+  caveat_explain: ['source', 'events', 'brief', 'currentOnly', 'undoList', 'defaults'], caveat_dependents: ['source', 'subject', 'events', 'defaults'],
+  caveat_dispatch: ['source', 'save', 'moduleBindings', 'events', 'brief', 'currentOnly', 'undoList', 'defaults'],
+  caveat_find: ['source', 'records', 'query', 'defaults'],
 };
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
   && [Object.prototype, null].includes(Object.getPrototypeOf(value));
@@ -58,6 +59,7 @@ export function validateAuthoringArguments(toolName, args) {
   if (typeof args.source !== 'string') fail('source must be inline Caveat text');
   limit(Buffer.byteLength(args.source, 'utf8') <= AUTHORING_LIMITS.sourceBytes, 'source exceeds 1 MiB UTF-8');
   if ('strict' in args && typeof args.strict !== 'boolean') fail('strict must be a boolean');
+  if ('caveat2' in args && typeof args.caveat2 !== 'boolean') fail('caveat2 must be a boolean');
   if ('brief' in args && typeof args.brief !== 'boolean') fail('brief must be a boolean');
   if ('currentOnly' in args) {
     if (typeof args.currentOnly !== 'boolean') fail('currentOnly must be a boolean');
@@ -71,6 +73,12 @@ export function validateAuthoringArguments(toolName, args) {
   if ('moduleBindings' in args) {
     if (args.moduleBindings !== 'scoped' && args.moduleBindings !== 'legacy-hold-capture') fail('moduleBindings must be "scoped" or "legacy-hold-capture"');
     if (!('save' in args)) fail('moduleBindings requires save, the save whose history it names');
+  }
+  // Only a fresh session takes the choice (spec/caveat-defaults-0.1.md): a
+  // session that goes on from a save keeps the defaults it was opened under.
+  if ('defaults' in args) {
+    if (args.defaults !== 1 && args.defaults !== 2) fail('defaults must be 1 or 2');
+    if ('save' in args) fail('defaults chooses for a fresh session, and a save keeps the defaults its session was opened under; omit defaults with save');
   }
   if (toolName === 'caveat_dependents' && (typeof args.subject !== 'string' || !args.subject.trim())) fail('subject must name evidence, a reading stream or a caveat');
   const checkEvents = events => {
@@ -176,12 +184,30 @@ function replay(runtime, source, events, open = () => runtime.open(source)) {
   } finally { session.close(); }
 }
 
+// The runtime as `defaults` asks for it (spec/caveat-defaults-0.1.md, "Asking
+// for the defaults"): every session the operation opens fresh from it reads
+// the program under those defaults, the sessions of a scenario file, of each
+// record and of a second pass included. A runtime opens no session under
+// later defaults than its own. That is refused here, before the source is
+// read as they would have, so it is never reported as a program that does
+// not load.
+function asked(runtime, args) {
+  if (!Object.hasOwn(args, 'defaults')) return runtime;
+  if (args.defaults > runtime.defaults) {
+    throw new AuthoringError('runtime', `defaults ${args.defaults}: this runtime reads a program under Caveat ${runtime.defaults}'s defaults and opens no session under Caveat ${args.defaults}'s`);
+  }
+  return withDefaults(runtime, args.defaults);
+}
+
 export async function runAuthoringOperation(toolName, args, { runtimeDirectory } = {}) {
   validateAuthoringArguments(toolName, args);
   const operation = toolName.slice('caveat_'.length);
   let runtime;
   try { runtime = await loadRuntimeFromDirectory(runtimeDirectory); }
   catch (error) { throw new AuthoringError('runtime', error.message); }
+  // What opens this call's fresh sessions; the runtime itself where the
+  // call names no defaults.
+  const opening = asked(runtime, args);
   const wrap = (exitCode, report) => ({
     schema: AUTHORING_SCHEMA, operation,
     sourceSha256: createHash('sha256').update(args.source).digest('hex'),
@@ -202,14 +228,28 @@ export async function runAuthoringOperation(toolName, args, { runtimeDirectory }
     if (args.source.startsWith('#caveat-bundle')) {
       return wrap(2, { schema: 'caveat-check/0.1', program, loads: false, error: 'is a bundle; check reads a single-file program' });
     }
-    try {
-      const { schema, diagnostics, suppressed } = runtime.check(args.source);
-      const strict = args.strict ?? false;
-      return wrap(strict && diagnostics.length ? 1 : 0, { schema, program, loads: true, strict, diagnostics, suppressed });
-    } catch (error) {
+    const unloaded = error => {
       if (error.kind !== 'load') throw new AuthoringError('runtime', error.message);
       return wrap(2, { schema: 'caveat-check/0.1', program, loads: false, error: `does not load: ${error.message}` });
+    };
+    let checked;
+    try {
+      // caveat2 adds C014, C015 and C016: what the program leaves unsaid that
+      // Caveat 2's defaults decide otherwise (spec/caveat-check-0.1.md).
+      checked = runtime.check(args.source, args.caveat2 ? { caveat2: true } : {});
+    } catch (error) {
+      if (!args.caveat2) return unloaded(error);
+      if (error.kind !== 'load') throw new AuthoringError('runtime', error.message);
+      // A runtime build that predates the check of Caveat 2's defaults
+      // refuses the request with a load error too. The check without it
+      // says which: only a program that does not load there is reported as
+      // one that does not load.
+      try { runtime.check(args.source); } catch (plain) { return unloaded(plain); }
+      throw new AuthoringError('runtime', error.message);
     }
+    const { schema, diagnostics, suppressed } = checked;
+    const strict = args.strict ?? false;
+    return wrap(strict && diagnostics.length ? 1 : 0, { schema, program, loads: true, strict, diagnostics, suppressed });
   }
   if (operation === 'test') {
     try { validateScenarioFile(args.scenarios); }
@@ -232,34 +272,34 @@ export async function runAuthoringOperation(toolName, args, { runtimeDirectory }
       return wrap(2, scenarioReport([unrun], runtime.identity));
     }
     const result = await runScenarioFile(args.scenarios, {
-      runtime, file: 'inline.scenarios.json',
+      runtime: opening, file: 'inline.scenarios.json',
       readSource: name => {
         if (name !== program) throw new AuthoringError('input', 'only inline.cav is available');
         return args.source;
       },
-      reload: () => loadRuntimeFromDirectory(runtimeDirectory),
+      reload: async () => asked(await loadRuntimeFromDirectory(runtimeDirectory), args),
     });
     result.sources = { [program]: sourceSha256 };
     result.check = check;
     return wrap(result.failed ? 1 : 0, scenarioReport([result], runtime.identity));
   }
-  if (operation === 'dispatch') return dispatchStep(runtime, args, wrap);
+  if (operation === 'dispatch') return dispatchStep(opening, args, wrap);
   if (operation === 'find') {
     // As the other operations do: a source that does not load is a report.
-    try { runtime.open(args.source).close(); } catch (error) {
+    try { opening.open(args.source).close(); } catch (error) {
       if (error.kind !== 'load') throw new AuthoringError('runtime', error.message);
       return wrap(2, { program, loads: false, error: error.message });
     }
     // Each record is a ledger of the one program, named by the record.
     const ledgers = args.records.map(record => ({ program, name: record.name, events_file: record.name, source: args.source,
       events: record.events.map(({ event, payload = {}, agent }) => ({ event, payload, ...(agent === undefined ? {} : { agent }) })) }));
-    const report = findDecisions(source => runtime.open(source), ledgers, args.query);
+    const report = findDecisions(source => opening.open(source), ledgers, args.query);
     const failed = report.searched.find(entry => entry.error);
     if (failed) throw new AuthoringError('runtime', failed.error);
     return wrap(report.searched.some(entry => entry.fatal) ? 1 : 0, { program, ...report });
   }
   let replayed;
-  try { replayed = replay(runtime, args.source, args.events ?? []); }
+  try { replayed = replay(opening, args.source, args.events ?? []); }
   catch (error) {
     if (error.kind !== 'load') throw new AuthoringError('runtime', error.message);
     return wrap(2, { program, loads: false, error: error.message });
@@ -303,10 +343,13 @@ export function hasBindingMarker(saved) {
   catch { return false; }
 }
 
-// One step of a ledger kept by the host. Without save, a fresh session; with
-// it, that save restored against this exact source (a save binds its source,
-// and restore never repairs one), reading its modules as moduleBindings names
-// when the save names no reading itself (spec/caveat-save-0.1.md). The events
+// One step of a ledger kept by the host. Without save, a fresh session,
+// under the defaults the call asks for when it names them (the runtime it is
+// handed opens it so); with it, that save restored against this exact source
+// (a save binds its source, and restore never repairs one), reading its
+// modules as moduleBindings names when the save names no reading itself
+// (spec/caveat-save-0.1.md), and its program under the defaults the save
+// names (spec/caveat-defaults-0.1.md). The events
 // are sent in order, and the result carries the save to pass to the next
 // call, which names its reading. A fatal event stops the step: the save then
 // holds the state before it, rebuilt from the accepted events, since the

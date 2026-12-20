@@ -194,7 +194,10 @@ measure a model's confidence or authorize an external action.
 This package can run `caveat-lang mcp` for the seven authoring
 operations. It takes inline source and uses a fresh subprocess for
 each call. See [MCP setup and limits](https://github.com/WSattazahn/caveat-lang/blob/main/kit/docs/MCP.md): it speaks MCP 2026-07-28
-and the 2025-11-25 profile.
+and the 2025-11-25 profile. From 1.10.0 `caveat_check` takes `caveat2`, and
+the tools that replay events take `defaults`, as `caveat check --caveat-2`
+and `--defaults` do on the command line
+([Caveat 2's defaults](https://github.com/WSattazahn/caveat-lang/blob/main/kit/docs/MCP.md#caveat-2s-defaults)).
 
 ## Run scenario files
 

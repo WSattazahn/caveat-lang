@@ -1,7 +1,7 @@
 // Asking for the defaults a session reads its program under
 // (spec/caveat-defaults-0.1.md, "Asking for the defaults"): runtime.open's
-// option, runtime.defaults, session.defaults, withDefaults and the command
-// line's --defaults.
+// option, runtime.defaults, session.defaults, withDefaults, the command
+// line's --defaults and the MCP tools' defaults.
 //
 // Each test says what holds in every release, or says it by the defaults the
 // runtime opens a session under (`real.defaults`: 1 in every 1.x release, 2
@@ -9,16 +9,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { AuthoringError, runAuthoringOperation, validateAuthoringArguments } from '../lib/authoring.mjs';
+import { defaultRuntimeDirectory } from '../lib/node.mjs';
 import { CaveatError, createRuntime, withDefaults } from '../lib/session.mjs';
 import { carrySave } from '../lib/saves.mjs';
 import { runScenarioFile } from '../lib/scenarios.mjs';
 import { createServer } from '../lib/serve.mjs';
 import { memoryStore, openHost } from '../lib/starter.mjs';
-import { real, scenarioFile, sourceReader, thermostat } from './helpers.mjs';
+import { real, repo, scenarioFile, sourceReader, thermostat } from './helpers.mjs';
 
 const cli = fileURLToPath(new URL('../bin/caveat.mjs', import.meta.url));
 
@@ -591,4 +593,187 @@ test('caveat serve goes on from a state file and its log as the session that wro
       assert.match(refused.error.message, /line 2 was not accepted on replay/);
     }
   });
+});
+
+// The MCP tools (kit/docs/MCP.md), as the bridge runs them. Four send events
+// to sessions they open fresh, and so does a caveat_dispatch call that passes
+// no save: each takes `defaults`.
+const tool = (name, args = {}, options) => runAuthoringOperation(`caveat_${name}`, { source: PAYOUT, ...args }, options);
+// One call of each over the record.
+const TOOL_CALLS = {
+  explain: { events: RECORD },
+  dependents: { subject: 'customer_email', events: RECORD },
+  find: { records: [{ name: 'march', events: RECORD }], query: 'payout' },
+  test: { scenarios: scenarioFile('inline.cav', RECORD.map(({ event }) => ({ send: event }))) },
+  dispatch: { events: RECORD },
+};
+// What each event of a report came to, as sendRecord gives it.
+const reported = report => report.events.map(({ outcome: { outcome, origin, code } }) => (outcome === 'accepted' ? outcome : { outcome, origin, code }));
+const revisions = report => report.found.map(revision => revision.revision);
+
+test('asked for Caveat 1\'s defaults, each MCP tool reads a record as the 1.x release that accepted it did', async () => {
+  const explained = await tool('explain', { ...TOOL_CALLS.explain, defaults: 1 });
+  assert.equal(explained.exitCode, 0);
+  assert.deepEqual(reported(explained.report), ['accepted', 'accepted']);
+  assert.equal(explained.report.decisions[0].current, 'payout@1');
+
+  const traced = await tool('dependents', { ...TOOL_CALLS.dependents, defaults: 1 });
+  assert.equal(traced.exitCode, 0);
+  assert.deepEqual(reported(traced.report), ['accepted', 'accepted']);
+
+  const found = await tool('find', { ...TOOL_CALLS.find, defaults: 1 });
+  assert.equal(found.exitCode, 0);
+  assert.deepEqual(revisions(found.report), ['payout@1']);
+
+  const tested = await tool('test', { ...TOOL_CALLS.test, defaults: 1 });
+  assert.equal(tested.exitCode, 0, JSON.stringify(tested.report));
+  assert.deepEqual([tested.report.passed, tested.report.failed], [1, 0]);
+
+  // A ledger kept across calls. The first call opens the session, and each
+  // later one goes on from the save the call before it returned: that save
+  // names no defaults, so every release goes on as 1.x read the program.
+  const first = await tool('dispatch', { events: RECORD.slice(0, 1), defaults: 1 });
+  assert.deepEqual([first.exitCode, first.report.restored], [0, false]);
+  assert.equal(first.report.save.includes('"defaults"'), false, first.report.save);
+  const second = await tool('dispatch', { save: first.report.save, events: RECORD.slice(1) });
+  assert.deepEqual([second.exitCode, second.report.restored], [0, true]);
+  assert.deepEqual(reported(second.report), ['accepted']);
+  assert.equal(second.report.decisions[0].current, 'payout@1');
+  assert.equal(second.report.save.includes('"defaults"'), false, second.report.save);
+});
+
+test('unasked, each MCP tool reads under the runtime\'s defaults, and naming those changes nothing', async () => {
+  for (const [name, args] of Object.entries(TOOL_CALLS)) {
+    const unasked = await tool(name, args);
+    const asked = await tool(name, { ...args, defaults: real.defaults });
+    assert.equal(JSON.stringify(asked), JSON.stringify(unasked), name);
+  }
+  assert.deepEqual(reported((await tool('explain', TOOL_CALLS.explain)).report), OWN);
+  assert.deepEqual(reported((await tool('dependents', TOOL_CALLS.dependents)).report), OWN);
+  assert.deepEqual(revisions((await tool('find', TOOL_CALLS.find)).report), real.defaults === 1 ? ['payout@1'] : []);
+  assert.equal((await tool('test', TOOL_CALLS.test)).exitCode, real.defaults === 1 ? 0 : 1);
+  // The save a step returns names Caveat 2's defaults where its session
+  // reads this program under them, so the ledger goes on as it began.
+  const first = await tool('dispatch', { events: RECORD.slice(0, 1) });
+  assert.equal(first.report.save.includes(MARKER), real.defaults === 2, first.report.save);
+  const second = await tool('dispatch', { save: first.report.save, events: RECORD.slice(1) });
+  assert.deepEqual(reported(second.report), OWN.slice(1));
+});
+
+test('an MCP tool refuses defaults later than the runtime opens under, and not as a program that does not load', { skip: real.defaults === 2 && 'this runtime opens a session under every defaults there are' }, async () => {
+  const later = real.defaults + 1;
+  const refused = error => error instanceof AuthoringError && error.kind === 'runtime'
+    && error.message === `defaults ${later}: this runtime reads a program under Caveat ${real.defaults}'s defaults and opens no session under Caveat ${later}'s`;
+  for (const [name, args] of Object.entries(TOOL_CALLS)) {
+    await assert.rejects(tool(name, { ...args, defaults: later }), refused, name);
+    // It is refused before the source is read: text that is no program gets
+    // the same answer, where unasked it is reported as not loading.
+    await assert.rejects(tool(name, { ...args, source: 'not a program', defaults: later }), refused, name);
+  }
+  const unloaded = await tool('explain', { source: 'not a program', defaults: real.defaults });
+  assert.deepEqual([unloaded.exitCode, unloaded.report.loads], [2, false]);
+});
+
+test('the MCP tools take defaults of 1 or 2, and only for a session they open fresh', async () => {
+  const input = error => error instanceof AuthoringError && error.kind === 'input';
+  for (const [name, args] of Object.entries(TOOL_CALLS)) {
+    for (const defaults of [1, 2]) validateAuthoringArguments(`caveat_${name}`, { source: PAYOUT, ...args, defaults });
+    for (const defaults of [0, 3, -1, '1', 1.5, true, null, [1], { defaults: 1 }]) {
+      assert.throws(() => validateAuthoringArguments(`caveat_${name}`, { source: PAYOUT, ...args, defaults }),
+        error => input(error) && error.message === 'defaults must be 1 or 2', `${name} ${JSON.stringify(defaults)}`);
+    }
+  }
+  // A session that goes on from a save keeps its defaults, so a call that
+  // passes a save takes no choice, whichever it names.
+  for (const defaults of [1, 2]) {
+    assert.throws(() => validateAuthoringArguments('caveat_dispatch', { source: PAYOUT, save: '{}', events: RECORD, defaults }),
+      error => input(error) && /a save keeps the defaults its session was opened under; omit defaults with save/.test(error.message));
+  }
+  // The tools that send no events take none.
+  for (const name of ['caveat_validate', 'caveat_check']) {
+    assert.throws(() => validateAuthoringArguments(name, { source: PAYOUT, defaults: 1 }), error => input(error) && /has no field defaults/.test(error.message));
+  }
+  // Each of these is refused before a runtime is loaded.
+  const nowhere = { runtimeDirectory: path.join(repo, 'test-results', 'no-runtime-here') };
+  await assert.rejects(tool('explain', { defaults: 3 }, nowhere), input);
+  await assert.rejects(tool('dispatch', { save: '{}', defaults: 1 }, nowhere), input);
+  await assert.rejects(tool('validate', { defaults: 1 }, nowhere), input);
+});
+
+// A runtime directory for the bridge: the real runtime, which writes down how
+// each fresh session is opened (`new`, or the options text open_options was
+// given), and whose sessions trap on the event named `trap`, so that the
+// scenarios after it run on a runtime that is loaded again.
+const OPENS = Symbol.for('caveat-lang.test.defaults.opens');
+let watched = 0;
+async function watchedRuntimeDirectory() {
+  const built = defaultRuntimeDirectory();
+  const directory = path.join(repo, 'test-results', 'watched-runtime', `${process.pid}-${Date.now()}-${watched++}`);
+  await mkdir(directory, { recursive: true });
+  await copyFile(path.join(built, 'caveat_runtime_bg.wasm'), path.join(directory, 'caveat_runtime_bg.wasm'));
+  const builtModule = pathToFileURL(path.join(built, 'caveat_runtime.js')).href;
+  await writeFile(path.join(directory, 'caveat_runtime.js'), `// Written by kit/test/defaults.test.mjs: the real runtime, which notes how
+// each fresh session is opened and traps on the event named trap.
+const real = await import(${JSON.stringify(builtModule)} + '?watched=' + encodeURIComponent(import.meta.url));
+const opens = (globalThis[Symbol.for(${JSON.stringify(OPENS.description)})] ??= []);
+const own = made => Object.setPrototypeOf(made, WebReactiveSession.prototype);
+export class WebReactiveSession extends real.WebReactiveSession {
+  constructor(source) { opens.push('new'); super(source); }
+  static open_options(source, options) { opens.push(options); return own(real.WebReactiveSession.open_options(source, options)); }
+  static restore(source, saved) { return own(real.WebReactiveSession.restore(source, saved)); }
+}
+for (const name of Object.getOwnPropertyNames(real.WebReactiveSession.prototype)) {
+  const inner = real.WebReactiveSession.prototype[name];
+  if (!name.startsWith('dispatch') || typeof inner !== 'function') continue;
+  WebReactiveSession.prototype[name] = function (event, ...rest) {
+    if (event === 'trap') throw new WebAssembly.RuntimeError('unreachable');
+    return inner.call(this, event, ...rest);
+  };
+}
+export default function init(args) { return real.default(args); }
+`);
+  return directory;
+}
+
+test('every session an MCP tool opens fresh is asked for the call\'s defaults', async () => {
+  const runtimeDirectory = await watchedRuntimeDirectory();
+  const opens = (globalThis[OPENS] = []);
+  const opened = async (name, args) => {
+    opens.length = 0;
+    const result = await tool(name, args, { runtimeDirectory });
+    return { result, opens: [...opens] };
+  };
+  const ASKED = JSON.stringify({ defaults: 1 });
+  // Three records, and two scenarios after one that traps.
+  const calls = {
+    ...TOOL_CALLS,
+    find: { records: ['march', 'april', 'may'].map(name => ({ name, events: RECORD })), query: 'payout' },
+    test: { scenarios: { schema: 'caveat-scenarios/0.1', source: 'inline.cav', scenarios: [
+      { id: 'S1', title: 'the runtime traps', steps: [{ send: 'trap' }] },
+      { id: 'S2', title: 'the record, on a runtime loaded again', steps: RECORD.map(({ event }) => ({ send: event })) },
+      { id: 'S3', title: 'and once more', steps: [{ send: 'read_email' }, { resume: true }] },
+    ] } },
+  };
+  // explain and dependents open one session. find opens one to see that the
+  // source loads and one for each record. dispatch opens the one the events
+  // go to and the one its save is written from. test opens one for each
+  // scenario, the ones on the runtime it loads again after a trap included.
+  const sessions = { explain: 1, dependents: 1, find: 4, dispatch: 2, test: 3 };
+  for (const [name, args] of Object.entries(calls)) {
+    const asked = await opened(name, { ...args, defaults: 1 });
+    assert.deepEqual(asked.opens, Array(sessions[name]).fill(ASKED), name);
+    // Unasked, no session is asked for anything: the path every earlier
+    // release took.
+    const unasked = await opened(name, args);
+    assert.deepEqual(unasked.opens, Array(sessions[name]).fill('new'), name);
+    if (name !== 'test') continue;
+    for (const { result } of [asked, unasked]) {
+      const [trapped, ...later] = result.report.files[0].scenarios;
+      assert.equal(trapped.failure.kind, 'fatal');
+      assert.deepEqual(later.map(scenario => scenario.pass), [real.defaults === 1 || result === asked.result, true]);
+    }
+  }
+  // A step that goes on from a save opens nothing fresh.
+  const first = await opened('dispatch', { events: RECORD.slice(0, 1), defaults: 1 });
+  assert.deepEqual((await opened('dispatch', { save: first.result.report.save, events: RECORD.slice(1) })).opens, []);
 });
