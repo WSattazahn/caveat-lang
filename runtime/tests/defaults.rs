@@ -12,9 +12,16 @@
 //! under Caveat 1's, so every save a 1.x release wrote goes on as that
 //! release read it. This release opens every session under Caveat 1's and
 //! refuses a save that names Caveat 2's: the tests open and restore under
-//! Caveat 2's through `from_source_under` and `restore_json_under`.
+//! Caveat 2's through `from_source_under` and `restore_json_under`. A host
+//! may ask for the defaults of a session it opens fresh (`OpenOptions`),
+//! which is how a record of events is sent again as the release that
+//! accepted them read the program; this release opens under Caveat 1's when
+//! asked and refuses to open under Caveat 2's, and the tests ask as a later
+//! release will through `from_source_cached_asked`.
 use caveat_runtime::link::{self, BundlePart};
-use caveat_runtime::reactive::{Defaults, ModuleBindings, ReactiveSession, RestoreOptions};
+use caveat_runtime::reactive::{
+    Defaults, ModuleBindings, OpenOptions, ReactiveSession, RestoreOptions,
+};
 use serde_json::Value;
 
 const V1: Defaults = Defaults::Caveat1;
@@ -297,6 +304,218 @@ fn this_release_opens_a_session_under_caveat_1s_defaults() {
             assert!(!saved.contains("defaults"), "{saved}");
         }
     }
+}
+
+const LATER_ASKED: &str = "cannot open a session under Caveat 2's defaults, which this release does not read a program under; open it with Caveat 2";
+
+/// A session of `source` that a host opens asking for `asked`, in a release
+/// whose fresh sessions have `fresh`.
+fn asked(
+    source: &str,
+    asked: Option<Defaults>,
+    fresh: Defaults,
+) -> Result<ReactiveSession, String> {
+    ReactiveSession::from_source_cached_asked(source, &OpenOptions { defaults: asked }, fresh)
+}
+
+#[test]
+fn this_release_opens_under_caveat_1s_defaults_when_asked_and_not_under_caveat_2s() {
+    // Asked for none or for Caveat 1's, a host gets the session it gets
+    // unasked: every copy counts, and a guard's caveat is not asked about.
+    let limited = reports(MEMBERS, false, "", BY_MEMBER);
+    let paid = refund(PLAIN, "");
+    for defaults in [None, Some(V1)] {
+        let options = OpenOptions { defaults };
+        let mut session =
+            ReactiveSession::from_source_cached_with_options(&limited, &options).unwrap();
+        refused_at_the_limit(
+            &outcome(&mut session, "retract", PAYLOAD),
+            &format!("asked for {defaults:?}"),
+        );
+        let mut session =
+            ReactiveSession::from_source_cached_with_options(&paid, &options).unwrap();
+        let mut unasked = ReactiveSession::from_source(&paid).unwrap();
+        assert_eq!(forms(&session), forms(&unasked), "{defaults:?}");
+        for event in ["read_email", "pay"] {
+            assert_eq!(
+                outcome(&mut session, event, "{}"),
+                outcome(&mut unasked, event, "{}"),
+                "{event} ({defaults:?})"
+            );
+        }
+        assert_eq!(forms(&session), forms(&unasked), "{defaults:?}");
+    }
+    // Asked for Caveat 2's, this release refuses, whatever the source is.
+    let options = OpenOptions { defaults: Some(V2) };
+    for source in [limited.as_str(), paid.as_str(), "not a program"] {
+        assert_eq!(
+            ReactiveSession::from_source_cached_with_options(source, &options)
+                .err()
+                .as_deref(),
+            Some(LATER_ASKED)
+        );
+    }
+    // A program that does not load fails as it does unasked.
+    for defaults in [None, Some(V1)] {
+        assert_eq!(
+            ReactiveSession::from_source_cached_with_options(
+                "not a program",
+                &OpenOptions { defaults }
+            )
+            .err(),
+            ReactiveSession::from_source_cached("not a program").err()
+        );
+    }
+    assert_eq!(OpenOptions::default(), OpenOptions { defaults: None });
+}
+
+#[test]
+fn a_release_that_opens_under_caveat_2s_defaults_opens_under_caveat_1s_when_asked() {
+    // Unasked, or asked for Caveat 2's, the session reads under Caveat 2's.
+    let limited = reports(MEMBERS, false, "", BY_MEMBER);
+    for defaults in [None, Some(V2)] {
+        let mut session = asked(&limited, defaults, V2).unwrap();
+        accept(&mut session, "retract", PAYLOAD);
+        for saved in forms(&session) {
+            assert!(saved.contains(MARKER), "{defaults:?}: {saved}");
+        }
+    }
+    // Asked for Caveat 1's, it reads as a 1.x session does: every copy
+    // counts, a guard's caveat is not asked about, and its saves name no
+    // defaults.
+    let mut session = asked(&limited, Some(V1), V2).unwrap();
+    refused_at_the_limit(&outcome(&mut session, "retract", PAYLOAD), "asked");
+    let paid = refund(PLAIN, "");
+    let mut session = asked(&paid, Some(V1), V2).unwrap();
+    let mut released = open(&paid, V1);
+    assert_eq!(forms(&session), forms(&released));
+    for event in ["read_email", "pay"] {
+        assert_eq!(
+            accept(&mut session, event, "{}"),
+            accept(&mut released, event, "{}"),
+            "{event}"
+        );
+    }
+    let written = forms(&session);
+    assert_eq!(written, forms(&released));
+    for saved in &written {
+        assert!(!saved.contains("defaults"), "{saved}");
+    }
+    // So they restore to Caveat 1's, there and in a 1.x release.
+    for newest in [V1, V2] {
+        for (form, saved) in written.iter().enumerate() {
+            let again = restored(&paid, saved, newest);
+            assert_eq!(
+                forms(&again),
+                rewritten(form, &written),
+                "{} ({newest:?})",
+                FORMS[form]
+            );
+        }
+    }
+    // Nothing later than that release's own is opened there either.
+    assert_eq!(
+        asked(&paid, Some(V2), V1).err().as_deref(),
+        Some(LATER_ASKED)
+    );
+}
+
+#[test]
+fn a_session_names_the_defaults_that_open_a_session_reading_as_it_does() {
+    let routed = reports(PLAY_MEMBERS, false, "", BY_MEMBER);
+    let paid = refund(PLAIN, "");
+    let declared = reports(PLAY_MEMBERS, true, "", BY_MEMBER);
+    let strict = refund(STRICT, "");
+    let record = |source: &String| -> Vec<(&str, &str)> {
+        if source.contains("event retract") {
+            vec![("retract", PAYLOAD), ("ping", "{}"), ("retract", R7)]
+        } else {
+            vec![("read_email", "{}"), ("pay", "{}"), ("read_order", "{}")]
+        }
+    };
+    for (source, affected) in [
+        (&routed, true),
+        (&paid, true),
+        (&declared, false),
+        (&strict, false),
+    ] {
+        // Under Caveat 1's defaults a session names Caveat 1's. Under Caveat
+        // 2's it names them where the two read the program differently, and
+        // Caveat 1's where they read it alike: what its saves name.
+        assert_eq!(open(source, V1).named_defaults(), V1);
+        let mut session = open(source, V2);
+        let named = session.named_defaults();
+        assert_eq!(named, if affected { V2 } else { V1 });
+        // A session opened asking for them reads the program as this one
+        // does: the same outcomes, and the same saves to the byte.
+        let mut again = asked(source, Some(named), V2).unwrap();
+        assert_eq!(again.named_defaults(), named);
+        for (event, payload) in record(source) {
+            assert_eq!(
+                outcome(&mut again, event, payload),
+                outcome(&mut session, event, payload),
+                "{event} {payload}"
+            );
+        }
+        let written = forms(&session);
+        assert_eq!(forms(&again), written);
+        // A restored session names what the session that wrote the save
+        // named, so the answer does not change over a save and a restore.
+        for saved in &written {
+            assert_eq!(saved.contains(MARKER), affected, "{saved}");
+            assert_eq!(restored(source, saved, V2).named_defaults(), named);
+        }
+    }
+    // A save a 1.x release wrote names none, so its session names Caveat
+    // 1's wherever it is restored.
+    for source in [&routed, &paid, &declared, &strict] {
+        let session = open(source, V1);
+        for saved in forms(&session) {
+            for newest in [V1, V2] {
+                assert_eq!(restored(source, &saved, newest).named_defaults(), V1);
+            }
+        }
+    }
+    // A session this release opens names no later defaults than the
+    // release opens under, so asking for them is never refused.
+    for source in [&routed, &paid, &declared, &strict] {
+        let session = ReactiveSession::from_source(source).unwrap();
+        let named = session.named_defaults();
+        assert!(named <= Defaults::FRESH, "{named:?}");
+        let options = OpenOptions {
+            defaults: Some(named),
+        };
+        let again = ReactiveSession::from_source_cached_with_options(source, &options).unwrap();
+        assert_eq!(forms(&again), forms(&session));
+    }
+}
+
+/// A record of the events a session accepted, as a host that keeps events
+/// rather than saves holds it.
+const PAYOUT_RECORD: [&str; 2] = ["read_email", "pay"];
+
+#[test]
+fn a_record_of_events_is_sent_again_as_the_release_that_accepted_it_read_the_program() {
+    // A 1.x session accepted a payout whose gate rests on an unchecked
+    // email. A fresh session of a release that opens under Caveat 2's
+    // refuses the payout when the record is sent again.
+    let source = refund(PLAIN, "");
+    let mut recorded = open(&source, V1);
+    let outcomes: Vec<Value> = PAYOUT_RECORD
+        .iter()
+        .map(|event| accept(&mut recorded, event, "{}"))
+        .collect();
+    let mut fresh = asked(&source, None, V2).unwrap();
+    accept(&mut fresh, PAYOUT_RECORD[0], "{}");
+    refuse_irreversible(&mut fresh, PAYOUT_RECORD[1]);
+    // Asked for the defaults the record was made under, it accepts every
+    // event again, with the same outcomes and the same saves.
+    let mut again = asked(&source, Some(V1), V2).unwrap();
+    for (event, outcome) in PAYOUT_RECORD.iter().zip(&outcomes) {
+        assert_eq!(&accept(&mut again, event, "{}"), outcome, "{event}");
+    }
+    assert_eq!(forms(&again), forms(&recorded));
+    assert_eq!(snapshot(&again), snapshot(&recorded));
 }
 
 #[test]
