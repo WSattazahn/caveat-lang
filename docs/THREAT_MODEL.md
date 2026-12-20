@@ -79,7 +79,9 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
   ([Routed Work 0.1](../spec/caveat-routed-work-0.1.md), from 1.5.0) does
   not count the rules an event's payload routes elsewhere; their cost is
   bounded by the program's size instead: the rules on the event and, in a
-  program with a window, the procedures they call. From 1.4.0 an expression
+  program with a window, the procedures they call. Under Caveat 2's defaults
+  ([Defaults 0.1](../spec/caveat-defaults-0.1.md), a draft for 2.0; no 1.x
+  session has them) every program is counted that way. From 1.4.0 an expression
   whose lineage or evaluation would outgrow its caps is refused as
   `limit/provenance_limit` or `limit/evaluation_limit`
   instead of ending the session, and from 1.4.1 a text value past 65,536

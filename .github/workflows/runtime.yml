@@ -453,6 +453,10 @@ jobs:
         run: .github/ci/retry-download.sh rustup toolchain install && rustc --version
       - name: Maximum supported call depth on the optimized default stack
         run: cargo test --release --manifest-path runtime/Cargo.toml --test dispatch_outcomes the_maximum_valid_procedure_depth_still_dispatches -- --exact
+      # This job keeps the ledger's events, and runs on every push, so each
+      # new event is replayed under both defaults (spec/caveat-defaults-0.1.md).
+      - name: The project's ledger replays alike under Caveat 1's and Caveat 2's defaults
+        run: cargo test --release --manifest-path runtime/Cargo.toml --test defaults the_projects_own_ledger_replays_alike_under_both_defaults -- --ignored --exact
       - name: Withdrawal collector at the real storage capacity
         run: cargo test --release --locked --manifest-path runtime/Cargo.toml --no-default-features --features collector-metrics --test withdrawal_capacity -- --ignored --nocapture
       - name: Free disk and memory after the build
@@ -523,6 +527,27 @@ jobs:
             test-results/compatibility-summary.json
             test-results/*-population.txt
             test-results/*-reviewed.json
+          if-no-files-found: warn
+      # Every tracked program under Caveat 1's defaults and under Caveat 2's
+      # (spec/caveat-defaults-0.1.md): the two differ only as that profile
+      # lists. It reads the programs, never the ledger's events.
+      - name: Defaults sweep over the whole corpus
+        if: env.REUSED != 'true'
+        shell: bash
+        run: |
+          mkdir -p test-results
+          cargo build --locked --release --manifest-path runtime/Cargo.toml --example defaults_sweep
+          if ! git ls-files '*.cav' | runtime/target/release/examples/defaults_sweep 4 120 > test-results/defaults-sweep.txt; then
+            grep -A 8 ' FAILED$' test-results/defaults-sweep.txt || true
+            tail -n 1 test-results/defaults-sweep.txt
+            exit 1
+          fi
+          tail -n 1 test-results/defaults-sweep.txt
+      - uses: ./.github/actions/upload-artifact
+        if: always() && env.REUSED != 'true'
+        with:
+          name: defaults-sweep
+          path: test-results/defaults-sweep.txt
           if-no-files-found: warn
       - name: View 0.2 delta gate over the whole corpus
         if: env.REUSED != 'true'

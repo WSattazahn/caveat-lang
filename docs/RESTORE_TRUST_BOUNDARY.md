@@ -19,7 +19,12 @@ or establishes that its recorded history happened. The 1.5.1
 [route-reading correction](../spec/caveat-save-0.1.md#route-reading) adds a
 second optional marker, with no restore option: in an affected routed-work
 program its presence or absence says how the program's routes are read, and it
-authenticates nothing either.
+authenticates nothing either. [Defaults 0.1](../spec/caveat-defaults-0.1.md),
+a draft for Caveat 2.0, adds a third, again with no restore option: where a
+program reads differently under Caveat 2's defaults, the marker says the
+session reads it under them. No 1.x release writes it, and every 1.x release
+refuses a save that has it. Like the others it is editable data that says
+which reading to continue, not proof of which reading the session had.
 
 Status: design review written for rc.10 and updated for rc.11, which
 implements the source-capability check it proposed, for rc.12, which

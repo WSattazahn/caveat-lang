@@ -17,8 +17,14 @@ cannot see them carry round 1's result instead of running again.
   security audit checks the packed kit against today's RustSec and npm
   advisories, which change from day to day, so round 1's answer can be out of
   date. The Evidence games job packs the kit that the audit checks.
-- **hosted MCP server**, **native runtime, optimized builds** and **VS Code
-  extension**, which end before the slowest jobs anyway.
+- **native runtime, optimized builds**, which replays the whole ledger with
+  the new lines under Caveat 1's defaults and under Caveat 2's
+  ([Defaults 0.1](../../spec/caveat-defaults-0.1.md)). The test is
+  `the_projects_own_ledger_replays_alike_under_both_defaults` in
+  `runtime/tests/defaults.rs`; the native jobs that carry build it and leave
+  it ignored.
+- **hosted MCP server** and **VS Code extension**, which end before the
+  slowest jobs anyway.
 - all of **carmack.yml**: its paths include the ledger's events, and its
   ledger workload reads them. Also python.yml when its paths match, the Lean
   scaffold and the format check.
@@ -147,7 +153,9 @@ runtime workflow by hand on the branch.
   scope still runs the jobs that did not need it before; they carry only in
   the attempt that decided; the decision has read-only access and continues
   on error; core semantics still replays the ledger and carmack still runs on
-  a ledger push; only known code names the ledger's events file; the hide
+  a ledger push; the optimized builds replay the ledger under both defaults
+  on every push, by a test the carried jobs leave ignored; only known code
+  names the ledger's events file; the hide
   puts the events out of reach of the checkout and of git and leaves the
   revision and `git status` as they were; and reproducible WebAssembly
   compares every file of the browser build the carried jobs use.

@@ -2731,10 +2731,12 @@ where
 /// The defaults a session reads its program under: what the program means
 /// where it does not say (spec/caveat-defaults-0.1.md). Under Caveat 2's, a
 /// rule the payload routes elsewhere costs no work, as under
-/// `work skips other routes;` (spec/caveat-routed-work-0.1.md), and every
+/// `work skips other routes;` (spec/caveat-routed-work-0.1.md), every
 /// irreversible series reads its whole lineage, as one declared `strict`
-/// does (spec/caveat-strict-irreversible-0.1.md). Each opt-in keeps loading
-/// and then says what is already so.
+/// does (spec/caveat-strict-irreversible-0.1.md), and a `min` or `max` the
+/// program calls outside a function body rests on the argument it returns,
+/// as `lowest` and `highest` do (spec/caveat-choices-0.1.md). Each opt-in
+/// keeps loading and then says what is already so.
 ///
 /// A session keeps the defaults it was opened under through every save and
 /// restore. A save names them only where they are Caveat 2's and the program
@@ -2907,7 +2909,8 @@ pub struct ReactiveSession {
     /// Whether the session's saves name its defaults: they are Caveat 2's,
     /// and the program can read differently under Caveat 1's, because it
     /// does not declare `work skips other routes;` and some top-level rule
-    /// has a route, or it declares an irreversible series without `strict`
+    /// has a route, or it declares an irreversible series without `strict`,
+    /// or it calls `min` or `max` outside a function body
     /// (spec/caveat-defaults-0.1.md, "Affected programs"). The saves of every
     /// other session keep their bytes.
     marks_defaults: bool,
@@ -3344,6 +3347,16 @@ impl ReactiveSession {
             }
         }
         let functions_reading = reactive_expr::validate_functions_reading(&functions)?;
+        // Under Caveat 2's defaults a call of the standard `min` or `max`
+        // that the program writes outside a function body rests on the
+        // argument it returns, as `lowest` and `highest` do
+        // (spec/caveat-defaults-0.1.md). The registry is marked once it is
+        // validated, and a marked call expands as the call does, so the
+        // function bodies, what the program says of the releases that read
+        // it and every load error stay as under Caveat 1's defaults.
+        if defaults >= Defaults::Caveat2 {
+            reactive_expr::read_min_and_max_as_choices(&mut functions);
+        }
         // A bundle module that declares `only_if` as something other than a
         // function reads `only_if(…)` as the form, where releases before
         // rc.12 flattened the name, calling `MODULE__only_if` (link.rs). Only
@@ -3389,6 +3402,9 @@ impl ReactiveSession {
                 return Err(format!("duplicate {word} {name}"));
             }
         }
+        // Every expression of the program is expanded here, and nowhere
+        // later, so what the expansion read as a choice is known after it.
+        reactive_expr::take_choice_read();
         for directive in &mut directives {
             match directive {
                 Directive::State { initial, .. } => {
@@ -3424,6 +3440,10 @@ impl ReactiveSession {
                 _ => {}
             }
         }
+        // Whether some call of `min` or `max` was read as a choice: only
+        // under Caveat 2's defaults, and only where the program writes one
+        // outside a function body.
+        let reads_choices = reactive_expr::take_choice_read();
         let declarations = Program::new(declarations);
         let map = CaveatMap::build(&declarations)?;
         let evaluation = crate::eval::evaluate(&declarations)?;
@@ -4159,6 +4179,13 @@ impl ReactiveSession {
                 .keys()
                 .any(|series| !session.strict_irreversible.contains(series))
         {
+            session.marks_defaults = true;
+        }
+        // Under Caveat 2's defaults a `min` or `max` the program calls
+        // outside a function body rests on the argument it returns, where
+        // under Caveat 1's it rests on both.
+        debug_assert!(caveat_2 || !reads_choices);
+        if reads_choices {
             session.marks_defaults = true;
         }
         session.loaded = LoadedGraph {
@@ -12727,6 +12754,7 @@ fn parse_function(line: &str) -> Result<Directive, String> {
         name: identifier(name.trim())?,
         parameters,
         body: reactive_expr::parse_unresolved(body.trim())?,
+        choice: None,
     }))
 }
 

@@ -80,13 +80,23 @@ grounds of every program that uses them would change, and with them its
 [1.x promise](../docs/COMPATIBILITY.md) keeps those bytes. A program opts in
 by writing `lowest` where it means "rests on the smallest".
 
+Caveat 2.0 is to change them.
+[Defaults 0.1](caveat-defaults-0.1.md#min-and-max), a draft, gives a call of
+`min` or `max` outside a function body the grounds of `lowest` or `highest`
+in a session under Caveat 2's defaults, and leaves `if` as it is. No 1.x
+release opens such a session, and a session restored from a 1.x save keeps
+the grounds described here, so nothing in this profile changes for 1.x.
+
 ## Ties
 
 On a tie both arguments give the same value, so removing either alone would
 not change it, and neither is strictly what the value rests on. The profile
 keeps one: B, the one `min` returns. That keeps `lowest` a drop-in for `min`
 in value, and gives a tie a single, fixed ground, so a save restores to the
-same grounds. A program that wants both on a tie writes `min`.
+same grounds. A program that wants both on a tie writes `min`. Under Caveat
+2's defaults ([Defaults 0.1](caveat-defaults-0.1.md#min-and-max), a draft)
+`min` keeps one too, and such a program writes `if(A < B, A, B)`, which is
+what `min` is under Caveat 1's.
 
 ## Calling through a source function
 
@@ -127,3 +137,6 @@ returned report under each part and overall bridge rating.
 - 0.1 (draft, implemented for 1.6): implemented `choose`, `lowest` and `highest`
   in the runtime and VS Code grammar with `runtime/tests/choices.rs`.
 - 0.1 (1.6.0): promoted to stable under the compatibility commitment.
+- 2026-12-20: notes that Defaults 0.1, a draft for Caveat 2.0, gives `min`
+  and `max` the grounds of `lowest` and `highest` under Caveat 2's defaults.
+  Nothing changes in 1.x.
