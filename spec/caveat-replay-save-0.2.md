@@ -109,6 +109,9 @@ The fields above are required. The optional `module_bindings` field selects
 The optional `routes` field, `"end-at-true"`, follows it where both are present
 and says how an affected routed-work program's routes are read, as
 [Save 0.1](caveat-save-0.1.md#route-reading) specifies.
+The optional `defaults` field, `"2"`, follows them. No 1.x release writes it,
+and every 1.x release refuses a save that has it, as
+[Save 0.1](caveat-save-0.1.md#defaults) specifies.
 No other field is allowed.
 
 ## Restore
