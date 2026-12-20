@@ -159,6 +159,25 @@ def _agent_of(record: Optional[JsonObject]) -> JsonObject:
     return {}
 
 
+def _reinstated_predecessor(item: JsonObject) -> Optional[str]:
+    """The withdrawn occurrence a reinstatement record stands behind again.
+
+    ``E@k+1`` reinstates ``E@k``, and ``E@2`` reinstates ``E``
+    (spec/caveat-reinstatement-0.1.md).
+    """
+    occ = item["occurrence"]
+    at = occ.rfind("@")
+    if at <= 0:
+        return None
+    tail = occ[at + 1 :]
+    if not tail.isdigit():
+        return None
+    n = int(tail)
+    if n < 2:
+        return None
+    return item["evidence"] if n == 2 else f"{item['evidence']}@{n - 1}"
+
+
 def _by(item: Optional[JsonObject]) -> str:
     if isinstance(item, dict) and isinstance(item.get("agent"), str):
         return f" by {item['agent']}"
@@ -300,14 +319,9 @@ def explain(
             "event": item["event"],
             **_agent_of(item),
         }
-        at = occ.rfind("@")
-        if at > 0:
-            tail = occ[at + 1 :]
-            if tail.isdigit():
-                n = int(tail)
-                if n >= 2:
-                    prev = item["evidence"] if n == 2 else f"{item['evidence']}@{n - 1}"
-                    reinstated_as[prev] = occ
+        prev = _reinstated_predecessor(item)
+        if prev is not None:
+            reinstated_as[prev] = occ
     retired: Dict[str, Any] = snapshot.get("retired") or {}
     readings: Dict[str, JsonObject] = {}
     for stream in (snapshot.get("reading_streams") or {}).values():
@@ -1293,12 +1307,26 @@ def format_dependents(report: JsonObject, title: str = "the program", events: in
 
 def undo_list(snapshot: JsonObject) -> JsonObject:
     """Every decision revision in ``snapshot`` whose frozen grounds hold withdrawn evidence."""
+    # A withdrawal whose occurrence was since reinstated says so
+    # (spec/caveat-reinstatement-0.1.md): the record stays, and a host can tell
+    # "still withdrawn" from "stood behind again".
+    reinstated: Dict[str, JsonObject] = {}
+    for item in snapshot.get("reinstatements") or []:
+        prev = _reinstated_predecessor(item)
+        if prev is not None:
+            reinstated[prev] = {
+                "occurrence": item["occurrence"],
+                "because": item["because"],
+                "sequence": item["sequence"],
+                "event": item["event"],
+            }
     withdrawals = [
         {
             "evidence": item["evidence"],
             "because": item["because"],
             "sequence": item["sequence"],
             "event": item["event"],
+            **({"reinstated": reinstated[item["evidence"]]} if item["evidence"] in reinstated else {}),
         }
         for item in (snapshot.get("withdrawals") or [])
     ]
@@ -1335,10 +1363,23 @@ def format_undo_list(report: JsonObject, title: str = "the program", events: int
         f"event{'' if events == 1 else 's'} (sequence {js_show(report['sequence'])})"
     ]
 
+    # A reinstatement's reason can itself be withdrawn later; the text says so,
+    # so "reinstated" is never read as "stands" when it no longer does.
+    def reinstated_text(item: JsonObject) -> str:
+        record = item.get("reinstated")
+        if not record:
+            return ""
+        reason = next((entry for entry in report["withdrawals"] if entry["evidence"] == record["because"]), None)
+        reason_part = f" ({record['because']} withdrawn at #{js_show(reason['sequence'])})" if reason else ""
+        return (
+            f"; reinstated as {record['occurrence']} at #{js_show(record['sequence'])} "
+            f"during {record['event']} because {record['because']}{reason_part}"
+        )
+
     def withdrawal_text(item: JsonObject) -> str:
         return (
             f"{item['evidence']} withdrawn at #{js_show(item['sequence'])} "
-            f"during {item['event']} because {item['because']}"
+            f"during {item['event']} because {item['because']}{reinstated_text(item)}"
         )
 
     lines.extend(["", "Withdrawals"])

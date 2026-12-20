@@ -565,7 +565,7 @@ export interface UndoReport {
   schema: 'caveat-undo/0.1';
   sequence: number;
   /** The snapshot's withdrawal ledger, in its order. */
-  withdrawals: Withdrawal[];
+  withdrawals: UndoWithdrawal[];
   /** Revisions resting on withdrawn evidence, in the order `explain` lists them. */
   decisions: UndoDecision[];
 }
@@ -580,7 +580,26 @@ export interface UndoDecision {
   /** Present when an outcome was recorded (spec/caveat-outcomes-0.1.md). */
   outcome?: ExplainedRevision['outcome'];
   /** The withdrawals of evidence in the revision's grounds, in ledger order. */
-  withdrawn: Withdrawal[];
+  withdrawn: UndoWithdrawal[];
+}
+
+/** A withdrawal record on the undo list. */
+export interface UndoWithdrawal extends Withdrawal {
+  /**
+   * From 1.10.0: present when the withdrawn occurrence was since reinstated
+   * (spec/caveat-reinstatement-0.1.md). The withdrawal stays on record. The
+   * reinstatement's own reason may be withdrawn later; `withdrawals` then
+   * holds a record whose `evidence` is this `because`.
+   */
+  reinstated?: UndoReinstatement;
+}
+
+/** The reinstatement of a withdrawn occurrence: the occurrence it made, and why. */
+export interface UndoReinstatement {
+  occurrence: string;
+  because: string;
+  sequence: number;
+  event: string;
 }
 
 /** Every revision, current or past, resting on withdrawn evidence. Reads the snapshot only. */

@@ -113,3 +113,83 @@ test('caveat undo-list prints the list, as text and as JSON', async () => {
     assert.equal(missing.status, 2);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+// Reinstatement 0.1: a withdrawal later cleared stays on the list, marked, so
+// a host does not call back an action whose evidence is stood behind again.
+const museum = `claim fit;
+caveat low_light consequence material;
+evidence inspection from "condition report";
+evidence mismatch from "possible case number mismatch";
+evidence audit from "archive confirms the case number";
+evidence audit_error from "the archive checked the wrong shelf";
+evidence second_doubt from "a second mismatch report";
+evidence recheck from "a second archive check";
+decisions display limit 4;
+event inspect; event question; event confirm; event reapprove; event doubt_audit; event question_again; event confirm_again;
+on inspect reveal inspection supports fit;
+on inspect qualify inspection with low_light;
+on inspect commit display because enough using qualified(1, inspection);
+on question reveal mismatch;
+on question withdraw inspection because mismatch;
+on question reopen display because mismatch;
+on confirm reveal audit;
+on confirm reinstate inspection because audit;
+on reapprove when reinstated(inspection)
+    commit display because enough using qualified(1, inspection);
+on doubt_audit reveal audit_error;
+on doubt_audit withdraw audit because audit_error;
+on question_again reveal second_doubt;
+on question_again withdraw inspection because second_doubt;
+on confirm_again reveal recheck;
+on confirm_again reinstate inspection because recheck;
+`;
+function playMuseum(names) {
+  const session = real.open(museum);
+  try {
+    for (const name of names) assert.equal(session.dispatch(name, {}).outcome, 'accepted', name);
+    return session.snapshot();
+  } finally { session.close(); }
+}
+const cleared = { occurrence: 'inspection@2', because: 'audit', sequence: 3, event: 'confirm' };
+
+test('a reinstated withdrawal stays listed and names its reinstatement', () => {
+  const before = undoList(playMuseum(['inspect', 'question']));
+  assert.deepEqual(before.withdrawals, [{ evidence: 'inspection', because: 'mismatch', sequence: 2, event: 'question' }],
+    'no reinstated member before the reinstatement');
+  assert.equal(before.decisions[0].status, 'reopened');
+
+  const report = undoList(playMuseum(['inspect', 'question', 'confirm', 'reapprove']));
+  assert.deepEqual(report.withdrawals, [{ evidence: 'inspection', because: 'mismatch', sequence: 2, event: 'question', reinstated: cleared }]);
+  assert.deepEqual(report.decisions.map(({ id, status }) => ({ id, status })), [{ id: 'display@1', status: 'superseded' }],
+    'the approval made on the reinstated occurrence is not listed');
+  assert.deepEqual(report.decisions[0].withdrawn[0].reinstated, cleared);
+  const line = 'inspection withdrawn at #2 during question because mismatch; reinstated as inspection@2 at #3 during confirm because audit';
+  const text = formatUndoList(report, 'display.cav', 4);
+  assert.ok(text.includes(`\n  ${line}\n`), text);
+  assert.ok(text.endsWith(`\n    rests on ${line}`), text);
+});
+
+test('a reinstatement whose reason is withdrawn says so, and what rested on it is listed', () => {
+  const report = undoList(playMuseum(['inspect', 'question', 'confirm', 'reapprove', 'doubt_audit']));
+  assert.deepEqual(report.withdrawals.map(item => item.evidence), ['inspection', 'audit']);
+  assert.deepEqual(report.withdrawals[0].reinstated, cleared, 'the reinstatement record is never removed');
+  assert.equal(report.withdrawals[1].reinstated, undefined);
+  assert.deepEqual(report.decisions.map(({ id, status, withdrawn }) => ({ id, status, on: withdrawn.map(item => item.evidence) })), [
+    { id: 'display@1', status: 'superseded', on: ['inspection'] },
+    { id: 'display@2', status: 'in force', on: ['audit'] },
+  ]);
+  assert.match(formatUndoList(report), /reinstated as inspection@2 at #3 during confirm because audit \(audit withdrawn at #5\)/);
+});
+
+test('each withdrawal names only its own reinstatement across a second round trip', () => {
+  const report = undoList(playMuseum(['inspect', 'question', 'confirm', 'reapprove', 'question_again', 'confirm_again']));
+  assert.deepEqual(report.withdrawals, [
+    { evidence: 'inspection', because: 'mismatch', sequence: 2, event: 'question', reinstated: cleared },
+    { evidence: 'inspection@2', because: 'second_doubt', sequence: 5, event: 'question_again',
+      reinstated: { occurrence: 'inspection@3', because: 'recheck', sequence: 6, event: 'confirm_again' } },
+  ]);
+  assert.deepEqual(report.decisions.map(({ id, withdrawn }) => ({ id, on: withdrawn.map(item => item.evidence) })), [
+    { id: 'display@1', on: ['inspection'] },
+    { id: 'display@2', on: ['inspection@2'] },
+  ]);
+});
