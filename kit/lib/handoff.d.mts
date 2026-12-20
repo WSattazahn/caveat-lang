@@ -2,6 +2,7 @@
 // agent's accepted events replayed onto another agent's session.
 import type {
   CaveatSession,
+  DeepReadonly,
   DispatchOptions,
   DispatchOutcome,
   DispatchRejected,
@@ -47,7 +48,11 @@ export declare class ScopedSession {
   /** Options may repeat the scope's own agent, never name another: that throws `TypeError`. */
   dispatch(event: string, payload?: object, options?: DispatchOptions): DispatchOutcome;
   dispatchView(event: string, payload?: object, options?: DispatchOptions): DispatchViewOutcome;
-  dispatchView(event: string, payload: object, options: DispatchOptions & { fields: readonly ViewField[] }): DispatchViewOutcome<ViewSelection>;
+  dispatchView(event: string, payload: object, options: DispatchOptions & { fields: readonly ViewField[]; reuse?: false }): DispatchViewOutcome<ViewSelection>;
+  /** The session's own `reuse`: `true` for the reused, read-only view, `false` for a new object each time. */
+  dispatchView(event: string, payload: object, options: DispatchOptions & { reuse: true }): DispatchViewOutcome<DeepReadonly<View>>;
+  dispatchView(event: string, payload: object, options: DispatchOptions & { reuse: false }): DispatchViewOutcome;
+  dispatchView(event: string, payload: object, options: DispatchOptions & { reuse: boolean }): DispatchViewOutcome<DeepReadonly<View>>;
   dispatchViewDelta(event: string, payload?: object, options?: DispatchOptions): DispatchViewDeltaOutcome;
   /** What `dispatchView` would return through this scope, without sending the event. */
   whatIf(event: string, payload?: object, options?: DispatchOptions): DispatchViewOutcome;

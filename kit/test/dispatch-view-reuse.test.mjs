@@ -1,13 +1,19 @@
 // A differential check of dispatchView(event, payload, { reuse: true })
-// against dispatchView(event, payload). Over every tracked program that opens
-// as a reactive session, with a seeded random stream of valid and invalid
-// events, and over the Glowcap, agent ledger and Trail Rescue streams, one
-// session goes through dispatchView() and a twin through the reused view.
+// against dispatchView(event, payload, { reuse: false }), the view as a new
+// object each time. Over every tracked program that opens as a reactive
+// session, with a seeded random stream of valid and invalid events, and over
+// the Glowcap, agent ledger and Trail Rescue streams, one session goes
+// through that view and a twin through the reused one.
 // After every event the two outcomes must be the same JSON text, byte for
 // byte, the reused view must be read-only, and every member the event left
 // alone must be the object the last reused view held. Now and then the twin
 // goes through dispatch(), dispatchViewDelta() or a refused event instead, so
 // the view it holds goes stale and the next patch must start from nothing.
+//
+// The other side says { reuse: false } and does not leave it out: a call
+// that names no reuse returns that view in a 1.x release and the reused one
+// under Caveat 2.0 (docs/2.0-CANDIDATES.md, item 4), where leaving it out
+// would compare the reused view with itself.
 //
 // DISPATCH_VIEW_EVENTS sets the random events per program (default 120) and
 // DISPATCH_VIEW_SEED the seed (default 20260929).
@@ -83,7 +89,7 @@ function play(label, source, steps, count, other = () => null) {
       const at = `${label}, event ${index + 1}: ${event} ${JSON.stringify(payload)}`;
       const way = other(index);
       let expected;
-      const plainFatal = fatalOf(() => { expected = plain.dispatchView(event, payload); });
+      const plainFatal = fatalOf(() => { expected = plain.dispatchView(event, payload, { reuse: false }); });
       let outcome;
       const reusedFatal = fatalOf(() => {
         if (way === 'dispatch') outcome = reused.dispatch(event, payload);
@@ -186,6 +192,88 @@ test('reuse is checked before the runtime is called', () => {
     const { view } = session.dispatchView('read', { value: 20 }, { reuse: true });
     assert.equal(view.sequence, 1);
     assert.throws(() => { 'use strict'; view.bindings.extra = 1; }, TypeError);
+  } finally { session.close(); }
+});
+
+const AGENT_SOURCE = `state x = 0 min 0 max 10;
+state y = 1 min 0 max 10;
+agent main sends set_x;
+event set_x v min 0 max 10;
+on set_x set x = v;
+bind a.x = x;
+bind b.y = y;`;
+
+// The view a host may write to, by its name. It is what a host that edits
+// its view asks for (docs/UPGRADING_TO_2.0.md), so what it is does not
+// depend on what a call that leaves reuse out returns.
+test('reuse: false gives the view as a new object each time, which the host may write to', () => {
+  const session = real.open(AGENT_SOURCE);
+  const twin = real.open(AGENT_SOURCE);
+  try {
+    let held = [];
+    for (const [v, agent] of [[3, 'main'], [3, 'main'], [4, 'intruder'], [11, 'main'], [7, 'main']]) {
+      const at = `set_x ${v} as ${agent}`;
+      const outcome = session.dispatchView('set_x', { v }, { reuse: false, agent });
+      const reused = twin.dispatchView('set_x', { v }, { reuse: true, agent });
+      assert.equal(JSON.stringify(outcome), JSON.stringify(reused), `${at}: the text of the reused view`);
+      if (outcome.outcome !== 'accepted') {
+        assert.ok(agent === 'intruder' || v === 11, at);
+        continue;
+      }
+      assert.equal(JSON.stringify(outcome.view), JSON.stringify(JSON.parse(session.viewText())), `${at}: the session's view`);
+      const now = parts(outcome.view);
+      assert.ok(now.every(part => !Object.isFrozen(part)), `${at}: no part is read-only`);
+      assert.ok(now.every(part => !held.includes(part)), `${at}: no part of an earlier view`);
+      held = held.concat(now);
+      // Written to, it is the host's copy: the session and the next view do not show it.
+      const before = session.viewText();
+      outcome.view.sequence = -1;
+      outcome.view.bindings.a.x = 'edited';
+      outcome.view.bindings.extra = { made: 'by the host' };
+      outcome.view.relations.push('edited');
+      assert.equal(session.viewText(), before, at);
+    }
+    assert.equal(held.length > 0, true);
+    const last = session.dispatchView('set_x', { v: 7 }, { reuse: false, agent: 'main' });
+    assert.equal(last.view.bindings.a.x, 7);
+    assert.equal(Object.hasOwn(last.view.bindings, 'extra'), false);
+    assert.equal(last.view.relations.includes('edited'), false);
+  } finally { session.close(); twin.close(); }
+});
+
+test('reuse: false with fields gives the selection, and a call may change from one view to the other', () => {
+  const session = real.open(thermostat);
+  const twin = real.open(thermostat);
+  try {
+    const selected = session.dispatchView('read', { value: 20 }, { reuse: false, fields: ['bindings'] });
+    assert.deepEqual(selected, twin.dispatchView('read', { value: 20 }, { fields: ['bindings'] }));
+    assert.equal(Object.isFrozen(selected.view), false);
+    // One session, both views in turn: each is the session's view after its event.
+    for (const [value, reuse] of [[21, true], [22, false], [23, true], [23, true], [24, false]]) {
+      const outcome = session.dispatchView('read', { value }, { reuse });
+      assert.equal(JSON.stringify(outcome.view), JSON.stringify(JSON.parse(session.viewText())), `read ${value}`);
+      assert.equal(Object.isFrozen(outcome.view), reuse, `read ${value}`);
+    }
+  } finally { session.close(); twin.close(); }
+});
+
+// The one check here that is of this release and not of a view: Caveat 2.0
+// turns it around (docs/2.0-CANDIDATES.md, item 4), and then a call that
+// names neither reuse nor fields gets the reused view.
+test('this release gives a dispatchView call that names no reuse the view of reuse: false', () => {
+  const session = real.open(thermostat);
+  try {
+    const views = [
+      session.dispatchView('read', { value: 20 }),
+      session.dispatchView('read', { value: 20 }, {}),
+      session.dispatchView('read', { value: 20 }, { reuse: undefined }),
+    ].map(outcome => outcome.view);
+    for (const view of views) {
+      assert.ok(parts(view).every(part => !Object.isFrozen(part)));
+      view.bindings.extra = 1;
+    }
+    assert.notEqual(views[1].relations, views[0].relations, 'no part is shared');
+    assert.notEqual(views[2].bindings, views[1].bindings, 'no part is shared');
   } finally { session.close(); }
 });
 
@@ -306,14 +394,7 @@ bind hud.x = x;`;
 });
 
 test('binary view patch supports agent dispatch and preserves held view across refusals', () => {
-  const AGENT_SRC = `state x = 0 min 0 max 10;
-state y = 1 min 0 max 10;
-agent main sends set_x;
-event set_x v min 0 max 10;
-on set_x set x = v;
-bind a.x = x;
-bind b.y = y;`;
-  const session = real.open(AGENT_SRC);
+  const session = real.open(AGENT_SOURCE);
   try {
     const first = session.dispatchView('set_x', { v: 3 }, { reuse: true, agent: 'main' });
     assert.equal(first.outcome, 'accepted');

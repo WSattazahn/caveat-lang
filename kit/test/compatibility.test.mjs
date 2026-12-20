@@ -84,3 +84,31 @@ test('the stable MCP tools are the tools the MCP server lists', async () => {
   const { MCP_TOOLS } = await import('../lib/mcp.mjs');
   assert.deepEqual(ticked(row.split(' | ')[1]), MCP_TOOLS.map(tool => tool.name));
 });
+
+// The versioning policy's deprecation rule, for the defaults Caveat 2.0
+// changes (docs/UPGRADING_TO_2.0.md): the notes of a released 1.x minor
+// announce them before 2.0 makes them. 1.10.0 ships the ways to prepare
+// (`caveat check --caveat-2`, `--defaults`), so its record carries the
+// notice, and no 2.x package is cut before a 1.x record does.
+test('a 1.x release record announces what Caveat 2.0 changes before 2.0 changes it', async () => {
+  const guide = await readFile(path.join(repo, 'docs', 'UPGRADING_TO_2.0.md'), 'utf8');
+  // What a notice names: the guide, and the opt-in for each default.
+  const notice = ['UPGRADING_TO_2.0.md', '`work skips other routes;`', '`irreversible strict`', 'lowest', 'highest', 'reuse'];
+  for (const part of notice.slice(1)) assert.ok(guide.includes(part), `the upgrade guide names ${part}`);
+  const releases = path.join(repo, 'docs', 'releases');
+  const records = (await readdir(releases)).filter(name => /^v1\.\d+\.\d+\.md$/.test(name));
+  const missing = async name => {
+    const text = await readFile(path.join(releases, name), 'utf8');
+    return notice.filter(part => !text.includes(part));
+  };
+  if (records.includes('v1.10.0.md')) {
+    assert.deepEqual(await missing('v1.10.0.md'), [],
+      'docs/releases/v1.10.0.md must announce the defaults Caveat 2.0 changes: link docs/UPGRADING_TO_2.0.md and name each opt-in (its "What changes" table has them)');
+  }
+  const { version } = JSON.parse(await readFile(path.join(repo, 'kit', 'package.json'), 'utf8'));
+  if (Number(version.split('.')[0]) >= 2) {
+    const announced = [];
+    for (const name of records) if ((await missing(name)).length === 0) announced.push(name);
+    assert.ok(announced.length > 0, `${version} changes defaults that no 1.x release record announces`);
+  }
+});

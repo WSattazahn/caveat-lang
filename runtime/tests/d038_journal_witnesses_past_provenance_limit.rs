@@ -19,6 +19,7 @@ const RECORDS: CheckOptions = CheckOptions {
     records: true,
     names: false,
     withdrawals: false,
+    caveat_2: false,
 };
 
 fn outcome(session: &mut ReactiveSession, event: &str) -> Value {

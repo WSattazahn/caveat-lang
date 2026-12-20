@@ -6,6 +6,7 @@
 import { typed } from '../lib/types.mjs';
 import type { PayloadArgument, ProgramTypes, TypedSession } from '../lib/types.mjs';
 import { decisionHistory } from '../lib/session.mjs';
+import { scopeSession } from '../lib/handoff.mjs';
 import type { ArchiveEntry, CaveatRuntime, DecisionHistoryEntry, DispatchOptions } from '../lib/session.mjs';
 import { dependents, explain } from '../lib/explain.mjs';
 import type { Program, ProgramEvent, Session, View } from './gauge.js';
@@ -136,12 +137,33 @@ export async function host(runtime: CaveatRuntime, source: string, directory: st
   typedSession.dispatchView('read', { celsius: 17 }, {});
   typedSession.dispatchView('read', { celsius: 17 }, { fields: ['bindings'] });
   typedSession.dispatchView('read', { celsius: 17 }, { reuse: true });
+  // The view a host may write to, by name (from 1.10.0 in these declarations;
+  // docs/UPGRADING_TO_2.0.md): what a call without `reuse` returns in 1.x.
+  const separate = typedSession.dispatchView('read', { celsius: 17 }, { reuse: false });
+  if (separate.outcome === 'accepted') {
+    separate.view.sequence = 0;
+    separate.view.bindings.gauge satisfies object | undefined;
+  }
+  typedSession.dispatchView('read', { celsius: 17 }, { reuse: false, fields: ['bindings'] });
+  // Chosen by a value, the view is read as the read-only one.
+  const either = typedSession.dispatchView('read', { celsius: 17 }, { reuse: source.length > 0 });
+  if (either.outcome === 'accepted') {
+    either.view.sequence satisfies number;
+    // @ts-expect-error it may be the reused view
+    either.view.sequence = 0;
+  }
+  // @ts-expect-error reuse is true or false
+  typedSession.dispatchView('read', { celsius: 17 }, { reuse: 'no' });
+  // @ts-expect-error the reused view takes no selection
+  typedSession.dispatchView('read', { celsius: 17 }, { reuse: true, fields: ['bindings'] });
   // @ts-expect-error Gauge declares no agents
   typedSession.dispatch('read', { celsius: 17 }, { agent: 'sensor' });
   // @ts-expect-error the same rule applies with selected fields
   typedSession.dispatchView('read', { celsius: 17 }, { fields: ['bindings'], agent: 'sensor' });
   // @ts-expect-error the same rule applies with reused views
   typedSession.dispatchView('read', { celsius: 17 }, { reuse: true, agent: 'sensor' });
+  // @ts-expect-error and with the view a host may write to
+  typedSession.dispatchView('read', { celsius: 17 }, { reuse: false, agent: 'sensor' });
   // Scoped typed host, waitingRequest, dependents and opt-in log.
   const scoped = typedHost.scope(['read'], { agent: 'sensor' });
   await scoped.send('read', { celsius: 17 });
@@ -257,6 +279,8 @@ export function namedSenders(session: SenderSession, event: 'request' | 'approve
     // @ts-expect-error reused views are readonly
     reused.view.sequence = 0;
   }
+  const separate = session.dispatchView('request', { order: 'O-1' }, { agent: 'support', reuse: false });
+  if (separate.outcome === 'accepted') separate.view.sequence = 0;
 
   // @ts-expect-error manager may approve but may not report a refund
   session.dispatch('refunded', { receipt: 'R-1' }, { agent: 'manager' });
@@ -286,6 +310,8 @@ export function namedSenders(session: SenderSession, event: 'request' | 'approve
   session.dispatchView('refunded', { receipt: 'R-1' }, { agent: 'manager', fields: ['bindings'] });
   // @ts-expect-error reuse cannot bypass the sender restriction
   session.dispatchView('refunded', { receipt: 'R-1' }, { agent: 'manager', reuse: true });
+  // @ts-expect-error whichever view it asks for
+  session.dispatchView('refunded', { receipt: 'R-1' }, { agent: 'manager', reuse: false });
 }
 
 // Queued ProgramEvent values and generic event keys continue to work with options.
@@ -300,6 +326,7 @@ export function forwardQueuedAndGeneric<K extends keyof Program['events']>(
   session.dispatch(item.event, item.payload, {});
   session.dispatchView(item.event, item.payload, { fields: ['bindings'] });
   session.dispatchView(item.event, item.payload, { reuse: true });
+  session.dispatchView(item.event, item.payload, { reuse: false });
   // @ts-expect-error agentless ProgramEvent dispatch still rejects named agents
   session.dispatch(item.event, item.payload, { agent: 'sensor' });
 
@@ -308,6 +335,7 @@ export function forwardQueuedAndGeneric<K extends keyof Program['events']>(
   session.dispatch(event, payload, {});
   session.dispatchView(event, payload, { fields: ['bindings'] });
   session.dispatchView(event, payload, { reuse: true });
+  session.dispatchView(event, payload, { reuse: false });
   // @ts-expect-error agentless generic dispatch still rejects named agents
   session.dispatch(event, payload, { agent: 'sensor' });
 }
@@ -378,8 +406,58 @@ export function legacyCaller<K extends keyof LegacyProgram['events']>(
   session.dispatch('read', { n: 3 }, { agent });
   session.dispatchView('read', { n: 3 }, { agent, fields: ['bindings'] });
   session.dispatchView('read', { n: 3 }, { agent, reuse: true });
+  session.dispatchView('read', { n: 3 }, { agent, reuse: false });
   session.dispatch(event, payload, options);
   session.dispatchView(event, payload, { ...options, reuse: true });
+  session.dispatchView(event, payload, { ...options, reuse: false });
+}
+
+// An untyped session and a scope of one name the view too: `reuse: false`
+// for a new object each time, which the host may write to, and `reuse: true`
+// for the read-only one (docs/UPGRADING_TO_2.0.md).
+export function namedViews(runtime: CaveatRuntime, source: string): void {
+  const session = runtime.open(source);
+  {
+    const separate = session.dispatchView('decide', {}, { reuse: false });
+    if (separate.outcome === 'accepted') separate.view.sequence = 0;
+    const sent = session.dispatchView('decide', {}, { agent: 'main', reuse: false });
+    if (sent.outcome === 'accepted') sent.view.sequence = 0;
+    const selected = session.dispatchView('decide', {}, { reuse: false, fields: ['bindings'] });
+    if (selected.outcome === 'accepted') selected.view.bindings satisfies object | undefined;
+    const reused = session.dispatchView('decide', {}, { reuse: true });
+    if (reused.outcome === 'accepted') {
+      // @ts-expect-error reused views are readonly
+      reused.view.sequence = 0;
+    }
+    const either = session.dispatchView('decide', {}, { reuse: source.length > 0 });
+    // @ts-expect-error chosen by a value, it may be the reused view
+    if (either.outcome === 'accepted') either.view.sequence = 0;
+    // @ts-expect-error reuse is true or false
+    session.dispatchView('decide', {}, { reuse: 1 });
+    // @ts-expect-error the reused view takes no selection
+    session.dispatchView('decide', {}, { reuse: true, fields: ['bindings'] });
+  }
+  const scope = scopeSession(session, ['decide']);
+  {
+    const separate = scope.dispatchView('decide', {}, { reuse: false });
+    if (separate.outcome === 'accepted') separate.view.sequence = 0;
+    const sent = scope.dispatchView('decide', {}, { agent: 'main', reuse: false });
+    if (sent.outcome === 'accepted') sent.view.sequence = 0;
+    const selected = scope.dispatchView('decide', {}, { reuse: false, fields: ['bindings'] });
+    if (selected.outcome === 'accepted') selected.view.bindings satisfies object | undefined;
+    const reused = scope.dispatchView('decide', {}, { reuse: true });
+    if (reused.outcome === 'accepted') {
+      // @ts-expect-error reused views are readonly
+      reused.view.sequence = 0;
+    }
+    const either = scope.dispatchView('decide', {}, { reuse: source.length > 0 });
+    // @ts-expect-error chosen by a value, it may be the reused view
+    if (either.outcome === 'accepted') either.view.sequence = 0;
+    // @ts-expect-error reuse is true or false
+    scope.dispatchView('decide', {}, { reuse: 1 });
+    // @ts-expect-error the reused view takes no selection
+    scope.dispatchView('decide', {}, { reuse: true, fields: ['bindings'] });
+  }
 }
 
 // The compiler limits how many tuple combinations it explores. A common

@@ -36,6 +36,7 @@ const RECORDS: CheckOptions = CheckOptions {
     records: true,
     names: false,
     withdrawals: false,
+    caveat_2: false,
 };
 
 fn played(events: &[&str]) -> ReactiveSession {

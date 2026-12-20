@@ -14,7 +14,7 @@ session is in the state it is in. A clean check proves none of those.
 ## Running it
 
 ```sh
-npx --no-install caveat check [--json] [--strict] [--unused] [--names] [--records [--save SAVE]] [--withdrawals] PROGRAM
+npx --no-install caveat check [--json] [--strict] [--unused] [--names] [--records [--save SAVE]] [--withdrawals] [--caveat-2] PROGRAM
 ```
 
 `--unused` adds C007 `unused-declaration`, `--names` adds C012
@@ -22,7 +22,9 @@ npx --no-install caveat check [--json] [--strict] [--unused] [--names] [--record
 `record-reads-late-caveat`; each is reported only when asked for. With
 `--records`, `--save SAVE` adds C009 `save-lacks-late-caveat` for that save.
 `--withdrawals` adds C010 `commit-on-withdrawable` and C011
-`withdrawal-not-reopened`. Every other check always runs.
+`withdrawal-not-reopened`. `--caveat-2` (from 1.10.0) adds C014
+`caveat-2-routed-work`, C015 `caveat-2-irreversible-lineage` and C016
+`caveat-2-min-max`. Every other check always runs.
 
 | Exit status | When |
 | --- | --- |
@@ -627,6 +629,115 @@ close to a series on purpose is allowed with
 
 Of the 181 tracked `.cav` files that load, it reports none.
 
+### C014 `caveat-2-routed-work`, C015 `caveat-2-irreversible-lineage` and C016 `caveat-2-min-max`
+
+**Status:** from 1.10.0. The codes, the names and where each warning stands
+are stable. What they report follows
+[Defaults 0.1](caveat-defaults-0.1.md#affected-programs), a draft until
+2.0.0; after 2.0.0 a release may report fewer programs and never more.
+
+Reported only with `--caveat-2`, or `runtime.check(source, { caveat2: true })`
+from a script, so every program checks, tests and exits as it did before.
+
+Caveat 2.0 changes what a program means in three places where the program
+does not say ([Defaults 0.1](caveat-defaults-0.1.md#the-two-defaults)). These
+three checks report each place a program leaves unsaid, so that its author
+can read it before the upgrade and write there what is meant. None is a
+fault. A warning says that the two releases read the statement differently,
+not that an outcome will differ: most programs that get one never reach the
+case where it shows.
+
+| Check | It reports | Where | What says it in the source |
+| --- | --- | --- | --- |
+| C014 | Some top-level rule starts with a route, a guard that first compares a parameter of its event with a fixed value ([Routed Work 0.1](caveat-routed-work-0.1.md#routes)), and the program does not declare `work skips other routes;`. Caveat 2 counts no work for a rule the payload routes elsewhere; Caveat 1 counts it. | Once for the program, where the first event with such a rule is declared. `related` lists every other such event, where it is declared. | `work skips other routes;` (from 1.5.0) |
+| C015 | A decision series is declared `irreversible` without `strict`. Caveat 2 reads a commit's whole lineage, its guard and a `permitted by` grant included; Caveat 1 reads only its grounds ([Strict Irreversible 0.1](caveat-strict-irreversible-0.1.md#meaning)). | At each such declaration. | `irreversible strict` (from 1.4.0) |
+| C016 | A statement calls `min` or `max` outside a function body: in a rule, a procedure, a binding, a define or a state's first value, a call inside another call's arguments included. Under Caveat 2 the call rests on the argument it returns, the second on a tie; under Caveat 1 on both ([Choices 0.1](caveat-choices-0.1.md#meaning)). | At each such statement, once, whichever of the two it calls and however often. | `lowest(A, B)` or `highest(A, B)` (from 1.6.0) to rest on the returned argument under both; `if(A < B, A, B)` or `if(A > B, A, B)`, or a function of the program's own around the call, to rest on both under both |
+
+```caveat
+claim refund_warranted;
+evidence order_record from "the order system";
+evidence desk_note from "a note from the desk";
+readings quoted from order_record limit 4;
+readings noted from desk_note limit 4;
+decisions payout limit 1 irreversible;
+state owed = 0 min 0 max 500;
+event quote amount min 0 max 500, desk min 0 max 3;
+event pay;
+on quote when desk == 1 sample quoted = amount supports refund_warranted;
+on quote when desk == 2 sample noted = amount supports refund_warranted;
+on quote when has_sample(quoted) and has_sample(noted)
+  set owed = min(latest(quoted), latest(noted));
+on pay when owed > 0 commit payout because enough using owed;
+```
+
+`caveat check refund.cav` reports no warnings. `caveat check --caveat-2
+refund.cav` reports three, each followed by its suggestion:
+
+```text
+refund.cav:6:1: warning C015 caveat-2-irreversible-lineage: the irreversible series `payout` is declared without `strict`: under Caveat 2's defaults a commit of it reads its whole lineage, its guard and a `permitted by` grant included, where under Caveat 1's it reads only its grounds
+refund.cav:8:1: warning C014 caveat-2-routed-work: 2 of the 3 rules on `quote` start with a route, a guard that first compares the event's `desk` with a fixed value, and the program does not declare `work skips other routes;`: under Caveat 2's defaults an event counts no work for the rules its payload routes elsewhere, where under Caveat 1's it counts them toward its work limit
+refund.cav:12:1: warning C016 caveat-2-min-max: this statement calls `min` outside a function body: under Caveat 2's defaults the call rests on the argument it returns, the second on a tie, where under Caveat 1's it rests on both
+```
+
+Each suggestion says when an outcome can differ, what to write to have
+Caveat 2's reading in 1.x too, and that a session restored from a 1.x save
+keeps the reading it was made under.
+
+**The three are the loader's own answer.** The check loads the program once
+more as Caveat 2's defaults read it, takes what that load found, and drops
+it. No event reaches that session, nothing saves it and no host gets it, so
+this is no way to open a session under Caveat 2's defaults in 1.x. It follows
+that:
+
+- a program that gets none of the three is one both defaults read alike. It
+  gives the same outcomes, views and saves, to the byte, under either, and
+  needs nothing for the upgrade;
+- a program that gets one can differ only as Defaults 0.1 lists under
+  ["What differs for an affected program"](caveat-defaults-0.1.md#what-differs-for-an-affected-program),
+  and a session opened under Caveat 2's defaults names them in its saves
+  ([the marker](caveat-defaults-0.1.md#the-marker)).
+
+C014 reads the routes the loader compiles. So it counts each copy of a
+routed block's rule, a rule in a plain block that selects its member by
+hand, and a route that a define names, and it does not count a guard whose
+first term is something else, a `true` included. It is one warning for the
+program because one statement answers it for every event.
+
+C016 reads each statement as the loader expands it. A define that calls
+`min` is reported where it is written, and a rule that only reads the define
+is not. A function body is not reported, nor is a call of the function: what
+a function's arguments rest on is taken whole where it is called. Naming
+`min` or `max` as a fold's reducer is no call. `lowest`, `highest`, `choose`,
+`if` and `clamp` are read alike under both and are not reported.
+
+For a statement written inside a `for` block, C015 follows the rule above:
+each series the block declares gets its own warning where the block writes
+the declaration. C016 reports a statement of a block once, whatever the
+number of its copies. C014 reports an event a block declares where the block
+writes its declaration.
+
+Editing the source changes its identity, and a save restores only onto the
+exact source it was made under
+([Compatibility](../docs/COMPATIBILITY.md#saves-archives-and-source)). A
+program with sessions that must go on can stay as it is: its saves keep the
+1.x reading under every later release. One that has been read and is meant
+as written is allowed where it stands, by code or by name:
+
+```caveat
+# caveat check: allow caveat-2-irreversible-lineage
+decisions payout limit 1 irreversible;
+```
+
+`caveat check --strict --caveat-2` then exits 1 until every place is either
+said in the source or allowed.
+
+On 2026-12-20, of the repository's 233 tracked `.cav` files, 202 load as
+single-file programs. With `--caveat-2`, 77 of them get at least one of the
+three, the same 77 the [defaults sweep](caveat-defaults-0.1.md#implementation)
+finds affected: C014 in 67 programs, C015 in 3 (11 series) and C016 in 32 (96
+statements). `runtime/tests/check.rs` holds the check and the runtime to the
+same answer for every one of them.
+
 ## Allowing a pattern on purpose
 
 A comment on the line directly above the statement a warning is about
@@ -680,10 +791,22 @@ without `program`, `loads` and `strict`, and
 `runtime.check(source, { unused: true })` the report with C007. It throws a `CaveatError` of kind
 `load` for a program that does not load. `{ records: true }` adds C008, and
 `{ records: true, save }`, with a save's text, C009. `{ withdrawals: true }`
-adds C010 and C011.
+adds C010 and C011, `{ names: true }` C012, and `{ caveat2: true }` (from
+1.10.0) C014, C015 and C016. The Python package's `check` takes the same as
+keywords: `unused`, `records`, `save` and, from 1.10.0, `caveat_2`.
 
 ## Changes
 
+- 2026-12-20 (1.10, draft): C014 `caveat-2-routed-work`, C015
+  `caveat-2-irreversible-lineage` and C016 `caveat-2-min-max` with
+  `--caveat-2`, `{ caveat2: true }` or Python's `caveat_2=True`. Caveat 2.0
+  changes three defaults, and nothing told an author which lines of a program
+  they touch: the runtime knew only whether a program was affected at all.
+  The three report each place, from the loader's own answer, so a program
+  that gets none reads the same under both releases. All are asked for, so
+  every program checks, tests and exits exactly as it did before. Tests:
+  `runtime/tests/check.rs`, `kit/test/check.test.mjs`,
+  `python/tests/test_session.py`.
 - 2026-11-14 (D097): `runtime.check` and the Python package's `check` refuse
   a bundle before they restore a save given with it, as the command and the
   runtime's own check do. They restored the save first, so an unmarked save of

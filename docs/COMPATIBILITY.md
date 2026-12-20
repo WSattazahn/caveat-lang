@@ -76,7 +76,10 @@ checks that the two agree.
   opened under (the command line's `--defaults`, the kit's `defaults` option,
   Python's `defaults=`); a 1.x release opens under Caveat 1's and refuses a
   request for Caveat 2's, so naming them changes nothing in 1.x and keeps an
-  old record on the 1.x reading when the same call runs under 2.0.
+  old record on the 1.x reading when the same call runs under 2.0. From
+  1.10.0 `caveat check --caveat-2` reports where a program is one the two
+  read differently ([Check 0.1](../spec/caveat-check-0.1.md), C014 to C016),
+  and [Upgrading to Caveat 2.0](UPGRADING_TO_2.0.md) says what to do about it.
 - Games and presentation: `game-session-0.1.md`, `caveat3d-0.1.md`,
   `caveat3d-0.2.md` and `presentation.md`.
 - Native only: `caveat-rs-0.1.md`, `source-library-0.1.md` and

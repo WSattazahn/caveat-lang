@@ -191,6 +191,16 @@ Once 2.0.0 is released, a later release may show that fewer programs are
 affected, and stop marking those; it never marks more. A program that was
 marked and no longer is restores either way.
 
+From 1.10.0, `caveat check --caveat-2` says where a program is affected
+([Check 0.1](caveat-check-0.1.md#c014-caveat-2-routed-work-c015-caveat-2-irreversible-lineage-and-c016-caveat-2-min-max)):
+C014 for the first of the three, at the first event that has a rule with a
+route; C015 for the second, at each such series; C016 for the third, at each
+statement that writes such a call. Each is the loader's own answer, so a
+program is affected exactly when it gets one of them, and a program that
+gets none needs nothing for the upgrade.
+[Upgrading to Caveat 2.0](../docs/UPGRADING_TO_2.0.md) says what to do about
+each.
+
 ## What differs for an affected program
 
 From the same state, under Caveat 2's defaults instead of Caveat 1's:
@@ -242,6 +252,11 @@ From 1.10.0 a 1.x release takes a [request for defaults](#asking-for-the-default
 Asked for Caveat 1's it opens the session it opens anyway, and asked for
 Caveat 2's it refuses, so a host can write the request today and keep it
 through the upgrade.
+
+From 1.10.0 `caveat check --caveat-2` reads a program as Caveat 2's defaults
+do, to report [where it is affected](#affected-programs). It loads the
+program that way, takes what the load found and drops it: no event is sent,
+nothing is saved and no host gets a session, so the paragraphs above hold.
 
 ## Questions settled
 
@@ -320,6 +335,18 @@ through the upgrade.
   `OpenOptions` and `from_source_cached_with_options` open a session under
   the defaults a host asks for, and refuse later ones than the runtime's.
 - `runtime/src/reactive_save.rs`: `named_defaults`, a session's answer.
+- `runtime/src/reactive.rs`: `Affected`, which of the three the load found.
+  `runtime/src/reactive_check.rs`: `read_otherwise_by_caveat_2` loads the
+  program under Caveat 2's defaults and reports each of them where the
+  program writes it (C014, C015 and C016 of
+  [Check 0.1](caveat-check-0.1.md)): the routes from the loaded rules, the
+  series from their declarations, and the calls by expanding each statement
+  as the loader does (`expand_directive`). `kit/bin/caveat.mjs`:
+  `check --caveat-2`; `kit/lib/session.mjs`: `check`'s `caveat2`;
+  `python/caveat_lang/`: `check`'s `caveat_2`. Tests:
+  `runtime/tests/check.rs`, which also holds the three and a session's
+  answer to each other for every program of the repository;
+  `kit/test/check.test.mjs`; `python/tests/test_session.py`.
 - `runtime/src/web.rs`: `open_options`, `fresh_defaults` and `defaults`, what
   the kit and the Python package reach.
 - `kit/lib/session.mjs`: `open`'s options, `runtime.defaults`,
@@ -402,3 +429,5 @@ through the upgrade.
   session's answer; `caveat serve --state --log` and the task runner's
   `explain` send their records again under their session's defaults. The
   tests of Caveat 1's readings and the departure gate ask for Caveat 1's.
+- 2026-12-20: `caveat check --caveat-2` reports where a program is affected
+  (C014, C015 and C016 of [Check 0.1](caveat-check-0.1.md)), from 1.10.0.

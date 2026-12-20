@@ -15,6 +15,7 @@ const RECORDS: CheckOptions = CheckOptions {
     records: true,
     names: false,
     withdrawals: false,
+    caveat_2: false,
 };
 
 /// A sensor's readings and a series committed from them, whose journal keeps

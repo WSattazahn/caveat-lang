@@ -88,6 +88,30 @@ test('a scope asks what-if as its agent, within its events, and changes nothing'
   } finally { session.close(); inner.close(); }
 });
 
+test('a scope gives the view its session gives, as reuse names it', () => {
+  const { session, main } = handedOff();
+  const inner = real.restore(source, main.save());
+  const frozen = value => value === null || typeof value !== 'object' || (Object.isFrozen(value) && Object.values(value).every(frozen));
+  try {
+    const sub = scopeSession(inner, subEvents);
+    const reused = sub.dispatchView('sub_edit', {}, { reuse: true });
+    assert.equal(reused.outcome, 'accepted');
+    assert.ok(frozen(reused.view), 'the reused view is read-only');
+    assert.equal(JSON.stringify(reused.view), JSON.stringify(inner.view()));
+    const separate = sub.dispatchView('sub_report', { result: 'pass', coverage: 'linux' }, { reuse: false });
+    assert.equal(separate.outcome, 'accepted');
+    assert.equal(Object.isFrozen(separate.view), false);
+    assert.equal(JSON.stringify(separate.view), JSON.stringify(inner.view()));
+    separate.view.bindings.extra = 1;
+    assert.equal(Object.hasOwn(inner.view().bindings, 'extra'), false, 'the view is the caller\'s copy');
+    // The scope's own refusal and the session's checks come first, whichever view is asked for.
+    assert.equal(sub.dispatchView('main_return', {}, { reuse: true }).code, 'unknown_event');
+    assert.throws(() => sub.dispatchView('sub_edit', {}, { reuse: true, fields: ['bindings'] }), TypeError);
+    assert.throws(() => sub.dispatchView('sub_edit', {}, { reuse: 'yes' }), TypeError);
+    assert.deepEqual(sub.accepted.map(item => item.event), ['sub_edit', 'sub_report']);
+  } finally { session.close(); inner.close(); }
+});
+
 test('a payload dispatch would refuse throws before the scope is checked', () => {
   const session = real.open(source);
   try {

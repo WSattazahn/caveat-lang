@@ -31,11 +31,14 @@ const quantile = (values, q) => {
 };
 const round = (n) => Number(n.toFixed(1));
 
-// One pass of a workload; fields null is the whole view a host reads, [] is
-// the dispatch alone (the view's header only), and 'reuse' the whole view
-// reused from the last one (spec/caveat-view-patch-0.1.md).
+// One pass of a workload; fields null is the whole view a host reads, built
+// as a new object each time, [] is the dispatch alone (the view's header
+// only), and 'reuse' the whole view reused from the last one
+// (spec/caveat-view-patch-0.1.md). The first says { reuse: false } so that
+// the measure stays the one it is when a call that names no reuse gets the
+// reused view (docs/2.0-CANDIDATES.md, item 4).
 function pass(workload, source, fields) {
-  const options = fields === null ? {} : fields === 'reuse' ? { reuse: true } : { fields };
+  const options = fields === null ? { reuse: false } : fields === 'reuse' ? { reuse: true } : { fields };
   const byKind = {};
   const all = [];
   const save = { state: [], compact: [], restoreState: [], restoreCompact: [], stateBytes: 0, compactBytes: 0 };

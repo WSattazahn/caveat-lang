@@ -114,7 +114,7 @@ In Python 3.10 and later, `match outcome:` with
 
 Module functions:
 
-- `check(source, *, unused=False, records=False, save=None)` returns the advisory report.
+- `check(source, *, unused=False, records=False, save=None, caveat_2=False)` returns the advisory report. From 1.10.0, `caveat_2=True` adds what the program leaves unsaid that Caveat 2.0's defaults decide otherwise than 1.x's (C014, C015 and C016 of [Check 0.1](https://github.com/WSattazahn/caveat-lang/blob/main/spec/caveat-check-0.1.md)); a program that gets none of the three reads the same under both ([Upgrading to Caveat 2.0](https://github.com/WSattazahn/caveat-lang/blob/main/docs/UPGRADING_TO_2.0.md)).
 - `interface(source)` returns the program's events and declared names.
 - `decision_history(snapshot_or_view, decision)` returns every revision of a decision series with what it was committed on and what reopened it.
 - `explain(snapshot, events=None, *, archive=None, later_caveats=False, lineage_notes=False)` builds a structured explanation (`EXPLAIN_SCHEMA = "caveat-explain/0.1"`) from a snapshot, matching the npm kit's `explain`; `format_explanation(report, title="the program")` renders it as text.

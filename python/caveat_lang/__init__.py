@@ -762,12 +762,22 @@ def restore(source: str, save: str, *, module_bindings: Optional[ModuleBindings]
         raise _fatal_from(error) from None
 
 
-def check(source: str, *, unused: bool = False, records: bool = False, save: Optional[str] = None) -> JsonObject:
+def check(
+    source: str,
+    *,
+    unused: bool = False,
+    records: bool = False,
+    save: Optional[str] = None,
+    caveat_2: bool = False,
+) -> JsonObject:
     """Advisory warnings for a program that loads (spec/caveat-check-0.1.md).
 
     ``unused=True`` adds C007 and ``records=True`` C008. ``save`` (its text),
-    with ``records=True``, adds C009 for that save. A program that does not
-    load raises ``LoadError``; a save that does not restore, ``RestoreError``.
+    with ``records=True``, adds C009 for that save. ``caveat_2=True`` (from
+    1.10.0) adds C014, C015 and C016: what the program leaves unsaid that
+    Caveat 2's defaults decide otherwise than Caveat 1's; a program that gets
+    none of the three reads the same under both. A program that does not load
+    raises ``LoadError``; a save that does not restore, ``RestoreError``.
     """
     text = _source_text(source)
     if save is not None and not isinstance(save, str):
@@ -782,10 +792,12 @@ def check(source: str, *, unused: bool = False, records: bool = False, save: Opt
         # The program must load first, so its error is reported as a load error.
         open(text).close()
         restore(text, save).close()
-    if records:
+    if records or caveat_2:
         options: Dict[str, object] = {"unused": unused, "records": records}
         if save is not None:
             options["save"] = save
+        if caveat_2:
+            options["caveat2"] = True
         report = _program_call(lambda: NativeSession.check_options(text, json.dumps(options)), LoadError)
     elif unused:
         report = _program_call(lambda: NativeSession.check_with(text, True), LoadError)
