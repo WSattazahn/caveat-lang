@@ -221,8 +221,11 @@ Caveat 1's defaults, counting and deciding otherwise than it has so far.
   to its host, not how a session reads its program, so it is the kit's
   default and no save names it.
 - **Event logs.** A host that keeps events instead of saves, and sends them
-  again to a fresh session, gets that session's defaults. How such a log
-  says which defaults it was recorded under is to be settled before 2.0.
+  again to a fresh session, gets that session's defaults. Owner decision,
+  2026-12-20: the kit and the command line get a way to ask for Caveat 1's
+  defaults when they open a session, so a record of events that a 1.x
+  release accepted can be sent again as that release read it. It is not
+  built yet, and this profile says nothing of it until it is.
 - **A way to open a session under Caveat 2's defaults in 1.x.** A program
   that wants one of the changes today writes its opt-in line. The runtime's
   native Rust API, which is
@@ -289,4 +292,5 @@ Caveat 1's defaults, counting and deciding otherwise than it has so far.
   work and strict irreversible commits.
 - 2026-12-20: the third row, `min` and `max`. `if` stays as it is, by the
   owner's decision. The defaults sweep and the ledger's replay under both
-  defaults, in CI.
+  defaults, in CI. The owner's decision on event logs, under "Not in this
+  profile".
