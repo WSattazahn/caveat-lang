@@ -2848,10 +2848,12 @@ bind h.few = latest(few) when has_sample(few);
             .unwrap();
         // A restore starts from the session this thread loaded last.
         LOADED.with_borrow_mut(|loaded| {
-            let (_, _, session) = loaded
+            let (.., session) = loaded
                 .iter_mut()
-                .find(|(source, bindings, _)| {
-                    source == TWO_STANCES && *bindings == ModuleBindings::Scoped
+                .find(|(source, bindings, defaults, _)| {
+                    source == TWO_STANCES
+                        && *bindings == ModuleBindings::Scoped
+                        && *defaults == Defaults::FRESH
                 })
                 .expect("the program loaded");
             misnumber(session);

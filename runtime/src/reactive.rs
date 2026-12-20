@@ -2728,6 +2728,57 @@ where
     RouteReading::deserialize(serde::de::value::StrDeserializer::<D::Error>::new(&value)).map(Some)
 }
 
+/// The defaults a session reads its program under: what the program means
+/// where it does not say (spec/caveat-defaults-0.1.md). Under Caveat 2's, a
+/// rule the payload routes elsewhere costs no work, as under
+/// `work skips other routes;` (spec/caveat-routed-work-0.1.md), and every
+/// irreversible series reads its whole lineage, as one declared `strict`
+/// does (spec/caveat-strict-irreversible-0.1.md). Each opt-in keeps loading
+/// and then says what is already so.
+///
+/// A session keeps the defaults it was opened under through every save and
+/// restore. A save names them only where they are Caveat 2's and the program
+/// can read differently under Caveat 1's, so a save that names none is
+/// continued under Caveat 1's: as the 1.x release that wrote it read the
+/// program, or as either reads a program both read alike. No restore option
+/// chooses: the marker, or its absence, decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Defaults {
+    /// As every 1.x release reads a program. No save names it.
+    #[serde(skip)]
+    Caveat1,
+    /// As Caveat 2 reads it: `"defaults":"2"` in a save.
+    #[serde(rename = "2")]
+    Caveat2,
+}
+
+impl Defaults {
+    /// The defaults a session opened fresh reads its program under in this
+    /// release, and the newest a restore continues: a save that names later
+    /// ones is refused, since this release does not promise to read a
+    /// program as they do.
+    pub const FRESH: Self = Self::Caveat1;
+}
+
+/// As `deserialize_module_bindings`: a present marker must be the string.
+fn deserialize_defaults<'de, D>(deserializer: D) -> Result<Option<Defaults>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    Defaults::deserialize(serde::de::value::StrDeserializer::<D::Error>::new(&value)).map(Some)
+}
+
+/// What a save says of how its session reads the program: each marker is
+/// written only where the readings it chooses between differ for the
+/// program, and its absence chooses the earlier one.
+#[derive(Debug, Clone, Copy, Default)]
+struct SavedReading {
+    bindings: Option<ModuleBindings>,
+    routes: Option<RouteReading>,
+    defaults: Option<Defaults>,
+}
+
 #[derive(Debug, Clone)]
 pub struct ReactiveSession {
     source_id: Arc<str>,
@@ -2841,8 +2892,25 @@ pub struct ReactiveSession {
     /// session opened fresh never reads them.
     rule_routes_1_5_0: Option<Arc<Vec<Route>>>,
     /// `work skips other routes;`: a rule the payload routes elsewhere counts
-    /// no work. See spec/caveat-routed-work-0.1.md.
+    /// no work. See spec/caveat-routed-work-0.1.md. It stays what the source
+    /// declares, which is what says which releases could load the program
+    /// (`release_bounds`); `skips_other_routes` is what dispatch counts by.
     routed_work: bool,
+    /// Whether a rule the payload routes elsewhere counts no work: the
+    /// program declares it (`routed_work`), or the session reads the program
+    /// under Caveat 2's defaults, where every program counts so.
+    skips_other_routes: bool,
+    /// The defaults the session reads its program under (`Defaults`): those
+    /// it was opened under, or those its save names. Nothing a session shows
+    /// names them; they decide only what the program does not say.
+    defaults: Defaults,
+    /// Whether the session's saves name its defaults: they are Caveat 2's,
+    /// and the program can read differently under Caveat 1's, because it
+    /// does not declare `work skips other routes;` and some top-level rule
+    /// has a route, or it declares an irreversible series without `strict`
+    /// (spec/caveat-defaults-0.1.md, "Affected programs"). The saves of every
+    /// other session keep their bytes.
+    marks_defaults: bool,
     procedures: Arc<BTreeMap<String, Procedure>>,
     binding_rules: Arc<Vec<Binding>>,
     binding_groups: Arc<Vec<BindingGroup>>,
@@ -2980,11 +3048,16 @@ pub struct ReactiveSession {
 /// How many loaded programs `from_source_cached` keeps.
 const LOADED_PROGRAMS: usize = 4;
 
+/// What refuses a save that names defaults this release does not continue
+/// (`Defaults::FRESH`). Every 1.x release before the marker was read refuses
+/// such a save as one with a field its schema lacks.
+const LATER_DEFAULTS: &str = "cannot restore save: its session reads the program under Caveat 2's defaults, which this release does not read; restore it with Caveat 2";
+
 thread_local! {
     /// Programs this thread loaded recently, by source and interpretation,
     /// least recent first. Historical restoration must not contaminate a
     /// subsequent fresh load of the same source, or its restore bounds.
-    static LOADED: std::cell::RefCell<Vec<(String, ModuleBindings, ReactiveSession)>> =
+    static LOADED: std::cell::RefCell<Vec<(String, ModuleBindings, Defaults, ReactiveSession)>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -2996,31 +3069,46 @@ impl ReactiveSession {
     /// last few programs that loaded are kept; a source that does not load is
     /// not, and fails the same way each time.
     pub fn from_source_cached(source: &str) -> Result<Self, String> {
-        Self::from_source_cached_with_bindings(source, ModuleBindings::Scoped)
+        Self::from_source_cached_under(source, Defaults::FRESH)
     }
 
-    fn from_source_cached_with_bindings(
+    /// `from_source_cached`, reading the program under `defaults` rather
+    /// than under those of this release (`Defaults::FRESH`). Not a host
+    /// interface: it is how the tests and the sweep of both readings open a
+    /// session under the defaults this release does not open one under.
+    #[doc(hidden)]
+    pub fn from_source_cached_under(source: &str, defaults: Defaults) -> Result<Self, String> {
+        Self::from_source_cached_reading(source, ModuleBindings::Scoped, defaults)
+    }
+
+    fn from_source_cached_reading(
         source: &str,
         module_bindings: ModuleBindings,
+        defaults: Defaults,
     ) -> Result<Self, String> {
         let kept = LOADED.with_borrow_mut(|loaded| {
-            let index = loaded
-                .iter()
-                .position(|(text, bindings, _)| text == source && *bindings == module_bindings)?;
+            let index = loaded.iter().position(|(text, bindings, under, _)| {
+                text == source && *bindings == module_bindings && *under == defaults
+            })?;
             let entry = loaded.remove(index);
-            let session = entry.2.clone();
+            let session = entry.3.clone();
             loaded.push(entry);
             Some(session)
         });
         if let Some(session) = kept {
             return Ok(session);
         }
-        let session = Self::from_source_with_bindings(source, module_bindings)?;
+        let session = Self::from_source_reading(source, module_bindings, defaults)?;
         LOADED.with_borrow_mut(|loaded| {
             if loaded.len() == LOADED_PROGRAMS {
                 loaded.remove(0);
             }
-            loaded.push((source.to_string(), module_bindings, session.clone()));
+            loaded.push((
+                source.to_string(),
+                module_bindings,
+                defaults,
+                session.clone(),
+            ));
         });
         Ok(session)
     }
@@ -3031,17 +3119,32 @@ impl ReactiveSession {
     }
 
     pub fn from_source(source: &str) -> Result<Self, String> {
-        Self::from_source_with_bindings(source, ModuleBindings::Scoped)
+        Self::from_source_under(source, Defaults::FRESH)
     }
 
-    fn from_source_with_bindings(source: &str, bindings: ModuleBindings) -> Result<Self, String> {
-        Self::load_source(source, bindings)
+    /// `from_source`, reading the program under `defaults`
+    /// (`from_source_cached_under`).
+    #[doc(hidden)]
+    pub fn from_source_under(source: &str, defaults: Defaults) -> Result<Self, String> {
+        Self::from_source_reading(source, ModuleBindings::Scoped, defaults)
+    }
+
+    fn from_source_reading(
+        source: &str,
+        bindings: ModuleBindings,
+        defaults: Defaults,
+    ) -> Result<Self, String> {
+        Self::load_source(source, bindings, defaults)
             .map_err(|error| crate::load_diagnostics::locate(source, error))
     }
 
-    fn load_source(source: &str, bindings: ModuleBindings) -> Result<Self, String> {
+    fn load_source(
+        source: &str,
+        bindings: ModuleBindings,
+        defaults: Defaults,
+    ) -> Result<Self, String> {
         if source.starts_with(crate::link::BUNDLE_MARKER) {
-            return Readings::new(source).load(bindings);
+            return Readings::new(source, defaults).load(bindings);
         }
         let linked = crate::link::link_reading(source, crate::link::Reading::NOW)?;
         Self::load_program(
@@ -3049,6 +3152,7 @@ impl ReactiveSession {
             crate::parser::parse(&linked.source)?,
             None,
             linked.first_release,
+            defaults,
         )
     }
 
@@ -3059,19 +3163,34 @@ impl ReactiveSession {
     /// is refused as such before a saved or requested choice is used, and
     /// before the choice is asked for, since no choice could restore it.
     /// `format` is the releases that wrote the save's format: no other
-    /// release can have written the save (finding D095). `saved_routes` is
-    /// the save's route marker (`continue_route_reading`).
+    /// release can have written the save (finding D095). `saved` holds the
+    /// save's markers: its module bindings, its route marker
+    /// (`continue_route_reading`) and its defaults, which the session reads
+    /// the program under from here on. A save that names none reads it under
+    /// Caveat 1's (`Defaults`), and one that names defaults later than
+    /// `newest` is refused, once it is known to be a save of this source.
     fn load_for_restore(
         source: &str,
-        saved_bindings: Option<ModuleBindings>,
-        saved_routes: Option<RouteReading>,
+        saved: SavedReading,
+        newest: Defaults,
         options: &RestoreOptions,
         format: RangeInclusive<Release>,
         identity: impl FnOnce() -> Result<(), String>,
     ) -> Result<Self, String> {
-        let mut session =
-            Self::load_bindings_for_restore(source, saved_bindings, options, format, identity)?;
-        session.continue_route_reading(saved_routes);
+        let defaults = saved.defaults.unwrap_or(Defaults::Caveat1);
+        if defaults > newest {
+            identity()?;
+            return Err(LATER_DEFAULTS.into());
+        }
+        let mut session = Self::load_bindings_for_restore(
+            source,
+            saved.bindings,
+            defaults,
+            options,
+            format,
+            identity,
+        )?;
+        session.continue_route_reading(saved.routes);
         Ok(session)
     }
 
@@ -3095,10 +3214,12 @@ impl ReactiveSession {
         }
     }
 
-    /// The program `load_for_restore` continues, by its module bindings.
+    /// The program `load_for_restore` continues, by its module bindings,
+    /// read under `defaults`.
     fn load_bindings_for_restore(
         source: &str,
         saved_bindings: Option<ModuleBindings>,
+        defaults: Defaults,
         options: &RestoreOptions,
         format: RangeInclusive<Release>,
         identity: impl FnOnce() -> Result<(), String>,
@@ -3113,9 +3234,9 @@ impl ReactiveSession {
                     );
                 }
             }
-            return Self::from_source_cached_with_bindings(source, bindings);
+            return Self::from_source_cached_reading(source, bindings, defaults);
         }
-        let scoped = Self::from_source_cached(source);
+        let scoped = Self::from_source_cached_under(source, defaults);
         if scoped
             .as_ref()
             .is_ok_and(|session| session.module_bindings.is_none())
@@ -3123,7 +3244,7 @@ impl ReactiveSession {
         {
             return scoped;
         }
-        let readings = Readings::new(source);
+        let readings = Readings::new(source, defaults);
         if !readings.affected {
             return scoped;
         }
@@ -3133,8 +3254,9 @@ impl ReactiveSession {
         // with the program's (finding D091). Where releases of both kinds
         // could have written it, and read it differently, the save cannot
         // say which wrote it.
-        let legacy =
-            || Self::from_source_cached_with_bindings(source, ModuleBindings::LegacyHoldCapture);
+        let legacy = || {
+            Self::from_source_cached_reading(source, ModuleBindings::LegacyHoldCapture, defaults)
+        };
         let (scoped_writer, legacy_writer) = readings.writers(&format);
         let ambiguous = match (scoped_writer, legacy_writer) {
             (true, false) => return scoped,
@@ -3149,7 +3271,7 @@ impl ReactiveSession {
             },
         };
         if !ambiguous {
-            return Self::from_source_cached(source);
+            return Self::from_source_cached_under(source, defaults);
         }
         identity()?;
         Err(
@@ -3163,6 +3285,7 @@ impl ReactiveSession {
         program: Program,
         module_bindings: Option<ModuleBindings>,
         expanded_first: Release,
+        defaults: Defaults,
     ) -> Result<Self, String> {
         // Draft 0.5: a bundle links to one program, but its identity stays the
         // bundle bytes the author shipped, so saves and byte-pinned receipts
@@ -3367,6 +3490,9 @@ impl ReactiveSession {
             rule_routes: Arc::default(),
             rule_routes_1_5_0: None,
             routed_work: false,
+            skips_other_routes: false,
+            defaults,
+            marks_defaults: false,
             procedures: Arc::new(BTreeMap::new()),
             binding_rules: Arc::new(Vec::new()),
             binding_groups: Arc::new(Vec::new()),
@@ -4005,44 +4131,35 @@ impl ReactiveSession {
         }
         session.rules_by_event = Arc::new(rules_by_event);
         let mut steps = HashMap::default();
-        let rule_routes: Vec<Route> = session
-            .rules
-            .iter()
-            .map(|rule| session.compile_route(rule, &mut steps, TrueInRoute::ReadPast))
-            .collect();
-        // Finding D116: 1.5.0 read a route past a `true`, where Routed Work
-        // 0.1 ends it there. Only a program that declares the statement
-        // counts by its routes, and only one where the readings give some
-        // rule different terms counts differently: its fresh sessions read
-        // them as the spec does and mark their saves. Every other program
-        // keeps 1.5.0's routes, and its saves their bytes.
-        if session.routed_work {
+        let caveat_2 = session.defaults >= Defaults::Caveat2;
+        session.skips_other_routes = session.routed_work || caveat_2;
+        if session.routed_work || !caveat_2 {
+            session.compile_released_routes(&mut steps);
+        } else {
+            // Caveat 2's defaults count every program by its routes. No
+            // session counted this one by them before, so there is no
+            // earlier reading of its routes to continue: they are read as
+            // Routed Work 0.1 reads them, ending at a `true`, and the
+            // session's saves name its defaults where a route can change a
+            // count, which is where some rule has one.
             let ending: Vec<Route> = session
                 .rules
                 .iter()
                 .map(|rule| session.compile_route(rule, &mut steps, TrueInRoute::Ends))
                 .collect();
-            debug_assert!(ending.iter().zip(&rule_routes).all(|(ends, read_past)| {
-                ends.terms.len() <= read_past.terms.len()
-                    && ends
-                        .terms
-                        .iter()
-                        .zip(&read_past.terms)
-                        .all(|(a, b)| a.0 == b.0 && a.1.to_bits() == b.1.to_bits())
-            }));
-            if ending
-                .iter()
-                .zip(&rule_routes)
-                .any(|(ends, read_past)| ends.terms.len() != read_past.terms.len())
-            {
-                session.rule_routes = Arc::new(ending);
-                session.rule_routes_1_5_0 = Some(Arc::new(rule_routes));
-                session.routes = Some(RouteReading::EndAtTrue);
-            } else {
-                session.rule_routes = Arc::new(rule_routes);
-            }
-        } else {
-            session.rule_routes = Arc::new(rule_routes);
+            session.marks_defaults = ending.iter().any(|route| !route.terms.is_empty());
+            session.rule_routes = Arc::new(ending);
+        }
+        // Under Caveat 2's defaults an irreversible series reads its whole
+        // lineage whether or not it says `strict`, so a program with one
+        // that does not say it can refuse a commit that Caveat 1's accept.
+        if caveat_2
+            && session
+                .irreversible
+                .keys()
+                .any(|series| !session.strict_irreversible.contains(series))
+        {
+            session.marks_defaults = true;
         }
         session.loaded = LoadedGraph {
             last_node: session.graph.nodes.keys().max().unwrap_or(0),
@@ -4062,6 +4179,53 @@ impl ReactiveSession {
             session.check_history_reach_held(None);
         }
         Ok(session)
+    }
+
+    /// The routes of a program as the 1.x releases compile them: read past a
+    /// `true`, as 1.5.0 read them, unless the program counts by them. Every
+    /// session under Caveat 1's defaults has these, and under Caveat 2's a
+    /// program that declares `work skips other routes;`, which both count
+    /// alike.
+    fn compile_released_routes(&mut self, steps: &mut HashMap<String, usize>) {
+        let rule_routes: Vec<Route> = self
+            .rules
+            .iter()
+            .map(|rule| self.compile_route(rule, steps, TrueInRoute::ReadPast))
+            .collect();
+        // Finding D116: 1.5.0 read a route past a `true`, where Routed Work
+        // 0.1 ends it there. Only a program that declares the statement
+        // counts by its routes, and only one where the readings give some
+        // rule different terms counts differently: its fresh sessions read
+        // them as the spec does and mark their saves. Every other program
+        // keeps 1.5.0's routes, and its saves their bytes.
+        if self.routed_work {
+            let ending: Vec<Route> = self
+                .rules
+                .iter()
+                .map(|rule| self.compile_route(rule, steps, TrueInRoute::Ends))
+                .collect();
+            debug_assert!(ending.iter().zip(&rule_routes).all(|(ends, read_past)| {
+                ends.terms.len() <= read_past.terms.len()
+                    && ends
+                        .terms
+                        .iter()
+                        .zip(&read_past.terms)
+                        .all(|(a, b)| a.0 == b.0 && a.1.to_bits() == b.1.to_bits())
+            }));
+            if ending
+                .iter()
+                .zip(&rule_routes)
+                .any(|(ends, read_past)| ends.terms.len() != read_past.terms.len())
+            {
+                self.rule_routes = Arc::new(ending);
+                self.rule_routes_1_5_0 = Some(Arc::new(rule_routes));
+                self.routes = Some(RouteReading::EndAtTrue);
+            } else {
+                self.rule_routes = Arc::new(rule_routes);
+            }
+        } else {
+            self.rule_routes = Arc::new(rule_routes);
+        }
     }
 
     /// Replace every call of a procedure with symbol parameters by a call of
@@ -5980,7 +6144,7 @@ impl ReactiveSession {
             Arc::clone(&self.decision_series),
             Arc::clone(&self.states.cells),
         );
-        let result = if self.routed_work {
+        let result = if self.skips_other_routes {
             self.retain_routed_elsewhere(effect, &mut general)
         } else {
             general.spend().and_then(|()| {
@@ -6952,7 +7116,11 @@ impl ReactiveSession {
                     // rule is skipped step by step, and the work limit refuses
                     // it where it always did.
                     if !collector_active {
-                        let steps = if self.routed_work { 0 } else { route.steps };
+                        let steps = if self.skips_other_routes {
+                            0
+                        } else {
+                            route.steps
+                        };
                         if let Some(remaining) = budget.remaining.checked_sub(steps) {
                             #[cfg(debug_assertions)]
                             self.check_counted_skip(&rule.effect, &budget, remaining);
@@ -6962,9 +7130,9 @@ impl ReactiveSession {
                     }
                     // What `execute_guarded_effect` does with a guard that is
                     // false and rests on nothing: the parameters are plain. With
-                    // `work skips other routes;` it counts no work
-                    // (spec/caveat-routed-work-0.1.md).
-                    let result = if self.routed_work {
+                    // `work skips other routes;`, or under Caveat 2's defaults,
+                    // it counts no work (spec/caveat-routed-work-0.1.md).
+                    let result = if self.skips_other_routes {
                         self.retain_routed_elsewhere(&rule.effect, &mut budget)
                     } else {
                         budget.spend().and_then(|()| {
@@ -8983,8 +9151,10 @@ impl ReactiveSession {
                 if self.irreversible.contains_key(action) {
                     // A strict series reads its lineage too: the guard, a
                     // permission grant and the rest of its control. See
-                    // spec/caveat-strict-irreversible-0.1.md.
-                    let strict = self.strict_irreversible.contains(action);
+                    // spec/caveat-strict-irreversible-0.1.md. Under Caveat
+                    // 2's defaults every irreversible series is strict.
+                    let strict = self.defaults >= Defaults::Caveat2
+                        || self.strict_irreversible.contains(action);
                     let unretained = grounds
                         .caveats
                         .iter()
