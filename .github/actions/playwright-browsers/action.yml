@@ -53,6 +53,13 @@ runs:
           echo "::warning::playwright install-deps $BROWSERS failed or stalled; trying once more"
           sudo pkill -KILL -x apt-get || true
           sudo dpkg --configure -a
+          # The runner image's Microsoft package source, which no browser needs,
+          # can answer 403 for minutes at a time, and apt-get update then fails
+          # the whole install. Leave it out of the retry: apt reads only
+          # .list and .sources files.
+          for source in /etc/apt/sources.list.d/microsoft*; do
+            [ -e "$source" ] && sudo mv "$source" "$source.skipped"
+          done
           install_deps
         fi
         mkdir -p "$HOME/.cache/playwright-apt"
