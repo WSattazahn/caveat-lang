@@ -1199,6 +1199,10 @@ export async function openRunner({
 
   async function explainFromLog() {
     usable();
+    // The log is sent again as the host's session reads the program, which
+    // a checkpoint a release with other defaults wrote keeps as that release
+    // read it.
+    const { defaults } = host;
     if (!host.durable) {
       const flushed = await host.flush();
       if (!flushed.durable) {
@@ -1206,7 +1210,7 @@ export async function openRunner({
       }
     }
     const lines = await store.readLog();
-    const session = runtime.open(source);
+    const session = runtime.open(source, { defaults });
     const sent = [];
     const archive = [];
     let snapshot = session.snapshot();

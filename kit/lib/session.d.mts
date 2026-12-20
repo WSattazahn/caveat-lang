@@ -128,6 +128,19 @@ export declare function payloadText(payload: unknown): string;
 
 export type SessionState = 'open' | 'closed' | 'fatal';
 
+/** What a host may ask of a session it opens fresh. */
+export interface OpenOptions {
+  /**
+   * The defaults the session reads its program under: `1` for Caveat 1's, as
+   * every 1.x release reads a program, or `2` for Caveat 2's
+   * (spec/caveat-defaults-0.1.md). Name the ones a record of events was
+   * accepted under to send it again as it was first read. Left out, the
+   * session has the runtime's own. A runtime that does not open a session
+   * under the ones asked for throws `CaveatError("load")`.
+   */
+  defaults?: 1 | 2;
+}
+
 /** How an older, unmarked save resolved module references to hold/release. */
 export interface RestoreOptions {
   /**
@@ -221,6 +234,15 @@ export declare class CaveatSession {
   drainArchive(): ArchiveEntry[];
   /** How many archive items (records plus provenance nodes) wait to be drained. */
   readonly undrained: number;
+  /**
+   * The defaults to ask `runtime.open` for, to open a session of the same
+   * source that reads the program as this one does: `2` where this session's
+   * saves name Caveat 2's defaults, and `1` where they name none, as under
+   * Caveat 1's and for a program both read alike
+   * (spec/caveat-defaults-0.1.md). It is the same before a save and after
+   * its restore.
+   */
+  readonly defaults: 1 | 2;
   close(): void;
 }
 
@@ -299,6 +321,14 @@ export interface CaveatRuntime {
    * garbage-collected. Each holds runtime memory until `close()`.
    */
   readonly openSessions: number;
+  /**
+   * The defaults a session this runtime opens without being asked reads its
+   * program under: `1` in every 1.x release, `2` from 2.0.0
+   * (spec/caveat-defaults-0.1.md). A loaded runtime opens no session under
+   * later ones. A host that keeps a record of events instead of saves can
+   * keep this number beside it.
+   */
+  readonly defaults: 1 | 2;
   /** Called by a session's `close()`; hosts do not call it. */
   released(session: CaveatSession): void;
   /**
@@ -308,8 +338,11 @@ export interface CaveatRuntime {
    * the restore or check and the save's length.
    */
   trapMessage(error: unknown, save?: string, during?: 'restoring' | 'checking'): string;
-  /** Throws `CaveatError("load")` when the source does not load. */
-  open(source: string): CaveatSession;
+  /**
+   * Throws `CaveatError("load")` when the source does not load, or when the
+   * runtime does not open a session under the defaults `options` asks for.
+   */
+  open(source: string, options?: OpenOptions): CaveatSession;
   /** Advisory warnings for a program that loads; throws as `open` does when it does not. */
   check(source: string, options?: CheckOptions): CheckReport;
   /** The program's interface (spec/caveat-interface-0.1.md); throws as `open` does when it does not load. */
@@ -347,6 +380,8 @@ export interface RuntimeSessionHandle {
   save_compact_positional?(): string;
   drain_archive?(): string;
   undrained?(): number;
+  /** The defaults a session of the same source is opened under to read as this one does: 1 or 2. */
+  defaults?(): number;
   free(): void;
 }
 
@@ -356,6 +391,10 @@ export interface RuntimeSessionClass {
   restore(source: string, saved: string): RuntimeSessionHandle;
   /** `options` is JSON: `{"moduleBindings"?: "scoped" | "legacy-hold-capture"}`. */
   restore_options?(source: string, saved: string, options: string): RuntimeSessionHandle;
+  /** `options` is JSON: `{"defaults"?: 1 | 2}`. */
+  open_options?(source: string, options: string): RuntimeSessionHandle;
+  /** The defaults a session opened without asking has: 1 or 2. */
+  fresh_defaults?(): number;
   check?(source: string): string;
   check_with?(source: string, unused: boolean): string;
   /** `options` is JSON: `{"unused"?: boolean, "records"?: boolean, "withdrawals"?: boolean, "save"?: string}`. */
@@ -372,6 +411,15 @@ export interface RuntimeModule {
 }
 
 export declare function createRuntime(SessionClass: RuntimeSessionClass, identity?: RuntimeIdentity): CaveatRuntime;
+
+/**
+ * `runtime`, with an `open` that asks for `defaults` wherever its caller
+ * names none: for what opens its own sessions from a runtime it is handed,
+ * such as `runScenarioFile`, `carrySave`, `openHost` and `serve`. It shares
+ * the runtime's instance, and a restore still reads under the defaults its
+ * save names.
+ */
+export declare function withDefaults(runtime: CaveatRuntime, defaults: 1 | 2): CaveatRuntime;
 
 export interface LoadRuntimeOptions {
   /**
