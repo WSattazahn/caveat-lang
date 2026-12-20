@@ -47,7 +47,12 @@ pub(crate) fn locate(source: &str, message: String) -> String {
     };
     let words = identifiers(source);
     let Some(&(_, line, column)) = words.iter().find(|(word, _, _)| *word == name) else {
-        return message;
+        // A name made by a `for` block's expansion appears nowhere in the
+        // source as written; the name it was near may still be there.
+        return match closest(name, &words) {
+            Some(close) => format!("{message}; did you mean {close}?"),
+            None => message,
+        };
     };
     let mut located = format!("{message} (line {line}, column {column})");
     if let Some(close) = closest(name, &words) {
@@ -94,6 +99,14 @@ const KEYWORDS: &[&str] = &[
     "work",
 ];
 
+/// The written form of the declarations an author most often gets wrong,
+/// as the language reference states them.
+const FORMS: &[(&str, &str)] = &[
+    ("claim", "`claim NAME;`"),
+    ("evidence", "`evidence NAME from \"SOURCE\";`"),
+    ("caveat", "`caveat NAME consequence LEVEL;`, where LEVEL is negligible, low, material, high or catastrophic"),
+];
+
 /// The message for a line no statement form matches: `--` is the most common
 /// comment from other languages, and a first word one edit from a keyword is
 /// most likely that keyword.
@@ -105,7 +118,9 @@ pub(crate) fn unparsed(line: &str) -> String {
         );
     }
     let mut message = format!("cannot parse statement: {line}");
-    if !KEYWORDS.contains(&first) {
+    if let Some((_, form)) = FORMS.iter().find(|(keyword, _)| *keyword == first) {
+        message.push_str(&format!("; its form is {form}"));
+    } else if !KEYWORDS.contains(&first) {
         let near = KEYWORDS
             .iter()
             .filter(|keyword| edits(first, keyword) <= if first.len() >= 6 { 2 } else { 1 })
@@ -279,6 +294,27 @@ mod tests {
             "cannot parse statement: evidense sky from \"x\"; did you mean evidence?"
         );
         assert_eq!(super::unparsed("x y z"), "cannot parse statement: x y z");
+    }
+
+    #[test]
+    fn a_name_from_an_expansion_still_gets_the_name_it_was_near() {
+        let source = "caveat mislabeled consequence material;\nfor doubt as $d { on flag qualify x with $dd; };\n";
+        assert_eq!(
+            locate(source, "mislabeledd must name a declared caveat".into()),
+            "mislabeledd must name a declared caveat; did you mean mislabeled?"
+        );
+    }
+
+    #[test]
+    fn a_malformed_declaration_shows_its_written_form() {
+        assert_eq!(
+            super::unparsed("caveat stale"),
+            "cannot parse statement: caveat stale; its form is `caveat NAME consequence LEVEL;`, where LEVEL is negligible, low, material, high or catastrophic"
+        );
+        assert_eq!(
+            super::unparsed("evidence memo"),
+            "cannot parse statement: evidence memo; its form is `evidence NAME from \"SOURCE\";`"
+        );
     }
 
     #[test]

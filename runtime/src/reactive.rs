@@ -5114,7 +5114,11 @@ impl ReactiveSession {
                         }
                     }
                     for citation in citing {
-                        citation.validate(&numeric, &validate_predicate)?;
+                        citation
+                            .validate(&numeric, &validate_predicate)
+                            .map_err(|error| {
+                                self.bare_evidence_citation(&error).unwrap_or(error)
+                            })?;
                     }
                     if let Some(clause) = permission {
                         match &clause.grant {
@@ -5588,6 +5592,23 @@ impl ReactiveSession {
                 "a binding kept a record of what it consulted that the event changed"
             );
         }
+    }
+
+    /// `commit … citing E` with E bare evidence: evidence is not an
+    /// expression, and the citing profile's way to cite it is
+    /// `qualified(1, E)`. Only the message changes.
+    fn bare_evidence_citation(&self, error: &str) -> Option<String> {
+        let name = error.strip_prefix("unknown numeric identifier ")?;
+        let is_evidence = self
+            .symbols
+            .get(name)
+            .and_then(|id| self.graph.nodes.get(id))
+            .is_some_and(|node| matches!(node, NodeKind::Evidence { .. }));
+        is_evidence.then(|| {
+            format!(
+                "commit citing {name}: {name} is declared evidence, which is not an expression; cite it as qualified(1, {name})"
+            )
+        })
     }
 
     /// Citations are expressions, not claim/evidence/history names. Keep the

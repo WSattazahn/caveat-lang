@@ -2,18 +2,18 @@
 
 Search this page for a few words of what you see. Names in a message are your
 program's own, so search for the words around them. Each message here was
-produced by caveat-lang 1.9.0. The most common come first.
+checked against the current release by `npm run test:author-skill`. The most common come first.
 
 ## The program does not load
 
 | Seen | Cause | Write |
 |---|---|---|
-| `cannot parse statement: caveat NAME` | A caveat needs its consequence. | `caveat NAME consequence material;` (levels are in `REFERENCE.md`) |
+| `cannot parse statement: caveat NAME; its form is …` | A caveat needs its consequence. | `caveat NAME consequence material;` (the message lists the levels) |
 | `-- does not start a comment (comments start with # or //)` | `--` is not a comment. | `#` or `//` |
 | `NAME must name a declared caveat …; did you mean …?` | A misspelled name. | Copy the name from its declaration. |
 | ``no event `NAME` is declared in this part, so the block cannot tell whether it names a …`` | An `on` rule names an event that isn't declared, often a typo. | Copy the name from the `event` line. |
 | `unknown commit reason citing` | `commit` needs its reason kind before `using` or `citing`. | `commit D because enough citing …` (or `budget`, `deadline`) |
-| `unknown numeric identifier NAME`, on a `citing NAME` | `citing` takes an expression over values, not a bare evidence name. | `citing qualified(1, NAME)` |
+| `commit citing NAME: NAME is declared evidence, which is not an expression` | `citing` takes expressions, and evidence is not one. | `citing qualified(1, NAME)` |
 | `decisions D reopened by: NAME must name a declared reading stream` | `reopened by` lists reading streams (`readings S from E …`), not evidence. | List the stream, or reopen with a rule: `on EVENT reopen D because NAME;` |
 | `event parameter must be NAME min NUMBER max NUMBER, NAME kind KIND, NAME in NAME..., or NAME id` | Every event parameter needs a type. | `event go x min 0 max 10;` |
 
