@@ -1724,6 +1724,83 @@ pub struct FunctionDef {
     pub name: String,
     pub parameters: Vec<String>,
     pub body: Expr,
+    /// Set only for the standard `min` and `max` of a session under Caveat
+    /// 2's defaults (spec/caveat-defaults-0.1.md): a call of the function
+    /// that a program writes outside a function body is marked as this
+    /// choice (`Node::ChosenCall`), and rests on the argument it returns, as
+    /// `lowest` and `highest` do (spec/caveat-choices-0.1.md). A call inside
+    /// a function body and a fold's reducer are not marked: their operands
+    /// are plain values, with no grounds to choose between.
+    pub choice: Option<Extremum>,
+}
+
+/// Which of its two arguments a call of a standard function returns, and so
+/// rests on, where it is read as a choice (`FunctionDef::choice`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Extremum {
+    /// `min(A, B)`: the smaller, as `lowest(A, B)` chooses.
+    Lowest,
+    /// `max(A, B)`: the larger, as `highest(A, B)` chooses.
+    Highest,
+}
+
+impl Extremum {
+    /// Whether the left argument is the one returned: the smaller for
+    /// `Lowest`, the larger for `Highest`, and never on a tie, where the
+    /// right one is. This is the test of the standard bodies,
+    /// `if(left < right, left, right)` and `if(left > right, left, right)`,
+    /// and of `lowest` and `highest`.
+    fn takes_left(self, left: f64, right: f64) -> bool {
+        match self {
+            Self::Lowest => left < right,
+            Self::Highest => left > right,
+        }
+    }
+
+    /// Whether `value`, what the call's body came to, is the argument
+    /// `takes_left` names, bit for bit. An evaluation that failed has no
+    /// value to compare.
+    fn returns(self, left: f64, right: f64, value: &Result<Value, EvalError>) -> bool {
+        let chosen = if self.takes_left(left, right) {
+            left
+        } else {
+            right
+        };
+        match value {
+            Ok(Value::Number(value)) => value.to_bits() == chosen.to_bits(),
+            Ok(_) => false,
+            Err(_) => true,
+        }
+    }
+}
+
+thread_local! {
+    /// Set when an expansion reads a call of a standard function as its
+    /// choice (`FunctionDef::choice`). The loader clears it before it expands
+    /// a program's expressions and takes it after them (`take_choice_read`),
+    /// which is how a session knows that Caveat 2's defaults read its program
+    /// otherwise than Caveat 1's do.
+    static CHOICE_READ: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether an expansion on this thread read a call as a choice since the
+/// last call of this function, which clears the answer.
+pub(crate) fn take_choice_read() -> bool {
+    CHOICE_READ.replace(false)
+}
+
+/// Caveat 2's defaults: a call of the standard `min` or `max` of
+/// `functions` that a program writes outside a function body rests on the
+/// argument it returns (`FunctionDef::choice`). Call it once the registry is
+/// validated: the function bodies are checked as they stand, and stay what
+/// every call evaluates.
+pub(crate) fn read_min_and_max_as_choices(functions: &mut BTreeMap<String, FunctionDef>) {
+    for (name, choice) in [("min", Extremum::Lowest), ("max", Extremum::Highest)] {
+        if let Some(definition) = functions.get_mut(name) {
+            debug_assert_eq!(definition.parameters.len(), 2);
+            definition.choice = Some(choice);
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1786,6 +1863,15 @@ enum Node {
     /// `highest(A, B)`: the larger of A and B (B on a tie). Both arguments are
     /// lineage; only the returned argument is grounds (spec/caveat-choices-0.1.md).
     Highest(Box<Expr>, Box<Expr>),
+    /// A call of the standard `min` or `max` as Caveat 2's defaults read it
+    /// (spec/caveat-defaults-0.1.md): the call as every release expands it,
+    /// an `ExpandedCall` of two arguments, whose grounds are those of the
+    /// argument it returns, as `lowest` and `highest` choose them. Only what
+    /// the value rests on differs from the call inside. Its value, its size
+    /// and depth, what it reads, what an evaluation charges for it and the
+    /// releases that read it are the call's, so the same programs load and
+    /// link the same way under either defaults.
+    ChosenCall(Extremum, Box<Expr>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1946,6 +2032,10 @@ impl Expr {
     /// Count retained AST nodes and owned string bytes after expansion. The
     /// shared source library uses this in addition to per-expression bounds.
     pub(crate) fn storage_usage(&self) -> (usize, usize) {
+        // The mark on a chosen call is no node: the call inside is counted.
+        if let Node::ChosenCall(_, call) = &self.node {
+            return call.storage_usage();
+        }
         let mut nodes = 1;
         let mut bytes = 0;
         let mut visit = |child: &Expr| {
@@ -2047,6 +2137,7 @@ impl Expr {
                 }
                 add(total, body.pre_d034_nodes(Some(&arg_sizes)))
             }
+            Node::ChosenCall(_, call) => call.pre_d034_nodes(frame),
             Node::Number(_)
             | Node::Threshold(..)
             | Node::Elapsed
@@ -2162,6 +2253,8 @@ impl Expr {
             Node::ExpandedCall(arguments, body) => {
                 any(arguments) || body.has_form_after_rc11_inner(only_if)
             }
+            // The call every release reads, whatever its value rests on.
+            Node::ChosenCall(_, call) => call.has_form_after_rc11_inner(only_if),
             Node::ExpandedFold(_, initial, body) => {
                 initial.has_form_after_rc11_inner(only_if)
                     || body.has_form_after_rc11_inner(only_if)
@@ -2245,6 +2338,8 @@ impl Expr {
                 .max(no.first_release()),
             Node::Function(_, arguments) | Node::UserCall(_, arguments) => all(arguments),
             Node::ExpandedCall(arguments, body) => all(arguments).max(body.first_release()),
+            // The call every release reads, whatever its value rests on.
+            Node::ChosenCall(_, call) => call.first_release(),
             Node::ExpandedFold(_, initial, body) => {
                 initial.first_release().max(body.first_release())
             }
@@ -2285,6 +2380,7 @@ impl Expr {
                 condition.writes_only_if() || yes.writes_only_if() || no.writes_only_if()
             }
             Node::ExpandedCall(arguments, body) => any(arguments) || body.writes_only_if(),
+            Node::ChosenCall(_, call) => call.writes_only_if(),
             Node::ExpandedFold(_, initial, body) => {
                 initial.writes_only_if() || body.writes_only_if()
             }
@@ -2397,6 +2493,7 @@ impl Expr {
                 }
                 body.collect_reads(reads);
             }
+            Node::ChosenCall(_, call) => call.collect_reads(reads),
         }
     }
 
@@ -2478,6 +2575,7 @@ impl Expr {
                 }
                 body.collect_sources(sources);
             }
+            Node::ChosenCall(_, call) => call.collect_sources(sources),
         }
     }
 
@@ -2582,6 +2680,7 @@ impl Expr {
                 }
                 body.collect_carried(carried);
             }
+            Node::ChosenCall(_, call) => call.collect_carried(carried),
         }
     }
 
@@ -2687,6 +2786,7 @@ impl Expr {
                 }
                 body.collect_grounded(grounded);
             }
+            Node::ChosenCall(_, call) => call.collect_grounded(grounded),
         }
     }
 
@@ -2777,6 +2877,7 @@ impl Expr {
                 }
                 body.collect_record_reads(records);
             }
+            Node::ChosenCall(_, call) => call.collect_record_reads(records),
         }
     }
 
@@ -2855,6 +2956,7 @@ impl Expr {
                 }
                 body.collect_histories(histories);
             }
+            Node::ChosenCall(_, call) => call.collect_histories(histories),
         }
     }
 
@@ -2946,6 +3048,7 @@ impl Expr {
                 }
                 body.collect_withdrawal_reads(tested, bases);
             }
+            Node::ChosenCall(_, call) => call.collect_withdrawal_reads(tested, bases),
         }
     }
 
@@ -3132,6 +3235,7 @@ impl Expr {
                 arguments.iter().for_each(&mut visit);
                 visit(body);
             }
+            Node::ChosenCall(_, call) => visit(call),
             Node::Fold(_, initial, _) => visit(initial),
             Node::ExpandedFold(_, initial, body) => {
                 visit(initial);
@@ -3270,6 +3374,7 @@ impl Expr {
                     .collect(),
                 child(body),
             ),
+            Node::ChosenCall(choice, call) => Node::ChosenCall(*choice, child(call)),
         };
         Expr {
             node,
@@ -3376,6 +3481,7 @@ impl Expr {
                 .iter()
                 .chain(std::iter::once(body.as_ref()))
                 .collect(),
+            Node::ChosenCall(_, call) => vec![call.as_ref()],
         }
     }
 
@@ -3460,6 +3566,7 @@ impl Expr {
             Node::Function(_, arguments) => arguments.iter().any(child),
             Node::UserCall(name, arguments) => name.contains(word) || arguments.iter().any(child),
             Node::ExpandedCall(arguments, body) => arguments.iter().any(child) || child(body),
+            Node::ChosenCall(_, call) => child(call),
         }
     }
 
@@ -3522,6 +3629,7 @@ impl Expr {
                 }
                 body.collect_caveat_reads(examined, extras);
             }
+            Node::ChosenCall(_, call) => call.collect_caveat_reads(examined, extras),
             Node::Number(_)
             | Node::Threshold(..)
             | Node::Elapsed
@@ -3576,6 +3684,7 @@ impl Expr {
                 }
                 body.qualified_unconditionally(evidence);
             }
+            Node::ChosenCall(_, call) => call.qualified_unconditionally(evidence),
             Node::Fold(_, initial, _) | Node::ExpandedFold(_, initial, _) => {
                 initial.qualified_unconditionally(evidence)
             }
@@ -3625,6 +3734,8 @@ impl Expr {
                     .max(body.depth)
                     + 1
             }
+            // The mark on a chosen call is no level of nesting.
+            Node::ChosenCall(_, call) => call.depth,
             _ => 1,
         };
         if depth > MAX_NESTING {
@@ -3877,6 +3988,9 @@ impl Expr {
                     Node::Function(Function::Text | Function::IdText, _) => Ok(ValueType::Text),
                     _ => Ok(ValueType::Number),
                 }
+            }
+            Node::ChosenCall(_, call) => {
+                call.validate_calls(numeric, predicate, user_call, functions)
             }
         }
     }
@@ -4361,6 +4475,9 @@ impl Expr {
                 let highest = matches!(&self.node, Node::Highest(..));
                 Self::evaluate_extremum_host(left, right, highest, host, provenance, remaining)
             }
+            Node::ChosenCall(choice, call) => {
+                Self::evaluate_chosen_host(*choice, call, host, provenance, remaining)
+            }
             Node::UserCall(name, _) => {
                 Err(format!("source function {name} must be expanded before evaluation").into())
             }
@@ -4764,6 +4881,15 @@ impl Expr {
                     remaining,
                 )
             }
+            Node::ChosenCall(choice, call) => Self::evaluate_chosen_both(
+                *choice,
+                call,
+                quiet_grounds,
+                host,
+                lineage,
+                grounds,
+                remaining,
+            ),
             Node::UserCall(name, _) => {
                 Err(format!("source function {name} must be expanded before evaluation").into())
             }
@@ -4942,6 +5068,52 @@ impl Expr {
         }))
     }
 
+    /// A call of the standard `min` or `max` under Caveat 2's defaults
+    /// (`Node::ChosenCall`), evaluated as the call inside is: each argument,
+    /// then the body, so its value and what it charges are the call's. Where
+    /// grounds are computed, only what the argument it returns read is kept,
+    /// as `evaluate_extremum_host` keeps it; a lineage keeps both.
+    #[inline(never)]
+    fn evaluate_chosen_host<H: EvalHost>(
+        choice: Extremum,
+        call: &Expr,
+        host: &H,
+        provenance: &RefCell<Provenance>,
+        remaining: &Budget,
+    ) -> Result<Value, EvalError> {
+        let (left, right, body) = call.chosen_call()?;
+        let (a, b) = if !remaining.quiet_conditions || remaining.quiet.get() {
+            let a = left
+                .evaluate_values_host(host, provenance, remaining)?
+                .number()?;
+            let b = right
+                .evaluate_values_host(host, provenance, remaining)?
+                .number()?;
+            (a, b)
+        } else {
+            let left_grounds = RefCell::new(Provenance::default());
+            let right_grounds = RefCell::new(Provenance::default());
+            let a = left
+                .evaluate_values_host(host, &left_grounds, remaining)?
+                .number()?;
+            let b = right
+                .evaluate_values_host(host, &right_grounds, remaining)?
+                .number()?;
+            let chosen = if choice.takes_left(a, b) {
+                left_grounds.into_inner()
+            } else {
+                right_grounds.into_inner()
+            };
+            read_into(provenance, chosen)?;
+            (a, b)
+        };
+        remaining.frames.borrow_mut().push(vec![a, b]);
+        let value = body.evaluate_values_host(host, provenance, remaining);
+        remaining.frames.borrow_mut().pop();
+        debug_assert!(choice.returns(a, b, &value));
+        value
+    }
+
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
     fn evaluate_extremum_both<H: DualEvalHost>(
@@ -4984,6 +5156,62 @@ impl Expr {
         } else {
             b
         }))
+    }
+
+    /// As `evaluate_chosen_host`, with lineage and grounds in one traversal.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn evaluate_chosen_both<H: DualEvalHost>(
+        choice: Extremum,
+        call: &Expr,
+        quiet_grounds: bool,
+        host: &H,
+        lineage: &mut Provenance,
+        grounds: &mut Provenance,
+        remaining: &Budget,
+    ) -> Result<Value, EvalError> {
+        let (left, right, body) = call.chosen_call()?;
+        let (a, b) = if quiet_grounds {
+            let a = left
+                .evaluate_both_values(host, lineage, grounds, remaining)?
+                .number()?;
+            let b = right
+                .evaluate_both_values(host, lineage, grounds, remaining)?
+                .number()?;
+            (a, b)
+        } else {
+            let mut left_grounds = Provenance::default();
+            let mut right_grounds = Provenance::default();
+            let a = left
+                .evaluate_both_values(host, lineage, &mut left_grounds, remaining)?
+                .number()?;
+            let b = right
+                .evaluate_both_values(host, lineage, &mut right_grounds, remaining)?
+                .number()?;
+            let chosen = if choice.takes_left(a, b) {
+                left_grounds
+            } else {
+                right_grounds
+            };
+            keep_both(lineage, grounds, false, Provenance::default(), chosen)?;
+            (a, b)
+        };
+        remaining.frames.borrow_mut().push(vec![a, b]);
+        let value = body.evaluate_both_values(host, lineage, grounds, remaining);
+        remaining.frames.borrow_mut().pop();
+        debug_assert!(choice.returns(a, b, &value));
+        value
+    }
+
+    /// The two arguments and the body of the call a `Node::ChosenCall`
+    /// marks: `self` is that call.
+    fn chosen_call(&self) -> Result<(&Expr, &Expr, &Expr), EvalError> {
+        if let Node::ExpandedCall(arguments, body) = &self.node {
+            if let [left, right] = arguments.as_slice() {
+                return Ok((left, right, body));
+            }
+        }
+        Err("a chosen call marks a call of two arguments".into())
     }
 }
 
@@ -6189,6 +6417,7 @@ fn collect_calls(
             }
             collect_calls(body, functions, calls, last)?;
         }
+        Node::ChosenCall(_, call) => collect_calls(call, functions, calls, last)?,
         _ => {}
     }
     Ok(())
@@ -6292,6 +6521,9 @@ struct Expander<'a> {
     defines: &'a BTreeMap<String, Expr>,
     active: Vec<String>,
     remaining: usize,
+    /// The next call walked is a fold applying its reducer, not a call the
+    /// program wrote: it is never read as a choice (`FunctionDef::choice`).
+    applying: bool,
 }
 
 impl Expander<'_> {
@@ -6410,11 +6642,10 @@ impl Expander<'_> {
                         Expr::new(Node::Variable(FOLD_VALUE.into()))?,
                     ],
                 ))?;
-                Node::ExpandedFold(
-                    name.clone(),
-                    Box::new(initial),
-                    Box::new(self.walk(&call, None)?),
-                )
+                self.applying = true;
+                let body = self.walk(&call, None);
+                self.applying = false;
+                Node::ExpandedFold(name.clone(), Box::new(initial), Box::new(body?))
             }
             Node::ExpandedFold(name, initial, body) => {
                 if parameters.is_some() {
@@ -6509,6 +6740,14 @@ impl Expander<'_> {
                     .collect::<Result<_, _>>()?,
                 Box::new(self.walk(body, parameters)?),
             ),
+            // Already read as a choice. The mark stays on the call and is no
+            // node of the expansion.
+            Node::ChosenCall(choice, call) => {
+                return Expr::new(Node::ChosenCall(
+                    *choice,
+                    Box::new(self.walk(call, parameters)?),
+                ));
+            }
             // `carries_any(…)` is the predicate unless the program defines a
             // source function of that name, whose calls keep their 1.3
             // meaning (docs/COMPATIBILITY.md).
@@ -6524,6 +6763,7 @@ impl Expander<'_> {
                 if name == "elapsed" {
                     return Err("elapsed() requires no arguments".into());
                 }
+                let applied = std::mem::take(&mut self.applying);
                 let functions = self.functions;
                 let definition = functions
                     .get(name)
@@ -6552,7 +6792,22 @@ impl Expander<'_> {
                 self.active.push(name.clone());
                 let body = self.walk(&definition.body, Some(&bindings));
                 self.active.pop();
-                Node::ExpandedCall(arguments, Box::new(body?))
+                let call = Node::ExpandedCall(arguments, Box::new(body?));
+                // Under Caveat 2's defaults a call of the standard `min` or
+                // `max` that the program writes outside a function body
+                // rests on the argument it returns (`FunctionDef::choice`):
+                // there the operands can read evidence, so there is a choice
+                // of grounds to make. The call is built as ever and only
+                // marked, and the mark is no node of the expansion, so the
+                // expansion limit falls where it does under Caveat 1's.
+                let choice = definition.choice.filter(|_| {
+                    parameters.is_none() && !applied && definition.parameters.len() == 2
+                });
+                if let Some(choice) = choice {
+                    CHOICE_READ.set(true);
+                    return Expr::new(Node::ChosenCall(choice, Box::new(self.build(call)?)));
+                }
+                call
             }
         };
         self.build(node)
@@ -6583,6 +6838,7 @@ pub fn expand_with(
         defines,
         active: Vec::new(),
         remaining: MAX_EXPANDED_NODES,
+        applying: false,
     }
     .walk(expression, None)
 }
@@ -6618,6 +6874,7 @@ mod tests {
                             .map(|parameter| (*parameter).into())
                             .collect(),
                         body: parse_unresolved(body).unwrap(),
+                        choice: None,
                     },
                 )
             })
@@ -7743,6 +8000,7 @@ mod tests {
                     name,
                     parameters: Vec::new(),
                     body: parse("1").unwrap(),
+                    choice: None,
                 },
             );
         }
@@ -7753,6 +8011,7 @@ mod tests {
                 name: "excess".into(),
                 parameters: Vec::new(),
                 body: parse("1").unwrap(),
+                choice: None,
             },
         );
         assert!(validate_functions(&functions)
@@ -7772,6 +8031,7 @@ mod tests {
                     parameters: vec!["x".into()],
                     body: parse_unresolved(&format!("f{}(x)+f{}(x)", index - 1, index - 1))
                         .unwrap(),
+                    choice: None,
                 },
             );
         }
@@ -7791,6 +8051,7 @@ mod tests {
                     name,
                     parameters: vec!["x".into()],
                     body: parse_unresolved(&format!("f{}(x)", index - 1)).unwrap(),
+                    choice: None,
                 },
             );
         }
@@ -8299,5 +8560,356 @@ mod tests {
         let deep_expanded = expand(&parse_unresolved(&deep).unwrap(), &spread).unwrap();
         assert_eq!(deep_expanded.pre_d034_nodes(None), MAX_EXPANDED_NODES + 1);
         assert!(deep_expanded.exceeds_pre_d034_expansion());
+    }
+
+    /// The standard library as a session under each defaults holds it: as it
+    /// is, and with `min` and `max` read as choices (Caveat 2's).
+    fn standard_under_each_defaults() -> [BTreeMap<String, FunctionDef>; 2] {
+        let plain = crate::reactive::prelude_functions().unwrap();
+        let mut chosen = plain.clone();
+        read_min_and_max_as_choices(&mut chosen);
+        [plain, chosen]
+    }
+
+    /// How many calls an expanded expression holds marked as choices.
+    fn chosen_calls(expression: &Expr) -> usize {
+        usize::from(matches!(expression.node, Node::ChosenCall(..)))
+            + expression
+                .children()
+                .into_iter()
+                .map(chosen_calls)
+                .sum::<usize>()
+    }
+
+    /// Under Caveat 2's defaults a `min` or `max` that a program calls
+    /// outside a function body is marked as a choice, and the mark changes
+    /// nothing a loader or a release bound asks of the expression: its size,
+    /// its depth, its type, what it reads and which releases read it are the
+    /// call's. A call inside a function body and a fold's reducer are not
+    /// marked.
+    #[test]
+    fn a_chosen_call_is_the_call_in_all_that_is_asked_before_it_is_evaluated() {
+        let [plain, chosen] = standard_under_each_defaults();
+        take_choice_read();
+        for (source, marks) in [
+            ("min(a, b)", 1),
+            ("max(a, min(b, 3))", 2),
+            // 2,913 nodes as releases before 1.5.0 expanded it.
+            ("min(a, min(b, min(c, min(d, min(e, min(f, g))))))", 6),
+            // More than those releases expanded.
+            (
+                "min(a, min(b, min(c, min(d, min(e, min(f, min(g, h)))))))",
+                7,
+            ),
+            // `clamp` and `abs` call `min` and `max` in their own bodies.
+            ("clamp(max(a, b), 0, min(c, 10)) + abs(min(a, -b))", 3),
+            (
+                "min(qualified(a, e, risk), latest(h)) + fold_history(h, max(a, limit), max)",
+                2,
+            ),
+            (r#"if(min(a, b) < 2, time_text(max(0, a - b)), "none")"#, 2),
+            ("clamp(a, 0, 10) + abs(b) + fold_history(h, 0, min)", 0),
+        ] {
+            let written = parse_unresolved(source).unwrap();
+            let call = expand(&written, &plain).unwrap();
+            assert!(!take_choice_read(), "{source}");
+            assert_eq!(chosen_calls(&call), 0, "{source}");
+            let marked = expand(&written, &chosen).unwrap();
+            assert_eq!(take_choice_read(), marks > 0, "{source}");
+            assert_eq!(chosen_calls(&marked), marks, "{source}");
+            assert_eq!(marked == call, marks == 0, "{source}");
+
+            assert_eq!(marked.depth, call.depth, "{source}");
+            assert_eq!(marked.storage_usage(), call.storage_usage(), "{source}");
+            assert_eq!(
+                marked.pre_d034_nodes(None),
+                call.pre_d034_nodes(None),
+                "{source}"
+            );
+            assert_eq!(marked.first_release(), call.first_release(), "{source}");
+            assert_eq!(marked.first_release(), Release::Before1_1, "{source}");
+            for only_if in [false, true] {
+                assert_eq!(
+                    marked.has_form_after_rc11(only_if),
+                    call.has_form_after_rc11(only_if),
+                    "{source}"
+                );
+            }
+            assert_eq!(marked.writes_only_if(), call.writes_only_if(), "{source}");
+            let numeric: HashSet<String> = ["a", "b", "c", "d", "e", "f", "g", "h", "limit"]
+                .into_iter()
+                .map(String::from)
+                .collect();
+            let checked = |expression: &Expr| expression.validate(&numeric, &|_, _| Ok(()));
+            assert_eq!(checked(&marked), checked(&call), "{source}");
+            assert!(checked(&marked).is_ok(), "{source}");
+
+            let reads = |expression: &Expr| {
+                let mut reads = Reads::default();
+                expression.collect_reads(&mut reads);
+                reads
+            };
+            assert_eq!(reads(&marked), reads(&call), "{source}");
+            let carried = |expression: &Expr| {
+                let mut carried = Carried::default();
+                expression.collect_carried(&mut carried);
+                carried
+            };
+            assert_eq!(carried(&marked), carried(&call), "{source}");
+            let grounded = |expression: &Expr| {
+                let mut grounded = Grounded::default();
+                expression.collect_grounded(&mut grounded);
+                grounded
+            };
+            assert_eq!(grounded(&marked), grounded(&call), "{source}");
+            let names = |collect: &dyn Fn(&Expr, &mut BTreeSet<String>)| {
+                let (mut of_marked, mut of_call) = (BTreeSet::new(), BTreeSet::new());
+                collect(&marked, &mut of_marked);
+                collect(&call, &mut of_call);
+                assert_eq!(of_marked, of_call, "{source}");
+            };
+            names(&|expression, names| expression.collect_sources(names));
+            names(&|expression, names| expression.collect_histories(names));
+            names(&|expression, names| expression.qualified_unconditionally(names));
+            names(&|expression, names| {
+                let mut reads = BTreeSet::new();
+                expression.collect_unguarded_reads(&BTreeSet::new(), &mut reads);
+                names.extend(reads);
+            });
+            names(&|expression, names| {
+                let mut records = BTreeSet::new();
+                expression.collect_record_reads(&mut records);
+                names.extend(
+                    records
+                        .into_iter()
+                        .map(|(kind, name)| format!("{kind} {name}")),
+                );
+            });
+            names(&|expression, names| {
+                let (mut tested, mut bases) = (BTreeSet::new(), BTreeSet::new());
+                expression.collect_withdrawal_reads(&mut tested, &mut bases);
+                names.extend(tested.into_iter().map(|name| format!("tested {name}")));
+                names.extend(bases.into_iter().map(|name| format!("basis {name}")));
+            });
+            names(&|expression, names| {
+                let (mut examined, mut extras) = (BTreeSet::new(), BTreeSet::new());
+                expression.collect_caveat_reads(&mut examined, &mut extras);
+                names.extend(examined);
+                names.extend(
+                    extras
+                        .into_iter()
+                        .map(|(caveat, evidence)| format!("{caveat} {evidence}")),
+                );
+            });
+            for word in ["a", "risk", "h", "nothing"] {
+                assert_eq!(marked.mentions(word), call.mentions(word), "{source}");
+            }
+
+            // Renamed for a procedure's call and expanded again, a chosen
+            // call stays one, at the size it was.
+            let renames: HashMap<String, String> =
+                [("a".to_string(), "z".to_string())].into_iter().collect();
+            let renamed = marked.rename_symbols(&renames);
+            assert_eq!(chosen_calls(&renamed), marks, "{source}");
+            assert_eq!(renamed.mentions("z"), marked.mentions("a"), "{source}");
+            let again = expand(&marked, &chosen).unwrap();
+            take_choice_read();
+            assert_eq!(again, marked, "{source}");
+        }
+    }
+
+    /// The expansion limit falls at the same size under either defaults: a
+    /// chosen call is built node for node as the call is, and its mark is no
+    /// node.
+    #[test]
+    fn a_chosen_call_expands_to_the_size_of_the_call() {
+        fn balanced(leaves: usize) -> String {
+            if leaves == 1 {
+                "x".into()
+            } else {
+                format!(
+                    "({} + {})",
+                    balanced(leaves / 2),
+                    balanced(leaves - leaves / 2)
+                )
+            }
+        }
+        let [mut plain, mut chosen] = standard_under_each_defaults();
+        for functions in [&mut plain, &mut chosen] {
+            for (name, leaves) in [("wide", 100), ("pad", 51)] {
+                functions.insert(
+                    name.into(),
+                    FunctionDef {
+                        name: name.into(),
+                        parameters: vec!["x".into()],
+                        body: parse_unresolved(&balanced(leaves)).unwrap(),
+                        choice: None,
+                    },
+                );
+            }
+            validate_functions(functions).unwrap();
+        }
+        // Nineteen `wide(min(a, b))`, each 1 + 8 + 199 nodes, their sum with
+        // `pad(a)`, 1 + 1 + 101 nodes, and the nineteen additions: 4,093.
+        let sum = format!("{}pad(a)", "wide(min(a, b)) + ".repeat(19));
+        let mut limit = None;
+        for negations in 0..=8 {
+            let source = format!("{}({sum}){}", "-(".repeat(negations), ")".repeat(negations));
+            let written = parse_unresolved(&source).unwrap();
+            let call = expand(&written, &plain);
+            let marked = expand(&written, &chosen);
+            assert_eq!(call.is_ok(), marked.is_ok(), "{negations} negations");
+            match (&call, &marked) {
+                (Ok(call), Ok(marked)) => {
+                    assert_eq!(chosen_calls(marked), 19);
+                    assert_eq!(call.storage_usage(), marked.storage_usage());
+                    assert_eq!(call.storage_usage().0, 4_093 + negations);
+                }
+                (Err(call), Err(marked)) => {
+                    assert_eq!(call, marked);
+                    assert!(call.contains("expansion limit"), "{call}");
+                    limit.get_or_insert(negations);
+                }
+                _ => unreachable!(),
+            }
+        }
+        take_choice_read();
+        assert_eq!(limit, Some(4), "4,093 + 3 = 4,096 nodes still expand");
+    }
+
+    /// A chosen call comes to the call's value and charges an evaluation
+    /// what the call charges. Its lineage is the call's: both arguments.
+    /// Its grounds are those of the argument it returns, the second on a
+    /// tie, where the call's are both arguments'.
+    #[test]
+    fn a_chosen_call_rests_on_the_argument_it_returns_and_costs_what_the_call_costs() {
+        let [plain, chosen] = standard_under_each_defaults();
+        let numbers = |name: &str| -> Result<Option<Tracked<f64>>, EvalError> {
+            let (value, evidence) = match name {
+                "one" => (1.0, "e_one"),
+                "two" => (2.0, "e_two"),
+                "uno" => (1.0, "e_uno"),
+                "flag" => (1.0, "e_flag"),
+                _ => return Ok(None),
+            };
+            Tracked::new(value, provenance(&[evidence], &[])).map(Some)
+        };
+        let predicate = |_: &str, _: &str| -> Result<Tracked<bool>, EvalError> {
+            Err("no predicate is asked".into())
+        };
+        let qualify = |evidence: &str, caveats: &[String]| -> Result<Provenance, EvalError> {
+            Provenance::from_names([evidence.to_string()], caveats.iter().cloned())
+        };
+        let history = |_: &str, _: HistoryRead| -> Result<Tracked<f64>, EvalError> {
+            Err("no history is read".into())
+        };
+        let identifiers = |_: f64| -> Result<String, String> { Err("no identifier".into()) };
+        let host = ClosureHost {
+            numbers: &numbers,
+            predicate: &predicate,
+            qualify: &qualify,
+            history: &history,
+            identifiers: &identifiers,
+        };
+        // The nodes an evaluation visits: the least budget it succeeds on.
+        let cost = |expression: &Expr, grounds: bool| {
+            (1..=64)
+                .find(|budget| {
+                    expression
+                        .evaluate_with_host(&host, grounds, MAX_EVALUATED_NODES - budget)
+                        .is_ok()
+                })
+                .expect("the expression visits at most 64 nodes")
+        };
+        let rests = |evidence: &[&str]| provenance(evidence, &[]);
+        for (source, value, lineage, call_grounds, chosen_grounds) in [
+            (
+                "min(one, two)",
+                1.0,
+                rests(&["e_one", "e_two"]),
+                rests(&["e_one", "e_two"]),
+                rests(&["e_one"]),
+            ),
+            (
+                "max(one, two)",
+                2.0,
+                rests(&["e_one", "e_two"]),
+                rests(&["e_one", "e_two"]),
+                rests(&["e_two"]),
+            ),
+            // A tie returns the second argument.
+            (
+                "min(one, uno)",
+                1.0,
+                rests(&["e_one", "e_uno"]),
+                rests(&["e_one", "e_uno"]),
+                rests(&["e_uno"]),
+            ),
+            (
+                "max(uno, one)",
+                1.0,
+                rests(&["e_one", "e_uno"]),
+                rests(&["e_one", "e_uno"]),
+                rests(&["e_one"]),
+            ),
+            // The inner choices are made first: the outer one returns what
+            // one of them returned.
+            (
+                "max(min(one, two), min(two, uno)) + 0",
+                1.0,
+                rests(&["e_one", "e_two", "e_uno"]),
+                rests(&["e_one", "e_two", "e_uno"]),
+                rests(&["e_uno"]),
+            ),
+            // The caveat of the argument that is not returned stays in the
+            // lineage and leaves the grounds.
+            (
+                "min(qualified(two, e_note, risk), one)",
+                1.0,
+                provenance(&["e_note", "e_one", "e_two"], &["risk"]),
+                provenance(&["e_note", "e_one", "e_two"], &["risk"]),
+                rests(&["e_one"]),
+            ),
+            (
+                "max(qualified(two, e_note, risk), one)",
+                2.0,
+                provenance(&["e_note", "e_one", "e_two"], &["risk"]),
+                provenance(&["e_note", "e_one", "e_two"], &["risk"]),
+                provenance(&["e_note", "e_two"], &["risk"]),
+            ),
+            // Inside a function's body the call has plain numbers to choose
+            // between, and every argument of the function is its grounds.
+            (
+                "clamp(one, two, two)",
+                2.0,
+                rests(&["e_one", "e_two"]),
+                rests(&["e_one", "e_two"]),
+                rests(&["e_one", "e_two"]),
+            ),
+            // A condition that only chooses is no grounds under either.
+            (
+                "only_if(min(flag, two) > 0, max(one, two))",
+                2.0,
+                rests(&["e_flag", "e_one", "e_two"]),
+                rests(&["e_one", "e_two"]),
+                rests(&["e_two"]),
+            ),
+        ] {
+            let written = parse_unresolved(source).unwrap();
+            let call = expand(&written, &plain).unwrap();
+            let marked = expand(&written, &chosen).unwrap();
+            take_choice_read();
+            for (expression, grounds) in [(&call, &call_grounds), (&marked, &chosen_grounds)] {
+                let read = expression.evaluate_with_host(&host, false, 0).unwrap();
+                assert_eq!(read.value, Value::Number(value), "{source}");
+                assert_eq!(read.provenance, lineage, "{source}");
+                let rested = expression.evaluate_with_host(&host, true, 0).unwrap();
+                assert_eq!(rested.value, Value::Number(value), "{source}");
+                assert_eq!(&rested.provenance, grounds, "{source}");
+            }
+            for grounds in [false, true] {
+                assert_eq!(cost(&marked, grounds), cost(&call, grounds), "{source}");
+            }
+        }
     }
 }

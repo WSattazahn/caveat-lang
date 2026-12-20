@@ -4,8 +4,9 @@
 
 The [2.0 candidates](../docs/2.0-CANDIDATES.md) are changes to what a program
 means where it does not say: how an event's work is counted, what an
-irreversible commit reads. Each shipped in 1.x as a line a program opts into.
-2.0 makes them the default, all at once.
+irreversible commit reads, what a `min` or a `max` rests on. Each shipped in
+1.x as a line or a form a program opts into. 2.0 makes them the default, all
+at once.
 
 A default cannot simply change under a session that already exists. A save
 holds what a session decided, and the session decided it reading the program
@@ -19,10 +20,12 @@ when it is opened, and keeps them through every save and restore.
 | --- | --- | --- |
 | A top-level rule the payload routes elsewhere ([Routed Work 0.1](caveat-routed-work-0.1.md)) | counts its work, unless the program declares `work skips other routes;` | costs no work |
 | A commit of an irreversible series ([Strict Irreversible 0.1](caveat-strict-irreversible-0.1.md)) | reads its grounds, and its whole lineage only where the series is declared `strict` | reads its whole lineage |
+| A call of `min` or `max` ([Choices 0.1](caveat-choices-0.1.md)) | rests on both arguments | rests on the argument it returns, as `lowest` and `highest` do |
 
-Under Caveat 2's defaults both opt-ins still load, and say what is already
+Under Caveat 2's defaults each opt-in still loads, and says what is already
 so: a program with `work skips other routes;` or `irreversible strict` gives
-the same outcomes under either defaults.
+the same outcomes under either defaults, and `lowest` and `highest` rest on
+what they rest on today.
 
 Under Caveat 2's defaults a program that does not declare
 `work skips other routes;` is counted exactly as the same program with the
@@ -32,6 +35,29 @@ program by its routes before, so there is no earlier reading of them to
 continue. A program that does declare the statement is counted alike under
 either defaults, and keeps its [route reading](caveat-save-0.1.md#route-reading)
 under both.
+
+### `min` and `max`
+
+Under Caveat 2's defaults `min(A, B)` rests on what `lowest(A, B)` rests on,
+and `max(A, B)` on what `highest(A, B)` rests on
+([Choices 0.1](caveat-choices-0.1.md#meaning)): the argument it returns,
+which is B on a tie. Both arguments stay in its lineage.
+
+Nothing else about the call changes. Its value is the same number, bit for
+bit. It is still a call of the standard function, at the size every release
+expands it to, so the same programs load, under the same
+[limits](../docs/LIMITS.md); an evaluation counts the same nodes for it; and
+the same releases could have loaded the program, so a bundle links as it did.
+A program's own `fn lowest` or `fn highest` has no part in it.
+
+As with `lowest`, there is a choice to make only where the arguments read
+evidence. Inside a function body they are the function's parameters, and
+what a function's arguments rest on is taken whole where the function is
+called ([Choices 0.1](caveat-choices-0.1.md#calling-through-a-source-function)).
+So `clamp`, which calls both, rests on all three of its arguments under
+either defaults, and so does a program's own function around `min`. A fold
+keeps every record it reads whatever its reducer returns, so
+`fold_history(H, 0, max)` rests on every record under either defaults.
 
 A session's defaults decide nothing else. Its outcomes, views, explanations,
 interface and snapshot do not name them.
@@ -46,7 +72,8 @@ interface and snapshot do not name them.
 
 So a save that a 1.x release wrote goes on, under any later runtime, as that
 release read its program: its later events are counted as 1.x counted them,
-and its irreversible commits read what they read in 1.x. A replay save's
+its irreversible commits read what they read in 1.x, and its `min` and `max`
+rest on both arguments. A replay save's
 events are sent again under the same defaults they were first accepted
 under, so one is never refused for work 1.x did not count against it or for a
 caveat 1.x did not ask about.
@@ -81,19 +108,24 @@ origin, and every other restore check still applies.
 
 ## Affected programs
 
-A program is **affected** when either holds:
+A program is **affected** when any of these holds:
 
 1. it does not declare `work skips other routes;`, and some top-level rule
    has a route of at least one term
    ([Routed Work 0.1](caveat-routed-work-0.1.md#routes));
-2. it declares an irreversible series without `strict`.
+2. it declares an irreversible series without `strict`;
+3. it calls `min` or `max` outside a function body: in a rule, a procedure,
+   a binding, a define or a state's first value, a call inside another
+   call's arguments included. Naming one as a fold's reducer is no call.
 
-Both are read from the program when it loads. They mark more programs than
+Each is read from the program when it loads. They mark more programs than
 ever differ: a program with a route differs only once an event reaches the
-work limit, and one with a plain irreversible series only once a commit of it
-passes a gate that rests on a caveat of consequence `material` or worse. A
-program that is not affected has the same outcomes, views and saves, to the
-byte, under either defaults.
+work limit, one with a plain irreversible series only once a commit of it
+passes a gate that rests on a caveat of consequence `material` or worse, and
+one that calls `min` or `max` only where the argument that is not returned
+brings evidence or a caveat that reaches the value no other way. A program
+that is not affected has the same outcomes, views and saves, to the byte,
+under either defaults.
 
 Once 2.0.0 is released, a later release may show that fewer programs are
 affected, and stop marking those; it never marks more. A program that was
@@ -115,6 +147,16 @@ From the same state, under Caveat 2's defaults instead of Caveat 1's:
   beyond its grounds, carries a caveat of consequence `material`, `high` or
   `catastrophic` that its `retaining` clause does not name, with the message
   Strict Irreversible 0.1 gives.
+- **`min` and `max`.** What [Choices 0.1](caveat-choices-0.1.md#meaning) says
+  of writing `lowest` for `min`, without the change of source identity. The
+  evidence and the caveats of the argument that is not returned leave the
+  grounds of the call's value, and of everything that rests on it, unless
+  they reach it another way. So everything that depends on grounds can
+  differ: `rests_on_withdrawn`, `in_basis`, `has_caveat`, the pins that keep
+  a ground's record, the undo list, the caveats a decision carries and the
+  grounds a view, an explanation and a save list. No value differs until a
+  rule reads one of those. The lineage keeps both arguments, so a commit
+  that reads its whole lineage still asks about a caveat on either.
 
 Once one event's outcome differs, the two sessions' states may differ, and so
 may the outcomes of the events after it. No refusal code is new, and none is
@@ -160,11 +202,21 @@ Caveat 1's defaults, counting and deciding otherwise than it has so far.
    where it mattered could not be added later.
 6. **1.x refuses the marker.** A 1.x release that read it would have to
    promise Caveat 2's behavior before 2.0 fixes it.
+7. **`min` and `max` change, and `if` does not** (owner decision,
+   2026-12-20). A `min` or a `max` picks one of its arguments, and what it
+   only compared is no reason for the value it returns. An `if` is how a
+   program writes a condition, and the condition is often the reason: when
+   the evidence behind it is withdrawn, what was decided on it should still
+   be flagged. 105 of the repository's 233 programs use `if`, so changing it
+   would have changed far more than the finding behind
+   [candidate 2](../docs/2.0-CANDIDATES.md) asked for. A program that wants
+   a condition as lineage only writes `choose`.
 
 ## Not in this profile
 
-- **`min`, `max` and `if`** ([candidate 2](../docs/2.0-CANDIDATES.md)). What
-  they rest on in 2.0 is not decided yet. It will be a row of the table above.
+- **`if`** ([candidate 2](../docs/2.0-CANDIDATES.md) named it beside `min`
+  and `max`). An `if` is as it is today under either defaults: what its
+  condition reads is grounds ([question 7](#questions-settled)).
 - **The kit's reused view** (candidate 4). It is what `dispatchView` returns
   to its host, not how a session reads its program, so it is the kit's
   default and no save names it.
@@ -188,6 +240,13 @@ Caveat 1's defaults, counting and deciding otherwise than it has so far.
   every irreversible series under them; the program cache keeps a program
   loaded under each apart; `load_for_restore` takes the defaults from the
   save's marker and refuses later ones than the runtime continues.
+- `runtime/src/reactive_expr.rs`: under Caveat 2's defaults the loader marks
+  the standard `min` and `max` (`read_min_and_max_as_choices`), and the
+  expansion marks each call of one outside a function body
+  (`Node::ChosenCall`). A marked call is the call in everything but its
+  grounds: it is built, sized, checked and charged as the call, and says of
+  the releases that read it what the call says. An evaluation keeps, as
+  grounds, only what the argument it returns read.
 - `runtime/src/reactive_save.rs`, `runtime/src/reactive_replay_save.rs`: the
   `defaults` field of the three formats, written by `saved_defaults`.
 - `runtime/src/reactive_releases.rs`: a bundle's readings load under the
@@ -197,9 +256,19 @@ Caveat 1's defaults, counting and deciding otherwise than it has so far.
   session keeps its defaults, through each format; a replay save is sent
   again under its own; this release's refusal, after the identity check;
   malformed markers; a marker dropped where the defaults agree; the program
-  cache; bundles; the three markers together and apart; the replay bound.
+  cache; bundles; the three markers together and apart; the replay bound;
+  `min` and `max` in a rule, a procedure, a binding, a define, a state, a
+  nested call, a function body, a fold and a module, through a withdrawal
+  and a restore.
+- `runtime/src/reactive_expr.rs` and `runtime/src/reactive_releases.rs`
+  (unit tests): a marked call has the call's size, depth, type, reads and
+  release bounds, expands to the expansion limit at the same size, counts the
+  same nodes and comes to the same value; a bundle that only releases before
+  1.2.0 could load links the same way under either defaults.
 
 ## Changes
 
 - 2026-12-19: drafted, with the mechanism, for the first two rows: routed
   work and strict irreversible commits.
+- 2026-12-20: the third row, `min` and `max`. `if` stays as it is, by the
+  owner's decision.

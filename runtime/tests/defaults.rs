@@ -2,15 +2,17 @@
 //! under Caveat 1's defaults or under Caveat 2's, and keeps the ones it was
 //! opened under through every save and restore. Under Caveat 2's a rule the
 //! payload routes elsewhere costs no work, as under `work skips other
-//! routes;` (spec/caveat-routed-work-0.1.md), and every irreversible series
+//! routes;` (spec/caveat-routed-work-0.1.md), every irreversible series
 //! reads its whole lineage, as one declared `strict` does
-//! (spec/caveat-strict-irreversible-0.1.md). A save names the defaults,
-//! `"defaults":"2"`, only where they are Caveat 2's and the program can read
-//! differently under Caveat 1's. A save that names none continues under
-//! Caveat 1's, so every save a 1.x release wrote goes on as that release read
-//! it. This release opens every session under Caveat 1's and refuses a save
-//! that names Caveat 2's: the tests open and restore under Caveat 2's through
-//! `from_source_under` and `restore_json_under`.
+//! (spec/caveat-strict-irreversible-0.1.md), and a `min` or `max` the program
+//! calls outside a function body rests on the argument it returns, as
+//! `lowest` and `highest` do (spec/caveat-choices-0.1.md). A save names the
+//! defaults, `"defaults":"2"`, only where they are Caveat 2's and the program
+//! can read differently under Caveat 1's. A save that names none continues
+//! under Caveat 1's, so every save a 1.x release wrote goes on as that
+//! release read it. This release opens every session under Caveat 1's and
+//! refuses a save that names Caveat 2's: the tests open and restore under
+//! Caveat 2's through `from_source_under` and `restore_json_under`.
 use caveat_runtime::link::{self, BundlePart};
 use caveat_runtime::reactive::{Defaults, ModuleBindings, ReactiveSession, RestoreOptions};
 use serde_json::Value;
@@ -1030,5 +1032,429 @@ fn the_marker_counts_toward_a_replay_saves_bytes() {
         }
         assert!(crossed, "{}", name);
         assert_eq!(compact(&two), forms(&two)[0], "{}", name);
+    }
+}
+
+fn snapshot(session: &ReactiveSession) -> Value {
+    serde_json::to_value(session.snapshot()).unwrap()
+}
+
+fn names(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .unwrap_or_else(|| panic!("not a list: {value}"))
+        .iter()
+        .map(|item| item.as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Two readings and every way of taking the smaller or the larger: the
+/// choices of Choices 0.1, the standard `min` and `max` written in a rule,
+/// `min` through a wrapper, `clamp`, whose body calls both, a fold with `max`
+/// as its reducer, and a `define` that calls `min`.
+const EXTREMA: &str = r#"
+evidence ea from "a";
+evidence eb from "b";
+readings a from ea limit 2;
+readings b from eb limit 2;
+readings trail from ea limit 4;
+state lo = 0;
+state hi = 0;
+state m_lo = 0;
+state m_hi = 0;
+state wrapped = 0;
+state clamped = 0;
+state folded = 0;
+state defined = 0;
+state nested = 0;
+fn worst(x, y) = min(x, y);
+define smaller = min(latest(a), latest(b));
+event put x min -10000000 max 10000000, y min -10000000 max 10000000;
+on put sample a = x;
+on put sample b = y;
+on put sample trail = x;
+on put sample trail = y;
+on put set lo = lowest(latest(a), latest(b));
+on put set hi = highest(latest(a), latest(b));
+on put set m_lo = min(latest(a), latest(b));
+on put set m_hi = max(latest(a), latest(b));
+on put set wrapped = worst(latest(a), latest(b));
+on put set clamped = clamp(latest(a), -20000000, latest(b));
+on put set folded = fold_history(trail, -20000000, max);
+on put set defined = smaller;
+on put set nested = max(min(latest(a), latest(b)), -20000000);
+"#;
+
+const EXTREMA_STATES: [&str; 9] = [
+    "lo", "hi", "m_lo", "m_hi", "wrapped", "clamped", "folded", "defined", "nested",
+];
+
+/// Item 2 of docs/2.0-CANDIDATES.md. Under Caveat 2's defaults a `min` or
+/// `max` the program calls outside a function body rests on what `lowest` or
+/// `highest` rests on: the argument it returned, with the other in its
+/// lineage, and the same value, bit for bit. Under Caveat 1's it rests on
+/// both, as it always has. A wrapper, `clamp` and a fold's reducer rest on
+/// what they did, under either.
+#[test]
+fn under_caveat_2_min_and_max_rest_on_the_argument_they_return() {
+    let pairs = [
+        (3.0, 8.0),
+        (8.0, 3.0),
+        (5.0, 5.0),
+        (0.0, -0.0),
+        (-0.0, 0.0),
+        (-10000000.0, 10000000.0),
+        (-2.5, -2.25),
+        (41.75, 41.5),
+    ];
+    for (x, y) in pairs {
+        let payload = serde_json::json!({ "x": x, "y": y }).to_string();
+        let views = [V1, V2].map(|defaults| {
+            let mut session = open(EXTREMA, defaults);
+            accept(&mut session, "put", &payload);
+            snapshot(&session)
+        });
+        let grounds = |view: &Value, state: &str| names(&view["value_grounds"][state]["evidence"]);
+        let lineage = |view: &Value, state: &str| {
+            names(&view["qualified_values"][state]["provenance"]["evidence"])
+        };
+        let both = ["a@1", "b@1"].map(String::from).to_vec();
+        for state in EXTREMA_STATES {
+            assert_eq!(
+                views[0]["values"][state].as_f64().unwrap().to_bits(),
+                views[1]["values"][state].as_f64().unwrap().to_bits(),
+                "{state} of ({x:?}, {y:?})"
+            );
+        }
+        // Caveat 1's: the standard functions rest on both arguments.
+        for state in ["m_lo", "m_hi", "defined", "nested"] {
+            assert_eq!(grounds(&views[0], state), both, "{state} ({x:?}, {y:?})");
+        }
+        // Caveat 2's: on what `lowest` and `highest` rest on, ties included,
+        // and the argument that was only compared stays in the lineage.
+        for (state, choice) in [
+            ("m_lo", "lo"),
+            ("m_hi", "hi"),
+            ("defined", "lo"),
+            ("nested", "lo"),
+        ] {
+            assert_eq!(
+                grounds(&views[1], state),
+                grounds(&views[1], choice),
+                "{state} ({x:?}, {y:?})"
+            );
+            assert_eq!(grounds(&views[1], state).len(), 1, "{state}");
+            assert_eq!(lineage(&views[1], state), both, "{state} ({x:?}, {y:?})");
+        }
+        // The choices themselves, and everything that is not a call the
+        // program wrote outside a function body, read alike under both.
+        for state in ["lo", "hi", "wrapped", "clamped", "folded"] {
+            for of in ["value_grounds", "qualified_values"] {
+                assert_eq!(
+                    views[0][of][state], views[1][of][state],
+                    "{of} of {state} ({x:?}, {y:?})"
+                );
+            }
+        }
+        for state in ["wrapped", "clamped"] {
+            assert_eq!(grounds(&views[1], state), both, "{state} ({x:?}, {y:?})");
+        }
+    }
+}
+
+/// A program from before 1.6.0 may define its own `fn lowest` or `fn highest`,
+/// and Choices 0.1 keeps them. They have no part in how Caveat 2's defaults
+/// read `min` and `max`: the call is still the standard one, with its value,
+/// resting on the argument it returns, and the program's functions are
+/// called where the program calls them, resting on both arguments.
+#[test]
+fn under_caveat_2_a_programs_own_lowest_is_not_what_min_becomes() {
+    const OWN: &str = r#"
+evidence ea from "a";
+evidence eb from "b";
+readings a from ea limit 2;
+readings b from eb limit 2;
+state least = 0;
+state most = 0;
+state own_low = 0;
+state own_high = 0;
+fn lowest(x, y) = x + y + 1000;
+fn highest(x, y) = x - y - 1000;
+event put x min -100 max 100, y min -100 max 100;
+on put sample a = x;
+on put sample b = y;
+on put set least = min(latest(a), latest(b));
+on put set most = max(latest(a), latest(b));
+on put set own_low = lowest(latest(a), latest(b));
+on put set own_high = highest(latest(a), latest(b));
+"#;
+    let views = [V1, V2].map(|defaults| {
+        let mut session = open(OWN, defaults);
+        accept(&mut session, "put", r#"{"x":3,"y":8}"#);
+        (snapshot(&session), session.save_json().unwrap())
+    });
+    let grounds = |view: &Value, state: &str| names(&view["value_grounds"][state]["evidence"]);
+    let both = ["a@1", "b@1"].map(String::from).to_vec();
+    for (view, _) in &views {
+        for (state, value) in [
+            ("least", 3.0),
+            ("most", 8.0),
+            ("own_low", 1011.0),
+            ("own_high", -1005.0),
+        ] {
+            assert_eq!(view["values"][state], serde_json::json!(value), "{state}");
+        }
+        for state in ["own_low", "own_high"] {
+            assert_eq!(grounds(view, state), both, "{state}");
+        }
+    }
+    for state in ["least", "most"] {
+        assert_eq!(grounds(&views[0].0, state), both, "{state}");
+    }
+    assert_eq!(grounds(&views[1].0, "least"), ["a@1"]);
+    assert_eq!(grounds(&views[1].0, "most"), ["b@1"]);
+    assert!(!views[0].1.contains("\"defaults\""));
+    assert!(views[1].1.contains("\"defaults\":\"2\""));
+}
+
+/// What the change is for (third agent test): withdrawing a report that was
+/// not the lowest no longer flags what was decided on the lowest, and no
+/// longer hands its caveat to the decision. Withdrawing the report that was
+/// returned still does.
+#[test]
+fn under_caveat_2_withdrawing_the_report_min_did_not_return_flags_nothing() {
+    let source = r#"
+evidence ea from "low";
+evidence eb from "high";
+evidence audit from "audit";
+caveat stale consequence material;
+stale qualifies eb;
+readings a from ea limit 1;
+readings b from eb limit 1;
+decisions rating limit 2;
+state flagged = 0;
+event load;
+event decide;
+event retract_a;
+event retract_b;
+event probe;
+on load sample a = 12;
+on load sample b = 40;
+on decide commit rating because enough using min(latest(a), latest(b));
+on retract_a when not observed(audit) reveal audit;
+on retract_a withdraw latest(a) because audit;
+on retract_b when not observed(audit) reveal audit;
+on retract_b withdraw latest(b) because audit;
+on probe set flagged = if(rests_on_withdrawn(rating), 1, 0);
+"#;
+    for (defaults, on_both) in [(V1, true), (V2, false)] {
+        let mut session = open(source, defaults);
+        for event in ["load", "decide"] {
+            accept(&mut session, event, "{}");
+        }
+        let view = snapshot(&session);
+        assert_eq!(view["commitment_bases"]["rating@1"]["value"], 12.0);
+        let grounds = &view["commitment_grounds"]["rating@1"];
+        let expected: &[&str] = if on_both { &["a@1", "b@1"] } else { &["a@1"] };
+        assert_eq!(names(&grounds["evidence"]), expected, "{defaults:?}");
+        let expected: &[&str] = if on_both { &["stale"] } else { &[] };
+        assert_eq!(names(&grounds["caveats"]), expected, "{defaults:?}");
+        assert_eq!(
+            names(&view["commitment_bases"]["rating@1"]["provenance"]["evidence"]),
+            ["a@1", "b@1"],
+            "{defaults:?}"
+        );
+        for event in ["retract_b", "probe"] {
+            accept(&mut session, event, "{}");
+        }
+        assert_eq!(
+            snapshot(&session)["values"]["flagged"],
+            if on_both { 1.0 } else { 0.0 },
+            "{defaults:?}"
+        );
+        for event in ["retract_a", "probe"] {
+            accept(&mut session, event, "{}");
+        }
+        assert_eq!(snapshot(&session)["values"]["flagged"], 1.0, "{defaults:?}");
+    }
+}
+
+/// A program is affected by the reading of `min` and `max` exactly when it
+/// writes a call of one outside a function body: only then do its saves name
+/// Caveat 2's defaults. The choices, a wrapper, `clamp`, `time_text`, a
+/// fold's reducer and a module's own `min` read alike under both, and their
+/// saves keep their bytes.
+#[test]
+fn only_a_min_or_max_the_program_calls_outside_a_function_names_the_defaults() {
+    let head = "evidence ea from \"a\";\nevidence eb from \"b\";\nreadings a from ea limit 4;\nreadings b from eb limit 4;\nstate v = 0;\nevent put x min -100 max 100, y min -100 max 100;\non put sample a = x;\non put sample b = y;\n";
+    let program = |rest: &str| format!("{head}{rest}");
+    let payloads = [r#"{"x":3,"y":8}"#, r#"{"x":9,"y":-4}"#, r#"{"x":5,"y":5}"#];
+    let played = |source: &str, defaults: Defaults| {
+        let mut session = open(source, defaults);
+        let mut written = vec![forms(&session)];
+        for payload in payloads {
+            accept(&mut session, "put", payload);
+            written.push(forms(&session));
+        }
+        written
+    };
+    let affected = [
+        ("min in a rule", "on put set v = min(latest(a), latest(b));\n"),
+        ("max in a rule", "on put set v = max(latest(a), latest(b));\n"),
+        ("a guard", "on put when min(latest(a), latest(b)) > 0 set v = 1;\n"),
+        (
+            "an argument of a wrapper",
+            "fn twice(x) = x * 2;\non put set v = twice(max(latest(a), latest(b)));\n",
+        ),
+        (
+            "a define a rule reads",
+            "define smaller = min(latest(a), latest(b));\non put set v = smaller;\n",
+        ),
+        (
+            "a define nothing reads",
+            "define smaller = min(latest(a), latest(b));\non put set v = latest(a);\n",
+        ),
+        (
+            "a fold's start",
+            "fn sum(acc, value) = acc + value;\non put set v = fold_history(a, min(latest(a), latest(b)), sum);\n",
+        ),
+        (
+            "a procedure a rule calls",
+            "proc pick() { set v = max(latest(a), latest(b)); };\non put call pick();\n",
+        ),
+        (
+            "a procedure nothing calls",
+            "proc pick() { set v = max(latest(a), latest(b)); };\non put set v = latest(a);\n",
+        ),
+        (
+            "a binding",
+            "bind clock.text = time_text(min(latest(a), latest(b))) when has_sample(b);\n",
+        ),
+        (
+            "a binding's condition",
+            "bind clock.text = time_text(latest(a)) when has_sample(b) and max(latest(a), latest(b)) > 0;\n",
+        ),
+        (
+            "a state's first value",
+            "state w = min(1, 2);\non put set v = latest(a) + w;\n",
+        ),
+    ];
+    for (name, rest) in affected {
+        let source = program(rest);
+        let (one, two) = (played(&source, V1), played(&source, V2));
+        for (before, after) in one.iter().zip(&two) {
+            for (form, saved) in after.iter().enumerate() {
+                assert!(saved.contains(MARKER), "{name}: {saved}");
+                assert!(!before[form].contains(MARKER), "{name}");
+            }
+        }
+    }
+    let alike = [
+        ("lowest", "on put set v = lowest(latest(a), latest(b));\n"),
+        ("highest", "on put set v = highest(latest(a), latest(b));\n"),
+        (
+            "choose",
+            "on put set v = choose(latest(a) < latest(b), latest(a), latest(b));\n",
+        ),
+        (
+            "if",
+            "on put set v = if(latest(a) < latest(b), latest(a), latest(b));\n",
+        ),
+        (
+            "a wrapper",
+            "fn worst(x, y) = min(x, y);\non put set v = worst(latest(a), latest(b));\n",
+        ),
+        (
+            "a wrapper of a wrapper",
+            "fn worst(x, y) = max(min(x, y), 0);\nfn twice(x, y) = worst(x, y) * 2;\non put set v = twice(latest(a), latest(b));\n",
+        ),
+        ("clamp", "on put set v = clamp(latest(a), -200, latest(b));\n"),
+        (
+            "time_text",
+            "bind clock.text = time_text(latest(a)) when has_sample(a);\n",
+        ),
+        (
+            "a fold's reducer",
+            "on put set v = fold_history(a, -200, max);\n",
+        ),
+        (
+            "a fold's reducer that calls min",
+            "fn least(acc, value) = min(acc, value);\non put set v = fold_history(b, 200, least);\n",
+        ),
+        ("no call", "on put set v = latest(a) + latest(b);\n"),
+    ];
+    for (name, rest) in alike {
+        let source = program(rest);
+        let (one, two) = (played(&source, V1), played(&source, V2));
+        assert_eq!(one, two, "{name}");
+        assert!(
+            one.iter().flatten().all(|saved| !saved.contains(MARKER)),
+            "{name}"
+        );
+    }
+    // A module may declare its own `min`: its calls are that function's, with
+    // both arguments as grounds, under either defaults.
+    let bundle = link::bundle(&[
+        BundlePart {
+            name: "gauge".into(),
+            source: "module gauge;\nfn min(x, y) = x + y;\nstate sum = 0;\nevent add left min 0 max 9, right min 0 max 9;\non add set sum = min(left, right);\n".into(),
+        },
+        BundlePart {
+            name: "main".into(),
+            source: "use gauge;\nstate seen = 0;\nevent look;\non look set seen = seen + 1;\n".into(),
+        },
+    ]);
+    let play = |defaults: Defaults| {
+        let mut session = open(&bundle, defaults);
+        accept(&mut session, "gauge__add", r#"{"left":4,"right":3}"#);
+        assert_eq!(snapshot(&session)["values"]["gauge__sum"], 7.0);
+        forms(&session)
+    };
+    let (one, two) = (play(V1), play(V2));
+    assert_eq!(one, two);
+    assert!(one.iter().all(|saved| !saved.contains(MARKER)));
+}
+
+/// A session keeps its reading of `min` and `max` with its defaults: a save
+/// under Caveat 2's names them and restores to a session whose minimum rests
+/// on the argument returned, through every form, and a save under Caveat 1's
+/// names none and goes on resting on both, whichever defaults are newest.
+#[test]
+fn a_restored_session_keeps_its_reading_of_min_and_max() {
+    let first = r#"{"x":3,"y":8}"#;
+    let second = r#"{"x":9,"y":-4}"#;
+    let grounds =
+        |session: &ReactiveSession| names(&snapshot(session)["value_grounds"]["m_lo"]["evidence"]);
+    for (defaults, expected) in [(V1, vec!["a@2", "b@2"]), (V2, vec!["b@2"])] {
+        let mut session = open(EXTREMA, defaults);
+        accept(&mut session, "put", first);
+        let written = forms(&session);
+        let mut straight = session.clone();
+        accept(&mut straight, "put", second);
+        assert_eq!(grounds(&straight), expected, "{defaults:?}");
+        for (form, saved) in written.iter().enumerate() {
+            assert_eq!(saved.contains(MARKER), defaults == V2, "{saved}");
+            let mut again = restored(EXTREMA, saved, V2);
+            assert_eq!(
+                forms(&again),
+                rewritten(form, &written),
+                "{defaults:?} {form}"
+            );
+            accept(&mut again, "put", second);
+            assert_eq!(grounds(&again), expected, "{defaults:?} {form}");
+            assert_eq!(forms(&again)[0], forms(&straight)[0], "{defaults:?} {form}");
+            if defaults == V2 {
+                assert_eq!(restore(EXTREMA, saved, V1).unwrap_err(), LATER);
+                // Without its marker the save is one Caveat 1's wrote: the
+                // session then reads `min` as resting on both.
+                let mut other = restored(EXTREMA, &unmarked(saved), V2);
+                accept(&mut other, "put", second);
+                assert_eq!(grounds(&other), ["a@2", "b@2"], "{form}");
+            } else {
+                let mut again = restored(EXTREMA, saved, V1);
+                accept(&mut again, "put", second);
+                assert_eq!(grounds(&again), expected, "{form}");
+            }
+        }
     }
 }
