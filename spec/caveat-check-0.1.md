@@ -636,8 +636,9 @@ are stable. What they report follows
 [Defaults 0.1](caveat-defaults-0.1.md#affected-programs), a draft until
 2.0.0; after 2.0.0 a release may report fewer programs and never more.
 
-Reported only with `--caveat-2`, or `runtime.check(source, { caveat2: true })`
-from a script, so every program checks, tests and exits as it did before.
+Reported only with `--caveat-2`, with `runtime.check(source, { caveat2: true })`
+from a script, or with `caveat2: true` to the MCP tool `caveat_check`, so
+every program checks, tests and exits as it did before.
 
 Caveat 2.0 changes what a program means in three places where the program
 does not say ([Defaults 0.1](caveat-defaults-0.1.md#the-two-defaults)). These
@@ -793,7 +794,10 @@ without `program`, `loads` and `strict`, and
 `{ records: true, save }`, with a save's text, C009. `{ withdrawals: true }`
 adds C010 and C011, `{ names: true }` C012, and `{ caveat2: true }` (from
 1.10.0) C014, C015 and C016. The Python package's `check` takes the same as
-keywords: `unused`, `records`, `save` and, from 1.10.0, `caveat_2`.
+keywords: `unused`, `records`, `save` and, from 1.10.0, `caveat_2`. The MCP
+tool `caveat_check` gives the report as the command prints it, for the checks
+that need no option and, from 1.10.0 with `caveat2: true`, for C014, C015 and
+C016 as well.
 
 ## Changes
 
@@ -806,7 +810,9 @@ keywords: `unused`, `records`, `save` and, from 1.10.0, `caveat_2`.
   that gets none reads the same under both releases. All are asked for, so
   every program checks, tests and exits exactly as it did before. Tests:
   `runtime/tests/check.rs`, `kit/test/check.test.mjs`,
-  `python/tests/test_session.py`.
+  `python/tests/test_session.py`. The MCP tool `caveat_check` takes
+  `caveat2` for the same three (`kit/test/authoring.test.mjs`,
+  `kit/test/mcp.test.mjs`).
 - 2026-11-14 (D097): `runtime.check` and the Python package's `check` refuse
   a bundle before they restore a save given with it, as the command and the
   runtime's own check do. They restored the save first, so an unmarked save of

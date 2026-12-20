@@ -90,10 +90,9 @@ From a script, the same report comes from
 `runtime.check(source, { caveat2: true })` in `caveat-lang/session` and from
 `caveat_lang.check(source, caveat_2=True)` in Python. `--json` prints it, and
 `--strict` exits 1 while a warning is neither answered nor allowed, which
-makes it a gate for a build. The MCP tool `caveat_check` reports the default
-checks only, so run the command for this one. The check reads a single-file
-program, not a module bundle: read a bundle's modules against the three rows
-by hand.
+makes it a gate for a build. Through MCP, pass `caveat2: true` to
+`caveat_check`. The check reads a single-file program, not a module bundle:
+read a bundle's modules against the three rows by hand.
 
 ## Today: answer each warning
 
@@ -154,6 +153,7 @@ rest on other grounds. So say which reading the list belongs to. `1` is the
 | The command line | `--defaults 1` on `test`, `explain`, `dependents`, `review`, `find`, `undo-list`, `replay`, `serve` and `run` |
 | The JavaScript kit | `runtime.open(source, { defaults: 1 })`, or `withDefaults(runtime, 1)` wherever a runtime is passed: `runScenarioFile`, `carrySave`, `createServer`, `openHost`, the task runner |
 | Python | `open(source, defaults=1)`, and the same keyword on `open_host` and `open_runner` |
+| The MCP tools | `defaults: 1` among the arguments of `caveat_test`, `caveat_explain`, `caveat_dependents` and `caveat_find`, and of the `caveat_dispatch` call that starts a ledger (the one with no `save`) |
 
 In 1.10.0 this asks for what is already so, and asking for `2` is refused, so
 you can write it today and leave it there through the upgrade.
@@ -168,12 +168,13 @@ Three cases are easy to miss:
   `caveat test` reads the program the 2.0 way. That is what you want for a
   program you keep developing. Use `--defaults 1` only for scenarios that
   describe what a 1.x session did.
-- **The MCP tools** take no such choice. `caveat_explain`, `caveat_test`,
-  `caveat_dependents` and `caveat_find` open a new session under the reading
-  of the release that serves them, and the hosted server follows the latest
-  release. A ledger kept through `caveat_dispatch` is safe: it goes on from
-  the save each call returns. To read an old list of events the 1.x way, use
-  the command line or the kit.
+- **The MCP tools** keep no session between calls. `caveat_explain`,
+  `caveat_test`, `caveat_dependents` and `caveat_find` open a new session on
+  every call, under the reading of the release that serves them, and the
+  hosted server follows the latest release. So an agent that replays an old
+  list of events says `defaults: 1` on each such call. A ledger kept through
+  `caveat_dispatch` needs nothing: it goes on from the save each call
+  returns, under the reading it began with.
 
 ## Today: the view in a JavaScript host
 
