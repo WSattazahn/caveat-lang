@@ -58,6 +58,7 @@ from ._store import FileStore, MemoryStore, Store, file_store, memory_store
 __all__ = [
     "CHECKPOINT_SCHEMA",
     "COMPONENT_WORLD",
+    "DEFAULTS",
     "DEPENDENTS_SCHEMA",
     "DISPATCH_SCHEMA",
     "EXPLAIN_SCHEMA",
@@ -75,6 +76,7 @@ __all__ = [
     "AcceptedView",
     "CaveatError",
     "ClosedError",
+    "Defaults",
     "FatalError",
     "FileStore",
     "Host",
@@ -165,6 +167,13 @@ ViewSchema = Literal["0.1", "0.2"]
 # How restore reads a save that names no module binding reading
 # (spec/caveat-save-0.1.md, "Module binding interpretation").
 ModuleBindings = Literal["scoped", "legacy-hold-capture"]
+# The defaults a session reads its program under, as a host names them: 1 for
+# Caveat 1's, as every 1.x release reads a program, and 2 for Caveat 2's
+# (spec/caveat-defaults-0.1.md).
+Defaults = Literal[1, 2]
+# The defaults a session opened without ``defaults`` has in this release: 1 in
+# every 1.x release. They are also the latest ``open`` opens a session under.
+DEFAULTS: Defaults = 2 if NativeSession.fresh_defaults() == 2 else 1
 # The first line of a module bundle (spec/caveat-0.5-draft.md).
 _BUNDLE_MARKER = "#caveat-bundle 1"
 JsonObject = Dict[str, Any]
@@ -653,6 +662,17 @@ class Session:
         """How many archive items wait to be drained."""
         return self._call(lambda native: native.undrained())
 
+    @property
+    def defaults(self) -> Defaults:
+        """The ``defaults`` to ask ``open`` for, to read the program as this session does.
+
+        ``2`` where this session's saves name Caveat 2's defaults, and ``1``
+        where they name none, as under Caveat 1's and for a program both read
+        alike (spec/caveat-defaults-0.1.md). It is the same before a save and
+        after its restore, so keep it beside a record of events.
+        """
+        return 2 if self._call(lambda native: native.defaults()) == 2 else 1
+
     def close(self) -> None:
         """Close the session. Closing twice, or after a fatal outcome, does nothing."""
         self._native = None
@@ -676,11 +696,32 @@ def _program_call(read: Callable[[], str], failure: Callable[[str], CaveatError]
         raise _fatal_from(error) from None
 
 
-def open(source: str) -> Session:  # noqa: A001 - read as caveat.open, as gzip.open is
-    """Load a program and start a session of it. Raises ``LoadError`` if it does not load."""
+def _asked_defaults(defaults: object) -> Optional[Defaults]:
+    """``defaults`` as ``open`` takes it: ``None``, or the number 1 or 2 and no bool."""
+    if defaults is None:
+        return None
+    if isinstance(defaults, bool) or not isinstance(defaults, int) or defaults not in (1, 2):
+        raise ValueError("defaults must be 1 or 2")
+    return 2 if defaults == 2 else 1
+
+
+def open(source: str, *, defaults: Optional[Defaults] = None) -> Session:  # noqa: A001 - caveat.open, as gzip.open is
+    """Load a program and start a session of it. Raises ``LoadError`` if it does not load.
+
+    ``defaults`` names the defaults the session reads its program under: ``1``
+    for Caveat 1's, as every 1.x release reads a program, or ``2`` for Caveat
+    2's (spec/caveat-defaults-0.1.md, "Asking for the defaults"). Name the
+    ones a record of events was accepted under, to send it again as it was
+    first read. Left out, the session has this release's own (``DEFAULTS``).
+    A release that opens no session under the ones asked for raises
+    ``LoadError``.
+    """
     text = _source_text(source)
+    asked = _asked_defaults(defaults)
     try:
-        return Session(NativeSession(text))
+        if asked is None:
+            return Session(NativeSession(text))
+        return Session(NativeSession.open_options(text, json.dumps({"defaults": asked})))
     except RuntimeFailure as error:
         raise LoadError(str(error)) from None
     except Trap as error:

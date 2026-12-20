@@ -82,6 +82,16 @@ impl NativeSession {
     }
 
     #[staticmethod]
+    fn open_options(source: &str, options: &str) -> PyResult<Self> {
+        guarded(|| WebReactiveSession::open_options(source, options)).map(|inner| Self { inner: Some(inner) })
+    }
+
+    #[staticmethod]
+    fn fresh_defaults() -> u8 {
+        WebReactiveSession::fresh_defaults()
+    }
+
+    #[staticmethod]
     fn check(source: &str) -> PyResult<String> {
         guarded(|| WebReactiveSession::check(source))
     }
@@ -229,6 +239,10 @@ impl NativeSession {
 
     fn undrained(&mut self) -> PyResult<usize> {
         self.with(|inner| Ok(inner.undrained()))
+    }
+
+    fn defaults(&mut self) -> PyResult<u8> {
+        self.with(|inner| Ok(inner.defaults()))
     }
 }
 

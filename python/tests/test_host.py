@@ -402,6 +402,79 @@ time.sleep(60)
                 self.assertTrue(res["accepted"] and res["durable"])
 
 
+# A payout that cannot be taken back, behind a gate that counts the customer's
+# own email. Caveat 1's defaults accept it; Caveat 2's read its whole lineage
+# and refuse it (spec/caveat-strict-irreversible-0.1.md), so the two read this
+# program differently.
+PAYOUT_PROGRAM = """claim refund_warranted;
+evidence customer_email from "the customer's own email";
+caveat self_reported consequence material;
+self_reported qualifies customer_email;
+decisions payout limit 1 irreversible;
+state support = 0 min 0 max 10;
+event read_email;
+event pay;
+on read_email reveal customer_email supports refund_warranted;
+on read_email set support = support + qualified(3, customer_email);
+on pay when support >= 3 commit payout because enough using 40;
+"""
+
+
+class TestHostDefaults(unittest.TestCase):
+    """open_host's ``defaults`` and ``Host.defaults`` (spec/caveat-defaults-0.1.md, "Asking for the defaults")."""
+
+    def test_a_new_stores_session_has_the_defaults_asked_for_and_keeps_them(self) -> None:
+        for log in (False, True):
+            store = caveat.memory_store()
+            with caveat.open_host(PAYOUT_PROGRAM, store, log=log, defaults=1) as host:
+                self.assertEqual(host.defaults, 1)
+                self.assertTrue(host.send("read_email")["accepted"])
+                self.assertTrue(host.send("pay")["accepted"])
+            # Opened again and asked for nothing, or for anything: the session
+            # comes from the checkpoint, and keeps the defaults its save names.
+            for again in (None, 1, caveat.DEFAULTS):
+                with caveat.open_host(PAYOUT_PROGRAM, store, log=log, defaults=again) as host:
+                    self.assertEqual(host.defaults, 1)
+                    self.assertEqual(host.sequence, 2)
+                    self.assertTrue(host.permits("payout"))
+
+    def test_a_new_stores_session_has_the_releases_own_when_not_asked(self) -> None:
+        with caveat.open_host(PAYOUT_PROGRAM, caveat.memory_store()) as host:
+            self.assertEqual(host.defaults, caveat.DEFAULTS)
+            self.assertTrue(host.send("read_email")["accepted"])
+            # 1.x accepts the payout; a release whose own defaults are Caveat
+            # 2's refuses it for the caveat behind its gate.
+            self.assertEqual(host.send("pay")["accepted"], caveat.DEFAULTS == 1)
+
+    def test_the_choice_is_checked_before_the_store_is_touched(self) -> None:
+        class Untouched:
+            def __getattr__(self, name: str) -> Any:
+                raise AssertionError(f"the store was reached for {name}")
+
+        for bad in (True, 0, 3, "1"):
+            with self.assertRaises(ValueError, msg=repr(bad)) as caught:
+                caveat.open_host(PAYOUT_PROGRAM, Untouched(), defaults=bad)  # type: ignore[arg-type]
+            self.assertEqual(str(caught.exception), "defaults must be 1 or 2")
+
+    def test_later_defaults_than_the_releases_own_open_no_new_store(self) -> None:
+        if caveat.DEFAULTS == 2:
+            self.skipTest("this release opens a session under Caveat 2's defaults")
+        store = caveat.memory_store()
+        with self.assertRaises(caveat.LoadError):
+            caveat.open_host(PAYOUT_PROGRAM, store, defaults=2)
+        # Nothing was written: the store opens as a new one.
+        self.assertIsNone(store.read_checkpoint())
+        with caveat.open_host(PAYOUT_PROGRAM, store) as host:
+            self.assertEqual(host.sequence, 0)
+
+    def test_a_closed_host_does_not_answer(self) -> None:
+        host = caveat.open_host(PAYOUT_PROGRAM, caveat.memory_store())
+        host.close()
+        with self.assertRaises(caveat.StarterError) as caught:
+            _ = host.defaults
+        self.assertEqual(caught.exception.kind, "closed")
+
+
 class TestNodePythonInterop(unittest.TestCase):
     """Cross-process store and single-writer lock interoperability between Python and Node."""
 
