@@ -28,6 +28,7 @@ Run each as `npx --no-install caveat …` in a project with the package installe
 | `run --store DIR [--record-try-inputs] PROGRAM` | Runs the tasks the program requests. The optional flag records boxed tries for replay. |
 | `verify-try --component task.wasm --store DIR` | From 1.9.0, replays recorded boxed tries offline against the supplied component and compares the results. |
 | `init [DIRECTORY]` | Writes the getting-started program, its scenarios and an events file. |
+| `--defaults 1` (from 1.10.0) | On `test`, `explain`, `dependents`, `review`, `find`, `undo-list`, `replay`, `serve` and `run`: every session the command opens fresh reads its program under Caveat 1's [defaults](../../spec/caveat-defaults-0.1.md#asking-for-the-defaults), as every 1.x release reads it. In 1.x that changes nothing, and `--defaults 2` exits 2. Write it where a command reads a record of events a 1.x release accepted, so a later release reads the record the same way. A session `serve` or `run` continues from a state file or a store keeps the defaults it has. |
 | `review`, `find`, `mcp`, `doctor`, `demo agent` | `review` inspects which evidence decided a revision (`--all DIR` for a set of ledgers, [review](../../spec/caveat-review-0.1.md), [ledger sets](../../spec/caveat-ledger-sets-0.1.md)); `find DIR WORD…` searches past decisions ([find](../../spec/caveat-find-0.1.md)); `mcp` runs the 7-tool [MCP bridge](MCP.md); `doctor` checks the install; `demo agent` runs the starter lifecycle. |
 
 Each answers only its own question. A program that loads can still do the

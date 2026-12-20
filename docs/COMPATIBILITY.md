@@ -72,7 +72,11 @@ checks that the two agree.
   what a program means where it does not say, and of the save marker that
   keeps a 1.x save on the 1.x reading. No 1.x release opens a session under
   Caveat 2's defaults or writes the marker, and every 1.x release refuses a
-  save that has it.
+  save that has it. From 1.10.0 a host may name the defaults a session is
+  opened under (the command line's `--defaults`, the kit's `defaults` option,
+  Python's `defaults=`); a 1.x release opens under Caveat 1's and refuses a
+  request for Caveat 2's, so naming them changes nothing in 1.x and keeps an
+  old record on the 1.x reading when the same call runs under 2.0.
 - Games and presentation: `game-session-0.1.md`, `caveat3d-0.1.md`,
   `caveat3d-0.2.md` and `presentation.md`.
 - Native only: `caveat-rs-0.1.md`, `source-library-0.1.md` and

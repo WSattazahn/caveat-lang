@@ -57,6 +57,13 @@ choice. If that write fails, `openHost` throws a `StarterError` of kind
 `store` and the store keeps the checkpoint it had. An empty store holds no
 checkpoint to read, so `openHost` refuses `moduleBindings` there, as
 `caveat serve` refuses `--restore-module-bindings` without a state file.
+From 1.10.0, `host.defaults` is the session's `defaults`: `1` for Caveat 1's,
+as every 1.x release reads a program. A session resumed from a checkpoint
+keeps the defaults it had. A new store's session has the runtime's own, or
+the ones you ask for with
+`openHost({ runtime: withDefaults(runtime, 1), source, store })`, where
+`withDefaults` comes from `caveat-lang/session`
+([Defaults 0.1](../../spec/caveat-defaults-0.1.md#asking-for-the-defaults)).
 With [`caveat types`](REFERENCE.md), write
 `openHost<Program>(...)`, and `send` takes only the program's events and
 payloads.
