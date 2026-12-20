@@ -32,6 +32,23 @@ function reference(events) {
   } finally { session.close(); }
 }
 
+// How many of the events a host had sent by the time it had accepted
+// `reached` of them. A refused event leaves the sequence where it was, so
+// once one is refused the sequence is no longer a place in the list:
+// observations(n) are out of the event's range from the 27th on, two in
+// three.
+function sentBy(events, reached) {
+  const session = real.open(source);
+  try {
+    let sent = 0;
+    for (let accepted = 0; accepted < reached && sent < events.length; sent += 1) {
+      const [event, payload] = events[sent];
+      if (session.dispatch(event, payload).outcome === 'accepted') accepted += 1;
+    }
+    return sent;
+  } finally { session.close(); }
+}
+
 async function directory(t) {
   const made = await mkdtemp(path.join(tmpdir(), 'caveat-starter-'));
   t.after(() => rm(made, { recursive: true, force: true }));
@@ -325,10 +342,11 @@ test('a process killed mid-run resumes at a consistent checkpoint', async t => {
     const host = await openHost({ runtime: real, source, store: await fileStore(where) });
     try {
       const reached = host.sequence;
-      const expected = reference(events.slice(0, reached));
+      const sent = sentBy(events, reached);
+      const expected = reference(events.slice(0, sent));
       assert.deepEqual(host.view(), expected.view, `killed after ${delay} ms at sequence ${reached}`);
       assert.deepEqual(await host.archive(), expected.archive, `killed after ${delay} ms at sequence ${reached}`);
-      for (const [event, payload] of events.slice(reached)) await host.send(event, payload);
+      for (const [event, payload] of events.slice(sent)) await host.send(event, payload);
       assert.deepEqual(await host.archive(), reference(events).archive);
     } finally { await host.close(); }
   }
@@ -602,10 +620,11 @@ test('a process killed mid-run with log: true recovers from its lock and log, an
     let finalSequence;
     try {
       const reached = host.sequence;
-      const expected = reference(events.slice(0, reached));
+      const sent = sentBy(events, reached);
+      const expected = reference(events.slice(0, sent));
       assert.deepEqual(host.view(), expected.view, `log killed after ${delay} ms at sequence ${reached}`);
       assert.deepEqual(await host.archive(), expected.archive, `log killed after ${delay} ms at sequence ${reached}`);
-      for (const [event, payload] of events.slice(reached)) await host.send(event, payload);
+      for (const [event, payload] of events.slice(sent)) await host.send(event, payload);
       const expectedAll = reference(events);
       assert.deepEqual(await host.archive(), expectedAll.archive);
       finalSequence = expectedAll.view.sequence;
