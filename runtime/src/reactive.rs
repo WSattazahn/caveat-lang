@@ -675,6 +675,23 @@ fn expand_effect(
                 *argument = reactive_expr::expand_with(argument, functions, defines)?;
             }
         }
+        // D139: an outcome's value and indexes call functions like any
+        // other effect's expressions.
+        Effect::Resolve(resolution) => {
+            let Resolution {
+                revision,
+                value,
+                because,
+                ..
+            } = &mut **resolution;
+            *value = reactive_expr::expand_with(value, functions, defines)?;
+            if let Some(revision) = revision {
+                *revision = reactive_expr::expand_with(revision, functions, defines)?;
+            }
+            if let EvidenceSelector::Occurrence { index, .. } = because {
+                **index = reactive_expr::expand_with(index, functions, defines)?;
+            }
+        }
         _ => {}
     }
     Ok(())
