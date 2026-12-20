@@ -121,6 +121,88 @@ test('strict warnings, syntax errors and scenario assertion failures retain auth
   assert.match(malformed.report.error, /schema must be/);
 });
 
+// A program that leaves unsaid all three things Caveat 2's defaults decide
+// otherwise (spec/caveat-defaults-0.1.md): what a rule routed elsewhere
+// costs, what a commit of an irreversible series reads, and what a call of
+// min rests on.
+const UNSAID = `claim refund_warranted;
+evidence order_record from "the order system";
+evidence desk_note from "a note from the desk";
+readings quoted from order_record limit 4;
+readings noted from desk_note limit 4;
+decisions payout limit 1 irreversible;
+state owed = 0 min 0 max 500;
+event quote amount min 0 max 500, desk min 0 max 3;
+event recount amount min 0 max 500, desk min 0 max 3;
+event pay;
+on quote when desk == 1 sample quoted = amount supports refund_warranted;
+on quote when desk == 2 sample noted = amount supports refund_warranted;
+on quote when has_sample(quoted) and has_sample(noted)
+  set owed = min(latest(quoted), latest(noted));
+on recount when desk == 1 sample quoted = amount supports refund_warranted;
+on pay when owed > 0 commit payout because enough using owed;
+`;
+
+test('caveat_check reports what Caveat 2\'s defaults decide otherwise, and only when asked', async () => {
+  const runtime = await loadRuntimeFromDirectory(defaultRuntimeDirectory());
+  const plain = await bridge('check', { source: UNSAID, strict: true });
+  assert.deepEqual([plain.exitCode, plain.report.diagnostics], [0, []]);
+  assert.equal(JSON.stringify(await bridge('check', { source: UNSAID, strict: true, caveat2: false })), JSON.stringify(plain));
+
+  const asked = await bridge('check', { source: UNSAID, caveat2: true });
+  assert.equal(asked.exitCode, 0);
+  assert.deepEqual(asked.report.diagnostics.map(warning => [warning.code, warning.name, warning.line, warning.column]), [
+    ['C015', 'caveat-2-irreversible-lineage', 6, 1],
+    ['C014', 'caveat-2-routed-work', 8, 1],
+    ['C016', 'caveat-2-min-max', 13, 1],
+  ]);
+  // It is the session library's report and the command line's.
+  const { schema, diagnostics, suppressed } = runtime.check(UNSAID, { caveat2: true });
+  assert.deepEqual(asked.report, { schema, program: 'inline.cav', loads: true, strict: false, diagnostics, suppressed });
+  const command = await cliFixture(UNSAID);
+  for (const [args, flags] of [[{ caveat2: true }, ['--caveat-2']], [{ caveat2: true, strict: true }, ['--caveat-2', '--strict']]]) {
+    const expected = command(['check', '--json', ...flags, 'inline.cav']);
+    const actual = await bridge('check', { source: UNSAID, ...args });
+    assert.equal(actual.exitCode, expected.status, expected.stdout + expected.stderr);
+    assert.deepEqual(actual.report, JSON.parse(expected.stdout));
+  }
+  // strict counts them like any other warning, and an allow comment answers one.
+  assert.equal((await bridge('check', { source: UNSAID, caveat2: true, strict: true })).exitCode, 1);
+  const said = `work skips other routes;\n${UNSAID.replace('limit 1 irreversible;', 'limit 1 irreversible strict;')
+    .replace('on quote when has_sample(', '# caveat check: allow C016\non quote when has_sample(')}`;
+  const answered = await bridge('check', { source: said, caveat2: true, strict: true });
+  assert.deepEqual([answered.exitCode, answered.report.diagnostics, answered.report.suppressed.map(warning => warning.code)], [0, [], ['C016']]);
+
+  // A program that does not load, and a bundle, are reported as without it.
+  for (const unread of ['state invalid = ;', '#caveat-bundle 0.1\n']) {
+    const refused = await bridge('check', { source: unread, caveat2: true });
+    assert.deepEqual(refused.report, (await bridge('check', { source: unread })).report);
+    assert.deepEqual([refused.exitCode, refused.report.loads], [2, false]);
+  }
+
+  // A runtime build that predates the check cannot take the request. That
+  // is the bridge's failure to report, not a program that does not load;
+  // a program that does not load is still reported as one.
+  for (const missing of [['check_options'], ['check_options', 'check_with']]) {
+    const runtimeDirectory = await olderRuntimeDirectory(missing);
+    await assert.rejects(runAuthoringOperation('caveat_check', { source: UNSAID, caveat2: true }, { runtimeDirectory }),
+      error => error instanceof AuthoringError && error.kind === 'runtime' && /predates caveat check --caveat-2/.test(error.message));
+    const unloaded = await runAuthoringOperation('caveat_check', { source: 'state invalid = ;', caveat2: true }, { runtimeDirectory });
+    assert.deepEqual([unloaded.exitCode, unloaded.report.loads], [2, false]);
+    assert.doesNotMatch(unloaded.report.error, /predates/);
+    assert.deepEqual((await runAuthoringOperation('caveat_check', { source: UNSAID }, { runtimeDirectory })).report.diagnostics, []);
+  }
+
+  for (const caveat2 of ['true', 1, null]) {
+    assert.throws(() => validateAuthoringArguments('caveat_check', { source: UNSAID, caveat2 }),
+      error => error instanceof AuthoringError && error.kind === 'input' && error.message === 'caveat2 must be a boolean');
+  }
+  // Only caveat_check takes it.
+  for (const tool of ['caveat_validate', 'caveat_explain', 'caveat_test', 'caveat_dispatch']) {
+    assert.throws(() => validateAuthoringArguments(tool, { source: UNSAID, caveat2: true }), /has no field caveat2/);
+  }
+});
+
 test('policy refusal remains an outcome and fatal dispatch reports the last good snapshot', async () => {
   // The fault is the fixture runtime's: no program reaches a fatal outcome.
   const runtimeDirectory = await faultingRuntimeDirectory();
@@ -303,18 +385,19 @@ test('a marked restore failure does not claim its source loaded', async () => {
   }
 });
 
-// A runtime directory whose build predates restore options: the real wasm
-// beside a module whose session class has no restore_options.
-async function olderRuntimeDirectory() {
+// A runtime directory whose build predates restore options, or whichever
+// calls `missing` names: the real wasm beside a module whose session class
+// does not have them.
+async function olderRuntimeDirectory(missing = ['restore_options']) {
   const real = defaultRuntimeDirectory();
   const directory = path.join(root, 'test-results', 'older-runtime', `${process.pid}-${Date.now()}-${next++}`);
   await mkdir(directory, { recursive: true });
   await copyFile(path.join(real, 'caveat_runtime_bg.wasm'), path.join(directory, 'caveat_runtime_bg.wasm'));
   const realModule = pathToFileURL(path.join(real, 'caveat_runtime.js')).href;
-  await writeFile(path.join(directory, 'caveat_runtime.js'), `// Written by kit/test/authoring.test.mjs: the real runtime without restore_options.
+  await writeFile(path.join(directory, 'caveat_runtime.js'), `// Written by kit/test/authoring.test.mjs: the real runtime without ${missing.join(', ')}.
 const real = await import(${JSON.stringify(realModule)} + '?older=' + encodeURIComponent(import.meta.url));
 export class WebReactiveSession extends real.WebReactiveSession {}
-WebReactiveSession.restore_options = undefined;
+for (const name of ${JSON.stringify(missing)}) WebReactiveSession[name] = undefined;
 export default function init(args) { return real.default(args); }
 `);
   return directory;

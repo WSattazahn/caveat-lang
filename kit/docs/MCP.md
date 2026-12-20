@@ -57,12 +57,12 @@ The process writes protocol messages on stdout and no startup banner.
 | Tool | Inputs | Result |
 | --- | --- | --- |
 | caveat_validate | source | Whether the program loads and what it declares |
-| caveat_check | source, optional strict | Existing diagnostics and suppressed warnings |
-| caveat_test | source, scenarios | Existing scenario results and invariant checks, with the program's check warnings under `check` (rc.15) |
-| caveat_explain | source, optional events, optional brief, optional currentOnly, optional undoList | Decisions, exact grounds, caveats and history (`brief` / `currentOnly` from 1.9.0; `undoList` from 1.10.0) |
-| caveat_dependents | source, subject, optional events | What depends on the named evidence, stream or caveat |
-| caveat_dispatch | source, optional save, optional moduleBindings, optional events, optional brief, optional currentOnly, optional undoList | One step of a running ledger: the explanation after the events, and the save to pass back (from 1.5.0; `brief` / `currentOnly` from 1.9.0; `undoList` from 1.10.0) |
-| caveat_find | source, records, query | Past decisions in the records whose names, evidence, sources, claims or caveats hold every word, with their standing (from 1.5.0, [Find 0.1](https://github.com/WSattazahn/caveat-lang/blob/main/spec/caveat-find-0.1.md)) |
+| caveat_check | source, optional strict, optional caveat2 | Existing diagnostics and suppressed warnings (`caveat2` from 1.10.0) |
+| caveat_test | source, scenarios, optional defaults | Existing scenario results and invariant checks, with the program's check warnings under `check` (rc.15; `defaults` from 1.10.0) |
+| caveat_explain | source, optional events, optional brief, optional currentOnly, optional undoList, optional defaults | Decisions, exact grounds, caveats and history (`brief` / `currentOnly` from 1.9.0; `undoList` and `defaults` from 1.10.0) |
+| caveat_dependents | source, subject, optional events, optional defaults | What depends on the named evidence, stream or caveat (`defaults` from 1.10.0) |
+| caveat_dispatch | source, optional save, optional moduleBindings, optional events, optional brief, optional currentOnly, optional undoList, optional defaults | One step of a running ledger: the explanation after the events, and the save to pass back (from 1.5.0; `brief` / `currentOnly` from 1.9.0; `undoList` and `defaults` from 1.10.0) |
+| caveat_find | source, records, query, optional defaults | Past decisions in the records whose names, evidence, sources, claims or caveats hold every word, with their standing (from 1.5.0, [Find 0.1](https://github.com/WSattazahn/caveat-lang/blob/main/spec/caveat-find-0.1.md); `defaults` from 1.10.0) |
 
 Choose `caveat_validate` for a load/declaration check, `caveat_check` for static
 authoring diagnostics, and `caveat_test` to assert behavior after events. A
@@ -225,6 +225,45 @@ When the host has called a listed action back, the program records it as that
 revision's outcome (`resolve revision(SERIES, K) = VALUE because EVIDENCE`,
 [Outcomes 0.1](../../spec/caveat-outcomes-0.1.md)), and the entry then carries
 `outcome`.
+
+## Caveat 2's defaults
+
+Caveat 2.0 changes what a program means in three places where the program
+does not say ([Upgrading to Caveat 2.0](../../docs/UPGRADING_TO_2.0.md)).
+Two arguments, both from 1.10.0, are for that change: one finds the places,
+and one keeps a record on the reading it was accepted under. Neither changes
+anything for a call that does not send it.
+
+`caveat2: true` on `caveat_check` adds the three warnings that say where a
+program is one the two releases read differently: C014
+`caveat-2-routed-work`, C015 `caveat-2-irreversible-lineage` and C016
+`caveat-2-min-max`
+([Check 0.1](../../spec/caveat-check-0.1.md#c014-caveat-2-routed-work-c015-caveat-2-irreversible-lineage-and-c016-caveat-2-min-max)).
+A program that gets none of them reads the same under both. With
+`strict: true` they count like any other warning.
+
+`defaults` names the defaults a session reads its program under: `1` for
+Caveat 1's, as every 1.x release reads it, and `2` for Caveat 2's
+([Defaults 0.1](../../spec/caveat-defaults-0.1.md#asking-for-the-defaults),
+a draft). `caveat_test`, `caveat_explain`, `caveat_dependents` and
+`caveat_find` take it, for every session the call opens, and so does a
+`caveat_dispatch` call that passes no `save`. Without it a session has the
+defaults of the release that serves the call. In a 1.x release `defaults: 1`
+asks for what is already so. From 2.0.0 on it reads a list of events as the
+1.x release that accepted them read the program, so pass it wherever the
+events are the record of a 1.x session. The hosted server follows the latest
+release, which makes the argument the way to keep such a record on its
+reading there.
+
+A server opens no session under later defaults than its own: `defaults: 2`
+in a 1.x release is refused with `isError: true` and the error kind
+`runtime`, before the source is read. A `caveat_dispatch` call that passes
+`save` takes no `defaults` and is refused as invalid arguments if it sends
+one. The session it restores keeps the defaults it was opened under: its
+save names them wherever they change what the program means, and a release
+that does not read a program under them refuses the save instead of reading
+it another way. So a ledger that was started with `defaults: 1` stays on
+that reading through each save it is passed back.
 
 ## Limits and lifecycle
 

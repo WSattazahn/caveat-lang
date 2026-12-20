@@ -120,6 +120,7 @@ record of events keeps that number beside it.
 | The npm kit | `runtime.open(source, { defaults: 1 })`. `runtime.defaults` is the runtime's own and `session.defaults` the session's answer. `withDefaults(runtime, 1)` is the same runtime with every session it opens fresh opened under Caveat 1's, for the functions that open their own: `runScenarioFile`, `carrySave`, `createServer`, `openHost` and the task runner. |
 | The command line | `--defaults <1\|2>` on `test`, `explain`, `dependents`, `review`, `find`, `undo-list`, `replay`, `serve` and `run`, for every session the command opens fresh. |
 | Python | `open(source, defaults=1)`, and the same keyword on `open_host` and `open_runner`. `DEFAULTS` is the runtime's own and `session.defaults` the session's answer. |
+| The MCP tools | `defaults: 1` among the arguments of `caveat_test`, `caveat_explain`, `caveat_dependents` and `caveat_find`, and of a `caveat_dispatch` call that passes no `save`, for every session the call opens fresh. |
 
 A session continued from a save keeps its defaults wherever it is continued.
 `caveat serve --state` and `caveat run` restore theirs from a state file or a
@@ -134,9 +135,13 @@ A carry (`carrySave`) decides every event of a save again in a fresh session
 of the new source. That session has the runtime's defaults, as any fresh one
 has, unless the host asks.
 
-The MCP tools take no such choice. Each opens its session under the defaults
-of the release that serves it, and a host that needs to choose uses the kit
-or the command line.
+The MCP tools hold no session between calls, so each call asks for itself. A
+`caveat_dispatch` call that passes a save restores it, and a restore takes
+no choice: such a call is refused as invalid arguments when it names
+defaults, whichever it names, and the session goes on under its own. A
+request for later defaults than the server's own is the bridge's failure
+(`isError: true`, kind `runtime`), made before the source is read, so no
+report says of the program that it does not load.
 
 ## The marker
 
@@ -319,7 +324,6 @@ nothing is saved and no host gets a session, so the paragraphs above hold.
   its opt-in line. The runtime's native Rust API, which is
   [not a promise](../docs/COMPATIBILITY.md#what-is-not-stable), has the hooks
   the tests use: `from_source_under` and `restore_json_under`.
-- **A choice of defaults for the MCP tools.**
 - **Moving a session from one defaults to the other.**
 
 ## Implementation
@@ -359,6 +363,12 @@ nothing is saved and no host gets a session, so the paragraphs above hold.
   `DEFAULTS`, `Session.defaults`, `Host.defaults`, the keyword on
   `open_host` and `open_runner`, `--defaults` on `python -m caveat_lang run`,
   and the runner's `explain` under its session's defaults.
+- `kit/lib/authoring.mjs`: the MCP tools' `defaults` (`asked`, which hands
+  each operation the runtime as `withDefaults` gives it) and `caveat_check`'s
+  `caveat2`; `kit/lib/mcp.mjs`: both in the tools' schemas. Tests:
+  `kit/test/defaults.test.mjs`, which also writes down how every session a
+  tool opens was asked for; `kit/test/authoring.test.mjs`;
+  `kit/test/mcp.test.mjs`.
 - `runtime/src/reactive_expr.rs`: under Caveat 2's defaults the loader marks
   the standard `min` and `max` (`read_min_and_max_as_choices`), and the
   expansion marks each call of one outside a function body
@@ -431,3 +441,8 @@ nothing is saved and no host gets a session, so the paragraphs above hold.
   tests of Caveat 1's readings and the departure gate ask for Caveat 1's.
 - 2026-12-20: `caveat check --caveat-2` reports where a program is affected
   (C014, C015 and C016 of [Check 0.1](caveat-check-0.1.md)), from 1.10.0.
+- 2026-12-20: the MCP tools that send events take `defaults`, and
+  `caveat_check` takes `caveat2`, from 1.10.0. "A choice of defaults for the
+  MCP tools" leaves "Not in this profile": an agent that replays a 1.x
+  record through MCP had no way to keep it on its reading, and the hosted
+  server follows the latest release.
