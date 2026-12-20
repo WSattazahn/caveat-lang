@@ -449,6 +449,64 @@ class DependentsAndUndoTests(unittest.TestCase):
         self.assertIn("Reopened", undo_text)
         self.assertIn("rests on observations@1 withdrawn at #3 during retract because recheck", undo_text)
 
+    def test_undo_list_names_a_reinstatement(self) -> None:
+        """A withdrawal later cleared stays listed and names its reinstatement (Reinstatement 0.1)."""
+        museum = """claim fit;
+caveat low_light consequence material;
+evidence inspection from "condition report";
+evidence mismatch from "possible case number mismatch";
+evidence audit from "archive confirms the case number";
+evidence audit_error from "the archive checked the wrong shelf";
+decisions display limit 4;
+event inspect; event question; event confirm; event reapprove; event doubt_audit;
+on inspect reveal inspection supports fit;
+on inspect qualify inspection with low_light;
+on inspect commit display because enough using qualified(1, inspection);
+on question reveal mismatch;
+on question withdraw inspection because mismatch;
+on question reopen display because mismatch;
+on confirm reveal audit;
+on confirm reinstate inspection because audit;
+on reapprove when reinstated(inspection)
+    commit display because enough using qualified(1, inspection);
+on doubt_audit reveal audit_error;
+on doubt_audit withdraw audit because audit_error;
+"""
+        cleared = {"occurrence": "inspection@2", "because": "audit", "sequence": 3, "event": "confirm"}
+        withdrawal = {"evidence": "inspection", "because": "mismatch", "sequence": 2, "event": "question"}
+        with caveat.open(museum) as session:
+            for name in ("inspect", "question"):
+                session.dispatch(name)
+            self.assertEqual(caveat.undo_list(session.snapshot())["withdrawals"], [withdrawal])
+            for name in ("confirm", "reapprove"):
+                session.dispatch(name)
+            undo = caveat.undo_list(session.snapshot())
+            session.dispatch("doubt_audit")
+            doubted = caveat.undo_list(session.snapshot())
+
+        self.assertEqual(undo["withdrawals"], [{**withdrawal, "reinstated": cleared}])
+        self.assertEqual([(item["id"], item["status"]) for item in undo["decisions"]], [("display@1", "superseded")])
+        self.assertEqual(undo["decisions"][0]["withdrawn"][0]["reinstated"], cleared)
+        line = (
+            "inspection withdrawn at #2 during question because mismatch; "
+            "reinstated as inspection@2 at #3 during confirm because audit"
+        )
+        text = caveat.format_undo_list(undo, "display.cav", 4)
+        self.assertIn(f"\n  {line}\n", text)
+        self.assertTrue(text.endswith(f"\n    rests on {line}"), text)
+
+        self.assertEqual([item["evidence"] for item in doubted["withdrawals"]], ["inspection", "audit"])
+        self.assertEqual(doubted["withdrawals"][0]["reinstated"], cleared)
+        self.assertNotIn("reinstated", doubted["withdrawals"][1])
+        self.assertEqual(
+            [(item["id"], item["status"]) for item in doubted["decisions"]],
+            [("display@1", "superseded"), ("display@2", "in force")],
+        )
+        self.assertIn(
+            "reinstated as inspection@2 at #3 during confirm because audit (audit withdrawn at #5)",
+            caveat.format_undo_list(doubted),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
