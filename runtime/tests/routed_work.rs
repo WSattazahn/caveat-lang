@@ -7,10 +7,18 @@
 // snapshots with the declaration, without it, and as a twin whose selection
 // is not a route.
 use caveat_runtime::link::{self, BundlePart};
-use caveat_runtime::reactive::ReactiveSession;
+use caveat_runtime::reactive::{Defaults, ReactiveSession};
 use serde_json::Value;
 
 const DECLARATION: &str = "work skips other routes;\n";
+
+/// A session under Caveat 1's defaults, which this file is about: there a
+/// rule routed elsewhere costs no work only where the program declares it.
+/// Under Caveat 2's no program counts such a rule, declaration or not
+/// (spec/caveat-defaults-0.1.md; `tests/defaults.rs` reads both).
+fn caveat_1(source: &str) -> Result<ReactiveSession, String> {
+    ReactiveSession::from_source_under(source, Defaults::Caveat1)
+}
 
 /// One `retract` rule per member, selected by `report`, over `members`
 /// members: through a routed block, or by hand with the member constant.
@@ -36,7 +44,7 @@ fn outcome(session: &mut ReactiveSession, event: &str, payload: &str) -> Value {
 fn gap_2b_routed_copies_for_other_members_cost_no_work() {
     for routed in [true, false] {
         let source = format!("{DECLARATION}{}", reports(4_200, routed));
-        let mut session = ReactiveSession::from_source(&source).unwrap();
+        let mut session = caveat_1(&source).unwrap();
         let result = outcome(&mut session, "retract", r#"{"report": "r5"}"#);
         assert_eq!(
             result["outcome"], "accepted",
@@ -61,13 +69,13 @@ fn gap_2b_routed_copies_for_other_members_cost_no_work() {
 fn without_the_declaration_every_copy_still_counts() {
     // The 1.4 count, kept for every program that does not opt in.
     for routed in [true, false] {
-        let mut session = ReactiveSession::from_source(&reports(4_200, routed)).unwrap();
+        let mut session = caveat_1(&reports(4_200, routed)).unwrap();
         let result = outcome(&mut session, "retract", r#"{"report": "r5"}"#);
         assert_eq!(result["outcome"], "rejected", "routed={routed}");
         assert_eq!(result["origin"], "limit", "routed={routed}");
         assert_eq!(result["code"], "work_limit", "routed={routed}");
         // The same program under the limit is accepted either way.
-        let mut session = ReactiveSession::from_source(&reports(4_000, routed)).unwrap();
+        let mut session = caveat_1(&reports(4_000, routed)).unwrap();
         let result = outcome(&mut session, "retract", r#"{"report": "r5"}"#);
         assert_eq!(result["outcome"], "accepted", "routed={routed}");
     }
@@ -85,7 +93,7 @@ fn a_skipped_call_in_a_windowed_program_counts_no_work_either() {
         "    on retract set $r_v = 0;\n",
         "    on retract set $r_v = 0;\n    on retract call bump($index);\n",
     ));
-    let mut session = ReactiveSession::from_source(&source).unwrap();
+    let mut session = caveat_1(&source).unwrap();
     let result = outcome(&mut session, "retract", r#"{"report": "r7"}"#);
     assert_eq!(result["outcome"], "accepted", "{}", result["message"]);
     assert_eq!(result["snapshot"]["values"]["n"], 1.0);
@@ -93,7 +101,7 @@ fn a_skipped_call_in_a_windowed_program_counts_no_work_either() {
     assert_eq!(result["snapshot"]["values"]["last"], 8.0);
     assert_eq!(result["snapshot"]["values"]["r7_v"], 0.0);
     let undeclared = source.replacen(DECLARATION, "", 1);
-    let mut session = ReactiveSession::from_source(&undeclared).unwrap();
+    let mut session = caveat_1(&undeclared).unwrap();
     let result = outcome(&mut session, "retract", r#"{"report": "r7"}"#);
     assert_eq!(result["code"], "work_limit");
 }
@@ -120,14 +128,14 @@ fn signed_numbers_thresholds_and_defined_numbers_are_route_values() {
             source
         };
         // `loud` is 0, so every copy is routed elsewhere by its first term.
-        let mut session = ReactiveSession::from_source(&source(true)).unwrap();
+        let mut session = caveat_1(&source(true)).unwrap();
         let result = outcome(&mut session, "ping", r#"{"report": "r3", "loud": 0}"#);
         assert_eq!(
             result["outcome"], "accepted",
             "{guard}: {}",
             result["message"]
         );
-        let mut session = ReactiveSession::from_source(&source(false)).unwrap();
+        let mut session = caveat_1(&source(false)).unwrap();
         let result = outcome(&mut session, "ping", r#"{"report": "r3", "loud": 0}"#);
         assert_eq!(result["code"], "work_limit", "{guard}");
     }
@@ -142,7 +150,7 @@ fn rules_that_are_not_routed_elsewhere_still_count() {
         source.push_str(&format!("entity r{index} kind report at desk;\n"));
     }
     source.push_str("for report as $r {\n    on ping set n = n + 0;\n};\n");
-    let mut session = ReactiveSession::from_source(&source).unwrap();
+    let mut session = caveat_1(&source).unwrap();
     let result = outcome(&mut session, "ping", "{}");
     assert_eq!(result["outcome"], "rejected");
     assert_eq!(result["origin"], "limit");
@@ -167,7 +175,7 @@ fn rules_that_are_not_routed_elsewhere_still_count() {
         source.push_str(&format!(
             "for report as $r {{\n    on ping when {guard} set n = n + 0;\n}};\n"
         ));
-        let mut session = ReactiveSession::from_source(&source).unwrap();
+        let mut session = caveat_1(&source).unwrap();
         let result = outcome(&mut session, "ping", r#"{"report": "r3", "loud": 1}"#);
         assert_eq!(
             result["code"], "work_limit",
@@ -195,7 +203,7 @@ fn the_declaration_is_one_exact_statement() {
     // Any other statement that begins with `work` is read as before: a
     // relation about evidence named `work`, and nothing else.
     let source = format!("{program}evidence work from \"a work log\";\nwork supports wet;\nstate routes = 0;\non go set routes = routes + 1;\n");
-    let mut session = ReactiveSession::from_source(&source).unwrap();
+    let mut session = caveat_1(&source).unwrap();
     assert_eq!(
         outcome(&mut session, "go", "{}")["snapshot"]["values"]["routes"],
         1.0
@@ -239,7 +247,7 @@ fn a_module_may_not_declare_it_but_may_use_its_words_as_names() {
         part("main", "use m;\nwork skips other routes;\n"),
     ]);
     let linked = link::link(&bundle).expect("the program may declare it");
-    let mut session = ReactiveSession::from_source(&linked).unwrap();
+    let mut session = caveat_1(&linked).unwrap();
     assert_eq!(
         outcome(&mut session, "m__go", "{}")["snapshot"]["values"]["m__work"],
         1.0
@@ -352,7 +360,7 @@ fn a_windowed_routed_program_runs_as_its_unrouted_twin() {
     for run in 0..120 {
         let mut sessions: Vec<ReactiveSession> = sources
             .iter()
-            .map(|source| ReactiveSession::from_source(source).unwrap())
+            .map(|source| caveat_1(source).unwrap())
             .collect();
         let mut trail = Vec::new();
         for step in 0..40 {

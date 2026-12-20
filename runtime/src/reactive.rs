@@ -2760,6 +2760,15 @@ impl Defaults {
     /// ones is refused, since this release does not promise to read a
     /// program as they do.
     pub const FRESH: Self = Self::Caveat1;
+
+    /// The number a host names these defaults by (`OpenOptions`): 1 for
+    /// Caveat 1's, 2 for Caveat 2's.
+    pub const fn number(self) -> u8 {
+        match self {
+            Self::Caveat1 => 1,
+            Self::Caveat2 => 2,
+        }
+    }
 }
 
 /// As `deserialize_module_bindings`: a present marker must be the string.
@@ -2769,6 +2778,36 @@ where
 {
     let value = String::deserialize(deserializer)?;
     Defaults::deserialize(serde::de::value::StrDeserializer::<D::Error>::new(&value)).map(Some)
+}
+
+/// What a host may ask of a session it opens fresh. `defaults` names the
+/// defaults the session reads its program under, the number 1 for Caveat 1's
+/// or 2 for Caveat 2's (spec/caveat-defaults-0.1.md, "Asking for the
+/// defaults"): how a host sends a record of events again as the release that
+/// accepted them read the program. A session opened without it has this
+/// release's (`Defaults::FRESH`), and one asked for later defaults than
+/// those is refused. There is no such choice for a restore: the save's
+/// marker, or its absence, decides.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenOptions {
+    #[serde(default, deserialize_with = "deserialize_asked_defaults")]
+    pub defaults: Option<Defaults>,
+}
+
+/// Absence asks for none; a present choice must be the number 1 or 2, so
+/// `null`, a string and any other number are refused.
+fn deserialize_asked_defaults<'de, D>(deserializer: D) -> Result<Option<Defaults>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    match u64::deserialize(deserializer)? {
+        1 => Ok(Some(Defaults::Caveat1)),
+        2 => Ok(Some(Defaults::Caveat2)),
+        other => Err(serde::de::Error::custom(format!(
+            "defaults must be 1 or 2, not {other}"
+        ))),
+    }
 }
 
 /// What a save says of how its session reads the program: each marker is
@@ -3056,6 +3095,11 @@ const LOADED_PROGRAMS: usize = 4;
 /// such a save as one with a field its schema lacks.
 const LATER_DEFAULTS: &str = "cannot restore save: its session reads the program under Caveat 2's defaults, which this release does not read; restore it with Caveat 2";
 
+/// What refuses a host that asks to open a session under defaults this
+/// release does not open one under (`Defaults::FRESH`), as `LATER_DEFAULTS`
+/// refuses a save that names them.
+const LATER_DEFAULTS_ASKED: &str = "cannot open a session under Caveat 2's defaults, which this release does not read a program under; open it with Caveat 2";
+
 thread_local! {
     /// Programs this thread loaded recently, by source and interpretation,
     /// least recent first. Historical restoration must not contaminate a
@@ -3082,6 +3126,34 @@ impl ReactiveSession {
     #[doc(hidden)]
     pub fn from_source_cached_under(source: &str, defaults: Defaults) -> Result<Self, String> {
         Self::from_source_cached_reading(source, ModuleBindings::Scoped, defaults)
+    }
+
+    /// `from_source_cached`, as a host asks (`OpenOptions`): under the
+    /// defaults it names, or under this release's where it names none. A
+    /// request for defaults later than this release's is refused before the
+    /// source is read, since no program is read under them here.
+    pub fn from_source_cached_with_options(
+        source: &str,
+        options: &OpenOptions,
+    ) -> Result<Self, String> {
+        Self::from_source_cached_asked(source, options, Defaults::FRESH)
+    }
+
+    /// `from_source_cached_with_options` in a release whose fresh sessions
+    /// have `fresh` for defaults rather than `Defaults::FRESH`. Not a host
+    /// interface (`from_source_cached_under`): it is how the tests open a
+    /// session as a later release will.
+    #[doc(hidden)]
+    pub fn from_source_cached_asked(
+        source: &str,
+        options: &OpenOptions,
+        fresh: Defaults,
+    ) -> Result<Self, String> {
+        let defaults = options.defaults.unwrap_or(fresh);
+        if defaults > fresh {
+            return Err(LATER_DEFAULTS_ASKED.into());
+        }
+        Self::from_source_cached_under(source, defaults)
     }
 
     fn from_source_cached_reading(

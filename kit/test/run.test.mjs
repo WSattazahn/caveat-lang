@@ -19,6 +19,7 @@ import {
   createRunServer,
   openRunner,
 } from '../lib/run.mjs';
+import { withDefaults } from '../lib/session.mjs';
 import { memoryStore, openHost, StarterError, sourceDigest } from '../lib/starter.mjs';
 import { fileStore } from '../lib/starter-node.mjs';
 
@@ -1934,4 +1935,50 @@ test('shared JS/Python runner parity fixture runs cleanly in JavaScript', async 
       await runner.close();
     }
   }
+});
+
+// ------------------------------------------------------------------ defaults
+
+test('runner.explain() sends its log again under the defaults its session has', async () => {
+  // A program the two defaults read differently: it calls min in a rule
+  // (spec/caveat-defaults-0.1.md, "Affected programs"). A fresh session of
+  // it has the runtime's own defaults, and says so.
+  const source = `${REFUND_PROGRAM}state least = 0;\non approve set least = min(asked, started);\n`;
+  const own = real.open(source);
+  assert.equal(own.defaults, real.defaults);
+  own.close();
+  // Every session the runner or its host opens, with what it asked for.
+  const asked = [];
+  const watched = Object.create(real, {
+    open: { value: (text, options) => { asked.push(options?.defaults); return real.open(text, options); } },
+  });
+  const open = (runtime, store) => openRunner({ runtime, source, store, agent: 'runner', tasks: [baseTask()] });
+  const explained = async runner => {
+    asked.length = 0;
+    const report = await runner.explain();
+    assert.deepEqual(report.events.map(event => event.outcome.outcome), ['accepted']);
+    return [...asked];
+  };
+
+  // A store whose session a host opened under Caveat 1's defaults.
+  const store = memoryStore();
+  let runner = await open(withDefaults(watched, 1), store);
+  assert.deepEqual(asked, [1]);
+  try {
+    assert.equal((await runner.send('request_refund', { order: 'A-1', amount: 20 }, { agent: 'support' })).accepted, true);
+    assert.deepEqual(await explained(runner), [1]);
+  } finally { await runner.close(); }
+  // Opened again by a runtime that is asked for nothing, the session keeps
+  // the defaults its checkpoint names, and its log is read as it reads.
+  runner = await open(watched, store);
+  try { assert.deepEqual(await explained(runner), [1]); } finally { await runner.close(); }
+
+  // A store the runtime opens unasked is read under the runtime's own.
+  asked.length = 0;
+  runner = await open(watched, memoryStore());
+  assert.deepEqual(asked, [undefined]);
+  try {
+    assert.equal((await runner.send('request_refund', { order: 'A-1', amount: 20 }, { agent: 'support' })).accepted, true);
+    assert.deepEqual(await explained(runner), [real.defaults]);
+  } finally { await runner.close(); }
 });

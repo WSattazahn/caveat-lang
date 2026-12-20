@@ -102,6 +102,13 @@ export interface CaveatServer {
   handle(line: string): ServeResult;
   save(): ServeSave;
   close(): void;
+  /**
+   * The served session's `defaults`: what to ask `runtime.open` for, to open
+   * a session that reads the program as the served one does
+   * (spec/caveat-defaults-0.1.md). The session opens under the runtime's own
+   * defaults and a restored one keeps those its save names.
+   */
+  readonly defaults: 1 | 2;
 }
 
 /** Opening the session throws CaveatError("load") when the program does not load. */

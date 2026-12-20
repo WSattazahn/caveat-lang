@@ -9,8 +9,17 @@
 //! Runs default to 32 and events to 400. Each line names the program, the run,
 //! its counts and a digest of its outcome sequence; with `--full` the sequence
 //! itself follows, one outcome per line.
+//!
+//! The departure gate (experiments/departure-gate/sweep.mjs) copies this file
+//! into rc.15's source and builds it there, so it names nothing rc.15 lacks.
+//! `outcome_sweep_caveat_1.rs` is this same sweep with every program opened
+//! under Caveat 1's defaults, which rc.15 has no way to ask for.
 use caveat_runtime::reactive::{ParameterDomain, ReactiveSession};
 use std::io::{self, BufRead};
+
+/// How the sweep opens a program fresh. `main` opens it as this build opens
+/// any session; `outcome_sweep_caveat_1` asks for Caveat 1's defaults.
+type Open = fn(&str) -> Result<ReactiveSession, String>;
 
 struct Fnv(u64);
 
@@ -110,8 +119,8 @@ fn outcome(
     }
 }
 
-fn sweep(path: &str, source: &str, runs: u64, events: usize, full: bool) {
-    let Ok(initial) = ReactiveSession::from_source(source) else {
+fn sweep(path: &str, source: &str, runs: u64, events: usize, full: bool, open: Open) {
+    let Ok(initial) = open(source) else {
         println!("{path} skipped");
         return;
     };
@@ -157,7 +166,8 @@ fn sweep(path: &str, source: &str, runs: u64, events: usize, full: bool) {
     eprintln!("{path} departs={departs}");
 }
 
-fn main() {
+/// The whole example but for how a program is opened.
+pub fn run(open: Open) {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let full = args.iter().any(|arg| arg == "--full");
     let numbers: Vec<&String> = args.iter().filter(|arg| *arg != "--full").collect();
@@ -176,8 +186,12 @@ fn main() {
             continue;
         }
         match std::fs::read_to_string(path) {
-            Ok(source) => sweep(path, &source, runs, events, full),
+            Ok(source) => sweep(path, &source, runs, events, full, open),
             Err(error) => println!("{path} unreadable {error}"),
         }
     }
+}
+
+fn main() {
+    run(ReactiveSession::from_source)
 }

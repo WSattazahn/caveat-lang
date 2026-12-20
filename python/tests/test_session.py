@@ -32,6 +32,57 @@ COLLISION = (BINDINGS / "collision.bundle").read_bytes().decode("utf-8")
 COLLISION_INITIAL = (BINDINGS / "collision-v1.4.1-initial.json").read_bytes().decode("utf-8")
 
 
+def _payout(series: str) -> str:
+    """A payout that cannot be taken back, behind a gate that counts the customer's own email.
+
+    Caveat 1's defaults accept it: its grounds carry no caveat. Caveat 2's
+    read its whole lineage, find the email's caveat behind the gate and
+    refuse it (spec/caveat-strict-irreversible-0.1.md). With ``strict`` both
+    read the program alike.
+    """
+    return f"""claim refund_warranted;
+evidence customer_email from "the customer's own email";
+caveat self_reported consequence material;
+self_reported qualifies customer_email;
+decisions payout limit 1 {series};
+state support = 0 min 0 max 10;
+event read_email;
+event pay;
+on read_email reveal customer_email supports refund_warranted;
+on read_email set support = support + qualified(3, customer_email);
+on pay when support >= 3 commit payout because enough using 40;
+"""
+
+
+PAYOUT = _payout("irreversible")
+STRICT = _payout("irreversible strict")
+# The record of a session a 1.x release ran: both events accepted.
+RECORD = ("read_email", "pay")
+REFUSED = ("evaluation", "caveated_irreversible")
+MARKER = '"defaults":"2"'
+LATER = (
+    "cannot open a session under Caveat 2's defaults, which this release does not read a program under; "
+    "open it with Caveat 2"
+)
+# What a session under this release's own defaults makes of the record: 1.x
+# accepts both events, and a release whose own are Caveat 2's refuses the payout.
+OWN: List[object] = ["accepted", "accepted"] if caveat.DEFAULTS == 1 else ["accepted", REFUSED]
+
+
+def _send_record(session: caveat.Session) -> List[object]:
+    """What each event of the record came to: "accepted", or where it was refused."""
+    came_to: List[object] = []
+    for event in RECORD:
+        outcome = session.dispatch(event, {})
+        came_to.append("accepted" if isinstance(outcome, caveat.Accepted) else (outcome.origin, outcome.code))
+    return came_to
+
+
+def _forms(session: caveat.Session) -> List[str]:
+    """The state save and both replay saves."""
+    return [session.save(), session.save(compact=True), session.save(compact=True, positional=True)]
+
+
 class FixtureTests(unittest.TestCase):
     def test_the_fixture_is_the_kit_example(self) -> None:
         if not KIT_COPY.exists():
@@ -317,6 +368,96 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaises(caveat.FatalError):
             session.what_if("observe", {"confidence": 1})
         self.assertEqual(session.state, "fatal")
+
+
+class DefaultsTests(unittest.TestCase):
+    """Asking for the defaults (spec/caveat-defaults-0.1.md, "Asking for the defaults").
+
+    Each test says what holds in every release, or says it by this release's
+    own defaults (``caveat.DEFAULTS``: 1 in every 1.x release, 2 from 2.0.0),
+    so nothing here is edited when those change.
+    """
+
+    def test_this_release_names_its_own_defaults(self) -> None:
+        self.assertIn(caveat.DEFAULTS, (1, 2))
+        with caveat.open(PAYOUT) as session:
+            # The two defaults read this program differently, so a fresh
+            # session of it answers with the release's own.
+            self.assertEqual(session.defaults, caveat.DEFAULTS)
+            self.assertEqual(_send_record(session), OWN)
+            for save in _forms(session):
+                self.assertEqual(MARKER in save, caveat.DEFAULTS == 2)
+
+    def test_asked_for_caveat_1s_a_record_is_read_as_1x_read_it(self) -> None:
+        with caveat.open(PAYOUT, defaults=1) as session:
+            self.assertEqual(session.defaults, 1)
+            self.assertEqual(_send_record(session), ["accepted", "accepted"])
+            self.assertEqual([c["action"] for c in session.snapshot()["commitments"]], ["payout@1"])
+            saves = _forms(session)
+            for save in saves:
+                # Its saves name no defaults, so a restore reads the same way.
+                self.assertNotIn(MARKER, save)
+                with caveat.restore(PAYOUT, save) as restored:
+                    self.assertEqual(restored.defaults, 1)
+                    self.assertEqual(restored.snapshot(), session.snapshot())
+                    self.assertEqual(restored.save(), session.save())
+
+    def test_asking_for_the_releases_own_defaults_changes_nothing(self) -> None:
+        with caveat.open(PAYOUT) as plain, caveat.open(PAYOUT, defaults=caveat.DEFAULTS) as asked:
+            self.assertEqual(asked.defaults, plain.defaults)
+            self.assertEqual(_send_record(asked), _send_record(plain))
+            self.assertEqual(_forms(asked), _forms(plain))
+            self.assertEqual(asked.snapshot_text(), plain.snapshot_text())
+
+    def test_later_defaults_than_the_releases_own_are_refused(self) -> None:
+        if caveat.DEFAULTS == 2:
+            self.skipTest("this release opens a session under Caveat 2's defaults")
+        with self.assertRaises(caveat.LoadError) as caught:
+            caveat.open(PAYOUT, defaults=2)
+        self.assertEqual(str(caught.exception), LATER)
+        self.assertEqual(caught.exception.kind, "load")
+        # Refused before the source is read: a text that is no program gets
+        # the same answer, not what is wrong with it.
+        with self.assertRaises(caveat.LoadError) as caught:
+            caveat.open("this is not caveat", defaults=2)
+        self.assertEqual(str(caught.exception), LATER)
+
+    def test_a_program_both_defaults_read_alike_answers_caveat_1s(self) -> None:
+        with caveat.open(STRICT) as plain, caveat.open(STRICT, defaults=1) as asked:
+            self.assertEqual(plain.defaults, 1)
+            self.assertEqual(asked.defaults, 1)
+            # Both refuse the payout: the program asks for the whole lineage.
+            self.assertEqual(_send_record(plain), ["accepted", REFUSED])
+            self.assertEqual(_send_record(asked), ["accepted", REFUSED])
+            self.assertEqual(_forms(asked), _forms(plain))
+            for save in _forms(plain):
+                self.assertNotIn(MARKER, save)
+
+    def test_the_choice_is_the_number_1_or_2(self) -> None:
+        for bad in (True, False, 0, 3, -1, "1", 1.0, [1], {"defaults": 1}):
+            with self.assertRaises(ValueError, msg=repr(bad)) as caught:
+                caveat.open(SOURCE, defaults=bad)  # type: ignore[arg-type]
+            self.assertEqual(str(caught.exception), "defaults must be 1 or 2")
+        with caveat.open(SOURCE, defaults=None) as session:
+            self.assertEqual(session.state, "open")
+        # The source is still checked first, as without the choice.
+        with self.assertRaises(TypeError):
+            caveat.open(b"bytes", defaults=1)  # type: ignore[arg-type]
+        with self.assertRaises(caveat.LoadError):
+            caveat.open("this is not caveat", defaults=1)
+
+    def test_a_closed_session_does_not_answer(self) -> None:
+        session = caveat.open(PAYOUT)
+        session.close()
+        with self.assertRaises(caveat.ClosedError):
+            _ = session.defaults
+
+    def test_the_native_bridge_refuses_malformed_options(self) -> None:
+        for bad in ("[]", "null", '{"defaults":"1"}', '{"defaults":null}', '{"defaults":3}', '{"other":1}'):
+            with self.assertRaises(_runtime.RuntimeFailure, msg=bad):
+                _runtime.NativeSession.open_options(PAYOUT, bad)
+        self.assertEqual(_runtime.NativeSession.fresh_defaults(), caveat.DEFAULTS)
+        self.assertEqual(_runtime.NativeSession.open_options(PAYOUT, "{}").defaults(), caveat.DEFAULTS)
 
 
 class AgentTests(unittest.TestCase):

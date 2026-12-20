@@ -1037,6 +1037,17 @@ impl ReactiveSession {
         self.marks_defaults.then_some(self.defaults)
     }
 
+    /// The defaults a fresh session of the same source is opened under to
+    /// read the program as this one does (`OpenOptions`): the ones its saves
+    /// name, and Caveat 1's where they name none. That is every session
+    /// under Caveat 1's defaults, and every session of a program both
+    /// defaults read alike, so the answer is the same before a save and
+    /// after its restore, and no release that restores the save is asked
+    /// for later defaults than it opens a session under.
+    pub fn named_defaults(&self) -> Defaults {
+        self.saved_defaults().unwrap_or(Defaults::Caveat1)
+    }
+
     /// `restore_with_options`, continuing a save that names defaults up to
     /// `newest` rather than up to this release's (`Defaults::FRESH`). Not a
     /// host interface (`from_source_cached_under`).

@@ -44,7 +44,9 @@ Every runner keeps these rules for task code that uses what it is handed:
 5. **Replay never runs tasks again.** Every start, answer and stop is recorded
    as an ordinary event in the store's event log (`events.jsonl`). Replaying
    that log with `caveat explain` or `replayOnto` rebuilds the exact session
-   with no tasks loaded.
+   with no tasks loaded, in a session opened under the
+   [defaults](caveat-defaults-0.1.md#asking-for-the-defaults) the runner's
+   session has.
 6. **One standing answer per request, and no started request is dropped.** Each
    start carries a random idempotency `key` recorded in the start event.
    Retries reuse that exact key. When retries run out, the request reopens or
@@ -553,7 +555,9 @@ Exports of `caveat_lang.run` (also re-exported from `caveat_lang`):
   (D117). The child runs in the folder holding `caveat_lang`, and a
   read-write `grant.dirs` entry may not overlap a folder it loads code from
   (D121).
-- `open_runner(source, store, *, agent, tasks=None, generate_key=None, module_bindings=None, flush_retry_delay=0.01, box=None, protected_paths=None, on_error=None) -> Runner`
+- `open_runner(source, store, *, agent, tasks=None, generate_key=None, module_bindings=None, flush_retry_delay=0.01, box=None, protected_paths=None, on_error=None, defaults=None) -> Runner`
+  (`defaults`, from 1.10.0: the [defaults](caveat-defaults-0.1.md#asking-for-the-defaults)
+  a new store's session is opened under, `1` or `2`)
   - Pass `tasks=[...]` to validate and begin scheduling immediately (supporting
     Step 2 `perform`/`lookup` callables and Step 3 `component`/`grant` tasks),
     or omit `tasks` to register tasks with `@runner.task(...)` / `@fn.lookup` or
@@ -583,7 +587,7 @@ first, with work still running.
 ## 7. `caveat run` and `python -m caveat_lang run` CLIs (`caveat-run/0.1`)
 
 ```text
-caveat-lang run [--runtime <dir>] [--tasks <module>]
+caveat-lang run [--runtime <dir>] [--defaults <1|2>] [--tasks <module>]
                 [--component <agent>:<answers>:<start>:<stop>=<file.wasm>]...
                 [--grant-http <agent>=<origin>]...
                 [--grant-dir <agent>=<ro|rw>:<host_dir>:<guest_dir>]...
@@ -591,7 +595,7 @@ caveat-lang run [--runtime <dir>] [--tasks <module>]
                 [--allow-loopback-http <agent>]...
                 --store <dir> [--agent <name>] [--http <port>] [--allow-close] <program.cav>
 
-python -m caveat_lang run [--tasks <module_or_file>]
+python -m caveat_lang run [--defaults <1|2>] [--tasks <module_or_file>]
                           [--component <agent>:<answers>:<start>:<stop>=<file.wasm>]...
                           [--grant-http <agent>=<origin>]...
                           [--grant-dir <agent>=<ro|rw>:<host_dir>:<guest_dir>]...
@@ -599,6 +603,14 @@ python -m caveat_lang run [--tasks <module_or_file>]
                           [--allow-loopback-http <agent>]...
                           --store <dir> [--agent <name>] [--http <port>] [--allow-close] <program.cav>
 ```
+
+`--defaults <1|2>` (from 1.10.0) names the defaults a new store's session is
+opened under: `1` for Caveat 1's, as every 1.x release opens it, or `2` for
+Caveat 2's ([Defaults 0.1](caveat-defaults-0.1.md#asking-for-the-defaults), a
+draft for Caveat 2.0). A session the runner resumes from the store's
+checkpoint keeps the defaults it has. A runtime that opens no session under
+the defaults asked for is reported as a runtime that cannot be loaded is: a
+ready line with `ready: false` and `"kind":"runtime"`, and exit status `2`.
 
 ### Task module format
 
@@ -647,7 +659,7 @@ Supported JSON request operations (stdio JSON lines or HTTP `POST /`):
 | `dispatch` | `event`, `payload?`, `agent?`, `snapshot?`, `view?` | Calls `runner.send(...)`. Refuses runner and task agents (`input/wrong_agent`). |
 | `view` | — | Returns `{ id, ok: true, view }`. |
 | `snapshot` | — | Returns `{ id, ok: true, snapshot }`. |
-| `explain` | — | Explains the current ledger from the store's event log and archive. |
+| `explain` | — | Explains the current ledger from the store's event log and archive. The log is sent again to a session opened under the defaults the runner's session has. |
 | `dependents` | `of` | Returns `runner.dependents(of, { archive })`. |
 | `undoList` (from 1.10.0) | — | Returns `{ id, ok: true, report }`, the `caveat-undo/0.1` report of the runner's session ([Untrusted Sources 0.1](caveat-untrusted-sources-0.1.md), section 3). Read-only. |
 | `needsAttention` | — | Returns `{ id, ok: true, requests }`. |
@@ -834,3 +846,12 @@ python -m caveat_lang verify-try [--json] [--timeout <ms>] [--events <events.jso
   `TRY_VERIFY_SCHEMA`, `parse_try_inputs`, `verify_try_inputs`,
   `format_try_verify`, and `python -m caveat_lang verify-try`), held to
   byte-for-byte JSON and text parity on Jco and Wasmtime.
+- 2026-12-20 (for 1.10.0): `--defaults <1|2>` on `caveat run` and
+  `python -m caveat_lang run`, and `defaults` on Python's `open_runner`, name
+  the defaults a new store's session is opened under
+  ([Defaults 0.1](caveat-defaults-0.1.md#asking-for-the-defaults)); in
+  JavaScript, pass `withDefaults(runtime, 1)` as the runner's runtime.
+  `explain` sends the event log again to a session opened under the defaults
+  the runner's session has. Before, it opened that session under the
+  runtime's own, which are the same in every 1.x release, so nothing a 1.x
+  runner writes or answers changes.

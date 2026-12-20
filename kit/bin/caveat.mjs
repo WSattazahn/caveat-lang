@@ -1,17 +1,17 @@
 #!/usr/bin/env node
-// caveat test [--runtime <dir>] [--json] <file.scenarios.json>...
-// caveat explain [--runtime <dir>] [--json] [--brief] [--current] [--later-caveats] [--lineage-notes] <program.cav> [<events.jsonl>]
-// caveat dependents [--runtime <dir>] [--json] <program.cav> <name> [<events.jsonl>]
-// caveat review [--runtime <dir>] [--json] <program.cav> <revision> <events.jsonl>
-// caveat review [--runtime <dir>] [--json] [--summary] --all <directory>
-// caveat find [--runtime <dir>] [--json] <directory> <word>...
-// caveat undo-list [--runtime <dir>] [--json] <program.cav> <events.jsonl>
+// caveat test [--runtime <dir>] [--defaults <1|2>] [--json] <file.scenarios.json>...
+// caveat explain [--runtime <dir>] [--defaults <1|2>] [--json] [--brief] [--current] [--later-caveats] [--lineage-notes] <program.cav> [<events.jsonl>]
+// caveat dependents [--runtime <dir>] [--defaults <1|2>] [--json] <program.cav> <name> [<events.jsonl>]
+// caveat review [--runtime <dir>] [--defaults <1|2>] [--json] <program.cav> <revision> <events.jsonl>
+// caveat review [--runtime <dir>] [--defaults <1|2>] [--json] [--summary] --all <directory>
+// caveat find [--runtime <dir>] [--defaults <1|2>] [--json] <directory> <word>...
+// caveat undo-list [--runtime <dir>] [--defaults <1|2>] [--json] <program.cav> <events.jsonl>
 // caveat validate [--runtime <dir>] [--json] <program.cav>
 // caveat check [--runtime <dir>] [--json] [--strict] [--unused] [--names] [--records [--save <save.json>]] [--withdrawals] <program.cav>
 // caveat types [--runtime <dir>] [--json | --python] [--from <module>] <program.cav>
-// caveat replay [--runtime <dir>] <program.cav> <events.jsonl>
-// caveat serve [--runtime <dir>] [--state <file>] [--log <file>] [--http <port>] <program.cav>
-// caveat run [--runtime <dir>] [--tasks <module>] [--component <agent>:<answers>:<start>:<stop>=<file.wasm>]... --store <dir> [--agent <name>] [--http <port>] [--allow-close] <program.cav>
+// caveat replay [--runtime <dir>] [--defaults <1|2>] <program.cav> <events.jsonl>
+// caveat serve [--runtime <dir>] [--defaults <1|2>] [--state <file>] [--log <file>] [--http <port>] <program.cav>
+// caveat run [--runtime <dir>] [--defaults <1|2>] [--tasks <module>] [--component <agent>:<answers>:<start>:<stop>=<file.wasm>]... --store <dir> [--agent <name>] [--http <port>] [--allow-close] <program.cav>
 // caveat verify-try [--json] [--timeout <ms>] [--events <events.jsonl>] [--id <rev>] [--agent <name>] [--component <file.wasm> | --component <agent>=<file.wasm>]... [--store <dir> | <try-inputs.jsonl>]
 // caveat init [<directory>]
 import { existsSync, statSync } from 'node:fs';
@@ -22,6 +22,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { defaultRuntimeDirectory, loadRuntimeFromDirectory } from '../lib/node.mjs';
+import { withDefaults } from '../lib/session.mjs';
 import { formatFileReport, parseScenarioFile, report, runScenarioFile } from '../lib/scenarios.mjs';
 import { dependents, explain, formatDependents, formatExplanation, formatUndoList, parseEvents, undoList } from '../lib/explain.mjs';
 import { formatReview } from '../lib/review.mjs';
@@ -39,22 +40,25 @@ import { describeValidation, hasBindingMarker } from '../lib/authoring.mjs';
 const USAGE = `CAVEAT Language — Programs that remember why.
 
 Usage:
-  caveat-lang test [--runtime <dir>] [--json] <file.scenarios.json>...
-  caveat-lang explain [--runtime <dir>] [--json] [--brief] [--current]
+  caveat-lang test [--runtime <dir>] [--defaults <1|2>] [--json] <file.scenarios.json>...
+  caveat-lang explain [--runtime <dir>] [--defaults <1|2>] [--json] [--brief] [--current]
                       [--later-caveats] [--lineage-notes] <program.cav> [<events.jsonl>]
-  caveat-lang dependents [--runtime <dir>] [--json] <program.cav> <name> [<events.jsonl>]
-  caveat-lang review [--runtime <dir>] [--json] <program.cav> <revision> <events.jsonl>
-  caveat-lang review [--runtime <dir>] [--json] [--summary] --all <directory>
-  caveat-lang find [--runtime <dir>] [--json] <directory> <word>...
-  caveat-lang undo-list [--runtime <dir>] [--json] <program.cav> <events.jsonl>
+  caveat-lang dependents [--runtime <dir>] [--defaults <1|2>] [--json]
+                         <program.cav> <name> [<events.jsonl>]
+  caveat-lang review [--runtime <dir>] [--defaults <1|2>] [--json]
+                     <program.cav> <revision> <events.jsonl>
+  caveat-lang review [--runtime <dir>] [--defaults <1|2>] [--json] [--summary] --all <directory>
+  caveat-lang find [--runtime <dir>] [--defaults <1|2>] [--json] <directory> <word>...
+  caveat-lang undo-list [--runtime <dir>] [--defaults <1|2>] [--json] <program.cav> <events.jsonl>
   caveat-lang validate [--runtime <dir>] [--json] <program.cav>
   caveat-lang check [--runtime <dir>] [--json] [--strict] [--unused] [--names]
                     [--records [--save <save.json>]] [--withdrawals] <program.cav>
   caveat-lang types [--runtime <dir>] [--json | --python] [--from <module>] <program.cav>
-  caveat-lang replay [--runtime <dir>] <program.cav> <events.jsonl>
-  caveat-lang serve [--runtime <dir>] [--state <file>] [--log <file>] [--http <port>]
-                    [--allow-restore] [--allow-drain-archive] [--allow-close] <program.cav>
-  caveat-lang run [--runtime <dir>] [--tasks <module>]
+  caveat-lang replay [--runtime <dir>] [--defaults <1|2>] <program.cav> <events.jsonl>
+  caveat-lang serve [--runtime <dir>] [--defaults <1|2>] [--state <file>] [--log <file>]
+                    [--http <port>] [--allow-restore] [--allow-drain-archive] [--allow-close]
+                    <program.cav>
+  caveat-lang run [--runtime <dir>] [--defaults <1|2>] [--tasks <module>]
                   [--component <agent>:<answers>:<start>:<stop>=<file.wasm>]...
                   [--grant-http <agent>=<origin>]...
                   [--grant-dir <agent>=<ro|rw>:<host_dir>:<guest_dir>]...
@@ -226,6 +230,15 @@ init writes the getting-started program, its scenarios and an events file
 into a directory (default: the current one). It refuses to overwrite a file.
 
   --runtime <dir>  directory holding caveat_runtime.js and caveat_runtime_bg.wasm
+  --defaults <1|2> (test, explain, dependents, review, find, undo-list, replay,
+                   serve, run) the defaults each session the command opens
+                   reads its program under: 1 for Caveat 1's, as every 1.x
+                   release reads it, or 2 for Caveat 2's
+                   (spec/caveat-defaults-0.1.md). Name the ones a record of
+                   events was accepted under to read it as it was first read.
+                   Without it a session has the runtime's own. A session that
+                   serve or run continues from a state file or a store keeps
+                   the defaults it has
   --state <file>   (serve) the session's save: read on start, rewritten on change
   --log <file>     (serve) append-only JSONL event log for caveat review / explain
   --restore-module-bindings <scoped|legacy-hold-capture>
@@ -304,14 +317,19 @@ const COMMANDS = {
   demo: [1, 1, 'name the demonstration: agent'],
 };
 
+// The commands that open sessions of a program a host names and send them
+// events: --defaults chooses what those sessions read the program under.
+const OPENING = ['test', 'explain', 'dependents', 'review', 'find', 'undo-list', 'replay', 'serve', 'run'];
+
 // Which command takes each option, as parseArguments reads them.
-const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--log', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--tasks', '--component', '--grant-http', '--grant-dir', '--grant-clock', '--grant-random', '--allow-loopback-http', '--record-try-inputs', '--record-try-error-messages', '--events', '--id', '--timeout', '--store', '--agent', '--runtime', '--withdrawals', '--later-caveats', '--lineage-notes', '--brief', '--current'];
+const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--log', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--tasks', '--component', '--grant-http', '--grant-dir', '--grant-clock', '--grant-random', '--allow-loopback-http', '--record-try-inputs', '--record-try-error-messages', '--events', '--id', '--timeout', '--store', '--agent', '--runtime', '--defaults', '--withdrawals', '--later-caveats', '--lineage-notes', '--brief', '--current'];
 function optionFor(option, command) {
   return ({
     '--json': !['replay', 'serve', 'run', 'init', 'mcp'].includes(command),
     '--python': command === 'types',
     '--all': command === 'review', '--summary': command === 'review', '--strict': command === 'check', '--unused': command === 'check', '--names': command === 'check', '--records': command === 'check', '--save': command === 'check',
     '--from': command === 'types', '--state': command === 'serve', '--log': command === 'serve', '--restore-module-bindings': command === 'serve', '--http': command === 'serve' || command === 'run', '--allow-restore': command === 'serve', '--allow-drain-archive': command === 'serve', '--allow-close': command === 'serve' || command === 'run', '--tasks': command === 'run', '--component': command === 'run' || command === 'verify-try', '--grant-http': command === 'run', '--grant-dir': command === 'run', '--grant-clock': command === 'run', '--grant-random': command === 'run', '--allow-loopback-http': command === 'run', '--record-try-inputs': command === 'run', '--record-try-error-messages': command === 'run', '--events': command === 'verify-try', '--id': command === 'verify-try', '--timeout': command === 'verify-try', '--store': command === 'run' || command === 'verify-try', '--agent': command === 'run' || command === 'verify-try', '--runtime': command !== 'init' && command !== 'verify-try',
+    '--defaults': OPENING.includes(command),
     '--withdrawals': command === 'check', '--later-caveats': command === 'explain', '--lineage-notes': command === 'explain',
     '--brief': command === 'explain', '--current': command === 'explain',
   })[option];
@@ -339,7 +357,7 @@ function parseArguments(argv) {
   if ((command === '--version' || command === '-v' || command === 'version') && rest.length === 0) return { command: 'version' };
   if (!command || command === 'help' || command === '--help' || command === '-h') return { command: 'help' };
   if (!Object.hasOwn(COMMANDS, command)) return { error: `unknown command ${command}${nearest(command, [...Object.keys(COMMANDS), 'help', 'version'])}` };
-  const options = { command, files: [], all: false, summary: false, json: false, python: false, strict: false, unused: false, names: false, records: false, withdrawals: false, laterCaveats: false, lineageNotes: false, brief: false, current: false, save: null, runtime: null, from: null, state: null, log: null, restoreModuleBindings: null, http: null, httpAllow: [], tasks: null, components: [], grantHttp: [], grantDirs: [], grantClock: [], grantRandom: [], allowLoopbackHttp: [], recordTryInputs: false, recordTryErrorMessages: false, events: null, id: null, timeout: 30_000, store: null, agent: null };
+  const options = { command, files: [], all: false, summary: false, json: false, python: false, strict: false, unused: false, names: false, records: false, withdrawals: false, laterCaveats: false, lineageNotes: false, brief: false, current: false, save: null, runtime: null, defaults: null, from: null, state: null, log: null, restoreModuleBindings: null, http: null, httpAllow: [], tasks: null, components: [], grantHttp: [], grantDirs: [], grantClock: [], grantRandom: [], allowLoopbackHttp: [], recordTryInputs: false, recordTryErrorMessages: false, events: null, id: null, timeout: 30_000, store: null, agent: null };
   for (let index = 0; index < rest.length; index++) {
     const argument = rest[index];
     if (argument === '--json' && !['replay', 'serve', 'run', 'init', 'mcp'].includes(command)) options.json = true;
@@ -455,6 +473,11 @@ function parseArguments(argv) {
     else if (argument === '--runtime' && command !== 'init' && command !== 'verify-try') {
       options.runtime = rest[++index];
       if (!options.runtime) return { error: '--runtime needs a directory' };
+    }
+    else if (argument === '--defaults' && OPENING.includes(command)) {
+      const raw = rest[++index];
+      if (raw !== '1' && raw !== '2') return { error: '--defaults needs 1 or 2' };
+      options.defaults = Number(raw);
     } else if (argument.startsWith('--')) return { error: `unknown option ${argument} for ${command}${nearest(argument, OPTIONS.filter(option => optionFor(option, command)))}` };
     else options.files.push(argument);
   }
@@ -498,9 +521,26 @@ function parseArguments(argv) {
   return options;
 }
 
+// The runtime as --defaults asks for it: every session the command opens
+// from it reads its program under those defaults
+// (spec/caveat-defaults-0.1.md). Throws where the runtime opens no session
+// under them, before the command reads anything as they would have.
+function asked(runtime, options) {
+  if (options.defaults === null || options.defaults === undefined) return runtime;
+  if (options.defaults > runtime.defaults) {
+    throw new Error(`--defaults ${options.defaults}: this runtime reads a program under Caveat ${runtime.defaults}'s defaults and opens no session under Caveat ${options.defaults}'s`);
+  }
+  return withDefaults(runtime, options.defaults);
+}
+
 async function loadRuntime(options) {
-  try { return await loadRuntimeFromDirectory(options.runtime ?? defaultRuntimeDirectory()); } catch (error) {
+  let runtime;
+  try { runtime = await loadRuntimeFromDirectory(options.runtime ?? defaultRuntimeDirectory()); } catch (error) {
     console.error(`cannot load the Caveat runtime: ${error.message}`);
+    return null;
+  }
+  try { return asked(runtime, options); } catch (error) {
+    console.error(error.message);
     return null;
   }
 }
@@ -1044,7 +1084,9 @@ async function serveProgram(options) {
       const restoredStateSave = server.handle('{"op":"save"}').response.save;
       let verify;
       try {
-        verify = runtime.open(inputs.source);
+        // Read as the restored session reads the program: a state file a
+        // release with other defaults wrote keeps that release's reading.
+        verify = runtime.open(inputs.source, { defaults: server.defaults });
         for (let index = 0; index < restoredSeq; index++) {
           const { event, payload, agent } = existingEvents[index];
           const outcome = agent === undefined
@@ -1292,6 +1334,9 @@ async function runProgram(options) {
   let runtime;
   try { runtime = await loadRuntimeFromDirectory(options.runtime ?? defaultRuntimeDirectory()); } catch (error) {
     return failReady('runtime', `cannot load the Caveat runtime: ${error.message}`);
+  }
+  try { runtime = asked(runtime, options); } catch (error) {
+    return failReady('runtime', error.message);
   }
   let exported = null;
   let tasks = [];
@@ -1582,7 +1627,7 @@ async function testScenarios(options) {
     };
     const result = await runScenarioFile(doc, {
       runtime, file, readSource,
-      reload: async () => { runtime = await loadRuntimeFromDirectory(directory); return runtime; },
+      reload: async () => { runtime = asked(await loadRuntimeFromDirectory(directory), options); return runtime; },
     });
     result.sources = hashes;
     result.check = checks;

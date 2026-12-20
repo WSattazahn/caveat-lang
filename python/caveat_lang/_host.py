@@ -20,7 +20,7 @@ from ._json import format_payload
 from ._store import Store, StoreInput, resolve_store
 
 if TYPE_CHECKING:
-    from . import JsonObject, ModuleBindings, Payload, Session, SessionState, StarterError
+    from . import Defaults, JsonObject, ModuleBindings, Payload, Session, SessionState, StarterError
 
 CHECKPOINT_SCHEMA = "caveat-starter-checkpoint/0.1"
 LOG_CHECKPOINT_SCHEMA = "caveat-starter-log-checkpoint/0.1"
@@ -349,6 +349,18 @@ class Host:
     def pending_chunks(self) -> int:
         return len(self._pending)
 
+    @property
+    def defaults(self) -> Defaults:
+        """The session's ``defaults``: what to ask ``open`` for, to read the program as the host's session does.
+
+        A new store's session has the defaults ``open_host`` was asked for, or
+        this release's own, and a session opened from a checkpoint keeps
+        those its save names (spec/caveat-defaults-0.1.md).
+        """
+        with self._lock:
+            self._usable()
+            return self._session.defaults
+
     def _usable(self) -> None:
         if self._state == "closed":
             raise _make_starter_error("closed", "the host is closed")
@@ -628,6 +640,7 @@ def open_host(
     *,
     module_bindings: Optional[ModuleBindings] = None,
     log: bool = False,
+    defaults: Optional[Defaults] = None,
 ) -> Host:
     """Open ``source`` from ``store``'s checkpoint, or fresh when empty.
 
@@ -637,7 +650,12 @@ def open_host(
     ``caveat-starter-log-checkpoint/0.1`` checkpoint, verifies ``log_sha256``
     on open, replays any lines past the checkpoint, and holds ``store.lock``
     until ``close()``.
+
+    ``defaults`` names the defaults an empty store's session is opened under,
+    as ``open`` takes it (``1`` or ``2``). A session opened from a checkpoint
+    keeps the defaults its save names.
     """
+    from . import _asked_defaults
     from . import open as open_session
     from . import restore as restore_session
 
@@ -647,6 +665,7 @@ def open_host(
         raise ValueError('module_bindings must be "scoped" or "legacy-hold-capture"')
     if not isinstance(log, bool):
         raise TypeError("log must be a bool")
+    asked = _asked_defaults(defaults)
 
     resolved = resolve_store(store)
     digest = source_digest(source)
@@ -681,7 +700,7 @@ def open_host(
                     raise _make_starter_error("store", "store.read_log() did not return a list of lines")
                 if existing_log:
                     raise _make_starter_error("store", "the store holds an event log without a checkpoint")
-            session = open_session(source)
+            session = open_session(source, defaults=asked)
             host = Host(
                 store=resolved,
                 session=session,

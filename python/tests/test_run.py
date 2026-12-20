@@ -21,6 +21,7 @@ import unittest
 import urllib.error
 import urllib.request
 from typing import Any, Callable, Dict, List, Optional
+from unittest import mock
 
 import caveat_lang as caveat
 from caveat_lang import run as caveat_run
@@ -1615,6 +1616,150 @@ class TestRunServerAndCli(unittest.TestCase):
                     {"step": "lookup", "reason": "no_answer"},
                 ],
             )
+
+
+class TestRunnerDefaults(unittest.TestCase):
+    """open_runner's ``defaults`` and ``--defaults`` (spec/caveat-defaults-0.1.md, "Asking for the defaults").
+
+    Each test says what holds in every release, or says it by this release's
+    own defaults (``caveat.DEFAULTS``), so nothing here is edited when those change.
+    """
+
+    def test_explain_sends_its_log_again_under_the_defaults_its_session_has(self) -> None:
+        # A program the two defaults read differently: it calls min in a rule
+        # (spec/caveat-defaults-0.1.md, "Affected programs"). A fresh session
+        # of it has the release's own defaults, and says so.
+        source = REFUND_PROGRAM + "state least = 0;\non approve set least = min(asked, started);\n"
+        with caveat.open(source) as own:
+            self.assertEqual(own.defaults, caveat.DEFAULTS)
+        # Every session the runner or its host opens, with what it asked for.
+        asked: List[Optional[int]] = []
+        real_open = caveat.open
+
+        def watching(text: str, *, defaults: Optional[int] = None) -> caveat.Session:
+            asked.append(defaults)
+            return real_open(text, defaults=defaults)  # type: ignore[arg-type]
+
+        def explained(runner: Any) -> List[Optional[int]]:
+            del asked[:]
+            report = runner.explain()
+            self.assertEqual([event["outcome"]["outcome"] for event in report["events"]], ["accepted"])
+            return list(asked)
+
+        def request(runner: Any) -> None:
+            sent = runner.send("request_refund", {"order": "A-1", "amount": 20}, agent="support")
+            self.assertTrue(sent["accepted"])
+
+        with mock.patch.object(caveat, "open", watching):
+            # A store whose session a host opened under Caveat 1's defaults.
+            store = caveat.memory_store()
+            with caveat.open_runner(source, store, agent="runner", tasks=[_base_task()], defaults=1) as runner:
+                self.assertEqual(asked, [1])
+                request(runner)
+                self.assertEqual(explained(runner), [1])
+            # Opened again and asked for nothing, the session keeps the
+            # defaults its checkpoint names, and its log is read as it reads.
+            with caveat.open_runner(source, store, agent="runner", tasks=[_base_task()]) as runner:
+                self.assertEqual(explained(runner), [1])
+            # A store opened unasked is read under the release's own.
+            del asked[:]
+            with caveat.open_runner(source, caveat.memory_store(), agent="runner", tasks=[_base_task()]) as runner:
+                self.assertEqual(asked, [None])
+                request(runner)
+                self.assertEqual(explained(runner), [caveat.DEFAULTS])
+
+    def test_the_choice_is_checked_before_the_store_is_touched(self) -> None:
+        class Untouched:
+            def __getattr__(self, name: str) -> Any:
+                raise AssertionError(f"the store was reached for {name}")
+
+        for bad in (True, 0, 3, "1"):
+            with self.assertRaises(ValueError, msg=repr(bad)) as caught:
+                caveat.open_runner(REFUND_PROGRAM, Untouched(), agent="runner", tasks=[_base_task()], defaults=bad)  # type: ignore[arg-type]
+            self.assertEqual(str(caught.exception), "defaults must be 1 or 2")
+
+    def test_cli_defaults_option(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            program_path = pathlib.Path(tmp) / "refund.cav"
+            tasks_path = pathlib.Path(tmp) / "tasks.py"
+            program_path.write_text(REFUND_PROGRAM, encoding="utf-8")
+            tasks_path.write_text(
+                "agent = 'runner'\n"
+                "tasks = [{'agent': 'payments', 'answers': 'refund', 'start': 'refund_started',"
+                " 'stop': 'refund_stopped', 'perform': lambda request, report: None}]\n",
+                encoding="utf-8",
+            )
+
+            def run(*flags: str, store: str, stdin: str = "") -> "subprocess.CompletedProcess[str]":
+                args = ["run", *flags, "--tasks", str(tasks_path), "--store", str(pathlib.Path(tmp) / store)]
+                return subprocess.run(
+                    [sys.executable, "-m", "caveat_lang", *args, str(program_path)],
+                    input=stdin,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+
+            # Only 1 and 2 name defaults: anything else is a usage error.
+            for bad in (["--defaults", "3"], ["--defaults", "one"], ["--defaults", ""]):
+                res = run(*bad, store="unused")
+                self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+                self.assertEqual(res.stderr, "--defaults needs 1 or 2\n")
+                self.assertEqual(res.stdout, "")
+            res = subprocess.run(
+                [sys.executable, "-m", "caveat_lang", "run", "--tasks", str(tasks_path), "--defaults"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual((res.returncode, res.stderr), (2, "--defaults needs 1 or 2\n"))
+            self.assertFalse((pathlib.Path(tmp) / "unused").exists())
+
+            # Caveat 1's defaults open a session in every release, and a store
+            # begun under them opens again without the option.
+            close = json.dumps({"id": 1, "op": "close"}) + "\n"
+            for flags in (("--defaults", "1"), ()):
+                res = run(*flags, store="one", stdin=close)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                ready = json.loads(res.stdout.splitlines()[0])
+                self.assertEqual((ready["schema"], ready["ready"]), (caveat.RUN_SCHEMA, True))
+
+            # The usage text names the option.
+            usage = subprocess.run([sys.executable, "-m", "caveat_lang", "--help"], capture_output=True, text=True, timeout=30)
+            self.assertIn("[--defaults <1|2>]", usage.stdout)
+
+            if caveat.DEFAULTS == 2:
+                return
+            # Later defaults than the release's own: reported as a runtime
+            # that cannot be used, before the tasks or the store are read.
+            res = run("--defaults", "2", store="two")
+            self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+            self.assertEqual(
+                json.loads(res.stdout),
+                {
+                    "schema": caveat.RUN_SCHEMA,
+                    "ready": False,
+                    "error": {
+                        "kind": "runtime",
+                        "message": "--defaults 2: this runtime reads a program under Caveat 1's defaults "
+                        "and opens no session under Caveat 2's",
+                    },
+                },
+            )
+            self.assertFalse((pathlib.Path(tmp) / "two").exists())
+            if not _can_run_node_parity():
+                return
+            # `caveat run` writes the same line.
+            node = subprocess.run(
+                [
+                    "node", str(KIT_CLI), "run", "--defaults", "2", "--tasks", str(pathlib.Path(tmp) / "tasks.mjs"),
+                    "--store", str(pathlib.Path(tmp) / "node"), str(program_path),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual((node.returncode, node.stdout), (2, res.stdout), node.stderr)
 
 
 class TestJavaScriptParityAndInterop(unittest.TestCase):

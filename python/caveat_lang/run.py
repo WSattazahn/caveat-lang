@@ -704,6 +704,7 @@ class Runner:
         record_try_inputs: bool = False,
         record_try_error_messages: bool = False,
         on_error: Optional[ErrorHandler] = None,
+        defaults: Optional[Literal[1, 2]] = None,
     ) -> None:
         self._source = source
         self._on_error = on_error
@@ -727,7 +728,9 @@ class Runner:
 
         # Open Host on its dedicated owner thread so Session thread-affinity always holds.
         try:
-            self._actor = _HostActor(lambda: open_host(source, store, log=True, module_bindings=module_bindings))
+            self._actor = _HostActor(
+                lambda: open_host(source, store, log=True, module_bindings=module_bindings, defaults=defaults)
+            )
         except BaseException as error:
             raise _wrap_starter_error(error) from None
 
@@ -1783,7 +1786,10 @@ class Runner:
         lines = self._store.read_log()  # type: ignore[attr-defined]
         sent: List[JsonObject] = []
         archive: List[JsonObject] = []
-        with open_session(self._source) as session:
+        # Read as the runner's session reads the program: a store that a
+        # release with other defaults began keeps that release's reading.
+        defaults = self._actor.call(lambda host: host.defaults)
+        with open_session(self._source, defaults=defaults) as session:
             snapshot = session.snapshot()
             for line in lines:
                 rec = json.loads(line)
@@ -1948,18 +1954,24 @@ def open_runner(
     record_try_inputs: bool = False,
     record_try_error_messages: bool = False,
     on_error: Optional[ErrorHandler] = None,
+    defaults: Optional[Literal[1, 2]] = None,
 ) -> Runner:
     """Open a Caveat task runner on ``store`` with the event log and single-writer lock.
 
     Pass ``tasks=[...]`` to validate and begin scheduling immediately, or omit
     ``tasks`` to register handlers via ``@runner.task(...)`` / ``runner.component_task(...)``.
+
+    ``defaults`` names the defaults an empty store's session is opened under,
+    as ``open`` takes it (``1`` or ``2``; spec/caveat-defaults-0.1.md). A
+    session resumed from the store's checkpoint keeps the defaults it has.
     """
-    from . import interface
+    from . import _asked_defaults, interface
 
     if not isinstance(source, str):
         raise TypeError("source must be text (str)")
     if store is None:
         raise TypeError("store is required")
+    asked_defaults = _asked_defaults(defaults)
     if generate_key is not None and not callable(generate_key):
         raise TypeError("generate_key must be callable")
     if on_error is not None and not callable(on_error):
@@ -2077,6 +2089,7 @@ def open_runner(
             record_try_inputs=record_try_inputs,
             record_try_error_messages=record_try_error_messages,
             on_error=on_error,
+            defaults=asked_defaults,
         )
     except BaseException:
         _dispose_prepared()

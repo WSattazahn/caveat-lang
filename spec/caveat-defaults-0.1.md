@@ -65,7 +65,8 @@ interface and snapshot do not name them.
 ## Which defaults a session has
 
 - A session opened fresh has the defaults of the runtime that opens it:
-  Caveat 1's in every 1.x release, Caveat 2's from 2.0.0 on.
+  Caveat 1's in every 1.x release, Caveat 2's from 2.0.0 on. A host may
+  [ask for earlier ones](#asking-for-the-defaults).
 - A restored session has the defaults its save names, and Caveat 1's when the
   save names none. No restore option chooses: the marker, or its absence,
   decides.
@@ -77,6 +78,65 @@ rest on both arguments. A replay save's
 events are sent again under the same defaults they were first accepted
 under, so one is never refused for work 1.x did not count against it or for a
 caveat 1.x did not ask about.
+
+## Asking for the defaults
+
+A save says which defaults its session has. A record of events does not. A
+host that keeps the events a session accepted, and sends them again to a
+session it opens fresh, gets that session's defaults. Under a later runtime
+an event the record shows accepted could then be refused, and a decision
+could come to rest on other grounds than the release that accepted it gave.
+
+So, from 1.10.0, a host may name the defaults when it opens a session fresh:
+the number `1` for Caveat 1's, `2` for Caveat 2's.
+
+- A runtime opens a session under its own defaults or under earlier ones. It
+  refuses later ones before it reads the source:
+
+  ```text
+  cannot open a session under Caveat 2's defaults, which this release does not read a program under; open it with Caveat 2
+  ```
+
+  So in a 1.x release `1` asks for what is already so, and `2` is refused.
+  From 2.0.0 on, `1` opens the session a 1.x release opens, and `2` asks for
+  what is already so.
+- A session opened this way is the session a runtime with those defaults
+  opens. It gives the same outcomes, views and saves, its saves name its
+  defaults [by the same rule](#the-marker), and they restore the same way.
+- Only a fresh session takes the choice. A restore takes none
+  ([question 4](#questions-settled)), so a host that continues a session
+  from its save needs nothing here.
+
+A session also answers which defaults to ask for, to open a session of the
+same source that reads the program as it does: the ones its saves name, and
+Caveat 1's where they name none. The answer is the same before a save and
+after its restore. For a program both defaults read alike it is Caveat 1's
+whichever the session was opened under: either reads such a program the same
+way, and every release opens a session under Caveat 1's. A host that keeps a
+record of events keeps that number beside it.
+
+| Where | How a host asks |
+| --- | --- |
+| The npm kit | `runtime.open(source, { defaults: 1 })`. `runtime.defaults` is the runtime's own and `session.defaults` the session's answer. `withDefaults(runtime, 1)` is the same runtime with every session it opens fresh opened under Caveat 1's, for the functions that open their own: `runScenarioFile`, `carrySave`, `createServer`, `openHost` and the task runner. |
+| The command line | `--defaults <1\|2>` on `test`, `explain`, `dependents`, `review`, `find`, `undo-list`, `replay`, `serve` and `run`, for every session the command opens fresh. |
+| Python | `open(source, defaults=1)`, and the same keyword on `open_host` and `open_runner`. `DEFAULTS` is the runtime's own and `session.defaults` the session's answer. |
+
+A session continued from a save keeps its defaults wherever it is continued.
+`caveat serve --state` and `caveat run` restore theirs from a state file or a
+store, so `--defaults` chooses only for the session they open when there is
+none yet. A tool that sends its own record again sends it under the defaults
+of the session the record belongs to, not under the runtime's:
+`caveat serve --state FILE --log FILE` checks its log against the state
+file's session that way, and so does the task runner's `explain` with its
+event log.
+
+A carry (`carrySave`) decides every event of a save again in a fresh session
+of the new source. That session has the runtime's defaults, as any fresh one
+has, unless the host asks.
+
+The MCP tools take no such choice. Each opens its session under the defaults
+of the release that serves it, and a host that needs to choose uses the kit
+or the command line.
 
 ## The marker
 
@@ -178,6 +238,11 @@ Earlier releases refuse it as a save with a field its schema lacks. Do not
 strip the marker to move a save back to 1.x: the session would go on under
 Caveat 1's defaults, counting and deciding otherwise than it has so far.
 
+From 1.10.0 a 1.x release takes a [request for defaults](#asking-for-the-defaults).
+Asked for Caveat 1's it opens the session it opens anyway, and asked for
+Caveat 2's it refuses, so a host can write the request today and keep it
+through the upgrade.
+
 ## Questions settled
 
 1. **The session has the defaults, not the source.** A line in the source
@@ -211,6 +276,17 @@ Caveat 1's defaults, counting and deciding otherwise than it has so far.
    would have changed far more than the finding behind
    [candidate 2](../docs/2.0-CANDIDATES.md) asked for. A program that wants
    a condition as lineage only writes `choose`.
+8. **A host may ask for earlier defaults when it opens a session, and never
+   when it restores one** (owner decision, 2026-12-20, for the first half).
+   A record of events carries no marker, so only its host knows which
+   release accepted it. A save carries its own answer
+   ([question 4](#questions-settled)).
+9. **A session answers with what its saves name.** Its answer is then the
+   same before a save and after its restore, and a release that restores the
+   save also opens a session under the defaults the answer names. A session
+   of a program both defaults read alike, opened under Caveat 2's, answers
+   Caveat 1's: a 1.x release restores its saves, and reads the program the
+   same way.
 
 ## Not in this profile
 
@@ -220,17 +296,15 @@ Caveat 1's defaults, counting and deciding otherwise than it has so far.
 - **The kit's reused view** (candidate 4). It is what `dispatchView` returns
   to its host, not how a session reads its program, so it is the kit's
   default and no save names it.
-- **Event logs.** A host that keeps events instead of saves, and sends them
-  again to a fresh session, gets that session's defaults. Owner decision,
-  2026-12-20: the kit and the command line get a way to ask for Caveat 1's
-  defaults when they open a session, so a record of events that a 1.x
-  release accepted can be sent again as that release read it. It is not
-  built yet, and this profile says nothing of it until it is.
-- **A way to open a session under Caveat 2's defaults in 1.x.** A program
-  that wants one of the changes today writes its opt-in line. The runtime's
-  native Rust API, which is
+- **A record of events that names its defaults.** The event log formats
+  (`events.jsonl`, the starter store's log) are unchanged and name none. The
+  host [asks](#asking-for-the-defaults) when it sends one again.
+- **A way to open a session under Caveat 2's defaults in 1.x.** A request
+  for them is refused. A program that wants one of the changes today writes
+  its opt-in line. The runtime's native Rust API, which is
   [not a promise](../docs/COMPATIBILITY.md#what-is-not-stable), has the hooks
   the tests use: `from_source_under` and `restore_json_under`.
+- **A choice of defaults for the MCP tools.**
 - **Moving a session from one defaults to the other.**
 
 ## Implementation
@@ -243,6 +317,21 @@ Caveat 1's defaults, counting and deciding otherwise than it has so far.
   every irreversible series under them; the program cache keeps a program
   loaded under each apart; `load_for_restore` takes the defaults from the
   save's marker and refuses later ones than the runtime continues.
+  `OpenOptions` and `from_source_cached_with_options` open a session under
+  the defaults a host asks for, and refuse later ones than the runtime's.
+- `runtime/src/reactive_save.rs`: `named_defaults`, a session's answer.
+- `runtime/src/web.rs`: `open_options`, `fresh_defaults` and `defaults`, what
+  the kit and the Python package reach.
+- `kit/lib/session.mjs`: `open`'s options, `runtime.defaults`,
+  `session.defaults` and `withDefaults`. `kit/lib/serve.mjs` and
+  `kit/lib/starter.mjs`: the `defaults` of a server and of a host.
+  `kit/lib/run.mjs`: the runner's `explain` sends its log again under its
+  session's defaults. `kit/bin/caveat.mjs`: `--defaults`, and the log check
+  of `caveat serve --state --log` under the restored session's defaults.
+- `python/src/lib.rs`, `python/caveat_lang/`: `open`'s `defaults`,
+  `DEFAULTS`, `Session.defaults`, `Host.defaults`, the keyword on
+  `open_host` and `open_runner`, `--defaults` on `python -m caveat_lang run`,
+  and the runner's `explain` under its session's defaults.
 - `runtime/src/reactive_expr.rs`: under Caveat 2's defaults the loader marks
   the standard `min` and `max` (`read_min_and_max_as_choices`), and the
   expansion marks each call of one outside a function body
@@ -262,7 +351,21 @@ Caveat 1's defaults, counting and deciding otherwise than it has so far.
   cache; bundles; the three markers together and apart; the replay bound;
   `min` and `max` in a rule, a procedure, a binding, a define, a state, a
   nested call, a function body, a fold and a module, through a withdrawal
-  and a restore.
+  and a restore; a request for defaults in this release and in one whose
+  own are Caveat 2's; a session's answer, before a save and after its
+  restore; a record of events sent again as the release that accepted it
+  read the program.
+- `kit/test/defaults.test.mjs`: the request through the kit, its functions
+  that open their own sessions and each command that takes `--defaults`;
+  `kit/test/run.test.mjs`: the runner's `explain`. `python/tests/`: the same
+  through the Python package.
+- The tests of what Caveat 1's defaults give (`runtime/tests/routed_work.rs`,
+  `routed_skips_counted_at_once.rs`, `strict_irreversible.rs` and others) ask
+  for those defaults, so they say the same in every release.
+- The departure gate (`experiments/departure-gate/sweep.mjs`) opens every
+  program of the current checkout under Caveat 1's defaults
+  (`runtime/examples/save_sweep_caveat_1.rs`, `outcome_sweep_caveat_1.rs`),
+  so what it compares with rc.15 stays a session that reads as rc.15 did.
 - `runtime/src/reactive_expr.rs` and `runtime/src/reactive_releases.rs`
   (unit tests): a marked call has the call's size, depth, type, reads and
   release bounds, expands to the expansion limit at the same size, counts the
@@ -294,3 +397,8 @@ Caveat 1's defaults, counting and deciding otherwise than it has so far.
   owner's decision. The defaults sweep and the ledger's replay under both
   defaults, in CI. The owner's decision on event logs, under "Not in this
   profile".
+- 2026-12-20: asking for the defaults when a session is opened fresh, in the
+  runtime, the npm kit, the command line and the Python package; a
+  session's answer; `caveat serve --state --log` and the task runner's
+  `explain` send their records again under their session's defaults. The
+  tests of Caveat 1's readings and the departure gate ask for Caveat 1's.
