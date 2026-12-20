@@ -390,7 +390,12 @@ npx --no-install caveat-lang init my-project
   1.0.x runtime that are missing such a caveat.
   `--withdrawals` also reports each commit on something the program can
   withdraw that nothing asks is withdrawn, and each decision on such a source
-  that no withdrawal reopens.
+  that no withdrawal reopens. `--caveat-2` (from 1.10.0) also reports what
+  the program leaves unsaid that Caveat 2.0 decides otherwise than 1.x: rules
+  with a route where the program does not declare
+  `work skips other routes;`, an irreversible series declared without
+  `strict`, and a call of `min` or `max` outside a function body. A program
+  that gets none of the three reads the same under both.
   [Check 0.1](https://github.com/WSattazahn/caveat-lang/blob/main/spec/caveat-check-0.1.md) lists the checks and
   their limits.
 - `replay` prints one JSON record per line. First comes the initial snapshot.

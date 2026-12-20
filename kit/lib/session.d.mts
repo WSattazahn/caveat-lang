@@ -397,7 +397,7 @@ export interface RuntimeSessionClass {
   fresh_defaults?(): number;
   check?(source: string): string;
   check_with?(source: string, unused: boolean): string;
-  /** `options` is JSON: `{"unused"?: boolean, "records"?: boolean, "withdrawals"?: boolean, "save"?: string}`. */
+  /** `options` is JSON: `{"unused"?: boolean, "records"?: boolean, "withdrawals"?: boolean, "names"?: boolean, "caveat2"?: boolean, "save"?: string}`. */
   check_options?(source: string, options: string): string;
   interface?(source: string): string;
   /** True once the instance has failed to allocate memory; safe to read after a trap. */
@@ -540,6 +540,16 @@ export interface CheckOptions {
    * rule reopens when it is withdrawn.
    */
   withdrawals?: boolean;
+  /**
+   * Also report what the program leaves unsaid that Caveat 2's defaults
+   * decide otherwise than Caveat 1's (spec/caveat-defaults-0.1.md): C014
+   * `caveat-2-routed-work`, rules with a route in a program that does not
+   * declare `work skips other routes;`; C015 `caveat-2-irreversible-lineage`,
+   * an irreversible series declared without `strict`; and C016
+   * `caveat-2-min-max`, a call of `min` or `max` outside a function body. A
+   * program that gets none of the three reads the same under either.
+   */
+  caveat2?: boolean;
 }
 
 export interface CheckReport {

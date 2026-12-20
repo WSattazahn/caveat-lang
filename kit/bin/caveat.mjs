@@ -7,7 +7,7 @@
 // caveat find [--runtime <dir>] [--defaults <1|2>] [--json] <directory> <word>...
 // caveat undo-list [--runtime <dir>] [--defaults <1|2>] [--json] <program.cav> <events.jsonl>
 // caveat validate [--runtime <dir>] [--json] <program.cav>
-// caveat check [--runtime <dir>] [--json] [--strict] [--unused] [--names] [--records [--save <save.json>]] [--withdrawals] <program.cav>
+// caveat check [--runtime <dir>] [--json] [--strict] [--unused] [--names] [--records [--save <save.json>]] [--withdrawals] [--caveat-2] <program.cav>
 // caveat types [--runtime <dir>] [--json | --python] [--from <module>] <program.cav>
 // caveat replay [--runtime <dir>] [--defaults <1|2>] <program.cav> <events.jsonl>
 // caveat serve [--runtime <dir>] [--defaults <1|2>] [--state <file>] [--log <file>] [--http <port>] <program.cav>
@@ -52,7 +52,8 @@ Usage:
   caveat-lang undo-list [--runtime <dir>] [--defaults <1|2>] [--json] <program.cav> <events.jsonl>
   caveat-lang validate [--runtime <dir>] [--json] <program.cav>
   caveat-lang check [--runtime <dir>] [--json] [--strict] [--unused] [--names]
-                    [--records [--save <save.json>]] [--withdrawals] <program.cav>
+                    [--records [--save <save.json>]] [--withdrawals] [--caveat-2]
+                    <program.cav>
   caveat-lang types [--runtime <dir>] [--json | --python] [--from <module>] <program.cav>
   caveat-lang replay [--runtime <dir>] [--defaults <1|2>] <program.cav> <events.jsonl>
   caveat-lang serve [--runtime <dir>] [--defaults <1|2>] [--state <file>] [--log <file>]
@@ -155,7 +156,12 @@ value it holds without such a caveat (C009), as a 1.0.x runtime saved it; 2
 when the save does not restore. --withdrawals also reports each commit that
 reads something the program can withdraw without asking whether it is
 withdrawn (C010), and each decision committed on such a source that no rule
-reopens when it is withdrawn (C011).
+reopens when it is withdrawn (C011). --caveat-2 also reports what the program
+leaves unsaid that Caveat 2.0 decides otherwise than 1.x: rules with a route
+where the program does not declare "work skips other routes;" (C014), an
+irreversible series declared without strict (C015), and a call of min or max
+outside a function body (C016). A program that gets none of the three reads
+the same under both.
 
 types prints TypeScript declarations for a program: each event's payload, the
 displayed values and their types, and its state, cue, decision, stream,
@@ -282,6 +288,8 @@ into a directory (default: the current one). It refuses to overwrite a file.
                    holds without such a caveat
   --withdrawals    (check) also report commits on sources the program can
                    withdraw that nothing guards or reopens
+  --caveat-2       (check) also report what the program leaves unsaid that
+                   Caveat 2.0 decides otherwise than 1.x
   --brief          (explain) emit compact caveat-explain-brief/0.1 JSON
                    (requires --json; drops repeated hashes, observed_by and
                    empty defaults; keeps the first observing event/sequence per
@@ -322,7 +330,7 @@ const COMMANDS = {
 const OPENING = ['test', 'explain', 'dependents', 'review', 'find', 'undo-list', 'replay', 'serve', 'run'];
 
 // Which command takes each option, as parseArguments reads them.
-const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--log', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--tasks', '--component', '--grant-http', '--grant-dir', '--grant-clock', '--grant-random', '--allow-loopback-http', '--record-try-inputs', '--record-try-error-messages', '--events', '--id', '--timeout', '--store', '--agent', '--runtime', '--defaults', '--withdrawals', '--later-caveats', '--lineage-notes', '--brief', '--current'];
+const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--log', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--tasks', '--component', '--grant-http', '--grant-dir', '--grant-clock', '--grant-random', '--allow-loopback-http', '--record-try-inputs', '--record-try-error-messages', '--events', '--id', '--timeout', '--store', '--agent', '--runtime', '--defaults', '--withdrawals', '--caveat-2', '--later-caveats', '--lineage-notes', '--brief', '--current'];
 function optionFor(option, command) {
   return ({
     '--json': !['replay', 'serve', 'run', 'init', 'mcp'].includes(command),
@@ -330,7 +338,7 @@ function optionFor(option, command) {
     '--all': command === 'review', '--summary': command === 'review', '--strict': command === 'check', '--unused': command === 'check', '--names': command === 'check', '--records': command === 'check', '--save': command === 'check',
     '--from': command === 'types', '--state': command === 'serve', '--log': command === 'serve', '--restore-module-bindings': command === 'serve', '--http': command === 'serve' || command === 'run', '--allow-restore': command === 'serve', '--allow-drain-archive': command === 'serve', '--allow-close': command === 'serve' || command === 'run', '--tasks': command === 'run', '--component': command === 'run' || command === 'verify-try', '--grant-http': command === 'run', '--grant-dir': command === 'run', '--grant-clock': command === 'run', '--grant-random': command === 'run', '--allow-loopback-http': command === 'run', '--record-try-inputs': command === 'run', '--record-try-error-messages': command === 'run', '--events': command === 'verify-try', '--id': command === 'verify-try', '--timeout': command === 'verify-try', '--store': command === 'run' || command === 'verify-try', '--agent': command === 'run' || command === 'verify-try', '--runtime': command !== 'init' && command !== 'verify-try',
     '--defaults': OPENING.includes(command),
-    '--withdrawals': command === 'check', '--later-caveats': command === 'explain', '--lineage-notes': command === 'explain',
+    '--withdrawals': command === 'check', '--caveat-2': command === 'check', '--later-caveats': command === 'explain', '--lineage-notes': command === 'explain',
     '--brief': command === 'explain', '--current': command === 'explain',
   })[option];
 }
@@ -357,7 +365,7 @@ function parseArguments(argv) {
   if ((command === '--version' || command === '-v' || command === 'version') && rest.length === 0) return { command: 'version' };
   if (!command || command === 'help' || command === '--help' || command === '-h') return { command: 'help' };
   if (!Object.hasOwn(COMMANDS, command)) return { error: `unknown command ${command}${nearest(command, [...Object.keys(COMMANDS), 'help', 'version'])}` };
-  const options = { command, files: [], all: false, summary: false, json: false, python: false, strict: false, unused: false, names: false, records: false, withdrawals: false, laterCaveats: false, lineageNotes: false, brief: false, current: false, save: null, runtime: null, defaults: null, from: null, state: null, log: null, restoreModuleBindings: null, http: null, httpAllow: [], tasks: null, components: [], grantHttp: [], grantDirs: [], grantClock: [], grantRandom: [], allowLoopbackHttp: [], recordTryInputs: false, recordTryErrorMessages: false, events: null, id: null, timeout: 30_000, store: null, agent: null };
+  const options = { command, files: [], all: false, summary: false, json: false, python: false, strict: false, unused: false, names: false, records: false, withdrawals: false, caveat2: false, laterCaveats: false, lineageNotes: false, brief: false, current: false, save: null, runtime: null, defaults: null, from: null, state: null, log: null, restoreModuleBindings: null, http: null, httpAllow: [], tasks: null, components: [], grantHttp: [], grantDirs: [], grantClock: [], grantRandom: [], allowLoopbackHttp: [], recordTryInputs: false, recordTryErrorMessages: false, events: null, id: null, timeout: 30_000, store: null, agent: null };
   for (let index = 0; index < rest.length; index++) {
     const argument = rest[index];
     if (argument === '--json' && !['replay', 'serve', 'run', 'init', 'mcp'].includes(command)) options.json = true;
@@ -369,6 +377,7 @@ function parseArguments(argv) {
     else if (argument === '--names' && command === 'check') options.names = true;
     else if (argument === '--records' && command === 'check') options.records = true;
     else if (argument === '--withdrawals' && command === 'check') options.withdrawals = true;
+    else if (argument === '--caveat-2' && command === 'check') options.caveat2 = true;
     else if (argument === '--later-caveats' && command === 'explain') options.laterCaveats = true;
     else if (argument === '--lineage-notes' && command === 'explain') options.lineageNotes = true;
     else if (argument === '--brief' && command === 'explain') options.brief = true;
@@ -814,7 +823,7 @@ async function checkProgram(options) {
   if (options.save) {
     try { save = await readFile(options.save, 'utf8'); } catch (error) { console.error(`cannot read ${options.save}: ${error.message}`); return 2; }
   }
-  const asked = { unused: options.unused, ...(options.names ? { names: true } : {}), ...(options.records ? { records: true } : {}), ...(options.withdrawals ? { withdrawals: true } : {}), ...(save !== undefined ? { save } : {}) };
+  const asked = { unused: options.unused, ...(options.names ? { names: true } : {}), ...(options.records ? { records: true } : {}), ...(options.withdrawals ? { withdrawals: true } : {}), ...(options.caveat2 ? { caveat2: true } : {}), ...(save !== undefined ? { save } : {}) };
   let report;
   try { report = runtime.check(inputs.source, asked); } catch (error) {
     if (error.kind !== 'restore') return refuse(`does not load: ${error.message}`);

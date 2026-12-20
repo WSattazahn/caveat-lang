@@ -528,6 +528,64 @@ class ProgramTests(unittest.TestCase):
         with self.assertRaises(caveat.LoadError):
             caveat.check("not caveat")
 
+    def test_check_names_what_caveat_2_decides_otherwise_only_when_asked(self) -> None:
+        # One program that leaves all three unsaid: rules with a route and no
+        # `work skips other routes;` (C014), an irreversible series without
+        # `strict` (C015) and a call of `min` outside a function body (C016).
+        # The same program as kit/test/check.test.mjs checks.
+        unsaid = """claim refund_warranted;
+evidence order_record from "the order system";
+evidence desk_note from "a note from the desk";
+readings quoted from order_record limit 4;
+readings noted from desk_note limit 4;
+decisions payout limit 1 irreversible;
+state owed = 0 min 0 max 500;
+event quote amount min 0 max 500, desk min 0 max 3;
+event recount amount min 0 max 500, desk min 0 max 3;
+event pay;
+on quote when desk == 1 sample quoted = amount supports refund_warranted;
+on quote when desk == 2 sample noted = amount supports refund_warranted;
+on quote when has_sample(quoted) and has_sample(noted)
+  set owed = min(latest(quoted), latest(noted));
+on recount when desk == 1 sample quoted = amount supports refund_warranted;
+on pay when owed > 0 commit payout because enough using owed;
+"""
+        three = ("C014", "C015", "C016")
+        self.assertEqual(caveat.check(unsaid)["diagnostics"], [])
+        asked = caveat.check(unsaid, caveat_2=True)
+        self.assertEqual(
+            [(found["code"], found["name"], found["line"], found["column"]) for found in asked["diagnostics"]],
+            [
+                ("C015", "caveat-2-irreversible-lineage", 6, 1),
+                ("C014", "caveat-2-routed-work", 8, 1),
+                ("C016", "caveat-2-min-max", 13, 1),
+            ],
+        )
+        self.assertEqual(
+            asked["diagnostics"][1]["related"],
+            [{"line": 9, "column": 1, "note": "the rule on `recount` starts with a route on the event's `desk`"}],
+        )
+        # With the other options it only adds its three.
+        both = caveat.check(unsaid, unused=True, records=True, caveat_2=True)["diagnostics"]
+        self.assertEqual([found["code"] for found in both if found["code"] in three], ["C015", "C014", "C016"])
+        self.assertEqual(
+            [found for found in both if found["code"] not in three],
+            caveat.check(unsaid, unused=True, records=True)["diagnostics"],
+        )
+        # A program that says each of the three gets none, and so does one
+        # they do not touch: both read the same under either defaults.
+        said = "work skips other routes;\n" + unsaid.replace(
+            "limit 1 irreversible;", "limit 1 irreversible strict;"
+        ).replace("min(latest(quoted), latest(noted))", "lowest(latest(quoted), latest(noted))")
+        self.assertEqual(caveat.check(said, caveat_2=True), caveat.check(said))
+        self.assertEqual(caveat.check(SOURCE, caveat_2=True), caveat.check(SOURCE))
+        # The three are what the runtime decides when it loads the program: a
+        # session names Caveat 2's defaults only for a program that gets one of
+        # them, under a release that opens one under Caveat 2's defaults.
+        for source, noted in ((unsaid, True), (said, False)):
+            with caveat.open(source) as session:
+                self.assertEqual(session.defaults, 2 if caveat.DEFAULTS == 2 and noted else 1)
+
     def test_interface(self) -> None:
         names = json.dumps(caveat.interface(SOURCE))
         for event in ("observe", "assess", "retract", "erase"):
