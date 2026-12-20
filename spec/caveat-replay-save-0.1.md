@@ -79,6 +79,9 @@ The fields above are required. The optional `module_bindings` field selects
 The optional `routes` field, `"end-at-true"`, follows it where both are present
 and says how an affected routed-work program's routes are read, as
 [Save 0.1](caveat-save-0.1.md#route-reading) specifies.
+The optional `defaults` field, `"2"`, follows them. No 1.x release writes it,
+and every 1.x release refuses a save that has it, as
+[Save 0.1](caveat-save-0.1.md#defaults) specifies.
 No other field is allowed.
 
 ## Restore
@@ -95,6 +98,9 @@ A replay save is refused with an error, and never crashes the runtime, when:
 - it is longer than 4,096 bytes;
 - it is not this schema, has a field the schema lacks, or lacks one it has;
 - its `source_id` or `source_sha256` is not the loaded source's;
+- it names defaults the runtime does not continue
+  ([Save 0.1](caveat-save-0.1.md#defaults)), as every 1.x release refuses
+  `"defaults":"2"`;
 - an entry is not `[event]` or `[event, payload]` with a non-empty payload
   object;
 - the program does not accept one of its events, for any reason a dispatch

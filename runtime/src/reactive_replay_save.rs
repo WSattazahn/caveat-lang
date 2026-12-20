@@ -375,6 +375,8 @@ impl ReactiveSession {
             module_bindings: Option<ModuleBindings>,
             #[serde(skip_serializing_if = "Option::is_none")]
             routes: Option<RouteReading>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            defaults: Option<Defaults>,
             events: Vec<Value>,
         }
         let text = serde_json::to_string(&Written {
@@ -383,6 +385,7 @@ impl ReactiveSession {
             source_sha256: &self.source_sha256,
             module_bindings: self.module_bindings,
             routes: self.routes,
+            defaults: self.saved_defaults(),
             events: log
                 .entries
                 .iter()
@@ -416,6 +419,8 @@ impl ReactiveSession {
             module_bindings: Option<ModuleBindings>,
             #[serde(skip_serializing_if = "Option::is_none")]
             routes: Option<RouteReading>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            defaults: Option<Defaults>,
             events: Value,
         }
         let mut values: Vec<Value> = Vec::new();
@@ -436,6 +441,7 @@ impl ReactiveSession {
             sha256: base64url(&self.source_sha256)?,
             module_bindings: self.module_bindings,
             routes: self.routes,
+            defaults: self.saved_defaults(),
             events: digits.map_or(Value::Array(values), Value::String),
         })
         .ok()?;
@@ -479,11 +485,13 @@ impl ReactiveSession {
     }
 
     /// A session of `source` with the replay save's events dispatched again.
-    /// An event the program does not accept refuses the save.
+    /// An event the program does not accept refuses the save. `newest` is
+    /// the newest defaults a save may name (`load_for_restore`).
     pub(super) fn restore_replay_json(
         source: &str,
         save: &str,
         options: &RestoreOptions,
+        newest: Defaults,
     ) -> Result<Self, String> {
         let refuse = |error: String| format!("cannot restore save: {error}");
         if save.len() > REPLAY_SAVE_MAX_BYTES {
@@ -501,6 +509,8 @@ impl ReactiveSession {
             module_bindings: Option<ModuleBindings>,
             #[serde(default, deserialize_with = "deserialize_route_reading")]
             routes: Option<RouteReading>,
+            #[serde(default, deserialize_with = "deserialize_defaults")]
+            defaults: Option<Defaults>,
             events: Vec<Value>,
         }
         #[derive(Deserialize)]
@@ -513,6 +523,8 @@ impl ReactiveSession {
             module_bindings: Option<ModuleBindings>,
             #[serde(default, deserialize_with = "deserialize_route_reading")]
             routes: Option<RouteReading>,
+            #[serde(default, deserialize_with = "deserialize_defaults")]
+            defaults: Option<Defaults>,
             events: Value,
         }
         #[derive(Deserialize)]
@@ -532,14 +544,19 @@ impl ReactiveSession {
                 serde_json::from_str(save).map_err(|error| refuse(error.to_string()))?;
             (None, Some(saved))
         };
-        let saved_bindings = positional
-            .as_ref()
-            .and_then(|save| save.module_bindings)
-            .or_else(|| named.as_ref().and_then(|save| save.module_bindings));
-        let saved_routes = positional
-            .as_ref()
-            .and_then(|save| save.routes)
-            .or_else(|| named.as_ref().and_then(|save| save.routes));
+        let saved = match (&positional, &named) {
+            (Some(save), _) => SavedReading {
+                bindings: save.module_bindings,
+                routes: save.routes,
+                defaults: save.defaults,
+            },
+            (None, Some(save)) => SavedReading {
+                bindings: save.module_bindings,
+                routes: save.routes,
+                defaults: save.defaults,
+            },
+            (None, None) => SavedReading::default(),
+        };
         // Whose save this is: what does not depend on the program the source
         // is read as, so it is checked before a historical reading is asked
         // for too.
@@ -573,15 +590,12 @@ impl ReactiveSession {
         };
         // The route reading is chosen here too, before any event is sent
         // again: an event 1.5.0 accepted may pass the work limit on the
-        // count a fresh session keeps (finding D116).
-        let mut session = Self::load_for_restore(
-            source,
-            saved_bindings,
-            saved_routes,
-            options,
-            format,
-            || identity(&source_identity(source), &source_digest(source)),
-        )?;
+        // count a fresh session keeps (finding D116). So are the defaults:
+        // an event Caveat 1's accept may be refused under Caveat 2's, and
+        // the other way round.
+        let mut session = Self::load_for_restore(source, saved, newest, options, format, || {
+            identity(&source_identity(source), &source_digest(source))
+        })?;
         identity(&session.source_id, &session.source_sha256)?;
         let mut entries = Vec::new();
         if let Some(saved) = positional {

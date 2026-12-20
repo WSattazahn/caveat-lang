@@ -192,6 +192,19 @@ one past revision by number. The host wants the whole list.
   irreversible series, and `outcome` when [Outcomes 0.1](caveat-outcomes-0.1.md)
   recorded one.
 
+From 1.10.0, a withdrawal record whose occurrence was since reinstated
+([Reinstatement 0.1](caveat-reinstatement-0.1.md)) carries `reinstated`:
+`{ occurrence, because, sequence, event }`, the reinstatement record of the
+occurrence that stands behind the observation again. It is present in
+`withdrawals` and in each entry's `withdrawn`, and absent otherwise, so the
+report of a program without `reinstate` is unchanged. The entry stays listed
+and keeps its status: the revision still rests on the withdrawn occurrence,
+and the list does not judge whether the reinstatement settles it. A
+reinstatement's reason can itself be withdrawn later; `withdrawals` then
+holds a record whose `evidence` is that `because`. In the text, such a
+withdrawal line ends `; reinstated as E@2 at #N during EVENT because REASON`,
+followed by ` (REASON withdrawn at #M)` when the reason has been withdrawn.
+
 A revision `in force` is one the program has not reopened: the host decides
 whether to undo it. A `reopened` one the program has flagged. A `superseded`
 one is no longer current but may have acted. An `irreversible` one cannot be
@@ -334,3 +347,7 @@ package and on this branch, with the same results.
   those releases could load is read as they linked it
   ([Caveat 0.5](caveat-0.5-draft.md)). Test:
   `runtime/tests/d088_module_names_older_releases_loaded.rs`.
+- 2026-12-19: from 1.10.0 the undo list names the reinstatement of a
+  withdrawn occurrence (section 3). 1.9.0 listed a revision resting on
+  reinstated evidence exactly as one resting on evidence still withdrawn.
+  Test: `kit/test/undo-list.test.mjs`.

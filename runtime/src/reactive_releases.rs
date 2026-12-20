@@ -15,8 +15,8 @@
 //! 1.5.0 to 1.7.0 load, read as 1.1.0 linked them (review of PR #559).
 
 use super::{
-    BindingExpression, DecisionChange, Effect, EvidenceSelector, ModuleBindings, ReactiveSession,
-    Release, ReopeningTrigger,
+    BindingExpression, DecisionChange, Defaults, Effect, EvidenceSelector, ModuleBindings,
+    ReactiveSession, Release, ReopeningTrigger,
 };
 use crate::link::{self, Linked, Reading};
 use crate::reactive_expr::Expr;
@@ -30,6 +30,10 @@ use std::ops::RangeInclusive;
 /// save says such a release wrote it (finding D091).
 pub(super) struct Readings<'a> {
     source: &'a str,
+    /// The defaults each reading's program is loaded under. They choose no
+    /// reading: which releases could load a bundle, and so how it links,
+    /// does not depend on them.
+    defaults: Defaults,
     now: Result<Linked, String>,
     v1_4: Result<Linked, String>,
     v1_3: Result<Linked, String>,
@@ -54,7 +58,7 @@ pub(super) struct Readings<'a> {
 }
 
 impl<'a> Readings<'a> {
-    pub(super) fn new(source: &'a str) -> Self {
+    pub(super) fn new(source: &'a str, defaults: Defaults) -> Self {
         let now = link::link_reading(source, Reading::NOW);
         let v1_4 = link::link_reading(source, Reading::V1_4);
         // The older readings link a bundle as these do unless a module
@@ -106,6 +110,7 @@ impl<'a> Readings<'a> {
             || v1_0.as_ref().ok() != v1_0_captured.as_ref().ok();
         Self {
             source,
+            defaults,
             now,
             v1_4,
             v1_3,
@@ -232,7 +237,13 @@ impl<'a> Readings<'a> {
             return program.clone();
         }
         let program = crate::parser::parse(&linked.source).and_then(|program| {
-            ReactiveSession::load_program(self.source, program, None, linked.first_release)
+            ReactiveSession::load_program(
+                self.source,
+                program,
+                None,
+                linked.first_release,
+                self.defaults,
+            )
         });
         self.loaded
             .borrow_mut()
@@ -445,7 +456,7 @@ impl ReactiveSession {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{ModuleBindings, ReactiveSession, RestoreOptions};
+    use super::super::{Defaults, ModuleBindings, ReactiveSession, RestoreOptions};
 
     const ROOT: &str =
         "use m;\nclaim c;\nevidence e from \"e\";\nstate s = 0;\nevent go;\non go set s = s + 1;\n";
@@ -464,7 +475,7 @@ mod tests {
         source: &str,
         bindings: ModuleBindings,
     ) -> (ReactiveSession, super::super::ReactiveSave) {
-        let mut session = ReactiveSession::from_source_with_bindings(source, bindings)
+        let mut session = ReactiveSession::from_source_reading(source, bindings, Defaults::FRESH)
             .unwrap_or_else(|error| panic!("{error}\n{source}"));
         session.dispatch_json("go", "{}").unwrap();
         let mut saved = session.save().unwrap();

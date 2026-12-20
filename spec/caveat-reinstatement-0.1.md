@@ -257,6 +257,12 @@ reinstatement record on `E@k+1` (omitted when absent so reports of programs
 without `reinstate` stay unchanged), letting reviewers distinguish "still
 retracted" from "cleared, awaiting a fresh decision".
 
+From 1.10.0 the undo list ([Untrusted Sources 0.1](caveat-untrusted-sources-0.1.md),
+section 3) does the same: a withdrawal record of a reinstated occurrence
+carries `reinstated`, the reinstatement record of `E@k+1`, in `withdrawals`
+and in each listed revision's `withdrawn`. The revision stays listed with
+its status, as its basis is frozen on the withdrawn occurrence.
+
 ## Not in this profile
 
 - **Withdrawn readings.** `reinstate latest(STREAM)` does not load. A
@@ -323,3 +329,5 @@ recommended defaults implemented above:
   `withdrawn(p14)` carries the withdrawal reason (`corvane_finding`), not `p14`,
   so `qualified(0, p14)` is what puts `occurrence(p14, 1)` into `liver_signal@1`'s
   basis for `in_basis(liver_signal, occurrence(p14, 1))`.
+- 2026-12-19: from 1.10.0 the undo list names a reinstatement on the
+  withdrawal it clears (`reinstated`), in the kit and the Python mirror.
