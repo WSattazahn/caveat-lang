@@ -1,7 +1,7 @@
 //! `caveat check`: when each warning appears, and when it must stay quiet.
 //! See spec/caveat-check-0.1.md.
 use caveat_runtime::reactive::{
-    check_source, check_source_with, CheckOptions, CheckReport, ReactiveSession,
+    check_source, check_source_with, CheckOptions, CheckReport, Defaults, ReactiveSession,
 };
 
 const DECLARATIONS: &str = r#"claim frost_risk;
@@ -2754,4 +2754,642 @@ on go commit release_notes because enough using 1;
     let report = check_names(&allowed);
     assert_eq!(codes(&report), []);
     assert_eq!(report.suppressed.len(), 1);
+}
+
+fn check_caveat_2(source: &str) -> CheckReport {
+    check_source_with(
+        source,
+        CheckOptions {
+            caveat_2: true,
+            ..Default::default()
+        },
+    )
+    .unwrap_or_else(|error| panic!("check failed: {error}\n{source}"))
+}
+
+/// The warnings of the Caveat 2 check among `report`'s, by code and line.
+fn read_otherwise(report: &CheckReport) -> Vec<(&str, usize)> {
+    codes(report)
+        .into_iter()
+        .filter(|(code, _)| matches!(*code, "C014" | "C015" | "C016"))
+        .collect()
+}
+
+/// A program that leaves all three unsaid: two rules on `quote` start with a
+/// route and nothing says how work is counted, `payout` is irreversible
+/// without `strict`, and a rule calls `min`.
+const UNSAID: &str = r#"claim refund_warranted;
+evidence order_record from "the order system";
+evidence desk_note from "a note from the desk";
+readings quoted from order_record limit 4;
+readings noted from desk_note limit 4;
+decisions payout limit 1 irreversible;
+state owed = 0 min 0 max 500;
+event quote amount min 0 max 500, desk min 0 max 3;
+event pay;
+on quote when desk == 1 sample quoted = amount supports refund_warranted;
+on quote when desk == 2 sample noted = amount supports refund_warranted;
+on quote when has_sample(quoted) and has_sample(noted)
+  set owed = min(latest(quoted), latest(noted));
+on pay when owed > 0 commit payout because enough using owed;
+"#;
+
+#[test]
+fn what_caveat_2_reads_otherwise_is_reported_only_when_asked() {
+    let plain = check(UNSAID);
+    assert_eq!(read_otherwise(&plain), []);
+    assert!(plain.suppressed.is_empty());
+    let report = check_caveat_2(UNSAID);
+    assert_eq!(
+        read_otherwise(&report),
+        [
+            ("C015", line_of(UNSAID, "decisions payout")),
+            ("C014", line_of(UNSAID, "event quote")),
+            ("C016", line_of(UNSAID, "on quote when has_sample")),
+        ]
+    );
+    // Every other warning is the one the plain check gives.
+    let others = |report: &CheckReport| {
+        report
+            .diagnostics
+            .iter()
+            .filter(|warning| !matches!(warning.code, "C014" | "C015" | "C016"))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(others(&report), others(&plain));
+    let by_code = |code: &str| {
+        report
+            .diagnostics
+            .iter()
+            .find(|warning| warning.code == code)
+            .unwrap()
+    };
+    let routes = by_code("C014");
+    assert_eq!(routes.name, "caveat-2-routed-work");
+    assert_eq!((routes.severity, routes.column), ("warning", 1));
+    assert!(
+        routes
+            .message
+            .starts_with("2 of the 3 rules on `quote` start with a route, a guard that first compares the event's `desk` with a fixed value, and the program does not declare `work skips other routes;`"),
+        "{}",
+        routes.message
+    );
+    assert!(
+        routes
+            .suggestion
+            .contains("declare `work skips other routes;`")
+            && routes
+                .suggestion
+                .contains("# caveat check: allow caveat-2-routed-work"),
+        "{}",
+        routes.suggestion
+    );
+    let series = by_code("C015");
+    assert_eq!(series.name, "caveat-2-irreversible-lineage");
+    assert!(
+        series
+            .message
+            .starts_with("the irreversible series `payout` is declared without `strict`"),
+        "{}",
+        series.message
+    );
+    assert!(
+        series.suggestion.contains("write `irreversible strict`")
+            && series
+                .suggestion
+                .contains("# caveat check: allow caveat-2-irreversible-lineage"),
+        "{}",
+        series.suggestion
+    );
+    let call = by_code("C016");
+    assert_eq!(call.name, "caveat-2-min-max");
+    assert!(
+        call.message
+            .starts_with("this statement calls `min` outside a function body"),
+        "{}",
+        call.message
+    );
+    assert!(
+        call.suggestion.contains("write `lowest(A, B)`")
+            && call.suggestion.contains("write `if(A < B, A, B)`")
+            && call
+                .suggestion
+                .contains("# caveat check: allow caveat-2-min-max"),
+        "{}",
+        call.suggestion
+    );
+}
+
+#[test]
+fn a_program_that_says_each_of_the_three_gets_none() {
+    // Each opt-in line on its own takes its own warning away.
+    let counted = format!("work skips other routes;\n{UNSAID}");
+    assert_eq!(
+        read_otherwise(&check_caveat_2(&counted)),
+        [
+            ("C015", line_of(&counted, "decisions payout")),
+            ("C016", line_of(&counted, "on quote when has_sample")),
+        ]
+    );
+    let strict = UNSAID.replace("limit 1 irreversible;", "limit 1 irreversible strict;");
+    assert_eq!(
+        read_otherwise(&check_caveat_2(&strict)),
+        [
+            ("C014", line_of(&strict, "event quote")),
+            ("C016", line_of(&strict, "on quote when has_sample")),
+        ]
+    );
+    for chosen in [
+        "lowest(latest(quoted), latest(noted))",
+        "if(latest(quoted) < latest(noted), latest(quoted), latest(noted))",
+    ] {
+        let source = UNSAID.replace("min(latest(quoted), latest(noted))", chosen);
+        assert_eq!(
+            read_otherwise(&check_caveat_2(&source)),
+            [
+                ("C015", line_of(&source, "decisions payout")),
+                ("C014", line_of(&source, "event quote")),
+            ],
+            "{chosen}"
+        );
+    }
+    let said = format!(
+        "work skips other routes;\n{}",
+        strict.replace(
+            "min(latest(quoted), latest(noted))",
+            "lowest(latest(quoted), latest(noted))"
+        )
+    );
+    let report = check_caveat_2(&said);
+    assert_eq!(read_otherwise(&report), []);
+    assert_eq!(report.diagnostics, check(&said).diagnostics);
+}
+
+#[test]
+fn the_three_are_allowed_by_code_or_by_name() {
+    let allowed = UNSAID
+        .replace(
+            "decisions payout",
+            "# caveat check: allow caveat-2-irreversible-lineage\ndecisions payout",
+        )
+        .replace("event quote", "# caveat check: allow C014\nevent quote")
+        .replace(
+            "on quote when has_sample",
+            "// caveat check: allow caveat-2-min-max\non quote when has_sample",
+        );
+    let report = check_caveat_2(&allowed);
+    assert_eq!(read_otherwise(&report), []);
+    assert_eq!(
+        report
+            .suppressed
+            .iter()
+            .map(|warning| warning.code)
+            .collect::<Vec<_>>(),
+        ["C015", "C014", "C016"]
+    );
+    // An allow comment for one of them silences nothing the plain check
+    // reports, and the plain check does not list it.
+    assert!(check(&allowed).suppressed.is_empty());
+}
+
+/// Rules on `move`, which names a `kind` and a `loud`.
+fn routes(rules: &str) -> String {
+    format!(
+        "state n = 0 min 0 max 99;\nstate m = 0 min 0 max 99;\nevent move kind min 0 max 3, loud min 0 max 1;\nevent ping;\non ping set n = 0;\n{rules}"
+    )
+}
+
+#[test]
+fn c014_counts_the_rules_of_an_event_that_start_with_a_route() {
+    let message = |rules: &str| {
+        let source = routes(rules);
+        let report = check_caveat_2(&source);
+        let found = report
+            .diagnostics
+            .iter()
+            .filter(|warning| warning.code == "C014")
+            .collect::<Vec<_>>();
+        assert!(found.len() <= 1, "{rules}: {found:#?}");
+        found.first().map(|warning| {
+            assert_eq!(warning.line, line_of(&source, "event move"), "{rules}");
+            warning
+                .message
+                .split(", a guard")
+                .next()
+                .unwrap()
+                .to_string()
+        })
+    };
+    assert_eq!(
+        message("on move when kind == 1 set n = 1;\n").as_deref(),
+        Some("the rule on `move` starts with a route")
+    );
+    assert_eq!(
+        message("on move when kind == 1 set n = 1;\non move when kind == 2 set n = 2;\n")
+            .as_deref(),
+        Some("the 2 rules on `move` start with a route")
+    );
+    assert_eq!(
+        message(
+            "on move when kind == 1 set n = 1;\non move set m = 1;\non move when n > 0 set m = 2;\n"
+        )
+        .as_deref(),
+        Some("1 of the 3 rules on `move` starts with a route")
+    );
+    // A route is read after its defines are put in, and whatever its
+    // parentheses.
+    assert_eq!(
+        message("define first = kind == 1;\non move when first and n > 0 set n = 1;\n").as_deref(),
+        Some("the rule on `move` starts with a route")
+    );
+    assert_eq!(
+        message("on move when (loud == 1 and kind == 2) and n > 0 set n = 1;\n").as_deref(),
+        Some("the rule on `move` starts with a route")
+    );
+    // No route: another term comes first, a `true` among them, or the name
+    // is a state's.
+    for rules in [
+        "on move when n > 0 and kind == 1 set n = 1;\n",
+        "on move when true and kind == 1 set n = 1;\n",
+        "on move when kind != 1 set n = 1;\n",
+        "on move when kind == n set n = 1;\n",
+        "on move set n = 1;\n",
+    ] {
+        assert_eq!(message(rules), None, "{rules}");
+    }
+    // The parameters the routes start with are named once each.
+    let source = routes(
+        "on move when kind == 1 set n = 1;\non move when loud == 1 and kind == 2 set n = 2;\non move when kind == 3 and loud == 0 set n = 3;\n",
+    );
+    let report = check_caveat_2(&source);
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|warning| warning.code == "C014"
+                && warning
+                    .message
+                    .contains("first compares the event's `kind` or `loud` with a fixed value")),
+        "{:#?}",
+        report.diagnostics
+    );
+}
+
+#[test]
+fn c014_reads_the_copies_of_a_for_block_as_the_loader_does() {
+    let head = "place desk kind report;\nentity r0 kind report at desk;\nentity r1 kind report at desk;\nentity r2 kind report at desk;\nevent retract report kind report;\n";
+    // A routed block writes each copy's route, and a plain block's rule may
+    // select its member by hand: either way each copy starts with one.
+    for block in [
+        "for report as $r routed by report {\n    state $r_v = 1;\n    on retract set $r_v = 0;\n};\n",
+        "for report as $r {\n    state $r_v = 1;\n    on retract when report == report.$r set $r_v = 0;\n};\n",
+        "for report as $r {\n    state $r_v = 1;\n    on retract when report == $index set $r_v = 0;\n};\n",
+    ] {
+        let source = format!("{head}{block}");
+        let report = check_caveat_2(&source);
+        assert_eq!(
+            read_otherwise(&report),
+            [("C014", line_of(&source, "event retract"))],
+            "{block}"
+        );
+        assert!(
+            report.diagnostics.iter().any(|warning| warning
+                .message
+                .starts_with("the 3 rules on `retract` start with a route, a guard that first compares the event's `report` with a fixed value")),
+            "{block}: {:#?}",
+            report.diagnostics
+        );
+    }
+    // A plain block whose rule selects no member has no route.
+    let source = format!(
+        "{head}for report as $r {{\n    state $r_v = 1;\n    on retract set $r_v = 0;\n}};\n"
+    );
+    assert_eq!(read_otherwise(&check_caveat_2(&source)), []);
+    // The events a block declares, one for each member, are reported where
+    // the block writes the declaration: the first member's with the warning,
+    // the others beside it.
+    let source = "place desk kind report;\nentity r0 kind report at desk;\nentity r1 kind report at desk;\nfor report as $r {\n    state $r_n = 0;\n    event poke_$r level min 0 max 3;\n    on poke_$r when level == 2 set $r_n = 1;\n};\n";
+    let report = check_caveat_2(source);
+    let line = line_of(source, "event poke_$r");
+    assert_eq!(read_otherwise(&report), [("C014", line)]);
+    let warning = &report.diagnostics[0];
+    assert!(
+        warning.message.starts_with(
+            "the rule on `poke_r0` starts with a route, a guard that first compares the event's `level` with a fixed value, as do rules on 1 other event, and the program"
+        ),
+        "{}",
+        warning.message
+    );
+    assert_eq!(
+        warning
+            .related
+            .iter()
+            .map(|related| (related.line, related.note.as_str()))
+            .collect::<Vec<_>>(),
+        [(
+            line,
+            "the rule on `poke_r1` starts with a route on the event's `level`"
+        )]
+    );
+}
+
+#[test]
+fn c014_is_one_warning_at_the_first_such_event_with_the_others_beside_it() {
+    // `zap` is declared first, whatever the order of the names or the rules.
+    let source = "state n = 0 min 0 max 9;\nevent zap kind min 0 max 3;\nevent idle;\nevent act kind min 0 max 3, loud min 0 max 1;\nevent bid kind min 0 max 3;\non act when loud == 1 set n = 1;\non act when n > 0 set n = 2;\non idle set n = 0;\non zap when kind == 1 set n = 1;\non zap when kind == 2 set n = 2;\non bid when kind == 3 and n > 0 set n = 3;\n";
+    let report = check_caveat_2(source);
+    assert_eq!(
+        read_otherwise(&report),
+        [("C014", line_of(source, "event zap"))]
+    );
+    let warning = &report.diagnostics[0];
+    assert!(
+        warning.message.starts_with(
+            "the 2 rules on `zap` start with a route, a guard that first compares the event's `kind` with a fixed value, as do rules on 2 other events, and the program does not declare `work skips other routes;`: under Caveat 2's defaults"
+        ),
+        "{}",
+        warning.message
+    );
+    assert_eq!(
+        warning
+            .related
+            .iter()
+            .map(|related| (related.line, related.column, related.note.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (
+                line_of(source, "event act"),
+                1,
+                "1 of the 2 rules on `act` starts with a route on the event's `loud`"
+            ),
+            (
+                line_of(source, "event bid"),
+                1,
+                "the rule on `bid` starts with a route on the event's `kind`"
+            ),
+        ]
+    );
+    // One allow comment, where the warning stands, silences it.
+    let allowed = source.replace(
+        "event zap",
+        "# caveat check: allow caveat-2-routed-work\nevent zap",
+    );
+    let report = check_caveat_2(&allowed);
+    assert_eq!(read_otherwise(&report), []);
+    assert_eq!(report.suppressed.len(), 1);
+}
+
+#[test]
+fn c015_names_each_irreversible_series_declared_without_strict() {
+    let source = "claim ok;\ndecisions pay limit 1 irreversible;\ndecisions wire limit 1 irreversible strict;\ndecisions ship limit 4;\ndecisions close limit 1 irreversible forecloses ship;\nevent go;\non go commit pay because enough using 1;\n";
+    let report = check_caveat_2(source);
+    assert_eq!(
+        read_otherwise(&report),
+        [
+            ("C015", line_of(source, "decisions pay")),
+            ("C015", line_of(source, "decisions close")),
+        ]
+    );
+    // A block that declares one for each member is reported where it writes
+    // the declaration, once for each series.
+    let source = "place desk kind report;\nentity r0 kind report at desk;\nentity r1 kind report at desk;\nevent go;\nfor report as $r {\n    decisions pay_$r limit 1 irreversible;\n};\n";
+    let report = check_caveat_2(source);
+    let line = line_of(source, "decisions pay_$r");
+    assert_eq!(read_otherwise(&report), [("C015", line), ("C015", line)]);
+    for series in ["pay_r0", "pay_r1"] {
+        assert!(
+            report.diagnostics.iter().any(|warning| warning
+                .message
+                .starts_with(&format!("the irreversible series `{series}` is declared"))),
+            "{series}: {:#?}",
+            report.diagnostics
+        );
+    }
+}
+
+/// Two reading streams and a state, for the statements that call `min` and
+/// `max` (the programs of `runtime/tests/defaults.rs`).
+const READINGS: &str = "evidence ea from \"a\";\nevidence eb from \"b\";\nreadings a from ea limit 4;\nreadings b from eb limit 4;\nstate v = 0;\nevent put x min -100 max 100, y min -100 max 100;\non put sample a = x;\non put sample b = y;\n";
+
+#[test]
+fn c016_is_reported_where_a_call_of_min_or_max_is_written() {
+    // Each program with the first words of the statements that write a call.
+    let written: [(&str, &[&str]); 14] = [
+        ("on put set v = min(latest(a), latest(b));\n", &["on put set v"]),
+        ("on put set v = max(latest(a), latest(b));\n", &["on put set v"]),
+        (
+            "on put when min(latest(a), latest(b)) > 0 set v = 1;\n",
+            &["on put when min"],
+        ),
+        (
+            "fn twice(x) = x * 2;\non put set v = twice(max(latest(a), latest(b)));\n",
+            &["on put set v"],
+        ),
+        // A define is reported, and a rule that reads it is not.
+        (
+            "define smaller = min(latest(a), latest(b));\non put set v = smaller;\n",
+            &["define smaller"],
+        ),
+        (
+            "define smaller = min(latest(a), latest(b));\non put set v = latest(a);\n",
+            &["define smaller"],
+        ),
+        (
+            "fn sum(acc, value) = acc + value;\non put set v = fold_history(a, min(latest(a), latest(b)), sum);\n",
+            &["on put set v"],
+        ),
+        (
+            "proc pick() { set v = max(latest(a), latest(b)); };\non put call pick();\n",
+            &["proc pick"],
+        ),
+        (
+            "proc pick() { set v = max(latest(a), latest(b)); };\non put set v = latest(a);\n",
+            &["proc pick"],
+        ),
+        (
+            "bind clock.text = time_text(min(latest(a), latest(b))) when has_sample(b);\n",
+            &["bind clock.text"],
+        ),
+        (
+            "bind clock.text = time_text(latest(a)) when has_sample(b) and max(latest(a), latest(b)) > 0;\n",
+            &["bind clock.text"],
+        ),
+        (
+            "state w = min(1, 2);\non put set v = latest(a) + w;\n",
+            &["state w"],
+        ),
+        (
+            "on put commit rating because enough using min(latest(a), latest(b));\n",
+            &["on put commit"],
+        ),
+        (
+            "define smaller = min(latest(a), latest(b));\nstate w = 0;\non put set w = max(smaller, 0);\non put set v = smaller;\n",
+            &["define smaller", "on put set w"],
+        ),
+    ];
+    for (rest, statements) in written {
+        let source = format!("{READINGS}{rest}");
+        assert_eq!(
+            read_otherwise(&check_caveat_2(&source)),
+            statements
+                .iter()
+                .map(|prefix| ("C016", line_of(&source, prefix)))
+                .collect::<Vec<_>>(),
+            "{rest}"
+        );
+    }
+    // Where both defaults read the program alike there is nothing to report:
+    // the choices, a function's body, a fold's reducer.
+    for rest in [
+        "on put set v = lowest(latest(a), latest(b));\n",
+        "on put set v = highest(latest(a), latest(b));\n",
+        "on put set v = choose(latest(a) < latest(b), latest(a), latest(b));\n",
+        "on put set v = if(latest(a) < latest(b), latest(a), latest(b));\n",
+        "fn worst(x, y) = min(x, y);\non put set v = worst(latest(a), latest(b));\n",
+        "fn worst(x, y) = max(min(x, y), 0);\nfn twice(x, y) = worst(x, y) * 2;\non put set v = twice(latest(a), latest(b));\n",
+        "on put set v = clamp(latest(a), -200, latest(b));\n",
+        "bind clock.text = time_text(latest(a)) when has_sample(a);\n",
+        "on put set v = fold_history(a, -200, max);\n",
+        "fn least(acc, value) = min(acc, value);\non put set v = fold_history(b, 200, least);\n",
+        "on put set v = latest(a) + latest(b);\n",
+    ] {
+        let source = format!("{READINGS}{rest}");
+        assert_eq!(read_otherwise(&check_caveat_2(&source)), [], "{rest}");
+    }
+}
+
+#[test]
+fn c016_names_the_functions_a_statement_calls_and_what_to_write_for_each() {
+    let texts = |rest: &str| {
+        let report = check_caveat_2(&format!("{READINGS}{rest}"));
+        let found = report
+            .diagnostics
+            .iter()
+            .filter(|warning| warning.code == "C016")
+            .collect::<Vec<_>>();
+        assert_eq!(found.len(), 1, "{rest}: {found:#?}");
+        (found[0].message.clone(), found[0].suggestion.clone())
+    };
+    let (message, suggestion) = texts("on put set v = max(latest(a), latest(b));\n");
+    assert!(
+        message.starts_with("this statement calls `max` outside a function body"),
+        "{message}"
+    );
+    assert!(
+        suggestion.contains("write `highest(A, B)`")
+            && suggestion.contains("write `if(A > B, A, B)`"),
+        "{suggestion}"
+    );
+    // One warning for a statement, whichever of the two it calls and however
+    // often.
+    let (message, suggestion) =
+        texts("on put set v = max(min(latest(a), latest(b)), min(latest(b), 0));\n");
+    assert!(
+        message.starts_with("this statement calls `min` and `max` outside a function body"),
+        "{message}"
+    );
+    assert!(
+        suggestion.contains("write `lowest(A, B)` and `highest(A, B)`")
+            && suggestion.contains("write `if(A < B, A, B)` and `if(A > B, A, B)`"),
+        "{suggestion}"
+    );
+}
+
+#[test]
+fn c016_reports_a_statement_of_a_for_block_once() {
+    let source = "place desk kind report;\nentity r0 kind report at desk;\nentity r1 kind report at desk;\nentity r2 kind report at desk;\nstate cap = 5;\nevent trim;\nfor report as $r {\n    state $r_v = 9;\n    on trim set $r_v = min($r_v, cap);\n};\n";
+    assert_eq!(
+        read_otherwise(&check_caveat_2(source)),
+        [("C016", line_of(source, "on trim set $r_v"))]
+    );
+}
+
+/// The three warnings say, between them, exactly what the runtime decides
+/// when it loads a program: a session under Caveat 2's defaults names them
+/// in its saves when, and only when, the program gets one of the three. Read
+/// over every program of the repository that loads; debug builds also
+/// compare each of the three with the loader's own reason for it.
+#[test]
+fn the_three_warnings_and_the_runtime_agree_on_every_repository_program() {
+    fn walk(directory: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if !matches!(
+                    name.as_str(),
+                    ".git" | "node_modules" | "target" | "fixtures"
+                ) {
+                    walk(&path, found);
+                }
+            } else if name.ends_with(".cav") {
+                found.push(path);
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut programs = Vec::new();
+    walk(&root, &mut programs);
+    let (mut checked, mut reported) = (0, 0);
+    for program in &programs {
+        let Ok(source) = std::fs::read_to_string(program) else {
+            continue;
+        };
+        let asked = CheckOptions {
+            caveat_2: true,
+            ..Default::default()
+        };
+        // A bundle and a program that does not load are not checked.
+        let Ok(report) = check_source_with(&source, asked) else {
+            continue;
+        };
+        checked += 1;
+        let noted = report
+            .diagnostics
+            .iter()
+            .chain(&report.suppressed)
+            .any(|warning| matches!(warning.code, "C014" | "C015" | "C016"));
+        let session = ReactiveSession::from_source_under(&source, Defaults::Caveat2).unwrap();
+        assert_eq!(
+            noted,
+            session.named_defaults() == Defaults::Caveat2,
+            "{}: {:#?}",
+            program.display(),
+            report.diagnostics
+        );
+        // No warning is left without a statement to stand at.
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .chain(&report.suppressed)
+                .filter(|warning| matches!(warning.code, "C014" | "C015" | "C016"))
+                .all(|warning| (warning.line, warning.column) != (1, 1)
+                    || source.starts_with("event ")
+                    || source.starts_with("decisions ")
+                    || source.starts_with("on ")),
+            "{}: {:#?}",
+            program.display(),
+            report.diagnostics
+        );
+        reported += usize::from(noted);
+        // Asked for, the three add to what the plain check reports and
+        // change none of it.
+        let plain = check_source(&source).unwrap();
+        let others = |report: &CheckReport| {
+            report
+                .diagnostics
+                .iter()
+                .filter(|warning| !matches!(warning.code, "C014" | "C015" | "C016"))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(others(&report), plain.diagnostics, "{}", program.display());
+    }
+    assert!(
+        checked >= 100 && reported >= 30,
+        "checked {checked} of {} programs, {reported} with a warning",
+        programs.len()
+    );
 }

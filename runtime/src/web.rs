@@ -124,7 +124,7 @@ impl WebReactiveSession {
     /// `{"unused": true}` adds C007, `{"records": true}` adds C008, and
     /// `"save": TEXT` with `records` adds C009 for that save, and
     /// `{"withdrawals": true}` adds C010 and C011, and `{"names": true}`
-    /// adds C012. An unknown
+    /// adds C012, and `{"caveat2": true}` adds C014, C015 and C016. An unknown
     /// option is an error, so a host learns this build does not have it.
     pub fn check_options(source: &str, options: &str) -> Result<String, String> {
         #[derive(serde::Deserialize)]
@@ -138,6 +138,8 @@ impl WebReactiveSession {
             names: bool,
             #[serde(default)]
             withdrawals: bool,
+            #[serde(default, rename = "caveat2")]
+            caveat_2: bool,
             save: Option<String>,
         }
         let Options {
@@ -145,6 +147,7 @@ impl WebReactiveSession {
             records,
             names,
             withdrawals,
+            caveat_2,
             save,
         } = serde_json::from_str(options).map_err(|error| format!("check options: {error}"))?;
         let options = crate::reactive::CheckOptions {
@@ -152,6 +155,7 @@ impl WebReactiveSession {
             records,
             names,
             withdrawals,
+            caveat_2,
         };
         let report = match save {
             Some(save) => crate::reactive::check_save_with(source, &save, options)?,

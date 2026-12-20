@@ -680,6 +680,49 @@ fn expand_effect(
     Ok(())
 }
 
+/// Expands every expression a directive holds: its source function calls,
+/// and the defines it reads. These are all the expressions of a program that
+/// are expanded, so a call of `min` or `max` is read as a choice here or
+/// nowhere (`FunctionDef::choice`); `caveat check` asks the same of one
+/// statement at a time.
+fn expand_directive(
+    directive: &mut Directive,
+    functions: &BTreeMap<String, FunctionDef>,
+    defines: &BTreeMap<String, Expr>,
+) -> Result<(), String> {
+    match directive {
+        Directive::State { initial, .. } => {
+            *initial = reactive_expr::expand_with(initial, functions, defines)?
+        }
+        Directive::Rule(rule) => {
+            rule.condition = reactive_expr::expand_with(&rule.condition, functions, defines)?;
+            expand_effect(&mut rule.effect, functions, defines)?;
+        }
+        Directive::Procedure(procedure) => {
+            for step in &mut procedure.body {
+                step.condition = reactive_expr::expand_with(&step.condition, functions, defines)?;
+                expand_effect(&mut step.effect, functions, defines)?;
+            }
+        }
+        Directive::Binding(binding) => {
+            binding.condition = reactive_expr::expand_with(&binding.condition, functions, defines)?;
+            if let BindingExpression::Expression(value) = &mut binding.value {
+                *value = reactive_expr::expand_with(value, functions, defines)?;
+            }
+            for citation in binding.because.iter_mut().flatten() {
+                *citation = reactive_expr::expand_with(citation, functions, defines)?;
+            }
+        }
+        // Expanded on its own too, so a cycle or bad call in an unused
+        // define is still an error.
+        Directive::Define { expression, .. } => {
+            *expression = reactive_expr::expand_with(expression, functions, defines)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 /// The parameters an effect runs with. An event's parameters are plain. A
 /// procedure's are its evaluated arguments, read two ways: `evaluate` reads
 /// each argument's lineage and `evaluate_grounds` its grounds, so a parameter
@@ -2771,6 +2814,29 @@ impl Defaults {
     }
 }
 
+/// Why Caveat 2's defaults can read a program otherwise than Caveat 1's do:
+/// what the program leaves unsaid that the two decide differently
+/// (spec/caveat-defaults-0.1.md, "Affected programs"). Read from the program
+/// when it loads under Caveat 2's defaults, where a session whose program
+/// any of them holds for names its defaults in its saves. None is set for a
+/// session under Caveat 1's, whose saves name none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Affected {
+    /// The program does not declare `work skips other routes;`, and some
+    /// top-level rule has a route of at least one term.
+    pub(crate) routes: bool,
+    /// It declares an irreversible series without `strict`.
+    pub(crate) irreversible: bool,
+    /// It calls `min` or `max` outside a function body.
+    pub(crate) choices: bool,
+}
+
+impl Affected {
+    pub(crate) fn any(self) -> bool {
+        self.routes || self.irreversible || self.choices
+    }
+}
+
 /// As `deserialize_module_bindings`: a present marker must be the string.
 fn deserialize_defaults<'de, D>(deserializer: D) -> Result<Option<Defaults>, D::Error>
 where
@@ -2945,14 +3011,10 @@ pub struct ReactiveSession {
     /// it was opened under, or those its save names. Nothing a session shows
     /// names them; they decide only what the program does not say.
     defaults: Defaults,
-    /// Whether the session's saves name its defaults: they are Caveat 2's,
-    /// and the program can read differently under Caveat 1's, because it
-    /// does not declare `work skips other routes;` and some top-level rule
-    /// has a route, or it declares an irreversible series without `strict`,
-    /// or it calls `min` or `max` outside a function body
-    /// (spec/caveat-defaults-0.1.md, "Affected programs"). The saves of every
-    /// other session keep their bytes.
-    marks_defaults: bool,
+    /// Why the session's saves name its defaults: they are Caveat 2's, and
+    /// the program can read differently under Caveat 1's (`Affected`). The
+    /// saves of every other session keep their bytes.
+    affected: Affected,
     procedures: Arc<BTreeMap<String, Procedure>>,
     binding_rules: Arc<Vec<Binding>>,
     binding_groups: Arc<Vec<BindingGroup>>,
@@ -3478,39 +3540,7 @@ impl ReactiveSession {
         // later, so what the expansion read as a choice is known after it.
         reactive_expr::take_choice_read();
         for directive in &mut directives {
-            match directive {
-                Directive::State { initial, .. } => {
-                    *initial = reactive_expr::expand_with(initial, &functions, &defines)?
-                }
-                Directive::Rule(rule) => {
-                    rule.condition =
-                        reactive_expr::expand_with(&rule.condition, &functions, &defines)?;
-                    expand_effect(&mut rule.effect, &functions, &defines)?;
-                }
-                Directive::Procedure(procedure) => {
-                    for step in &mut procedure.body {
-                        step.condition =
-                            reactive_expr::expand_with(&step.condition, &functions, &defines)?;
-                        expand_effect(&mut step.effect, &functions, &defines)?;
-                    }
-                }
-                Directive::Binding(binding) => {
-                    binding.condition =
-                        reactive_expr::expand_with(&binding.condition, &functions, &defines)?;
-                    if let BindingExpression::Expression(value) = &mut binding.value {
-                        *value = reactive_expr::expand_with(value, &functions, &defines)?;
-                    }
-                    for citation in binding.because.iter_mut().flatten() {
-                        *citation = reactive_expr::expand_with(citation, &functions, &defines)?;
-                    }
-                }
-                // Expanded on its own too, so a cycle or bad call in an unused
-                // define is still an error.
-                Directive::Define { expression, .. } => {
-                    *expression = reactive_expr::expand_with(expression, &functions, &defines)?;
-                }
-                _ => {}
-            }
+            expand_directive(directive, &functions, &defines)?;
         }
         // Whether some call of `min` or `max` was read as a choice: only
         // under Caveat 2's defaults, and only where the program writes one
@@ -3584,7 +3614,7 @@ impl ReactiveSession {
             routed_work: false,
             skips_other_routes: false,
             defaults,
-            marks_defaults: false,
+            affected: Affected::default(),
             procedures: Arc::new(BTreeMap::new()),
             binding_rules: Arc::new(Vec::new()),
             binding_groups: Arc::new(Vec::new()),
@@ -4239,7 +4269,7 @@ impl ReactiveSession {
                 .iter()
                 .map(|rule| session.compile_route(rule, &mut steps, TrueInRoute::Ends))
                 .collect();
-            session.marks_defaults = ending.iter().any(|route| !route.terms.is_empty());
+            session.affected.routes = ending.iter().any(|route| !route.terms.is_empty());
             session.rule_routes = Arc::new(ending);
         }
         // Under Caveat 2's defaults an irreversible series reads its whole
@@ -4251,15 +4281,13 @@ impl ReactiveSession {
                 .keys()
                 .any(|series| !session.strict_irreversible.contains(series))
         {
-            session.marks_defaults = true;
+            session.affected.irreversible = true;
         }
         // Under Caveat 2's defaults a `min` or `max` the program calls
         // outside a function body rests on the argument it returns, where
         // under Caveat 1's it rests on both.
         debug_assert!(caveat_2 || !reads_choices);
-        if reads_choices {
-            session.marks_defaults = true;
-        }
+        session.affected.choices = reads_choices;
         session.loaded = LoadedGraph {
             last_node: session.graph.nodes.keys().max().unwrap_or(0),
             edges: session.graph.edges.len(),
