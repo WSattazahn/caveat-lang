@@ -1458,3 +1458,55 @@ fn a_restored_session_keeps_its_reading_of_min_and_max() {
         }
     }
 }
+
+/// The project's own ledger (ledger/README.md) is an affected program: it
+/// has routes and does not declare `work skips other routes;`. Its whole
+/// record replays under Caveat 2's defaults as it does under Caveat 1's.
+/// Every event is accepted and leaves the same view, and at the end the
+/// snapshots are the same and the saves differ by the marker alone, so 2.0
+/// reads the record as 1.x wrote it.
+///
+/// Ignored in the usual runs: the jobs that run them keep the ledger's
+/// events out of reach, so that a push which only adds events need not run
+/// them again (scripts/ci-reuse/README.md). The optimized-builds job of
+/// .github/workflows/runtime.yml runs it on every push. If it fails after a
+/// change to ledger/project.cav, the ledger has come to read differently
+/// under Caveat 2's defaults: spec/caveat-defaults-0.1.md says how.
+#[test]
+#[ignore = "reads ledger/events.jsonl; the optimized-builds job runs it"]
+fn the_projects_own_ledger_replays_alike_under_both_defaults() {
+    let ledger = concat!(env!("CARGO_MANIFEST_DIR"), "/../ledger/");
+    let read = |name: &str| std::fs::read_to_string(format!("{ledger}{name}")).unwrap();
+    let (source, record) = (read("project.cav"), read("events.jsonl"));
+    let (mut one, mut two) = (open(&source, V1), open(&source, V2));
+    let mut events = 0;
+    for (index, line) in record.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let entry: Value = serde_json::from_str(line).unwrap();
+        let event = entry["event"].as_str().unwrap();
+        let payload = entry
+            .get("payload")
+            .map_or_else(|| "{}".to_string(), Value::to_string);
+        let [before, after] = [&mut one, &mut two].map(|session| {
+            let outcome = session.dispatch_view_outcome_json(event, &payload).unwrap();
+            serde_json::to_string(&outcome).unwrap()
+        });
+        let at = format!("line {}: {event} {payload}", index + 1);
+        assert!(before.contains(r#""outcome":"accepted""#), "{at}: {before}");
+        assert!(before == after, "{at}");
+        events += 1;
+    }
+    assert!(events >= 760, "{events}");
+    assert!(snapshot(&one) == snapshot(&two));
+    let (ones, twos) = (forms(&one), forms(&two));
+    for (form, saved) in twos.iter().enumerate() {
+        assert!(!ones[form].contains(MARKER), "{}", FORMS[form]);
+        // The marker's bytes count toward a replay save's 4,096, so at that
+        // bound the session under Caveat 2's writes its state save where the
+        // one under Caveat 1's still writes a replay save.
+        let crossed = form > 0 && *saved == twos[0] && ones[form] != ones[0];
+        assert!(crossed || unmarked(saved) == ones[form], "{}", FORMS[form]);
+    }
+}

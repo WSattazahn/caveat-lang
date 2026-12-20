@@ -265,10 +265,28 @@ Caveat 1's defaults, counting and deciding otherwise than it has so far.
   release bounds, expands to the expansion limit at the same size, counts the
   same nodes and comes to the same value; a bundle that only releases before
   1.2.0 could load links the same way under either defaults.
+- `runtime/examples/defaults_sweep.rs`, the defaults sweep: every tracked
+  program, driven with seeded events in a session under each defaults. A
+  program that is not affected must give the same outcomes and saves to the
+  byte. An affected one may differ only as
+  [this profile lists](#what-differs-for-an-affected-program), its saves
+  restore to the sessions that wrote them, and a runtime whose newest
+  defaults are Caveat 1's refuses the marked ones. A program that calls `min`
+  or `max` outside a function body is also run, under Caveat 2's defaults,
+  as its text with `lowest` and `highest` written for those calls, and must
+  give the same outcomes but for the source's identity. The compatibility
+  job of `.github/workflows/runtime.yml` runs it on every pull request, 4
+  runs of 120 events for each program.
+- `the_projects_own_ledger_replays_alike_under_both_defaults`
+  (`runtime/tests/defaults.rs`): the project's [ledger](../ledger/README.md),
+  an affected program, replays its whole record to the same views, the same
+  snapshot and, but for the marker, the same saves. The optimized-builds job
+  runs it on every push, so each new event is replayed under both.
 
 ## Changes
 
 - 2026-12-19: drafted, with the mechanism, for the first two rows: routed
   work and strict irreversible commits.
 - 2026-12-20: the third row, `min` and `max`. `if` stays as it is, by the
-  owner's decision.
+  owner's decision. The defaults sweep and the ledger's replay under both
+  defaults, in CI.

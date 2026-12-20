@@ -219,6 +219,21 @@ test('everything that reads the ledger events still runs on the push that adds t
     assert.equal(stepsOf(core).find(step => step.run === run)?.if, undefined, `${run} must run on every push`);
   }
   assert.match(JSON.parse(read('package.json')).scripts['test:ledger'], /node ledger\/replay-check\.mjs/);
+  // One Rust test replays the ledger, under both defaults
+  // (spec/caveat-defaults-0.1.md). The carried jobs build it and leave it
+  // ignored. The optimized builds run it: that job is not carried, keeps the
+  // events and starts at once.
+  const replayTest = 'the_projects_own_ledger_replays_alike_under_both_defaults';
+  assert.match(read('runtime/tests/defaults.rs'), new RegExp(`\\n#\\[test\\]\\n#\\[ignore = "[^"\\n]+"\\]\\nfn ${replayTest}\\(\\) \\{`));
+  const optimized = job('native-optimized');
+  assert.ok(!CARRIED.some(entry => entry.job === optimized.id), 'the job that replays the ledger must not carry');
+  assert.equal(field(optimized, 'needs'), undefined);
+  assert.equal(field(optimized, 'if'), undefined);
+  assert.ok(!stepsOf(optimized).some(step => step.run === HIDE), 'the optimized builds keep the events');
+  const replays = stepsOf(optimized).filter(step => step.run?.includes(replayTest));
+  assert.equal(replays.length, 1);
+  assert.equal(replays[0].if, undefined, 'the ledger must be replayed under both defaults on every push');
+  assert.match(replays[0].run, new RegExp(` --test defaults ${replayTest} -- --ignored --exact$`));
   assert.match(read('.github/workflows/carmack.yml'), /\n {4}paths:\n(?: {6}- '.+'\n)*? {6}- 'ledger\/events\.jsonl'\n/);
 });
 
@@ -235,6 +250,7 @@ test('only known code names the ledger events file', () => {
     '.github/workflows/carmack.yml', // carmack runs again on a ledger push
     'bench/carmack/workloads.mjs', // carmack's ledger workload
     'experiments/token-cost/measure.mjs', // run by hand only
+    'runtime/tests/defaults.rs', // the ledger under both defaults: ignored in the carried jobs, run by the optimized builds
     'scripts/done-check/done.cav', // the done check: run by hand, tested in core
     'scripts/done-check/done.mjs',
     'scripts/done-check/done.test.mjs',
