@@ -6003,9 +6003,7 @@ impl ReactiveSession {
             let live = &stream.occurrences[self.live_start(&stream.occurrences, |r| &r.id)..];
             let value = match query {
                 HistoryRead::Count => {
-                    for record in live {
-                        provenance.merge(&record.provenance)?;
-                    }
+                    provenance.merge_each(live.iter().map(|record| &record.provenance))?;
                     live.len() as f64
                 }
                 HistoryRead::At(index) => {
@@ -6030,9 +6028,10 @@ impl ReactiveSession {
             let live = &series.revisions[self.live_start(&series.revisions, |r| &r.id)..];
             let value = match query {
                 HistoryRead::Count => {
-                    for revision in live {
-                        provenance.merge(&self.commitment_bases[&revision.id].provenance)?;
-                    }
+                    provenance.merge_each(
+                        live.iter()
+                            .map(|revision| &self.commitment_bases[&revision.id].provenance),
+                    )?;
                     live.len() as f64
                 }
                 HistoryRead::At(index) => {
