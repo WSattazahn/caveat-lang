@@ -167,6 +167,14 @@ const unobserved = { sequence: null, event: null, payload: null };
 // none, so a program without agents explains as before
 // (spec/caveat-agents-0.1.md).
 const agentOf = record => (typeof record?.agent === 'string' ? { agent: record.agent } : {});
+// The withdrawn occurrence a reinstatement record stands behind again: `E@k+1`
+// reinstates `E@k`, and `E@2` reinstates `E` (spec/caveat-reinstatement-0.1.md).
+function reinstatedPredecessor(item) {
+  const at = item.occurrence.lastIndexOf('@');
+  const n = at > 0 ? Number(item.occurrence.slice(at + 1)) : 0;
+  if (!Number.isSafeInteger(n) || n < 2) return null;
+  return n === 2 ? item.evidence : `${item.evidence}@${n - 1}`;
+}
 const by = item => (typeof item?.agent === 'string' ? ` by ${item.agent}` : '');
 
 export function explain(snapshot, events = [], {
@@ -191,9 +199,8 @@ export function explain(snapshot, events = [], {
   const reinstatedAs = new Map();
   for (const item of snapshot.reinstatements ?? []) {
     reinstatements.set(item.occurrence, { because: item.because, sequence: item.sequence, event: item.event, ...agentOf(item) });
-    const at = item.occurrence.lastIndexOf('@');
-    const n = at > 0 ? Number(item.occurrence.slice(at + 1)) : 0;
-    if (Number.isSafeInteger(n) && n >= 2) reinstatedAs.set(n === 2 ? item.evidence : `${item.evidence}@${n - 1}`, item.occurrence);
+    const predecessor = reinstatedPredecessor(item);
+    if (predecessor !== null) reinstatedAs.set(predecessor, item.occurrence);
   }
   const changedStances = currentOnly && Number.isSafeInteger(sinceSequence) ? new Set() : undefined;
   const observedBy = observers(events, initialSnapshot, reinstatements, changedStances, sinceSequence);
@@ -1044,8 +1051,19 @@ export const UNDO_SCHEMA = 'caveat-undo/0.1';
  * `rests_on_withdrawn` reads them. It reopens nothing and judges nothing.
  */
 export function undoList(snapshot) {
+  // A withdrawal whose occurrence was since reinstated says so
+  // (spec/caveat-reinstatement-0.1.md): the record stays, and a host can tell
+  // "still withdrawn" from "stood behind again".
+  const reinstated = new Map();
+  for (const item of snapshot.reinstatements ?? []) {
+    const predecessor = reinstatedPredecessor(item);
+    if (predecessor !== null) reinstated.set(predecessor, { occurrence: item.occurrence, because: item.because, sequence: item.sequence, event: item.event });
+  }
   const withdrawals = (snapshot.withdrawals ?? [])
-    .map(({ evidence, because, sequence, event }) => ({ evidence, because, sequence, event }));
+    .map(({ evidence, because, sequence, event }) => ({
+      evidence, because, sequence, event,
+      ...(reinstated.has(evidence) ? { reinstated: reinstated.get(evidence) } : {}),
+    }));
   const decisions = explain(snapshot).decisions.flatMap(series => series.revisions
     .filter(revision => revision.withdrawn.length)
     .map(revision => {
@@ -1063,7 +1081,15 @@ export function undoList(snapshot) {
 /** The undo list as text for a person: in force first, then reopened, then superseded. */
 export function formatUndoList(report, title = 'the program', events = 0) {
   const lines = [`What rests on withdrawn evidence in ${title} after ${events} event${events === 1 ? '' : 's'} (sequence ${report.sequence})`];
-  const withdrawalText = item => `${item.evidence} withdrawn at #${item.sequence} during ${item.event} because ${item.because}`;
+  // A reinstatement's reason can itself be withdrawn later; the text says so,
+  // so "reinstated" is never read as "stands" when it no longer does.
+  const reinstatedText = item => {
+    if (!item.reinstated) return '';
+    const { occurrence, because, sequence, event } = item.reinstated;
+    const reason = report.withdrawals.find(entry => entry.evidence === because);
+    return `; reinstated as ${occurrence} at #${sequence} during ${event} because ${because}${reason ? ` (${because} withdrawn at #${reason.sequence})` : ''}`;
+  };
+  const withdrawalText = item => `${item.evidence} withdrawn at #${item.sequence} during ${item.event} because ${item.because}${reinstatedText(item)}`;
   lines.push('', 'Withdrawals');
   if (!report.withdrawals.length) lines.push('  nothing');
   for (const item of report.withdrawals) lines.push(`  ${withdrawalText(item)}`);
