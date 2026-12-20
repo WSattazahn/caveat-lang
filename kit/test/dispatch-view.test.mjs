@@ -2,6 +2,12 @@
 // dispatch(), with the view in place of the snapshot. Each check drives twins,
 // one through dispatch() and view() and the other through dispatchView(), and
 // requires the same outcome and the same session after every event.
+//
+// The twins run once for each way of asking for the view: naming no reuse,
+// { reuse: false } (a new object each time) and { reuse: true } (the reused
+// view, spec/caveat-view-patch-0.1.md). Which of the two a call that names
+// none returns is the release's choice (docs/2.0-CANDIDATES.md, item 4), and
+// what is checked here holds of all three.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CaveatError, createRuntime } from '../lib/session.mjs';
@@ -10,12 +16,16 @@ import { FATAL_EVENT, faulting } from './fatal-fixture.mjs';
 
 const state = session => ({ save: session.save(), snapshot: session.snapshotText(), view: session.viewText() });
 
+const WAYS = [undefined, { reuse: false }, { reuse: true }];
+// The way of the twins now running.
+let way;
+
 // One event through both paths. Returns the new path's outcome.
 function step(old, viewed, event, payload = {}) {
   const before = state(viewed);
   const expected = old.dispatch(event, payload);
-  const outcome = viewed.dispatchView(event, payload);
-  const at = `${event} ${JSON.stringify(payload)}`;
+  const outcome = way === undefined ? viewed.dispatchView(event, payload) : viewed.dispatchView(event, payload, way);
+  const at = `${event} ${JSON.stringify(payload)}, asked with ${JSON.stringify(way) ?? 'no options'}`;
   if (expected.outcome === 'accepted') {
     assert.deepEqual(Object.keys(outcome), ['schema', 'outcome', 'view'], at);
     assert.deepEqual(outcome, { schema: expected.schema, outcome: 'accepted', view: old.view() }, at);
@@ -29,9 +39,11 @@ function step(old, viewed, event, payload = {}) {
 }
 
 function twins(source, run) {
-  const old = real.open(source);
-  const viewed = real.open(source);
-  try { run(old, viewed); } finally { old.close(); viewed.close(); }
+  for (way of WAYS) {
+    const old = real.open(source);
+    const viewed = real.open(source);
+    try { run(old, viewed); } finally { old.close(); viewed.close(); }
+  }
 }
 
 test('dispatchView returns the view the session then shows, and leaves the session dispatch() and view() leave', () => {

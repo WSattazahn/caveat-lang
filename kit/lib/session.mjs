@@ -1562,7 +1562,9 @@ export function createRuntime(SessionClass, identity = {}) {
     // adds C007 and `{ records: true }` C008, each reported only when asked
     // for. `{ records: true, save }` also adds C009 for that save (its text);
     // a save that does not restore throws as restore does. `{ withdrawals:
-    // true }` adds C010 and C011, and `{ names: true }` C012.
+    // true }` adds C010 and C011, and `{ names: true }` C012. `{ caveat2:
+    // true }` adds C014, C015 and C016: what the program leaves unsaid that
+    // Caveat 2's defaults decide otherwise (spec/caveat-defaults-0.1.md).
     check(source, options = {}) {
       if (lifecycle.trapped) throw refuse();
       if (typeof source !== 'string') throw new TypeError('source must be text');
@@ -1573,6 +1575,7 @@ export function createRuntime(SessionClass, identity = {}) {
       const records = options?.records === true;
       const withdrawals = options?.withdrawals === true;
       const names = options?.names === true;
+      const caveat2 = options?.caveat2 === true;
       const save = options?.save;
       if (save !== undefined && typeof save !== 'string') throw new TypeError('save must be text');
       if (save !== undefined && !records) throw new TypeError('a save is checked with records: true');
@@ -1588,6 +1591,9 @@ export function createRuntime(SessionClass, identity = {}) {
       if (names && typeof SessionClass.check_options !== 'function') {
         throw new CaveatError('load', 'this runtime build has no near-miss-commitment check; it predates caveat check --names');
       }
+      if (caveat2 && typeof SessionClass.check_options !== 'function') {
+        throw new CaveatError('load', "this runtime build has no check of Caveat 2's defaults; it predates caveat check --caveat-2");
+      }
       // Check reads no bundle, and the runtime refuses one before it reads a
       // save, so a bundle's save is not restored first: a save of a bundle
       // that needs its module binding reading named would ask for a choice
@@ -1598,7 +1604,7 @@ export function createRuntime(SessionClass, identity = {}) {
         try { SessionClass.restore(source, save).free(); } catch (error) { throw failure(error, 'restore', save, 'checking'); }
       }
       try {
-        if (withdrawals || names) return JSON.parse(SessionClass.check_options(source, JSON.stringify({ unused, records, ...(withdrawals ? { withdrawals } : {}), ...(names ? { names } : {}), save })));
+        if (withdrawals || names || caveat2) return JSON.parse(SessionClass.check_options(source, JSON.stringify({ unused, records, ...(withdrawals ? { withdrawals } : {}), ...(names ? { names } : {}), ...(caveat2 ? { caveat2 } : {}), save })));
         if (records) return JSON.parse(SessionClass.check_options(source, JSON.stringify({ unused, records, save })));
         return JSON.parse(unused ? SessionClass.check_with(source, true) : SessionClass.check(source));
       } catch (error) {

@@ -1034,7 +1034,7 @@ impl ReactiveSession {
     /// The defaults a save of this session names: Caveat 2's, where the
     /// program can read differently under Caveat 1's, and otherwise none.
     pub(super) fn saved_defaults(&self) -> Option<Defaults> {
-        self.marks_defaults.then_some(self.defaults)
+        self.affected.any().then_some(self.defaults)
     }
 
     /// The defaults a fresh session of the same source is opened under to

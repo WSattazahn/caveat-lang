@@ -474,3 +474,121 @@ on read_forecast when latest(rain_chance) >= 50 and not committed(umbrella)
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+// Caveat 2.0 preparation: what a program leaves unsaid that Caveat 2's
+// defaults decide otherwise (spec/caveat-defaults-0.1.md). Asked for, so
+// check, test and --strict keep their output and exit statuses in 1.x.
+const UNSAID = `claim refund_warranted;
+evidence order_record from "the order system";
+evidence desk_note from "a note from the desk";
+readings quoted from order_record limit 4;
+readings noted from desk_note limit 4;
+decisions payout limit 1 irreversible;
+state owed = 0 min 0 max 500;
+event quote amount min 0 max 500, desk min 0 max 3;
+event recount amount min 0 max 500, desk min 0 max 3;
+event pay;
+on quote when desk == 1 sample quoted = amount supports refund_warranted;
+on quote when desk == 2 sample noted = amount supports refund_warranted;
+on quote when has_sample(quoted) and has_sample(noted)
+  set owed = min(latest(quoted), latest(noted));
+on recount when desk == 1 sample quoted = amount supports refund_warranted;
+on pay when owed > 0 commit payout because enough using owed;
+`;
+
+test('--caveat-2 reports what the program leaves unsaid that Caveat 2 decides otherwise, and only when asked', async () => {
+  assert.deepEqual(real.check(UNSAID).diagnostics, []);
+  const asked = real.check(UNSAID, { caveat2: true });
+  assert.deepEqual(asked.diagnostics.map(warning => [warning.code, warning.name, warning.line, warning.column]), [
+    ['C015', 'caveat-2-irreversible-lineage', 6, 1],
+    ['C014', 'caveat-2-routed-work', 8, 1],
+    ['C016', 'caveat-2-min-max', 13, 1],
+  ]);
+  assert.deepEqual(asked.diagnostics[1].related, [{ line: 9, column: 1, note: "the rule on `recount` starts with a route on the event's `desk`" }]);
+  assert.deepEqual(asked.suppressed, []);
+  await withProgram(UNSAID, async program => {
+    const plain = caveat(['check', '--strict', program]);
+    assert.equal(plain.status, 0, plain.stdout);
+    assert.equal(plain.stdout.trim(), 'frost.cav: no warnings.');
+
+    const json = caveat(['check', '--json', '--strict', '--caveat-2', program]);
+    assert.equal(json.status, 1, json.stderr);
+    assert.deepEqual(JSON.parse(json.stdout).diagnostics, asked.diagnostics);
+    const text = caveat(['check', '--caveat-2', program]);
+    assert.equal(text.status, 0, text.stderr);
+    assert.match(text.stdout, /^frost\.cav:6:1: warning C015 caveat-2-irreversible-lineage: the irreversible series `payout` is declared without `strict`: under Caveat 2's defaults a commit of it reads its whole lineage/m);
+    assert.match(text.stdout, /^frost\.cav:8:1: warning C014 caveat-2-routed-work: 2 of the 3 rules on `quote` start with a route, a guard that first compares the event's `desk` with a fixed value, as do rules on 1 other event, and the program does not declare `work skips other routes;`/m);
+    assert.match(text.stdout, /^ {2}see line 9: the rule on `recount` starts with a route on the event's `desk`$/m);
+    assert.match(text.stdout, /^frost\.cav:13:1: warning C016 caveat-2-min-max: this statement calls `min` outside a function body: under Caveat 2's defaults the call rests on the argument it returns/m);
+    assert.match(text.stdout, /^3 warnings\. /m);
+    // The other commands do not take the flag.
+    const elsewhere = caveat(['validate', '--caveat-2', program]);
+    assert.equal(elsewhere.status, 2);
+    assert.match(elsewhere.stderr, /unknown option --caveat-2 for validate/);
+  });
+
+  // Each opt-in line says in the source what Caveat 2 decides, and takes its
+  // warning away: such a program reads the same under either defaults.
+  const strict = UNSAID.replace('limit 1 irreversible;', 'limit 1 irreversible strict;');
+  const chosen = UNSAID.replace('min(latest(quoted), latest(noted))', 'lowest(latest(quoted), latest(noted))');
+  const codes = source => real.check(source, { caveat2: true }).diagnostics.map(warning => warning.code);
+  assert.deepEqual(codes(`work skips other routes;\n${UNSAID}`), ['C015', 'C016']);
+  assert.deepEqual(codes(strict), ['C014', 'C016']);
+  assert.deepEqual(codes(chosen), ['C015', 'C014']);
+  assert.deepEqual(codes(UNSAID.replace('min(latest(quoted), latest(noted))', 'if(latest(quoted) < latest(noted), latest(quoted), latest(noted))')), ['C015', 'C014']);
+  const said = `work skips other routes;\n${strict.replace('min(latest(quoted), latest(noted))', 'lowest(latest(quoted), latest(noted))')}`;
+  assert.deepEqual(real.check(said, { caveat2: true }), real.check(said));
+  assert.deepEqual(codes(said), []);
+
+  // One that was weighed is allowed where it stands, by code or by name.
+  const allowed = UNSAID.replace('decisions payout', '# caveat check: allow C015\ndecisions payout')
+    .replace('event quote', '# caveat check: allow caveat-2-routed-work\nevent quote');
+  const report = real.check(allowed, { caveat2: true });
+  assert.deepEqual(report.diagnostics.map(warning => warning.code), ['C016']);
+  assert.deepEqual(report.suppressed.map(warning => warning.code), ['C015', 'C014']);
+  assert.deepEqual(real.check(allowed).suppressed, []);
+
+  // With the other checks asked for, each adds its own.
+  assert.deepEqual(real.check(UNSAID, { caveat2: true, unused: true, names: true, withdrawals: true, records: true }).diagnostics
+    .filter(warning => ['C014', 'C015', 'C016'].includes(warning.code)).map(warning => warning.code), ['C015', 'C014', 'C016']);
+
+  class Older { constructor(source) { this.inner = new Real(source); } static check(source) { return Real.check(source); } }
+  assert.throws(() => createRuntime(Older).check(UNSAID, { caveat2: true }), /predates caveat check --caveat-2/);
+});
+
+// The three warnings say what the runtime decides when it loads the program:
+// a session's answer about its defaults (`session.defaults`) names Caveat 2's
+// only for a program that gets one of them, under a runtime that opens one
+// under Caveat 2's defaults. In 1.x every session answers 1.
+test('a program --caveat-2 says nothing about is one both defaults read alike', () => {
+  const said = `work skips other routes;\n${UNSAID.replace('limit 1 irreversible;', 'limit 1 irreversible strict;').replace('min(latest(quoted), latest(noted))', 'lowest(latest(quoted), latest(noted))')}`;
+  for (const [source, noted] of [[UNSAID, true], [said, false]]) {
+    assert.equal(real.check(source, { caveat2: true }).diagnostics.length > 0, noted);
+    const session = real.open(source);
+    try {
+      assert.equal(session.defaults, real.defaults === 2 && noted ? 2 : 1);
+    } finally { session.close(); }
+  }
+});
+
+// Check 0.1 shows a program and what `--caveat-2` prints for it. The example
+// is read from the specification and checked here, so what the text shows is
+// what the runtime says.
+test('the specification\'s --caveat-2 example reports what it shows', async () => {
+  const spec = await readFile(new URL('../../spec/caveat-check-0.1.md', import.meta.url), 'utf8');
+  const section = spec.slice(spec.indexOf('### C014 `caveat-2-routed-work`'), spec.indexOf('## Allowing a pattern on purpose'));
+  const source = /```caveat\n([\s\S]*?)```/.exec(section)[1];
+  const shown = /```text\n([\s\S]*?)```/.exec(section)[1].trim().split('\n');
+  assert.deepEqual(real.check(source).diagnostics, []);
+  const report = real.check(source, { caveat2: true });
+  assert.deepEqual(report.diagnostics.map(warning =>
+    `refund.cav:${warning.line}:${warning.column}: warning ${warning.code} ${warning.name}: ${warning.message}`), shown);
+  // The table's third column names what removes each warning.
+  const said = `work skips other routes;\n${source.replace('limit 1 irreversible;', 'limit 1 irreversible strict;').replace('min(latest(quoted), latest(noted))', 'lowest(latest(quoted), latest(noted))')}`;
+  assert.deepEqual(real.check(said, { caveat2: true }).diagnostics, []);
+  // The allow comment the section shows silences the warning it names.
+  const allowed = source.replace('decisions payout', '# caveat check: allow caveat-2-irreversible-lineage\ndecisions payout');
+  const weighed = real.check(allowed, { caveat2: true });
+  assert.deepEqual(weighed.diagnostics.map(warning => warning.code), ['C014', 'C016']);
+  assert.deepEqual(weighed.suppressed.map(warning => warning.code), ['C015']);
+});

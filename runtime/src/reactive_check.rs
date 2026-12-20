@@ -3,15 +3,16 @@
 //! does, and a warning describes a pattern, not a proven fault.
 
 use super::{
-    parse_directive_at, BindingExpression, DecisionChange, Directive, Effect, EvidenceSelector,
-    Expr, FunctionDef, Parameter, ParameterDomain, Provenance, ReactiveSession, Reads,
-    ReopeningTrigger, Value,
+    expand_directive, parse_directive_at, BindingExpression, DecisionChange, Defaults, Directive,
+    Effect, EvidenceSelector, Expr, FunctionDef, Parameter, ParameterDomain, Provenance,
+    ReactiveSession, Reads, ReopeningTrigger, Value,
 };
 use crate::fast_hash::{HashMap, HashSet};
 use crate::link::{
     is_identifier_char, is_identifier_start, statement_spans, statement_words, statements_of,
 };
 use crate::parser::{position_of, scan_statements_at, Position};
+use crate::reactive_expr::{read_min_and_max_as_choices, take_choice_read};
 use crate::NodeId;
 use serde::Serialize;
 use std::cell::RefCell;
@@ -60,6 +61,9 @@ const NEAR_MISS_COMMITMENT: (&str, &str) = ("C012", "near-miss-commitment");
 const COMMIT_ON_WITHDRAWABLE: (&str, &str) = ("C010", "commit-on-withdrawable");
 const WITHDRAWAL_NOT_REOPENED: (&str, &str) = ("C011", "withdrawal-not-reopened");
 const UNSET_READ_UNGUARDED: (&str, &str) = ("C013", "unset-read-unguarded");
+const CAVEAT_2_ROUTED_WORK: (&str, &str) = ("C014", "caveat-2-routed-work");
+const CAVEAT_2_IRREVERSIBLE_LINEAGE: (&str, &str) = ("C015", "caveat-2-irreversible-lineage");
+const CAVEAT_2_MIN_MAX: (&str, &str) = ("C016", "caveat-2-min-max");
 const ALLOW: &str = "caveat check: allow";
 
 /// Which checks run beyond the default ones. Each is asked for, so a program
@@ -75,6 +79,11 @@ pub struct CheckOptions {
     pub names: bool,
     /// C010 `commit-on-withdrawable` and C011 `withdrawal-not-reopened`.
     pub withdrawals: bool,
+    /// C014 `caveat-2-routed-work`, C015 `caveat-2-irreversible-lineage` and
+    /// C016 `caveat-2-min-max`: what the program leaves unsaid that Caveat
+    /// 2's defaults decide otherwise than Caveat 1's
+    /// (spec/caveat-defaults-0.1.md).
+    pub caveat_2: bool,
 }
 
 /// Loads the program, then looks for the patterns in
@@ -133,6 +142,9 @@ fn report(source: &str, options: CheckOptions, save: Option<&str>) -> Result<Che
     }
     if options.withdrawals {
         found.extend(withdrawal_checks(&statements));
+    }
+    if options.caveat_2 {
+        found.extend(read_otherwise_by_caveat_2(source, &statements)?);
     }
     found.sort_by_key(|diagnostic| (diagnostic.line, diagnostic.column, diagnostic.code));
 
@@ -847,6 +859,242 @@ fn unguarded_unset_reads(session: &ReactiveSession, statements: &[Statement]) ->
         }
     }
     found
+}
+
+/// C014, C015 and C016: where the program leaves unsaid what Caveat 2's
+/// defaults decide otherwise than Caveat 1's (spec/caveat-defaults-0.1.md,
+/// "Affected programs"). Whether each of the three holds is the loader's own
+/// answer, taken from the program loaded as Caveat 2 reads it, whichever
+/// defaults this release opens a session under. So a program that gets none
+/// of the three is one both defaults read alike, and one the loader's answer
+/// holds for gets its warning even if no statement could be found for it.
+fn read_otherwise_by_caveat_2(
+    source: &str,
+    statements: &[Statement],
+) -> Result<Vec<Diagnostic>, String> {
+    // Loaded and dropped: no event reaches it and nothing saves it.
+    let session = ReactiveSession::from_source_under(source, Defaults::Caveat2)?;
+    let affected = session.affected;
+    let directives = statements
+        .iter()
+        .filter_map(|statement| {
+            let directive = parse_directive_at(statement.text.trim(), statement.at)?.ok()?;
+            Some((directive, statement.at))
+        })
+        .collect::<Vec<_>>();
+    let unplaced = Position { line: 1, column: 1 };
+    let allow = |check: (&str, &str)| {
+        format!(
+            "If you have weighed it, put `# {ALLOW} {}` on the line above.",
+            check.1
+        )
+    };
+    let mut found = Vec::new();
+
+    // C014. One warning for the program, since one statement says how its
+    // events' work is counted: where the first event that has a rule with a
+    // route is declared, with every other such event beside it. The routes
+    // are the loader's: under Caveat 2's defaults a program that does not
+    // declare the statement holds each rule's route as Routed Work 0.1 reads
+    // it, a routed block's copies and a route named by a define included.
+    if affected.routes {
+        // Per event: its rules, those with a route, and the parameters their
+        // routes start with.
+        let mut events: BTreeMap<&str, (usize, usize, BTreeSet<&str>)> = BTreeMap::new();
+        for (rule, route) in session.rules.iter().zip(session.rule_routes.iter()) {
+            let event = events.entry(rule.event.as_str()).or_default();
+            event.0 += 1;
+            let Some(&(place, _)) = route.terms.first() else {
+                continue;
+            };
+            event.1 += 1;
+            if let Some(parameter) = session
+                .events
+                .get(&rule.event)
+                .and_then(|parameters| parameters.get(place))
+            {
+                event.2.insert(parameter.name.as_str());
+            }
+        }
+        // Each such event where it is declared, in the order written; one
+        // whose declaration is not found comes last.
+        let mut routed = events
+            .into_iter()
+            .filter(|(_, (_, routed, _))| *routed > 0)
+            .map(|(event, (rules, routed, parameters))| {
+                let at = directives
+                    .iter()
+                    .find_map(|(directive, at)| match directive {
+                        Directive::Event { name, .. } if name == event => Some(*at),
+                        _ => None,
+                    });
+                let counted = match (routed, rules) {
+                    (1, 1) => format!("the rule on `{event}` starts"),
+                    (1, _) => format!("1 of the {rules} rules on `{event}` starts"),
+                    _ if routed == rules => format!("the {rules} rules on `{event}` start"),
+                    _ => format!("{routed} of the {rules} rules on `{event}` start"),
+                };
+                let parameters = parameters
+                    .iter()
+                    .map(|name| format!("`{name}`"))
+                    .collect::<Vec<_>>()
+                    .join(" or ");
+                (at, counted, parameters)
+            })
+            .collect::<Vec<_>>();
+        routed.sort_by_key(|(at, _, _)| match at {
+            Some(at) => (0, at.line, at.column),
+            None => (1, 0, 0),
+        });
+        let mut routed = routed.into_iter();
+        // The loader says some rule has a route, so there is a first.
+        let (at, counted, parameters) = routed.next().unwrap_or((
+            None,
+            "a rule of this program starts".to_string(),
+            "parameter".to_string(),
+        ));
+        let at = at.unwrap_or(unplaced);
+        let related = routed
+            .map(|(other, counted, parameters)| {
+                let other = other.unwrap_or(unplaced);
+                Related {
+                    line: other.line,
+                    column: other.column,
+                    note: format!("{counted} with a route on the event's {parameters}"),
+                }
+            })
+            .collect::<Vec<_>>();
+        let others = match related.len() {
+            0 => String::new(),
+            1 => ", as do rules on 1 other event".to_string(),
+            count => format!(", as do rules on {count} other events"),
+        };
+        found.push(Diagnostic {
+            code: CAVEAT_2_ROUTED_WORK.0,
+            name: CAVEAT_2_ROUTED_WORK.1,
+            severity: "warning",
+            line: at.line,
+            column: at.column,
+            message: format!(
+                "{counted} with a route, a guard that first compares the event's {parameters} with a fixed value{others}, and the program does not declare `work skips other routes;`: under Caveat 2's defaults an event counts no work for the rules its payload routes elsewhere, where under Caveat 1's it counts them toward its work limit"
+            ),
+            suggestion: format!(
+                "Only an event that Caveat 1 refuses with `limit/work_limit` can come out differently: it may be accepted, or be refused further on for another reason. To count this way in 1.x too, declare `work skips other routes;` (1.5.0 and later). A session restored from a 1.x save keeps counting as before. {}",
+                allow(CAVEAT_2_ROUTED_WORK)
+            ),
+            related,
+        });
+    }
+
+    // C015. Each irreversible series declared without `strict`.
+    let mut plain = directives
+        .iter()
+        .filter_map(|(directive, at)| match directive {
+            Directive::Decisions {
+                name,
+                irreversible: true,
+                strict: false,
+                ..
+            } => Some((*at, format!("the irreversible series `{name}`"))),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    debug_assert_eq!(
+        affected.irreversible,
+        !plain.is_empty(),
+        "C015 and the loader"
+    );
+    if affected.irreversible {
+        if plain.is_empty() {
+            plain.push((unplaced, "an irreversible series".to_string()));
+        }
+        for (at, series) in plain {
+            found.push(Diagnostic {
+                code: CAVEAT_2_IRREVERSIBLE_LINEAGE.0,
+                name: CAVEAT_2_IRREVERSIBLE_LINEAGE.1,
+                severity: "warning",
+                line: at.line,
+                column: at.column,
+                message: format!(
+                    "{series} is declared without `strict`: under Caveat 2's defaults a commit of it reads its whole lineage, its guard and a `permitted by` grant included, where under Caveat 1's it reads only its grounds"
+                ),
+                suggestion: format!(
+                    "So a commit that Caveat 1 accepts is refused as `evaluation/caveated_irreversible` when something it read beyond its grounds carries a caveat of consequence `material` or worse that it does not retain. To read it this way in 1.x too, write `irreversible strict` (1.4.0 and later); to commit with such a caveat attached, name it: `retaining CAVEAT`. A session restored from a 1.x save keeps reading only the grounds. {}",
+                    allow(CAVEAT_2_IRREVERSIBLE_LINEAGE)
+                ),
+                related: Vec::new(),
+            });
+        }
+    }
+
+    // C016. Each statement that writes a call of `min` or `max` the loader
+    // reads as a choice: expanded as the loader expands it, with one of the
+    // two marked and no define put in, so that a call counts where it is
+    // written and not where a define that holds it is read. A statement in a
+    // `for` block gets one warning, whatever the number of its copies.
+    let mut functions = super::prelude_functions().unwrap_or_default();
+    for (directive, _) in &directives {
+        if let Directive::Function(function) = directive {
+            functions.insert(function.name.clone(), function.clone());
+        }
+    }
+    let mut calls: BTreeMap<(usize, usize), Vec<&str>> = BTreeMap::new();
+    for (name, other) in [("min", "max"), ("max", "min")] {
+        let mut marked = functions.clone();
+        read_min_and_max_as_choices(&mut marked);
+        if let Some(other) = marked.get_mut(other) {
+            other.choice = None;
+        }
+        for (directive, at) in &directives {
+            let mut directive = directive.clone();
+            take_choice_read();
+            let expanded = expand_directive(&mut directive, &marked, &BTreeMap::new());
+            if take_choice_read() && expanded.is_ok() {
+                let names = calls.entry((at.line, at.column)).or_default();
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+    }
+    debug_assert_eq!(affected.choices, !calls.is_empty(), "C016 and the loader");
+    if affected.choices {
+        if calls.is_empty() {
+            calls.insert((unplaced.line, unplaced.column), Vec::new());
+        }
+        for ((line, column), names) in calls {
+            let (called, chosen, kept) = match names.as_slice() {
+                ["min"] => ("`min`", "`lowest(A, B)`", "`if(A < B, A, B)`"),
+                ["max"] => ("`max`", "`highest(A, B)`", "`if(A > B, A, B)`"),
+                _ => (
+                    "`min` and `max`",
+                    "`lowest(A, B)` and `highest(A, B)`",
+                    "`if(A < B, A, B)` and `if(A > B, A, B)`",
+                ),
+            };
+            let opening = if names.is_empty() {
+                "this program calls `min` or `max` outside a function body".to_string()
+            } else {
+                format!("this statement calls {called} outside a function body")
+            };
+            found.push(Diagnostic {
+                code: CAVEAT_2_MIN_MAX.0,
+                name: CAVEAT_2_MIN_MAX.1,
+                severity: "warning",
+                line,
+                column,
+                message: format!(
+                    "{opening}: under Caveat 2's defaults the call rests on the argument it returns, the second on a tie, where under Caveat 1's it rests on both"
+                ),
+                suggestion: format!(
+                    "The number is the same; the evidence and the caveats that only the other argument brings leave the grounds of the value. To rest on the returned argument in 1.x too, write {chosen} (1.6.0 and later); to keep both arguments as grounds under Caveat 2, write {kept}. A session restored from a 1.x save keeps resting on both. {}",
+                    allow(CAVEAT_2_MIN_MAX)
+                ),
+                related: Vec::new(),
+            });
+        }
+    }
+    Ok(found)
 }
 
 /// The expressions an effect evaluates, taken or not.

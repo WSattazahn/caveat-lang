@@ -19,18 +19,23 @@ things differ.
 
 - The view is read-only. Every object and array in it is frozen, so writing
   to it throws in strict code and does nothing otherwise. A host that edits
-  the view it is given uses `dispatchView` without `reuse`.
+  the view it is given asks with `{ reuse: false }` for the other one: a new
+  object each time, which is also what a call that names no `reuse` returns
+  in every 1.x release. Caveat 2.0 gives such a call the reused view
+  ([Upgrading to Caveat 2.0](../docs/UPGRADING_TO_2.0.md)), and
+  `{ reuse: false }` goes on naming the other.
 - Each accepted event gives a new view object. A member, a map entry or a
   list entry the event left alone is the same object as in the view the last
   `reuse` call returned; one that changed is a new object. A host can compare
   parts by identity to find what to redraw.
 - The view is built from the patch in the kit, not parsed whole.
 
-`reuse` cannot be combined with `fields`; either is checked before the event
-is applied, and the session is then unchanged. `agent` works as with
-`dispatchView`. Any other call that can change the session, such as
-`dispatch`, `dispatchView` without `reuse`, `dispatchViewDelta` or
-`drainArchive`, ends the reuse even when it is refused or changes nothing:
+`{ reuse: true }` cannot be combined with `fields`; either is checked before
+the event is applied, and the session is then unchanged. `agent` works as
+with `dispatchView`. Any other call that can change the session, such as
+`dispatch`, a `dispatchView` call that returns another view than the reused
+one, `dispatchViewDelta` or `drainArchive`, ends the reuse even when it is
+refused or changes nothing:
 the next `reuse` call builds the whole view again, with every part a new
 object, and from then on reuses parts as before.
 
@@ -114,4 +119,10 @@ untouched.
 
 ## Changes
 
+- 2026-12-20: `{ reuse: false }` is the name of the view as a new object
+  each time, for a host that edits its view. The kit has accepted it since
+  1.5.0, and its TypeScript declarations accept it from 1.10.0, on a
+  session, a typed session and a scope. No call returns anything else than
+  it did. Tests: `kit/test/dispatch-view-reuse.test.mjs`,
+  `kit/type-tests/program-types.mts`.
 - 2026-10-31: first version.

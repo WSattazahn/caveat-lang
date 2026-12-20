@@ -225,9 +225,13 @@ class Host {
     const agent = options?.agent;
     let outcome;
     try {
+      // The view a send returns is the caller's own, a new object each time,
+      // so it is asked for by name: Caveat 2.0 changes what a dispatchView
+      // call that names no reuse returns (docs/2.0-CANDIDATES.md, item 4),
+      // and not what a send returns.
       outcome = agent === undefined
-        ? this.#session.dispatchView(event, payload)
-        : this.#session.dispatchView(event, payload, { agent });
+        ? this.#session.dispatchView(event, payload, { reuse: false })
+        : this.#session.dispatchView(event, payload, { agent, reuse: false });
     } catch (error) {
       if (error instanceof CaveatError) {
         return { handled: false, accepted: false, durable: this.durable, error: { kind: error.kind, message: error.message } };
@@ -608,8 +612,8 @@ export async function openHost({ runtime, source, store, moduleBindings, log = f
       let outcome;
       try {
         outcome = agent === undefined
-          ? session.dispatchView(event, payload)
-          : session.dispatchView(event, payload, { agent });
+          ? session.dispatchView(event, payload, { reuse: false })
+          : session.dispatchView(event, payload, { agent, reuse: false });
       } catch (error) {
         throw new StarterError('store', `replaying event log line ${lineNumber} (${event}) failed: ${error.message}`);
       }

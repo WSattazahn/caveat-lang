@@ -197,7 +197,18 @@ export declare class CaveatSession {
    * `last_event`), each exactly as `view()` has it. The runtime builds no
    * other field. An unknown or repeated name throws `TypeError`.
    */
-  dispatchView(event: string, payload: object, options: DispatchOptions & { fields: readonly ViewField[] }): DispatchViewOutcome<ViewSelection>;
+  dispatchView(event: string, payload: object, options: DispatchOptions & { fields: readonly ViewField[]; reuse?: false }): DispatchViewOutcome<ViewSelection>;
+  /**
+   * The view as a new object each time, which the host may write to: what
+   * `dispatchView` returns in every 1.x release where a call names no
+   * `reuse`. Under Caveat 2.0 such a call returns the reused view, and
+   * `{ reuse: false }` goes on returning this one
+   * (docs/UPGRADING_TO_2.0.md). Accepted since 1.5.0, and by these
+   * declarations from 1.10.0.
+   */
+  dispatchView(event: string, payload: object, options: DispatchOptions & { reuse: false }): DispatchViewOutcome;
+  /** Either, chosen by a value: read it as the read-only one. */
+  dispatchView(event: string, payload: object, options: DispatchOptions & { reuse: boolean }): DispatchViewOutcome<DeepReadonly<View>>;
   /**
    * The same transaction as `dispatch`, with the View 0.2 delta in place of
    * the snapshot. See spec/caveat-view-0.2.md.
@@ -397,7 +408,7 @@ export interface RuntimeSessionClass {
   fresh_defaults?(): number;
   check?(source: string): string;
   check_with?(source: string, unused: boolean): string;
-  /** `options` is JSON: `{"unused"?: boolean, "records"?: boolean, "withdrawals"?: boolean, "save"?: string}`. */
+  /** `options` is JSON: `{"unused"?: boolean, "records"?: boolean, "withdrawals"?: boolean, "names"?: boolean, "caveat2"?: boolean, "save"?: string}`. */
   check_options?(source: string, options: string): string;
   interface?(source: string): string;
   /** True once the instance has failed to allocate memory; safe to read after a trap. */
@@ -540,6 +551,16 @@ export interface CheckOptions {
    * rule reopens when it is withdrawn.
    */
   withdrawals?: boolean;
+  /**
+   * Also report what the program leaves unsaid that Caveat 2's defaults
+   * decide otherwise than Caveat 1's (spec/caveat-defaults-0.1.md): C014
+   * `caveat-2-routed-work`, rules with a route in a program that does not
+   * declare `work skips other routes;`; C015 `caveat-2-irreversible-lineage`,
+   * an irreversible series declared without `strict`; and C016
+   * `caveat-2-min-max`, a call of `min` or `max` outside a function body. A
+   * program that gets none of the three reads the same under either.
+   */
+  caveat2?: boolean;
 }
 
 export interface CheckReport {

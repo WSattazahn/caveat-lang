@@ -113,6 +113,41 @@ test('a send keeps handled, accepted, durable and the current assessment apart',
   await assert.rejects(host.send('observe', { confidence: 80 }), error => error.kind === 'closed');
 });
 
+// Caveat 2.0 gives a session.dispatchView call that names no reuse the reused,
+// read-only view (docs/2.0-CANDIDATES.md, item 4). A send is not that call:
+// no release has offered its view any other way, so it stays this one.
+test('a send gives a view of the caller\'s own: a new object each time, which may be written to', async () => {
+  const host = await openHost({ runtime: real, source, store: memoryStore() });
+  const parts = view => {
+    const found = [];
+    const walk = value => {
+      if (value === null || typeof value !== 'object') return;
+      found.push(value);
+      for (const member of Object.values(value)) walk(member);
+    };
+    walk(view);
+    return found;
+  };
+  try {
+    let held = [];
+    const sends = [host, host.scope(['observe'])];
+    for (const [index, sender] of [...sends, ...sends].entries()) {
+      const sent = await sender.send('observe', { confidence: 80 + index });
+      assert.equal(sent.accepted, true);
+      assert.equal(JSON.stringify(sent.view), JSON.stringify(host.view()));
+      const now = parts(sent.view);
+      assert.ok(now.every(part => !Object.isFrozen(part)), 'no part is read-only');
+      assert.ok(now.every(part => !held.includes(part)), 'no part of an earlier view');
+      held = held.concat(now);
+      sent.view.sequence = -1;
+      sent.view.bindings.extra = { made: 'by the caller' };
+    }
+    assert.equal(host.sequence, 4);
+    assert.equal(Object.hasOwn(host.view().bindings, 'extra'), false);
+    assert.equal(host.view().sequence, 4);
+  } finally { await host.close(); }
+});
+
 test('the file store keeps every archive item across a restart, and explain reads it', async t => {
   const where = await directory(t);
   const events = observations(9);
