@@ -69,7 +69,7 @@ function ending(session, source, events) {
     const snapshot = JSON.parse(end.snapshot.text);
     const archive = end.archive.text !== undefined ? JSON.parse(end.archive.text) : [];
     const explained = explain(snapshot, events, { archive });
-    const explainedOpts = explain(snapshot, events, { archive, laterCaveats: true, lineageNotes: true });
+    const explainedOpts = explain(snapshot, events, { archive, laterCaveats: true, lineageNotes: true, trusted: true });
     const undo = undoList(snapshot);
     end.explain = explained;
     end.explain_text = formatExplanation(explained, 'program');

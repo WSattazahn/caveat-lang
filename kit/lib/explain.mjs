@@ -182,11 +182,13 @@ export function explain(snapshot, events = [], {
   initialSnapshot,
   laterCaveats = false,
   lineageNotes = false,
+  trusted = false,
   brief = false,
   currentOnly = false,
   sinceSequence = undefined,
 } = {}) {
   if (currentOnly && !brief) throw new Error('currentOnly requires brief: true');
+  if (trusted && brief) throw new Error('trusted cannot be combined with brief: true');
   const qualifiedBy = caveatsByEvidence(snapshot);
   const takenBackBy = takeBacksByEvidence(snapshot);
   const held = heldRecords(snapshot);
@@ -340,13 +342,62 @@ export function explain(snapshot, events = [], {
   const report = { schema: EXPLAIN_SCHEMA, sequence: snapshot.sequence, elapsed: snapshot.elapsed,
     source: { sha256: snapshot.source_sha256 ?? null, unrecorded_through: snapshot.source_unrecorded_through ?? 0 },
     events: events.map(({ sequence: _sequence, effects: _effects, ...entry }) => entry), decisions, evidence, displayed,
-    ...(historical ? {archive: historical} : {}) };
+    ...(historical ? {archive: historical} : {}),
+    ...(trusted ? { trusted: takenOnTrust(decisions, snapshot.symbols ?? [], withdrawals, observedBy) } : {}) };
   if (!brief) return report;
   const notes = new Map();
   for (const [id, occurrence] of readings) {
     if (occurrence?.note !== undefined && occurrence?.note !== null) notes.set(id, occurrence.note);
   }
   return projectBrief(report, { currentOnly, sinceSequence, notes, observed: observedBy }, changedStances);
+}
+
+// With `trusted`: the evidence that decisions in force rest on, or that
+// could have influenced them, as the host supplied it. The runtime checks
+// none of it: not that it is true, not who sent it. Grounds come before
+// lineage, each in the order the decisions name it. `observed` is the event
+// that first observed it, as in `observed_by`, or null when the events carry
+// no effects or none observed it. It adds to the report and changes no other
+// part.
+function takenOnTrust(decisions, symbols, withdrawals, observedBy) {
+  const sources = new Map(symbols.map(symbol => [symbol.name, symbol.source ?? null]));
+  const sourceOf = name => sources.get(name) ?? sources.get(name.split('@')[0]) ?? null;
+  const items = new Map();
+  const note = (name, as, revision) => {
+    const item = items.get(name);
+    if (item) {
+      if (!item.decisions.includes(revision.id)) item.decisions.push(revision.id);
+      if (as === 'grounds') item.as = 'grounds';
+      return;
+    }
+    const observed = observedBy?.get(name);
+    items.set(name, {
+      evidence: name, source: sourceOf(name), as, decisions: [revision.id],
+      observed: observed ? { sequence: observed.sequence, event: observed.event, ...agentOf(observed), payload: observed.payload } : null,
+      withdrawn: withdrawals.has(name),
+    });
+  };
+  const inForce = decisions.flatMap(series => series.revisions.filter(revision => revision.status === 'in force'));
+  for (const revision of inForce) for (const name of revision.grounds.evidence) note(name, 'grounds', revision);
+  for (const revision of inForce) {
+    for (const name of revision.lineage.evidence) if (!revision.grounds.evidence.includes(name)) note(name, 'lineage', revision);
+  }
+  return [...items.values()];
+}
+
+function formatTrusted(lines, trusted) {
+  if (!trusted) return;
+  lines.push('', 'Taken on trust');
+  if (!trusted.length) { lines.push('  no decision in force rests on evidence'); return; }
+  lines.push('  Supplied by the host. Caveat did not check that it is true or who sent it.');
+  for (const item of trusted) {
+    const source = item.source === null ? '' : ` "${item.source}"`;
+    const payload = item.observed?.payload && Object.keys(item.observed.payload).length ? ` ${JSON.stringify(item.observed.payload)}` : '';
+    const when = item.observed ? `, observed at #${item.observed.sequence} ${item.observed.event}${by(item.observed)}${payload}` : '';
+    const role = item.as === 'grounds' ? 'rests on it' : 'could have been influenced by it';
+    const withdrawn = item.withdrawn ? ', since withdrawn' : '';
+    lines.push(`  ${item.evidence}${source}${when}${withdrawn}: ${list(item.decisions)} ${item.decisions.length === 1 ? role : role.replace('rests', 'rest')}`);
+  }
 }
 
 const jsonEqual = (left, right) => JSON.stringify(left) === JSON.stringify(right);
@@ -829,6 +880,7 @@ export function formatExplanation(report, title = 'the program') {
     }
   }
   formatArchive(lines, report.archive);
+  formatTrusted(lines, report.trusted);
   return lines.join('\n');
 }
 

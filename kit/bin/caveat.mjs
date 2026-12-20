@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // caveat test [--runtime <dir>] [--defaults <1|2>] [--json] <file.scenarios.json>...
-// caveat explain [--runtime <dir>] [--defaults <1|2>] [--json] [--brief] [--current] [--later-caveats] [--lineage-notes] <program.cav> [<events.jsonl>]
+// caveat explain [--runtime <dir>] [--defaults <1|2>] [--json] [--brief] [--current] [--later-caveats] [--lineage-notes] [--trusted] <program.cav> [<events.jsonl>]
 // caveat dependents [--runtime <dir>] [--defaults <1|2>] [--json] <program.cav> <name> [<events.jsonl>]
 // caveat review [--runtime <dir>] [--defaults <1|2>] [--json] <program.cav> <revision> <events.jsonl>
 // caveat review [--runtime <dir>] [--defaults <1|2>] [--json] [--summary] --all <directory>
@@ -42,7 +42,7 @@ const USAGE = `CAVEAT Language — Programs that remember why.
 Usage:
   caveat-lang test [--runtime <dir>] [--defaults <1|2>] [--json] <file.scenarios.json>...
   caveat-lang explain [--runtime <dir>] [--defaults <1|2>] [--json] [--brief] [--current]
-                      [--later-caveats] [--lineage-notes] <program.cav> [<events.jsonl>]
+                      [--later-caveats] [--lineage-notes] [--trusted] <program.cav> [<events.jsonl>]
   caveat-lang dependents [--runtime <dir>] [--defaults <1|2>] [--json]
                          <program.cav> <name> [<events.jsonl>]
   caveat-lang review [--runtime <dir>] [--defaults <1|2>] [--json]
@@ -96,6 +96,9 @@ qualification: names already recorded elsewhere in the revision, take-backs,
 withdrawals and departed grounds are omitted.
 With --lineage-notes, evidence a decision could have been influenced by only
 because the revision before it rested on it is marked "(D@1 rested on it)".
+With --trusted it ends with the evidence that decisions in force rest on or
+could have been influenced by, each with its source and the event that
+observed it: what the host supplied and Caveat did not check.
   Exit status: 0 explained, 1 an event failed fatally (the explanation is of
   the session before it), 2 the program or events file could not be used.
 
@@ -300,6 +303,8 @@ into a directory (default: the current one). It refuses to overwrite a file.
                    each decision's frozen grounds and retained caveats
   --lineage-notes  (explain) mark lineage evidence that came with the
                    revision before
+  --trusted        (explain) list the evidence decisions in force rest on,
+                   which Caveat took on trust
   --python         (types) print Python typing declarations instead of TypeScript
   --from <module>  (types) where the declarations import TypedSession from
                    (default caveat-lang/types)`;
@@ -330,7 +335,7 @@ const COMMANDS = {
 const OPENING = ['test', 'explain', 'dependents', 'review', 'find', 'undo-list', 'replay', 'serve', 'run'];
 
 // Which command takes each option, as parseArguments reads them.
-const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--log', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--tasks', '--component', '--grant-http', '--grant-dir', '--grant-clock', '--grant-random', '--allow-loopback-http', '--record-try-inputs', '--record-try-error-messages', '--events', '--id', '--timeout', '--store', '--agent', '--runtime', '--defaults', '--withdrawals', '--caveat-2', '--later-caveats', '--lineage-notes', '--brief', '--current'];
+const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--log', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--tasks', '--component', '--grant-http', '--grant-dir', '--grant-clock', '--grant-random', '--allow-loopback-http', '--record-try-inputs', '--record-try-error-messages', '--events', '--id', '--timeout', '--store', '--agent', '--runtime', '--defaults', '--withdrawals', '--caveat-2', '--later-caveats', '--lineage-notes', '--trusted', '--brief', '--current'];
 function optionFor(option, command) {
   return ({
     '--json': !['replay', 'serve', 'run', 'init', 'mcp'].includes(command),
@@ -338,7 +343,7 @@ function optionFor(option, command) {
     '--all': command === 'review', '--summary': command === 'review', '--strict': command === 'check', '--unused': command === 'check', '--names': command === 'check', '--records': command === 'check', '--save': command === 'check',
     '--from': command === 'types', '--state': command === 'serve', '--log': command === 'serve', '--restore-module-bindings': command === 'serve', '--http': command === 'serve' || command === 'run', '--allow-restore': command === 'serve', '--allow-drain-archive': command === 'serve', '--allow-close': command === 'serve' || command === 'run', '--tasks': command === 'run', '--component': command === 'run' || command === 'verify-try', '--grant-http': command === 'run', '--grant-dir': command === 'run', '--grant-clock': command === 'run', '--grant-random': command === 'run', '--allow-loopback-http': command === 'run', '--record-try-inputs': command === 'run', '--record-try-error-messages': command === 'run', '--events': command === 'verify-try', '--id': command === 'verify-try', '--timeout': command === 'verify-try', '--store': command === 'run' || command === 'verify-try', '--agent': command === 'run' || command === 'verify-try', '--runtime': command !== 'init' && command !== 'verify-try',
     '--defaults': OPENING.includes(command),
-    '--withdrawals': command === 'check', '--caveat-2': command === 'check', '--later-caveats': command === 'explain', '--lineage-notes': command === 'explain',
+    '--withdrawals': command === 'check', '--caveat-2': command === 'check', '--later-caveats': command === 'explain', '--lineage-notes': command === 'explain', '--trusted': command === 'explain',
     '--brief': command === 'explain', '--current': command === 'explain',
   })[option];
 }
@@ -365,7 +370,7 @@ function parseArguments(argv) {
   if ((command === '--version' || command === '-v' || command === 'version') && rest.length === 0) return { command: 'version' };
   if (!command || command === 'help' || command === '--help' || command === '-h') return { command: 'help' };
   if (!Object.hasOwn(COMMANDS, command)) return { error: `unknown command ${command}${nearest(command, [...Object.keys(COMMANDS), 'help', 'version'])}` };
-  const options = { command, files: [], all: false, summary: false, json: false, python: false, strict: false, unused: false, names: false, records: false, withdrawals: false, caveat2: false, laterCaveats: false, lineageNotes: false, brief: false, current: false, save: null, runtime: null, defaults: null, from: null, state: null, log: null, restoreModuleBindings: null, http: null, httpAllow: [], tasks: null, components: [], grantHttp: [], grantDirs: [], grantClock: [], grantRandom: [], allowLoopbackHttp: [], recordTryInputs: false, recordTryErrorMessages: false, events: null, id: null, timeout: 30_000, store: null, agent: null };
+  const options = { command, files: [], all: false, summary: false, json: false, python: false, strict: false, unused: false, names: false, records: false, withdrawals: false, caveat2: false, laterCaveats: false, lineageNotes: false, trusted: false, brief: false, current: false, save: null, runtime: null, defaults: null, from: null, state: null, log: null, restoreModuleBindings: null, http: null, httpAllow: [], tasks: null, components: [], grantHttp: [], grantDirs: [], grantClock: [], grantRandom: [], allowLoopbackHttp: [], recordTryInputs: false, recordTryErrorMessages: false, events: null, id: null, timeout: 30_000, store: null, agent: null };
   for (let index = 0; index < rest.length; index++) {
     const argument = rest[index];
     if (argument === '--json' && !['replay', 'serve', 'run', 'init', 'mcp'].includes(command)) options.json = true;
@@ -380,6 +385,7 @@ function parseArguments(argv) {
     else if (argument === '--caveat-2' && command === 'check') options.caveat2 = true;
     else if (argument === '--later-caveats' && command === 'explain') options.laterCaveats = true;
     else if (argument === '--lineage-notes' && command === 'explain') options.lineageNotes = true;
+    else if (argument === '--trusted' && command === 'explain') options.trusted = true;
     else if (argument === '--brief' && command === 'explain') options.brief = true;
     else if (argument === '--current' && command === 'explain') options.current = true;
     else if (argument === '--save' && command === 'check') {
@@ -508,6 +514,7 @@ function parseArguments(argv) {
   }
   if (options.brief && !options.json) return { error: '--brief requires --json' };
   if (options.current && !options.brief) return { error: '--current requires --brief' };
+  if (options.trusted && options.brief) return { error: '--trusted cannot be combined with --brief' };
   if (options.python && options.json) return { error: '--python and --json cannot be used together' };
   if (options.python && options.from !== null) return { error: '--from is for TypeScript declarations, not --python' };
   if (options.recordTryErrorMessages && !options.recordTryInputs) {
@@ -624,6 +631,7 @@ async function explainProgram(options) {
     archive, initialSnapshot,
     laterCaveats: options.laterCaveats,
     lineageNotes: options.lineageNotes,
+    trusted: options.trusted,
     ...(options.brief ? { brief: true, currentOnly: options.current } : {}),
   });
   if (options.json) console.log(options.brief ? JSON.stringify({ program, ...result }) : JSON.stringify({ program, ...result }, null, 2));

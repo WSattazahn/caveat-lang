@@ -285,6 +285,7 @@ def explain(
     archive: Optional[Sequence[Any]] = None,
     later_caveats: bool = False,
     lineage_notes: bool = False,
+    trusted: bool = False,
 ) -> JsonObject:
     """A structured explanation of ``snapshot``.
 
@@ -559,7 +560,89 @@ def explain(
     }
     if historical is not None:
         out["archive"] = historical
+    if trusted:
+        out["trusted"] = _taken_on_trust(decisions, snapshot.get("symbols") or [], withdrawals, observed_by)
     return out
+
+
+def _taken_on_trust(
+    decisions: Sequence[JsonObject],
+    symbols: Sequence[JsonObject],
+    withdrawals: Dict[str, JsonObject],
+    observed_by: Optional[Dict[str, JsonObject]],
+) -> List[JsonObject]:
+    """With ``trusted``: the evidence decisions in force rest on (grounds)
+    or could have been influenced by (lineage), as the host supplied it.
+    Same order and shape as the kit's ``takenOnTrust``."""
+    sources: Dict[str, Any] = {}
+    for symbol in symbols:
+        sources.setdefault(symbol["name"], symbol.get("source"))
+
+    def source_of(name: str) -> Any:
+        found = sources.get(name)
+        return found if found is not None else sources.get(name.split("@")[0])
+
+    items: Dict[str, JsonObject] = {}
+
+    def note(name: str, role: str, revision: JsonObject) -> None:
+        item = items.get(name)
+        if item is not None:
+            if revision["id"] not in item["decisions"]:
+                item["decisions"].append(revision["id"])
+            if role == "grounds":
+                item["as"] = "grounds"
+            return
+        observed = observed_by.get(name) if observed_by is not None else None
+        items[name] = {
+            "evidence": name,
+            "source": source_of(name),
+            "as": role,
+            "decisions": [revision["id"]],
+            "observed": {
+                "sequence": observed["sequence"],
+                "event": observed["event"],
+                **_agent_of(observed),
+                "payload": observed["payload"],
+            }
+            if observed is not None
+            else None,
+            "withdrawn": name in withdrawals,
+        }
+
+    in_force = [
+        revision for series in decisions for revision in series["revisions"] if revision["status"] == "in force"
+    ]
+    for revision in in_force:
+        for name in revision["grounds"]["evidence"]:
+            note(name, "grounds", revision)
+    for revision in in_force:
+        for name in revision["lineage"]["evidence"]:
+            if name not in revision["grounds"]["evidence"]:
+                note(name, "lineage", revision)
+    return list(items.values())
+
+
+def _format_trusted(lines: List[str], trusted: Optional[Sequence[JsonObject]]) -> None:
+    if trusted is None:
+        return
+    lines.extend(["", "Taken on trust"])
+    if not trusted:
+        lines.append("  no decision in force rests on evidence")
+        return
+    lines.append("  Supplied by the host. Caveat did not check that it is true or who sent it.")
+    for item in trusted:
+        source = "" if item["source"] is None else f' "{item["source"]}"'
+        observed = item["observed"]
+        when = ""
+        if observed is not None:
+            raw_payload = observed.get("payload")
+            payload = f" {js_json(raw_payload)}" if _has_payload(raw_payload) else ""
+            when = f", observed at #{js_show(observed['sequence'])} {observed['event']}{_by(observed)}{payload}"
+        role = "rests on it" if item["as"] == "grounds" else "could have been influenced by it"
+        if len(item["decisions"]) != 1:
+            role = role.replace("rests", "rest")
+        withdrawn = ", since withdrawn" if item["withdrawn"] else ""
+        lines.append(f"  {item['evidence']}{source}{when}{withdrawn}: {_list_text(item['decisions'])} {role}")
 
 
 def _list_text(values: Sequence[str]) -> str:
@@ -870,6 +953,7 @@ def format_explanation(report: JsonObject, title: str = "the program") -> str:
             lines.append(f"    could have been influenced by {_with_caveats(item['lineage'])}")
 
     _format_archive(lines, report.get("archive"))
+    _format_trusted(lines, report.get("trusted"))
     return "\n".join(lines)
 
 
