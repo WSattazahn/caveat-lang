@@ -1415,6 +1415,173 @@ impl Provenance {
         merged.merge(other)?;
         Ok((merged != *self).then_some(merged))
     }
+
+    /// Merge each of `others` in turn: what `merge` makes of this lineage
+    /// and the first, then of that and the second, and so on, refused where
+    /// one of those merges is, with the same message. A count of a history's
+    /// records gathers every record's lineage this way, and merged in turn
+    /// each merge copies all the names gathered before it, so
+    /// `Self::AT_ONCE` lineages or more are joined in one pass where they
+    /// can be (`merged_at_once`).
+    #[inline]
+    pub(crate) fn merge_each<'a>(
+        &mut self,
+        others: impl ExactSizeIterator<Item = &'a Self>,
+    ) -> Result<(), EvalError> {
+        if others.len() < Self::AT_ONCE {
+            for other in others {
+                self.merge(other)?;
+            }
+            return Ok(());
+        }
+        self.merge_many(&others.collect::<Vec<_>>())
+    }
+
+    /// The fewest lineages `merge_each` joins in one pass.
+    const AT_ONCE: usize = 3;
+
+    /// `merge_each`, for lineages listed once: in one pass if they can be
+    /// joined so, and in turn otherwise.
+    fn merge_many(&mut self, others: &[&Self]) -> Result<(), EvalError> {
+        if self.merged_at_once(others) {
+            return Ok(());
+        }
+        for other in others {
+            self.merge(other)?;
+        }
+        Ok(())
+    }
+
+    /// `merge_each` in one pass, for lineages with no marker and no
+    /// inherited evidence, as nearly all are, whose names fit the limits
+    /// together. Merged in turn, none of them could be refused, since no
+    /// merge holds more than all of them do; and with no marker and nothing
+    /// inherited on either side, `merge` joins the evidence, the caveats and
+    /// the kept caveats and does nothing else, so their joins are the
+    /// lineage. Returns whether it was done; if not, this lineage is as it
+    /// was.
+    fn merged_at_once(&mut self, others: &[&Self]) -> bool {
+        let joins = |lineage: &Self| lineage.departed.is_empty() && lineage.inherited.is_empty();
+        if !joins(self) || !others.iter().all(|other| joins(other)) {
+            return false;
+        }
+        let mut evidence = Joiner::of(&self.evidence);
+        let mut caveats = Joiner::of(&self.caveats);
+        let mut kept = Joiner::of(&self.kept);
+        for other in others {
+            // More names in one set than a lineage may hold: merged in turn,
+            // a merge is refused.
+            if !evidence.take(&other.evidence)
+                || !caveats.take(&other.caveats)
+                || !kept.take(&other.kept)
+            {
+                return false;
+            }
+        }
+        let (evidence, caveats) = (evidence.joined(), caveats.joined());
+        // As `size` checks a lineage that holds no marker.
+        let count = evidence.len() + caveats.len();
+        let bytes = evidence.bytes() + caveats.bytes();
+        if check_provenance_size(count, 0, bytes).is_err() {
+            return false;
+        }
+        self.evidence = evidence;
+        self.caveats = caveats;
+        self.kept = kept.joined();
+        true
+    }
+}
+
+/// One name set of each of many lineages, joined in one pass
+/// (`Provenance::merged_at_once`).
+struct Joiner<'a> {
+    /// The set taken last: one that shares it adds no name.
+    last: Option<&'a NameSet>,
+    /// The set with the most names of those taken: the join itself, if no
+    /// other set has a name it lacks, and then the join shares it.
+    widest: Option<&'a NameSet>,
+    /// The names of the sets taken, in name order, each once, from the
+    /// second set on: a set alone is not listed.
+    names: Vec<&'a Name>,
+}
+
+impl<'a> Joiner<'a> {
+    fn of(set: &'a NameSet) -> Self {
+        let set = (!set.is_empty()).then_some(set);
+        Self {
+            last: set,
+            widest: set,
+            names: Vec::new(),
+        }
+    }
+
+    /// Take `set` too: its names are walked through the names taken, as
+    /// `NameSet::joined` walks one set's through another's, and each new one
+    /// is placed among them. Returns whether the names taken are still no
+    /// more than a lineage may hold.
+    fn take(&mut self, set: &'a NameSet) -> bool {
+        if set.is_empty() {
+            return true;
+        }
+        let Some(last) = self.last.replace(set) else {
+            self.widest = Some(set);
+            return true;
+        };
+        if last.shares(set) {
+            return true;
+        }
+        if self.widest.is_none_or(|widest| widest.len() < set.len()) {
+            self.widest = Some(set);
+        }
+        let names = set.names();
+        if self.names.is_empty() {
+            // Room for both sets, and for a name of each set to come.
+            self.names.reserve(2 * (last.len() + names.len()));
+            self.names.extend(last);
+        }
+        // How many of the names taken are passed.
+        let mut at = 0;
+        for (index, name) in names.iter().enumerate() {
+            match Self::find(&self.names[at..], name, names.len() - index) {
+                Ok(offset) => at += offset + 1,
+                Err(offset) => {
+                    at += offset;
+                    self.names.insert(at, name);
+                    at += 1;
+                }
+            }
+        }
+        self.names.len() <= MAX_PROVENANCE_IDENTIFIERS
+    }
+
+    /// Where `name` is or would go in `rest`, what a walk has left of the
+    /// names taken, with `left` names left to look for, this one counted:
+    /// found by halving `rest` or by stepping through it, as
+    /// `NameSet::joined` chooses.
+    fn find(rest: &[&Name], name: &Name, left: usize) -> Result<usize, usize> {
+        if rest.len() > 4 * left {
+            return rest.binary_search_by(|held| (*held).cmp(name));
+        }
+        for (at, held) in rest.iter().enumerate() {
+            match (*held).cmp(name) {
+                std::cmp::Ordering::Less => {}
+                std::cmp::Ordering::Equal => return Ok(at),
+                std::cmp::Ordering::Greater => return Err(at),
+            }
+        }
+        Err(rest.len())
+    }
+
+    /// The join of the sets taken.
+    fn joined(self) -> NameSet {
+        match self.widest {
+            // No set, or sets that all share one.
+            widest if self.names.is_empty() => widest.cloned().unwrap_or_default(),
+            // Every name taken is the widest set's: no other added one.
+            Some(widest) if widest.len() == self.names.len() => widest.clone(),
+            _ => NameSet::from_sorted(self.names.into_iter().cloned().collect()),
+        }
+    }
 }
 
 /// Add what one read rests on to an evaluation's provenance, which only
@@ -8475,6 +8642,211 @@ mod tests {
             .message
             .contains("name bytes"));
         assert_eq!(empty, Provenance::default());
+    }
+
+    /// Everything a lineage holds, written out: equal for equal lineages,
+    /// and holding none of the lineage's sets, as a copy of it would.
+    fn written_out(lineage: &Provenance) -> String {
+        for set in [
+            &lineage.evidence,
+            &lineage.caveats,
+            &lineage.inherited,
+            &lineage.kept,
+        ] {
+            // Debug builds check the set's order and byte count here.
+            set.bytes();
+        }
+        format!("{lineage:?}")
+    }
+
+    /// Merging lineages at once is merging them in turn: the same lineage,
+    /// and where a merge in turn is refused, the same refusal, with the
+    /// lineage left as the merges before it made it.
+    #[test]
+    fn merging_lineages_at_once_is_merging_them_in_turn() {
+        let mut seeded = Seeded(31);
+        let pool = name_pool(1_500);
+        let (mut at_once, mut in_turn_only) = (0, 0);
+        let (mut past_identifiers, mut past_bytes) = (0, 0);
+        // The rounds of each kind that one pass did not join, and the rounds
+        // whose lineage holds kept caveats.
+        let mut stopped = [0; 8];
+        let (mut stopped_alone, mut kept) = (0, 0);
+        for round in 0..400 {
+            // Three rounds in eight hold small lineages of evidence and
+            // caveats only, as the records of a history do. Of the others,
+            // one kind has long names, and meets the byte limit; one has
+            // long lists, and meets the identifier limit; one has kept
+            // caveats, which one pass joins too; and two have what it does
+            // not join, each alone, so that each is seen to stop it:
+            // inherited evidence, and a marker. In half the rounds of the
+            // last three kinds, only the lineage merged into has it.
+            let kind = round % 8;
+            let alone = kind >= 5 && round % 16 >= 8;
+            let lineage = |seeded: &mut Seeded, marked: bool| {
+                let names = |seeded: &mut Seeded| {
+                    let mut names = some_names(seeded, &pool);
+                    if kind != 4 {
+                        names.truncate(4);
+                    }
+                    if kind != 3 {
+                        names.retain(|name| name.len() < 100);
+                    }
+                    names
+                };
+                let (evidence, caveats) = (names(seeded), names(seeded));
+                let mut lineage = Provenance::from_shared(evidence, caveats).ok()?;
+                if kind < 5 || !marked {
+                    return Some(lineage);
+                }
+                // The first name, and each other name as often as not.
+                if kind == 5 {
+                    let evidence = lineage.evidence.iter().cloned().collect::<Vec<_>>();
+                    for (index, name) in evidence.iter().enumerate() {
+                        if index == 0 || seeded.below(2) == 0 {
+                            lineage.inherited.insert(name.clone());
+                        }
+                    }
+                }
+                if kind == 6 {
+                    let caveats = lineage.caveats.iter().cloned().collect::<Vec<_>>();
+                    for (index, name) in caveats.iter().enumerate() {
+                        if index == 0 || seeded.below(2) == 0 {
+                            lineage.kept.insert(name.clone());
+                        }
+                    }
+                }
+                if kind == 7 {
+                    lineage.departed.insert(
+                        format!("s{}", seeded.below(3)),
+                        Marker {
+                            read: 1,
+                            from: 1,
+                            through: 2,
+                            departed_at: 3,
+                            archive_ref: None,
+                        },
+                    );
+                }
+                Some(lineage)
+            };
+            let mut others: Vec<Provenance> = Vec::new();
+            for _ in 0..seeded.below(70) {
+                // One in five is a copy of one before it, which shares its
+                // sets, as records that rest on the same reads do.
+                let other = match seeded.below(5) {
+                    0 if !others.is_empty() => Some(others[seeded.below(others.len())].clone()),
+                    // One lineage in six has what the round's kind is about,
+                    // so that some rounds have none that does.
+                    _ => {
+                        let marked = !alone && seeded.below(6) == 0;
+                        lineage(&mut seeded, marked)
+                    }
+                };
+                others.extend(other);
+            }
+            let start = match seeded.below(3) {
+                _ if alone => lineage(&mut seeded, true).unwrap_or_default(),
+                0 => {
+                    let marked = seeded.below(6) == 0;
+                    lineage(&mut seeded, marked).unwrap_or_default()
+                }
+                _ => Provenance::default(),
+            };
+            let mut in_turn = start.clone();
+            let by_turn = others.iter().try_for_each(|other| in_turn.merge(other));
+            let mut each = start.clone();
+            let by_each = each.merge_each(others.iter());
+            match (&by_each, &by_turn) {
+                (Ok(()), Ok(())) => {}
+                (Err(by_each), Err(by_turn)) => {
+                    assert_eq!(by_each.message, by_turn.message);
+                    if by_turn.message.contains("identifiers") {
+                        past_identifiers += 1;
+                    } else {
+                        assert!(by_turn.message.contains("name bytes"));
+                        past_bytes += 1;
+                    }
+                }
+                (by_each, by_turn) => panic!("each {by_each:?}, in turn {by_turn:?}"),
+            }
+            assert_eq!(written_out(&each), written_out(&in_turn));
+            // The one pass alone: done only where no merge in turn is
+            // refused, and then it is their lineage; otherwise nothing is
+            // changed.
+            let joins =
+                |lineage: &Provenance| lineage.inherited.is_empty() && lineage.departed.is_empty();
+            let mut once = start.clone();
+            if once.merged_at_once(&others.iter().collect::<Vec<_>>()) {
+                at_once += 1;
+                assert!(by_turn.is_ok());
+                assert!(joins(&start) && others.iter().all(joins));
+                assert_eq!(written_out(&once), written_out(&in_turn));
+            } else {
+                in_turn_only += 1;
+                stopped[kind] += 1;
+                stopped_alone += usize::from(alone);
+                assert_eq!(written_out(&once), written_out(&start));
+            }
+            kept += usize::from(!in_turn.kept.is_empty());
+        }
+        // The rounds did join at once, did not where they could not, and
+        // did meet each limit.
+        assert!(at_once > 150, "{at_once} at once");
+        assert!(in_turn_only > 100, "{in_turn_only} in turn only");
+        assert!(past_identifiers > 30, "{past_identifiers} past identifiers");
+        assert!(past_bytes > 5, "{past_bytes} past the name bytes");
+        // Lineages within the limits are always joined at once, kept caveats
+        // and all, and each thing one pass does not join stopped it by
+        // itself, also when only the lineage merged into had it.
+        assert_eq!(stopped[..3], [0; 3]);
+        assert_eq!(stopped[6], 0);
+        assert!(stopped[5] > 30 && stopped[7] > 30, "{stopped:?}");
+        assert!(stopped_alone > 30, "{stopped_alone} stopped alone");
+        assert!(kept > 30, "{kept} rounds with kept caveats");
+
+        // A count of a full history, and one record more than fits.
+        let names = (0..=MAX_PROVENANCE_IDENTIFIERS)
+            .map(|index| Name::from(format!("r@{}", index + 1)))
+            .collect::<Vec<_>>();
+        let records = names
+            .iter()
+            .map(|name| Provenance::from_single_evidence(name.clone()).unwrap())
+            .collect::<Vec<_>>();
+        let full = &records[..MAX_PROVENANCE_IDENTIFIERS];
+        let mut counted = Provenance::default();
+        counted.merge_each(full.iter()).unwrap();
+        let together =
+            Provenance::from_shared(names[..MAX_PROVENANCE_IDENTIFIERS].iter().cloned(), [])
+                .unwrap();
+        assert_eq!(written_out(&counted), written_out(&together));
+        let mut over = Provenance::default();
+        assert!(over
+            .merge_each(records.iter())
+            .unwrap_err()
+            .message
+            .contains("identifiers"));
+        assert_eq!(written_out(&over), written_out(&together));
+        // Long lineages that repeat most of each other's names.
+        let wide = Provenance::from_shared(names[..600].iter().cloned(), []).unwrap();
+        let wider = Provenance::from_shared(names[300..900].iter().cloned(), []).unwrap();
+        let repeats = (0..10)
+            .flat_map(|_| [wide.clone(), wider.clone()])
+            .map(|lineage| lineage.union(&Provenance::default()).unwrap())
+            .collect::<Vec<_>>();
+        let mut joined = Provenance::default();
+        assert!(joined.merged_at_once(&repeats.iter().collect::<Vec<_>>()));
+        assert_eq!(
+            written_out(&joined),
+            written_out(&Provenance::from_shared(names[..900].iter().cloned(), []).unwrap())
+        );
+        // A join that is one of the sets shares that set: no name is copied.
+        let narrow = Provenance::from_shared(names[..3].iter().cloned(), []).unwrap();
+        let whole = Provenance::from_shared(names[..5].iter().cloned(), []).unwrap();
+        let mut shared = Provenance::default();
+        assert!(shared.merged_at_once(&[&narrow, &whole, &narrow]));
+        assert!(shared.evidence.shares(&whole.evidence));
+        assert_eq!(written_out(&shared), written_out(&whole));
     }
 
     #[test]
