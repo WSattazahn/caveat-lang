@@ -592,6 +592,8 @@ test('explain, dependents and check reports have the declared fields', () => {
     explained.push(explain(session.snapshot(), sent));
     explained.push(explain(session.snapshot(), traced));
     explained.push(explain(session.snapshot(), sent, { laterCaveats: true, lineageNotes: true }));
+    explained.push(explain(session.snapshot(), traced, { trusted: true }));
+    explained.push(explain(session.snapshot(), sent, { trusted: true }));
     rests.push(dependents(session.snapshot(), subject));
     const archive = session.drainArchive();
     if (archive.length) {

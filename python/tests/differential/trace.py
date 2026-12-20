@@ -79,7 +79,7 @@ def ending(session: NativeSession, source: str, events: List[Result]) -> Result:
         snapshot = json.loads(end["snapshot"]["text"])
         archive = json.loads(end["archive"]["text"]) if "text" in end["archive"] else []
         explained = explain(snapshot, events, archive=archive)
-        explained_opts = explain(snapshot, events, archive=archive, later_caveats=True, lineage_notes=True)
+        explained_opts = explain(snapshot, events, archive=archive, later_caveats=True, lineage_notes=True, trusted=True)
         undo = undo_list(snapshot)
         end["explain"] = explained
         end["explain_text"] = format_explanation(explained, "program")

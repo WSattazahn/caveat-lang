@@ -59,6 +59,25 @@ export interface ExplainReport {
   displayed: ExplainedDisplay[];
   /** Draft archive-backed history, separate from all snapshot-backed fields. */
   archive?: ArchivedHistory;
+  /** With `trusted` (from 1.10.0): the evidence decisions in force rest on or could have been influenced by. */
+  trusted?: TrustedEvidence[];
+}
+
+/**
+ * Evidence a decision in force rests on (`as: 'grounds'`) or could have been
+ * influenced by (`as: 'lineage'`), as the host supplied it. Caveat checks
+ * neither its truth nor its sender.
+ */
+export interface TrustedEvidence {
+  evidence: string;
+  /** The source its declaration names, or null. */
+  source: string | null;
+  as: 'grounds' | 'lineage';
+  /** The revisions in force that rest on it or could have been influenced by it. */
+  decisions: string[];
+  /** The accepted event that first observed it, as in `observed_by`; null when unknown. */
+  observed: { sequence: number; event: string; agent?: string; payload: unknown } | null;
+  withdrawn: boolean;
 }
 
 /**
@@ -280,6 +299,13 @@ export interface ExplainOptions {
    * its text stay as before.
    */
   lineageNotes?: boolean;
+  /**
+   * From 1.10.0: also list, under `trusted`, the evidence each decision in
+   * force rests on or could have been influenced by, which Caveat took on
+   * trust. Off by default, so the report and its text stay as before. Not
+   * with `brief`.
+   */
+  trusted?: boolean;
 }
 
 /** First observing event metadata per evidence ID (not every observation; without event payload). */

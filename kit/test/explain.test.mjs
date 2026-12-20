@@ -282,6 +282,46 @@ test('with laterCaveats, explain lists live caveat names absent from the decisio
   });
 });
 
+const TRUSTED = `claim safe;
+    evidence lab from "the lab";
+    evidence recall from "a recall notice";
+    readings r from lab limit 4;
+    decisions d limit 4 reopened by r;
+    event result v min 0 max 1;
+    event pull;
+    event decide;
+    on result sample r = v supports safe;
+    on pull reveal recall;
+    on pull withdraw latest(r) because recall;
+    on decide when withdrawn(reading(r, 1)) commit d because enough using latest(r);`;
+
+test('with trusted, explain lists what decisions in force rest on, as supplied', async () => {
+  const lines = ['{"event":"result","payload":{"v":1}}', '{"event":"pull"}', '{"event":"result","payload":{"v":1}}', '{"event":"decide"}'];
+  await withFiles({ 'trusted.cav': TRUSTED, 'events.jsonl': lines.join('\n') }, file => {
+    const before = run(file('trusted.cav'), file('events.jsonl'));
+    const after = run('--trusted', file('trusted.cav'), file('events.jsonl'));
+    assert.equal(after.status, 0, after.stderr);
+    assert.equal(after.stdout, `${before.stdout.replace(/\n$/, '')}\n\nTaken on trust
+  Supplied by the host. Caveat did not check that it is true or who sent it.
+  r@2 "the lab", observed at #3 result {"v":1}: d@1 rests on it
+  recall "a recall notice", observed at #2 pull: d@1 could have been influenced by it\n`);
+    const json = JSON.parse(run('--json', file('trusted.cav'), file('events.jsonl')).stdout);
+    const enabled = JSON.parse(run('--json', '--trusted', file('trusted.cav'), file('events.jsonl')).stdout);
+    assert.deepEqual(enabled.trusted, [
+      { evidence: 'r@2', source: 'the lab', as: 'grounds', decisions: ['d@1'], observed: { sequence: 3, event: 'result', payload: { v: 1 } }, withdrawn: false },
+      { evidence: 'recall', source: 'a recall notice', as: 'lineage', decisions: ['d@1'], observed: { sequence: 2, event: 'pull', payload: {} }, withdrawn: false },
+    ]);
+    delete enabled.trusted;
+    assert.deepEqual(enabled, json, 'nothing else changes');
+    const none = run('--trusted', file('trusted.cav'));
+    assert.match(none.stdout, /Taken on trust\n {2}no decision in force rests on evidence\n$/);
+    const brief = run('--json', '--brief', '--trusted', file('trusted.cav'), file('events.jsonl'));
+    assert.equal(brief.status, 2);
+    assert.match(brief.stderr, /--trusted cannot be combined with --brief/);
+  });
+  assert.throws(() => explain({ sequence: 0, elapsed: 0 }, [], { trusted: true, brief: true }), /trusted cannot be combined with brief/);
+});
+
 const REDECIDED = `claim effect;
     evidence old_study from "the first study"; evidence retraction from "its retraction";
     evidence new_study from "a later study";
