@@ -284,12 +284,25 @@ test('each tool advertises the arguments the bridge takes, caveat_dispatch its m
     assert.throws(() => validateAuthoringArguments(tool.name, { source: SOURCE, moduleBinding: 'scoped' }), /has no field moduleBinding/);
   }
   const dispatch = MCP_TOOLS.find(tool => tool.name === 'caveat_dispatch').inputSchema;
-  assert.deepEqual(Object.keys(dispatch.properties), ['source', 'save', 'moduleBindings', 'events', 'brief', 'currentOnly', 'undoList']);
+  assert.deepEqual(Object.keys(dispatch.properties), ['source', 'save', 'moduleBindings', 'events', 'brief', 'currentOnly', 'undoList', 'defaults']);
   const explainTool = MCP_TOOLS.find(tool => tool.name === 'caveat_explain').inputSchema;
-  assert.deepEqual(Object.keys(explainTool.properties), ['source', 'events', 'brief', 'currentOnly', 'undoList']);
+  assert.deepEqual(Object.keys(explainTool.properties), ['source', 'events', 'brief', 'currentOnly', 'undoList', 'defaults']);
   for (const tool of MCP_TOOLS) {
     assert.equal(Object.hasOwn(tool.inputSchema.properties, 'undoList'), ['caveat_explain', 'caveat_dispatch'].includes(tool.name), tool.name);
+    // The tools that open a session for events take the defaults it reads
+    // the program under; caveat_check alone takes the check of Caveat 2's.
+    const opens = ['caveat_test', 'caveat_explain', 'caveat_dependents', 'caveat_dispatch', 'caveat_find'].includes(tool.name);
+    assert.equal(Object.hasOwn(tool.inputSchema.properties, 'defaults'), opens, tool.name);
+    if (opens) {
+      const { description, ...schema } = tool.inputSchema.properties.defaults;
+      assert.deepEqual(schema, { type: 'integer', enum: [1, 2] }, tool.name);
+      assert.match(description, /^Optional \(from 1\.10\.0\)/, tool.name);
+      assert.equal(tool.inputSchema.required.includes('defaults'), false, tool.name);
+    }
+    assert.equal(Object.hasOwn(tool.inputSchema.properties, 'caveat2'), tool.name === 'caveat_check', tool.name);
   }
+  assert.match(dispatch.properties.defaults.description, /only without save/);
+  assert.equal(MCP_TOOLS.find(tool => tool.name === 'caveat_check').inputSchema.properties.caveat2.type, 'boolean');
   assert.deepEqual(dispatch.properties.moduleBindings.enum, ['scoped', 'legacy-hold-capture']);
   assert.deepEqual(dispatch.required, ['source']);
   for (const name of ['caveat_explain', 'caveat_dependents', 'caveat_dispatch']) {
@@ -603,6 +616,94 @@ test('caveat_dispatch takes a module binding reading over MCP and returns a save
     const session = (await loadRuntimeFromDirectory(RUNTIME)).restore(collision, chosen.structuredContent.report.save);
     try { assert.equal(session.snapshot().values.m__v, 14); } finally { session.close(); }
   } finally { assert.equal(await client.close(), 0); }
+});
+
+// What Caveat 2.0 changes, over MCP (spec/caveat-defaults-0.1.md): caveat_check
+// says where a program leaves unsaid what its defaults decide otherwise, and
+// the tools that send events take the defaults their session reads under.
+test('MCP caveat_check takes caveat2, and the tools that send events take defaults', async () => {
+  // Without strict, an irreversible commit reads only its grounds under
+  // Caveat 1's defaults, and its whole lineage under Caveat 2's.
+  const prog = `claim refund_warranted;
+evidence customer_email from "the customer's own email";
+caveat self_reported consequence material;
+self_reported qualifies customer_email;
+decisions payout limit 1 irreversible;
+state support = 0 min 0 max 10;
+event read_email;
+event pay;
+on read_email reveal customer_email supports refund_warranted;
+on read_email set support = support + qualified(3, customer_email);
+on pay when support >= 3 commit payout because enough using 40;
+`;
+  const evs = [{ event: 'read_email' }, { event: 'pay' }];
+  const own = (await loadRuntimeFromDirectory(RUNTIME)).defaults;
+  const client = connection();
+  try {
+    await client.initialize();
+    client.send(call(1, 'caveat_check', { source: prog, strict: true }));
+    const plain = (await client.wait(1)).result.structuredContent;
+    assert.deepEqual([plain.exitCode, plain.report.diagnostics], [0, []]);
+    client.send(call(2, 'caveat_check', { source: prog, strict: true, caveat2: true }));
+    const checked = (await client.wait(2)).result.structuredContent;
+    assert.equal(checked.exitCode, 1);
+    assert.deepEqual(checked.report.diagnostics.map(warning => [warning.code, warning.name, warning.line]), [['C015', 'caveat-2-irreversible-lineage', 5]]);
+    client.send(call(3, 'caveat_check', { source: prog.replace('irreversible;', 'irreversible strict;'), strict: true, caveat2: true }));
+    assert.deepEqual((await client.wait(3)).result.structuredContent.report.diagnostics, []);
+
+    // Asked for Caveat 1's defaults, a record a 1.x release accepted is read as it was.
+    client.send(call(4, 'caveat_explain', { source: prog, events: evs, defaults: 1 }));
+    const explained = (await client.wait(4)).result.structuredContent;
+    assert.equal(explained.exitCode, 0);
+    assert.deepEqual(explained.report.events.map(item => item.outcome.outcome), ['accepted', 'accepted']);
+    client.send(call(5, 'caveat_dispatch', { source: prog, events: evs.slice(0, 1), defaults: 1 }));
+    const first = (await client.wait(5)).result.structuredContent;
+    assert.equal(first.exitCode, 0);
+    client.send(call(6, 'caveat_dispatch', { source: prog, save: first.report.save, events: evs.slice(1) }));
+    const second = (await client.wait(6)).result.structuredContent;
+    assert.deepEqual([second.exitCode, second.report.restored], [0, true]);
+    assert.deepEqual(second.report.events.map(item => item.outcome.outcome), ['accepted']);
+    // Naming the server's own defaults changes nothing.
+    client.send(call(7, 'caveat_explain', { source: prog, events: evs }));
+    const unasked = (await client.wait(7)).result.structuredContent;
+    client.send(call(8, 'caveat_explain', { source: prog, events: evs, defaults: own }));
+    assert.equal(JSON.stringify((await client.wait(8)).result.structuredContent), JSON.stringify(unasked));
+
+    // Defaults later than the server's own are the bridge's refusal: no
+    // report claims the program does not load.
+    if (own === 1) {
+      client.send(call(9, 'caveat_explain', { source: prog, events: evs, defaults: 2 }));
+      const later = (await client.wait(9)).result;
+      assert.equal(later.isError, true);
+      assert.deepEqual(later.structuredContent, { schema: 'caveat-authoring-error/0.1', error: { kind: 'runtime',
+        message: "defaults 2: this runtime reads a program under Caveat 1's defaults and opens no session under Caveat 2's" } });
+    }
+    client.send(call(10, 'caveat_validate', { source: prog }));
+    assert.equal((await client.wait(10)).result.structuredContent.exitCode, 0, 'the connection is usable after a refusal');
+  } finally { assert.equal(await client.close(), 0); }
+
+  let spawns = 0;
+  const guarded = connection({ spawnWorker() { spawns++; throw new Error('must not spawn'); } });
+  try {
+    await guarded.initialize();
+    for (const [id, name, args, expected] of [
+      [1, 'caveat_explain', { source: prog, defaults: 3 }, /defaults must be 1 or 2/],
+      [2, 'caveat_explain', { source: prog, defaults: '1' }, /defaults must be 1 or 2/],
+      [3, 'caveat_find', { source: prog, records: [{ name: 'a', events: evs }], query: 'payout', defaults: 0 }, /defaults must be 1 or 2/],
+      [4, 'caveat_dispatch', { source: prog, save: '{}', defaults: 1 }, /omit defaults with save/],
+      [5, 'caveat_validate', { source: prog, defaults: 1 }, /has no field defaults/],
+      [6, 'caveat_check', { source: prog, defaults: 1 }, /has no field defaults/],
+      [7, 'caveat_check', { source: prog, caveat2: 'yes' }, /caveat2 must be a boolean/],
+      [8, 'caveat_explain', { source: prog, caveat2: true }, /has no field caveat2/],
+    ]) {
+      guarded.send(call(id, name, args));
+      const refused = (await guarded.wait(id)).result;
+      assert.equal(refused.isError, true, name);
+      assert.equal(refused.structuredContent.error.kind, 'input', name);
+      assert.match(refused.structuredContent.error.message, expected, name);
+    }
+    assert.equal(spawns, 0);
+  } finally { assert.equal(await guarded.close(), 0); }
 });
 
 test('real authoring worker receives no unrelated secret or Node preload configuration', async () => {
