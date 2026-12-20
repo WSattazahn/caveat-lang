@@ -8,6 +8,10 @@ says what the proofs and tests cover and where they stop.
 
 ## Start with the existing tools
 
+- To write or fix a Caveat program, load [the caveat-author skill](skills/caveat-author/SKILL.md):
+  the loop, the rules for not weakening tests, and
+  [the messages you may see, with what to write](skills/caveat-author/references/messages.md).
+  `npx skills add WSattazahn/caveat-lang` installs it with the caveatist skill.
 - Read [the authoring guide](docs/AI_AUTHORING.md) and
   [the language in brief](kit/docs/REFERENCE.md) before writing Caveat source.
 - Read [Use Caveat from your program](docs/USE_FROM_YOUR_PROGRAM.md) to pick

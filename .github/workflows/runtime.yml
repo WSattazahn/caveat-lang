@@ -199,6 +199,8 @@ jobs:
         run: npm run test:break
       - name: Multi-agent shared-record demo program checks clean and passes its scenarios
         run: npm run test:agents-demo
+      - name: caveat-author skill messages and examples match the CLI
+        run: npm run test:author-skill
       - name: Installable Caveatist skill copy and plugin metadata
         run: |
           cmp caveatism/skills/caveatist/SKILL.md skills/caveatist/SKILL.md
