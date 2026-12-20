@@ -336,3 +336,261 @@ fn fold_work_is_bounded_and_budget_failure_is_atomic() {
         .contains("evaluation limit"));
     assert_eq!(program.snapshot(), before);
 }
+
+/// Readings and decisions that rest on different things: a plain reading,
+/// one through the forecast, one through a probe with its own caveat, and a
+/// doubt of the forecast that one event raises and another takes back.
+const MIXED: &str = r#"
+    evidence probe from "probe";
+    probe supports warm;
+    caveat drift consequence material;
+    caveat doubted consequence material;
+    drift qualifies probe;
+    state count = 0;
+    state total = 0;
+    event read_forecast value min -100 max 100;
+    event read_probe value min -100 max 100;
+    event doubt;
+    event undoubt;
+    event decide;
+    event calculate;
+    on read_forecast sample temperatures = qualified(value, forecast) supports warm;
+    on read_probe sample temperatures = qualified(value, probe) supports warm;
+    on doubt qualify forecast with doubted;
+    on undoubt unqualify forecast with doubted;
+    on decide when committed(heating) reopen heating because latest(temperatures);
+    on decide commit heating because enough using latest(temperatures) * 2;
+"#;
+
+/// The events of `MIXED`, in an order that gives the first and the newest
+/// record something no other record holds, at one length or another.
+const MIXED_STEPS: [(&str, &str); 9] = [
+    ("read_probe", r#"{"value":1}"#),
+    ("read", r#"{"value":2}"#),
+    ("read", r#"{"value":3}"#),
+    ("read_forecast", r#"{"value":4}"#),
+    ("doubt", "{}"),
+    ("read_forecast", r#"{"value":5}"#),
+    ("undoubt", "{}"),
+    ("read", r#"{"value":6}"#),
+    ("read_probe", r#"{"value":7}"#),
+];
+
+/// Every name the lineages hold, joined by hand: their evidence, their
+/// caveats and the caveats they keep.
+fn joined<'a>(lineages: impl IntoIterator<Item = &'a Provenance>) -> [BTreeSet<String>; 3] {
+    let mut joined = [BTreeSet::new(), BTreeSet::new(), BTreeSet::new()];
+    for lineage in lineages {
+        let sets = [&lineage.evidence, &lineage.caveats, &lineage.kept];
+        for (joined, set) in joined.iter_mut().zip(sets) {
+            joined.extend(set.iter().map(|name| name.to_string()));
+        }
+    }
+    joined
+}
+
+fn names(names: &[&str]) -> BTreeSet<String> {
+    names.iter().map(|name| (*name).to_string()).collect()
+}
+
+/// A count rests on every reading it counts: on what each one rests on, its
+/// caveats and the caveats it keeps, however many readings there are. That
+/// is what a fold of the same history rests on, which reads every reading by
+/// itself, and what the readings rest on, joined by hand.
+#[test]
+fn a_count_rests_on_every_reading_it_counts() {
+    let mut program = session(&format!(
+        r#"{MIXED}
+        on calculate set count = history_count(temperatures);
+        on calculate set total = fold_history(temperatures, 0, sum);
+    "#
+    ));
+    let counted = |program: &mut ReactiveSession, live_doubt: bool| {
+        let result = program.dispatch_json("calculate", "{}").unwrap();
+        let count = &result.qualified_values["count"];
+        let readings = &result.reading_streams["temperatures"].occurrences;
+        assert_eq!(count.value, readings.len() as f64);
+        assert_eq!(
+            count.provenance,
+            result.qualified_values["total"].provenance
+        );
+        let mut by_hand = joined(readings.iter().map(|reading| &reading.provenance));
+        if live_doubt {
+            // A doubt no reading holds yet reaches the count through the
+            // reading that rests on the forecast.
+            assert!(by_hand[1].insert("doubted".into()));
+        }
+        let rests_on = joined([&count.provenance]);
+        assert_eq!(rests_on, by_hand, "{} readings", readings.len());
+        rests_on
+    };
+    let mut lengths = Vec::new();
+    for (event, payload) in MIXED_STEPS {
+        program.dispatch_json(event, payload).unwrap();
+        let [evidence, caveats, kept] = counted(&mut program, event == "doubt");
+        lengths.push((evidence.len(), caveats.len(), kept.len()));
+    }
+    // The count's own name for each reading, the probe from the first and
+    // the forecast from the fourth; the fifth reading keeps the doubt, which
+    // the count holds after the doubt is taken back.
+    assert_eq!(
+        lengths,
+        [
+            (2, 2, 0),
+            (3, 2, 0),
+            (4, 2, 0),
+            (6, 3, 0),
+            (6, 4, 0),
+            (7, 4, 1),
+            (7, 4, 1),
+            (8, 4, 1),
+            (9, 4, 1)
+        ]
+    );
+    // A full history.
+    for _ in 7..256 {
+        read(&mut program, 0);
+    }
+    let [evidence, caveats, kept] = counted(&mut program, false);
+    assert_eq!(evidence.len(), 256 + 2);
+    assert!(evidence.contains("temperatures@256") && evidence.contains("probe"));
+    assert_eq!(
+        caveats,
+        names(&["calibration", "doubted", "drift", "uncertain_forecast"])
+    );
+    assert_eq!(kept, names(&["doubted"]));
+}
+
+/// A count rests on every decision it counts: on each one's basis, which
+/// holds the basis before it, and on the caveats each keeps.
+#[test]
+fn a_count_rests_on_every_decision_it_counts() {
+    let mut program = session(&format!(
+        r#"{MIXED}
+        on calculate set count = history_count(heating);
+        on calculate set total = fold_history(heating, 0, sum);
+    "#
+    ));
+    let mut lengths = Vec::new();
+    for (event, payload) in &MIXED_STEPS[..8] {
+        program.dispatch_json(event, payload).unwrap();
+        program.dispatch_json("decide", "{}").unwrap();
+        let result = program.dispatch_json("calculate", "{}").unwrap();
+        let count = &result.qualified_values["count"];
+        let revisions = &result.decision_series["heating"].revisions;
+        assert_eq!(count.value, revisions.len() as f64);
+        assert_eq!(
+            count.provenance,
+            result.qualified_values["total"].provenance
+        );
+        let rests_on = joined([&count.provenance]);
+        let by_hand = joined(
+            revisions
+                .iter()
+                .map(|revision| &result.commitment_bases[&revision.id].provenance),
+        );
+        assert_eq!(rests_on, by_hand, "{} decisions", revisions.len());
+        let [evidence, caveats, kept] = rests_on;
+        lengths.push((evidence.len(), caveats.len(), kept.len()));
+    }
+    // The decision made under the doubt keeps it, and so does the count
+    // after the doubt is taken back.
+    assert_eq!(
+        lengths,
+        [
+            (2, 2, 0),
+            (3, 2, 0),
+            (4, 2, 0),
+            (6, 3, 0),
+            (6, 4, 1),
+            (7, 4, 1),
+            (7, 4, 1),
+            (8, 4, 1)
+        ]
+    );
+}
+
+/// Readings that each rest on hundreds of occurrences: three of them fit one
+/// lineage together, five do not.
+const WIDE: &str = r#"
+claim c;
+evidence a from "a source";
+evidence b from "b source";
+evidence meter from "a meter";
+renewable a limit 1024;
+renewable b limit 1024;
+readings taken from meter limit 8;
+state left = 0 min 0 max 1000000;
+state right = 0 min 0 max 1000000;
+state count = 0;
+event grow;
+event take_left;
+event take_right;
+event take;
+event calculate;
+on grow renew a;
+on grow renew b;
+on grow reveal a supports c;
+on grow reveal b supports c;
+on grow set left = left + qualified(1, a);
+on grow set right = right + qualified(1, b);
+on take_left sample taken = left supports c;
+on take_right sample taken = right supports c;
+on take sample taken = 1 supports c;
+on calculate set count = history_count(taken);
+"#;
+
+/// A count whose readings together rest on more than a lineage may hold is
+/// refused as any such value is, and the session goes on; within the limit
+/// it rests on every reading, however much each rests on.
+#[test]
+fn a_count_past_the_lineage_limit_is_refused_and_the_session_goes_on() {
+    let mut program = ReactiveSession::from_source(WIDE).unwrap();
+    let send = |program: &mut ReactiveSession, event: &str| {
+        let outcome = program
+            .dispatch_outcome_json(event, "{}")
+            .unwrap_or_else(|fatal| panic!("{event} was fatal: {}", fatal.message));
+        serde_json::to_value(outcome).unwrap()
+    };
+    for _ in 0..300 {
+        assert_eq!(send(&mut program, "grow")["outcome"], "accepted");
+    }
+    for event in ["take_left", "take_right", "take", "calculate"] {
+        assert_eq!(send(&mut program, event)["outcome"], "accepted");
+    }
+    let within = program.snapshot();
+    let count = &within.qualified_values["count"];
+    assert_eq!(count.value, 3.0);
+    // 300 occurrences of each renewable, and the three readings.
+    assert_eq!(count.provenance.evidence.len(), 603);
+    assert_eq!(
+        joined([&count.provenance]),
+        joined(
+            within.reading_streams["taken"]
+                .occurrences
+                .iter()
+                .map(|reading| &reading.provenance)
+        )
+    );
+    for _ in 0..250 {
+        assert_eq!(send(&mut program, "grow")["outcome"], "accepted");
+    }
+    for event in ["take_left", "take_right"] {
+        assert_eq!(send(&mut program, event)["outcome"], "accepted");
+    }
+    // 550 occurrences of each renewable, and the five readings: 1,105.
+    let before = (program.snapshot(), program.save_json().unwrap());
+    for _ in 0..2 {
+        let refused = send(&mut program, "calculate");
+        assert_eq!(refused["outcome"], "rejected");
+        assert_eq!(refused["origin"], "limit");
+        assert_eq!(refused["code"], "provenance_limit");
+        assert_eq!(
+            refused["message"],
+            "event calculate, rule 10: value provenance exceeds limit 1024 identifiers"
+        );
+        assert_eq!((program.snapshot(), program.save_json().unwrap()), before);
+    }
+    assert_eq!(program.snapshot().qualified_values["count"].value, 3.0);
+    assert_eq!(send(&mut program, "take")["outcome"], "accepted");
+}
