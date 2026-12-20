@@ -1,5 +1,15 @@
 # Restore acceptance and host trust
 
+**The rule in one line: restore is a capability check, not a provenance
+check.** It refuses a save that the loaded program could not have written,
+and accepts one it could have, without asking whether a session did. Every
+check below applies that rule to one part of a save; guards are never
+re-run, because a save does not carry their historical values. The reasons a
+session records are true of that session. A save a host hands back is an
+account the program permits, not proof of what happened, so a host that
+needs that proof keeps the save text intact where only it writes, or signs
+it ([save contract](../spec/caveat-save-0.1.md#host-trust-boundary)).
+
 The 1.5.0 [module-binding correction](../spec/caveat-save-0.1.md#module-binding-interpretation)
 adds an optional interpretation marker and restore choice. A source digest
 identifies bytes, not which historical linker interpreted them. The choice
@@ -9,7 +19,12 @@ or establishes that its recorded history happened. The 1.5.1
 [route-reading correction](../spec/caveat-save-0.1.md#route-reading) adds a
 second optional marker, with no restore option: in an affected routed-work
 program its presence or absence says how the program's routes are read, and it
-authenticates nothing either.
+authenticates nothing either. [Defaults 0.1](../spec/caveat-defaults-0.1.md),
+a draft for Caveat 2.0, adds a third, again with no restore option: where a
+program reads differently under Caveat 2's defaults, the marker says the
+session reads it under them. No 1.x release writes it, and every 1.x release
+refuses a save that has it. Like the others it is editable data that says
+which reading to continue, not proof of which reading the session had.
 
 Status: design review written for rc.10 and updated for rc.11, which
 implements the source-capability check it proposed, for rc.12, which

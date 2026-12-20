@@ -3,7 +3,7 @@
 // request is one JSON object on a line; each response is one JSON object on a
 // line. See spec/caveat-serve-0.1.md. This module does no I/O: the caller feeds
 // it lines and writes what it returns.
-import { dependents, explain } from './explain.mjs';
+import { dependents, explain, undoList } from './explain.mjs';
 import { CaveatError, payloadText } from './session.mjs';
 
 export const SERVE_SCHEMA = 'caveat-serve/0.1';
@@ -16,6 +16,7 @@ const FIELDS = {
   undrained: [],
   explain: ['archive'],
   dependents: ['of', 'archive'],
+  undoList: [],
   save: ['compact'],
   restore: ['save', 'moduleBindings'],
   close: [],
@@ -136,6 +137,9 @@ export function createServer({
         throw new RequestError(error.message);
       }
     }
+    // Every held revision resting on withdrawn evidence
+    // (spec/caveat-untrusted-sources-0.1.md, section 3). Reads the snapshot only.
+    if (op === 'undoList') return { report: undoList(session.snapshot()) };
     if (op === 'save') {
       if (request.compact !== undefined && typeof request.compact !== 'boolean') throw new RequestError('"compact" must be true or false');
       return { save: session.save({ compact: request.compact === true }) };

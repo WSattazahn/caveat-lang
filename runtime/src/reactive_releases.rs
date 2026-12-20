@@ -588,4 +588,49 @@ mod tests {
             assert_eq!(restored.save_json().unwrap(), saved, "{case}");
         }
     }
+
+    /// The defaults choose no reading of a bundle. Under Caveat 2's a `min`
+    /// or `max` the program calls rests on the argument it returns and is
+    /// still the call every release reads, at the size every release
+    /// expanded it to. So the first bundle, which only releases before 1.2.0
+    /// could load, links as they linked it under either defaults: the
+    /// module's `hold` is its own. And the second, whose nested `min` is
+    /// larger than a release before 1.5.0 expanded, keeps no rc.11 allowance
+    /// under either.
+    #[test]
+    fn the_defaults_do_not_change_which_releases_read_a_bundle() {
+        let before_1_2 = bundle(
+            "module m;\nevidence me from \"m\";\nreadings irreversible from me limit 2;\ndecisions d limit 3 reopened by irreversible;\nstate hold = 0;\nstate t = 0 min 0 max 4;\nevent tap;\non tap set t = max(1, hold ) because nothing;\n",
+            &format!("{ROOT}state hold = 5;\n"),
+        );
+        let large = bundle(
+            "module m;\nstate a = 1;\nstate t = min(a, min(a, min(a, min(a, min(a, min(a, min(a, a)))))));\nstate irreversible = 0;\n",
+            ROOT,
+        );
+        for (source, allowance) in [(&before_1_2, true), (&large, false)] {
+            let open = |defaults| {
+                ReactiveSession::from_source_under(source, defaults)
+                    .unwrap_or_else(|error| panic!("{defaults:?}: {error}\n{source}"))
+            };
+            let mut one = open(Defaults::Caveat1);
+            let mut two = open(Defaults::Caveat2);
+            assert_eq!(one.release_bounds(), two.release_bounds(), "{source}");
+            assert_eq!(one.may_load_before_rc12(), allowance, "{source}");
+            assert_eq!(two.may_load_before_rc12(), allowance, "{source}");
+            assert_eq!(one.module_bindings, two.module_bindings, "{source}");
+            assert_eq!(one.snapshot(), two.snapshot(), "{source}");
+            // Only the save of the session under Caveat 2's says so: it reads
+            // the call of `min` or `max` as a choice.
+            assert!(!one.save_json().unwrap().contains("\"defaults\""));
+            assert!(two.save_json().unwrap().contains("\"defaults\":\"2\""));
+            if source == &before_1_2 {
+                for session in [&mut one, &mut two] {
+                    session.dispatch_json("m__tap", "{}").unwrap();
+                    let values =
+                        serde_json::to_value(session.snapshot()).unwrap()["values"].clone();
+                    assert_eq!(values["m__t"], serde_json::json!(1.0), "{source}");
+                }
+            }
+        }
+    }
 }

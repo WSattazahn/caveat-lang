@@ -284,7 +284,12 @@ test('each tool advertises the arguments the bridge takes, caveat_dispatch its m
     assert.throws(() => validateAuthoringArguments(tool.name, { source: SOURCE, moduleBinding: 'scoped' }), /has no field moduleBinding/);
   }
   const dispatch = MCP_TOOLS.find(tool => tool.name === 'caveat_dispatch').inputSchema;
-  assert.deepEqual(Object.keys(dispatch.properties), ['source', 'save', 'moduleBindings', 'events', 'brief', 'currentOnly']);
+  assert.deepEqual(Object.keys(dispatch.properties), ['source', 'save', 'moduleBindings', 'events', 'brief', 'currentOnly', 'undoList']);
+  const explainTool = MCP_TOOLS.find(tool => tool.name === 'caveat_explain').inputSchema;
+  assert.deepEqual(Object.keys(explainTool.properties), ['source', 'events', 'brief', 'currentOnly', 'undoList']);
+  for (const tool of MCP_TOOLS) {
+    assert.equal(Object.hasOwn(tool.inputSchema.properties, 'undoList'), ['caveat_explain', 'caveat_dispatch'].includes(tool.name), tool.name);
+  }
   assert.deepEqual(dispatch.properties.moduleBindings.enum, ['scoped', 'legacy-hold-capture']);
   assert.deepEqual(dispatch.required, ['source']);
   for (const name of ['caveat_explain', 'caveat_dependents', 'caveat_dispatch']) {
@@ -349,6 +354,9 @@ on decide commit go because enough using latest(values);`;
       [3, 'caveat_explain', { source: agentSource, currentOnly: true }],
       [4, 'caveat_dispatch', { source: agentSource, brief: false, currentOnly: true }],
       [5, 'caveat_dispatch', { source: agentSource, brief: true, currentOnly: 'yes' }],
+      [6, 'caveat_explain', { source: agentSource, undoList: 'yes' }],
+      [7, 'caveat_dispatch', { source: agentSource, undoList: 1 }],
+      [8, 'caveat_dependents', { source: agentSource, subject: 'ready', undoList: true }],
     ]) {
       guarded.send(call(reqId, toolName, badArgs));
       const res = (await guarded.wait(reqId)).result;
@@ -412,6 +420,74 @@ on ping set tick = tick + 1;
     const d3 = (await client.wait(6)).result.structuredContent;
     assert.deepEqual(d3.report.decisions[0].revisions.map(r => r.id), ['plan@2']);
     assert.equal(d3.report.decisions[0].total_revisions, 2);
+  } finally { assert.equal(await client.close(), 0); }
+});
+
+// The undo list over MCP (spec/caveat-untrusted-sources-0.1.md, section 3):
+// opt-in, whole whatever the explanation prunes, and of the restored ledger.
+test('MCP caveat_explain and caveat_dispatch return the undo list on request, unpruned', async () => {
+  const prog = `claim fit;
+caveat low_light consequence material;
+evidence inspection from "condition report";
+evidence mismatch from "possible case number mismatch";
+evidence audit from "archive confirms the case number";
+decisions display limit 2;
+event inspect; event question; event confirm; event reapprove;
+on inspect reveal inspection supports fit;
+on inspect qualify inspection with low_light;
+on inspect commit display because enough using qualified(1, inspection);
+on question reveal mismatch;
+on question withdraw inspection because mismatch;
+on question reopen display because mismatch;
+on confirm reveal audit;
+on confirm reinstate inspection because audit;
+on reapprove when reinstated(inspection)
+    commit display because enough using qualified(1, inspection);
+`;
+  const evs = ['inspect', 'question', 'confirm', 'reapprove'].map(event => ({ event }));
+  const withdrawal = { evidence: 'inspection', because: 'mismatch', sequence: 2, event: 'question' };
+  const cleared = { ...withdrawal, reinstated: { occurrence: 'inspection@2', because: 'audit', sequence: 3, event: 'confirm' } };
+  const client = connection();
+  try {
+    await client.initialize();
+    client.send(call(1, 'caveat_explain', { source: prog, events: evs }));
+    const plain = (await client.wait(1)).result.structuredContent;
+    assert.equal(Object.hasOwn(plain.report, 'undo_list'), false, 'absent unless asked for');
+    client.send(call(2, 'caveat_explain', { source: prog, events: evs, undoList: false }));
+    assert.equal(JSON.stringify((await client.wait(2)).result.structuredContent.report), JSON.stringify(plain.report));
+
+    client.send(call(3, 'caveat_explain', { source: prog, events: evs, undoList: true }));
+    const listed = (await client.wait(3)).result.structuredContent;
+    assert.equal(listed.exitCode, 0);
+    const { undo_list: undo, ...rest } = listed.report;
+    assert.equal(JSON.stringify(rest), JSON.stringify(plain.report), 'the explanation itself is unchanged');
+    assert.deepEqual(undo, { schema: 'caveat-undo/0.1', sequence: 4, withdrawals: [cleared],
+      decisions: [{ series: 'display', id: 'display@1', value: 1, status: 'superseded', withdrawn: [cleared] }] });
+
+    // A pruned explanation drops the superseded revision; the list keeps it.
+    client.send(call(4, 'caveat_explain', { source: prog, events: evs, brief: true, currentOnly: true, undoList: true }));
+    const pruned = (await client.wait(4)).result.structuredContent.report;
+    assert.deepEqual(pruned.decisions[0].revisions.map(r => r.id), ['display@2']);
+    assert.deepEqual(pruned.undo_list, undo);
+
+    // One ledger across calls: the list is of the restored state, not of this call's events.
+    client.send(call(5, 'caveat_dispatch', { source: prog, events: evs.slice(0, 2), undoList: true }));
+    const d1 = (await client.wait(5)).result.structuredContent.report;
+    assert.deepEqual(d1.undo_list.decisions, [{ series: 'display', id: 'display@1', value: 1, status: 'reopened', withdrawn: [withdrawal] }]);
+    client.send(call(6, 'caveat_dispatch', { source: prog, save: d1.save, events: [], brief: true, currentOnly: true, undoList: true }));
+    const d2 = (await client.wait(6)).result.structuredContent.report;
+    assert.equal(d2.restored, true);
+    assert.deepEqual(d2.undo_list, d1.undo_list);
+    client.send(call(7, 'caveat_dispatch', { source: prog, save: d1.save, events: evs.slice(2), undoList: true }));
+    assert.deepEqual((await client.wait(7)).result.structuredContent.report.undo_list, undo);
+    client.send(call(8, 'caveat_dispatch', { source: prog, save: d1.save, events: evs.slice(2) }));
+    assert.equal(Object.hasOwn((await client.wait(8)).result.structuredContent.report, 'undo_list'), false);
+
+    // A source that does not load has no state to list.
+    client.send(call(9, 'caveat_explain', { source: 'nonsense', undoList: true }));
+    const unloaded = (await client.wait(9)).result.structuredContent;
+    assert.equal(unloaded.exitCode, 2);
+    assert.equal(Object.hasOwn(unloaded.report, 'undo_list'), false);
   } finally { assert.equal(await client.close(), 0); }
 });
 

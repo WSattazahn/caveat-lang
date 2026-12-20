@@ -2,7 +2,7 @@
 // line-protocol server for `caveat run` (spec/caveat-runner-0.1.md).
 import type { BoxGrant } from './box.mjs';
 import type { ProtectedPaths, TaskBox } from './box-node.mjs';
-import type { DependentsReport, ExplainOptions, ExplainReport } from './explain.mjs';
+import type { DependentsReport, ExplainOptions, ExplainReport, UndoReport } from './explain.mjs';
 import type {
   ArchiveEntry,
   CaveatRuntime,
@@ -230,7 +230,8 @@ export interface RunServerResponse {
   sequence?: number;
   snapshot?: Snapshot;
   view?: View;
-  report?: ExplainReport | DependentsReport;
+  /** From `explain`, `dependents` or, from 1.10.0, `undoList`. */
+  report?: ExplainReport | DependentsReport | UndoReport;
   requests?: readonly AttentionRequest[];
   error?: { kind: string; message: string };
 }

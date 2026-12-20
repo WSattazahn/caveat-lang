@@ -55,6 +55,7 @@ are skipped.
 | `undrained` | | `undrained`: the number of pending archive items (records plus provenance nodes) |
 | `explain` | optional `archive`: array of archive item objects | `report`: the `caveat-explain/0.1` report of the session, listing the events sent since it opened or was restored |
 | `dependents` | `of`: evidence, a reading stream or a caveat; optional `archive`: array of archive item objects | `report`: the `caveat-dependents/0.1` report of what rests on it |
+| `undoList` (from 1.10.0) | | `report`: the `caveat-undo/0.1` report of the session ([Untrusted Sources 0.1](caveat-untrusted-sources-0.1.md), section 3): every held revision, current or past, whose grounds hold withdrawn evidence. Read-only. Before 1.10.0 the op is a request error. |
 | `save` | optional `compact: true` | `save`: the text of the session's save; with `compact: true`, its compact save ([Replay Save 0.1](caveat-replay-save-0.1.md)) |
 | `restore` | `save`: text from `save`; optional `moduleBindings`: `"scoped"` or `"legacy-hold-capture"` | `sequence`. The restored session replaces the current one. |
 | `close` | | none. The server then exits with status 0. |

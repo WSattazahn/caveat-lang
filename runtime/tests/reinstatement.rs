@@ -1177,3 +1177,55 @@ on advance commit d because enough using 1;
         }
     }
 }
+
+// Restore checks what the loaded program could have written, not what a
+// session did (spec/caveat-save-0.1.md, "Host trust boundary"). A
+// reinstatement whose guard never held restores live: its event reaches a
+// `reinstate` of that evidence for that reason, and a save carries no guard
+// values to say otherwise. The forged save here is one an unguarded copy of
+// the program really wrote, given the guarded program's identity fields.
+#[test]
+fn a_possible_reinstatement_restores_without_proof_its_guard_held() {
+    let body = r#"
+claim harm;
+evidence p14 from "P14 cohort";
+evidence finding from "the journal's finding";
+evidence audit from "the audit";
+evidence never_seen from "nothing reveals this";
+event read;
+event retract;
+event review;
+on read reveal p14 supports harm;
+on retract reveal finding;
+on retract withdraw p14 because finding;
+on review reveal audit;
+"#;
+    let guarded =
+        format!("{body}on review when observed(never_seen) reinstate p14 because audit;\n");
+    let unguarded = format!("{body}on review reinstate p14 because audit;\n");
+
+    // The guarded program never reinstates: nothing reveals `never_seen`.
+    let mut honest = ReactiveSession::from_source(&guarded).unwrap();
+    for event in ["read", "retract", "review"] {
+        dispatch(&mut honest, event);
+    }
+    assert!(honest.snapshot().reinstatements.is_empty());
+    let honest_save = serde_json::to_value(honest.save().unwrap()).unwrap();
+
+    let mut other = ReactiveSession::from_source(&unguarded).unwrap();
+    for event in ["read", "retract", "review"] {
+        dispatch(&mut other, event);
+    }
+    assert_eq!(other.snapshot().reinstatements.len(), 1);
+    let mut forged = serde_json::to_value(other.save().unwrap()).unwrap();
+    forged["source_id"] = honest_save["source_id"].clone();
+    forged["source_sha256"] = honest_save["source_sha256"].clone();
+
+    let mut restored = ReactiveSession::restore_json(&guarded, &forged.to_string())
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(restored.snapshot().reinstatements.len(), 1);
+    assert_eq!(restored.snapshot().reinstatements[0].because, "audit");
+    // The restored reinstatement is live: the session plays on from it.
+    dispatch(&mut restored, "read");
+    assert_save_restore_roundtrip(&guarded, &restored);
+}

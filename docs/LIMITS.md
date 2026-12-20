@@ -15,7 +15,10 @@ page; the numbers here are the record behind that summary.
   It carries no signature: an edited save can drop a caveat, change a reading
   or remove a decision and still restore. Restore refuses only what no source
   mechanism could have produced; it does not repair a save or prove its
-  history ([restore trust boundary](RESTORE_TRUST_BOUNDARY.md)). Keep saves
+  history ([restore trust boundary](RESTORE_TRUST_BOUNDARY.md)). Restore is a
+  capability check, not a provenance check: the reasons a program remembers
+  are true of the session that recorded them, and a save handed back is only
+  an account the program could have produced. Keep saves
   where only your application writes them, or sign them yourself. The same
   holds for the event list a `caveat serve --state` file keeps.
 - **It does not know who sent an event.** Your application decides who may

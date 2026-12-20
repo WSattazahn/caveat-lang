@@ -671,6 +671,12 @@ evidence that a save is genuine. The boundary below applies unchanged.
 
 ## Host trust boundary
 
+Restore is a capability check, not a provenance check. It asks whether the
+loaded program could have written the supplied save, and never whether a
+session did. The record a session keeps of why it decided is true of that
+session; a save handed back by a host is an account the program could have
+produced, not proof that it happened.
+
 A save is not signed. Restore checks the names, kinds, ranges and cross-record
 relationships listed above; it does not authenticate the historical inputs,
 guards or source effects that produced the supplied data. Acceptance means
@@ -697,6 +703,15 @@ A caveat's attention is checked the same way. With `on check examine stale
 cost 1;` and nothing spent, `"attention": {"stale": "examined"}` is refused;
 once the budget has spent 1 it is accepted, whether or not `check` ran, and
 `examined(stale)` then holds.
+
+The same holds for every later record. A reinstatement
+([Reinstatement 0.1](caveat-reinstatement-0.1.md)) is accepted when its event
+reaches a `reinstate` of that evidence for that reason, whether or not the
+rule's guard held, and a reopening an evidence trigger
+([Evidence Triggers 0.1](caveat-evidence-triggers-0.1.md)) made is accepted
+when its event could reveal matching evidence for the first time, whether or
+not that reveal was a first observation. A guard is the program's policy for
+what a session does; restore does not re-run it.
 
 Sparse state entries have a similar boundary. Deleting a changed state's
 entry can be accepted and restore that state from its source initializer,

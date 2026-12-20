@@ -649,6 +649,7 @@ Supported JSON request operations (stdio JSON lines or HTTP `POST /`):
 | `snapshot` | — | Returns `{ id, ok: true, snapshot }`. |
 | `explain` | — | Explains the current ledger from the store's event log and archive. |
 | `dependents` | `of` | Returns `runner.dependents(of, { archive })`. |
+| `undoList` (from 1.10.0) | — | Returns `{ id, ok: true, report }`, the `caveat-undo/0.1` report of the runner's session ([Untrusted Sources 0.1](caveat-untrusted-sources-0.1.md), section 3). Read-only. |
 | `needsAttention` | — | Returns `{ id, ok: true, requests }`. |
 | `idle` | — | Waits for `runner.idle()` and returns `{ id, ok: true, sequence }`. |
 | `close` | — | Closes the runner cleanly and exits `0`. |

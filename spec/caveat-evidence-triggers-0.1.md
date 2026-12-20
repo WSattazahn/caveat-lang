@@ -103,10 +103,13 @@ when some rule reveals evidence with a matching stance.
 ## Save
 
 Triggers come from the source, so saves hold nothing new. A reopening they
-cause is recorded like any other. Restoring accepts it because the event that
-made it reveals, directly or through a procedure, evidence with a matching
-stance on the claim, observed for the first time. An event that could not
-have triggered the reopening is still refused.
+cause is recorded like any other. Restoring accepts it when the event that
+made it could reveal, directly or through a procedure, evidence with a
+matching stance on the claim that a reveal could observe for the first time.
+An event that could not have triggered the reopening is refused. Like every
+restore check, this asks what the program could have done, not what the
+event did: a reopening restores though the reveal was not in fact a first
+observation ([host trust boundary](caveat-save-0.1.md#host-trust-boundary)).
 
 ## Not in this profile
 
