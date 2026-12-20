@@ -23,6 +23,17 @@ exact commit if a shallow checkout lacks it. It does not create a worktree,
 switch a branch, merge, or publish. Rust, Cargo, Git, tar and Node are required.
 The baseline directory is retained for inspection; its path is printed.
 
+Both sides run one driver: `runtime/examples/save_sweep.rs` and
+`outcome_sweep.rs` are copied into the rc.15 archive and built there as they
+are. The current checkout builds `save_sweep_caveat_1` and
+`outcome_sweep_caveat_1`, which include those same files whole and open every
+program under Caveat 1's defaults
+([Defaults 0.1](../../spec/caveat-defaults-0.1.md#asking-for-the-defaults)).
+rc.15 has no defaults to ask for, and a 1.x release opens every session under
+Caveat 1's, so there the twin prints what its file prints. From Caveat 2 on a
+fresh session reads some programs otherwise, and the comparison with rc.15
+stays what it was: a session that reads its program as rc.15 did.
+
 `sweep.mjs` records every delivered non-windowed `.cav` program, including
 skips for sequential or invalid examples, and every windowed fixture. The
 no-window comparison covers each dispatch outcome, saved text, and restored

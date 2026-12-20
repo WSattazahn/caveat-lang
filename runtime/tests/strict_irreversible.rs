@@ -50,6 +50,14 @@ fn session(source: &str) -> WebReactiveSession {
     WebReactiveSession::new(source).unwrap_or_else(|error| panic!("fixture failed: {error}"))
 }
 
+/// A session a host asks to read under Caveat 1's defaults, where a series
+/// reads its whole lineage only if it is declared `strict`. Under Caveat 2's
+/// every irreversible series does (spec/caveat-defaults-0.1.md).
+fn caveat_1(source: &str) -> WebReactiveSession {
+    WebReactiveSession::open_options(source, r#"{"defaults":1}"#)
+        .unwrap_or_else(|error| panic!("fixture failed: {error}"))
+}
+
 fn accept(game: &mut WebReactiveSession, event: &str) {
     let result = json(&game.dispatch_outcome(event, "{}").unwrap());
     assert_eq!(result["outcome"], "accepted", "{event}: {result}");
@@ -69,7 +77,7 @@ fn refuse(game: &mut WebReactiveSession, event: &str) -> String {
 #[test]
 fn without_strict_a_caveat_read_only_by_the_guard_is_not_checked() {
     // Foreclosure 0.1: the guard is not grounds and is not read.
-    let mut game = session(&refund(PLAIN, ""));
+    let mut game = caveat_1(&refund(PLAIN, ""));
     accept(&mut game, "read_email");
     accept(&mut game, "pay");
 }
@@ -113,7 +121,7 @@ fn a_low_caveat_in_the_guard_is_not_read() {
 
 #[test]
 fn strict_reads_the_caveats_of_a_permission_grant() {
-    let mut plain = session(&refund(PLAIN, ""));
+    let mut plain = caveat_1(&refund(PLAIN, ""));
     accept(&mut plain, "approve");
     accept(&mut plain, "pay_permitted");
 

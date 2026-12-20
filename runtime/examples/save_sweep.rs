@@ -13,8 +13,17 @@
 //! `evidence_order` (spec/caveat-view-0.2.md), are taken out of saves and
 //! snapshots before digesting, so the comparison with rc.15 covers everything
 //! else. The runtime's own tests check those fields.
+//!
+//! The departure gate (experiments/departure-gate/sweep.mjs) copies this file
+//! into rc.15's source and builds it there, so it names nothing rc.15 lacks.
+//! `save_sweep_caveat_1.rs` is this same sweep with every program opened
+//! under Caveat 1's defaults, which rc.15 has no way to ask for.
 use caveat_runtime::reactive::{ParameterDomain, ReactiveSession};
 use std::io::{self, BufRead};
+
+/// How the sweep opens a program fresh. `main` opens it as this build opens
+/// any session; `save_sweep_caveat_1` asks for Caveat 1's defaults.
+type Open = fn(&str) -> Result<ReactiveSession, String>;
 
 /// `text` without the fields added since rc.15, wherever they occur (a save,
 /// or an outcome's snapshot). They are removed as text, so every other byte is
@@ -104,8 +113,8 @@ fn payload(seed: &mut Seed, parameters: &[caveat_runtime::reactive::Parameter]) 
     format!("{{{}}}", fields.join(","))
 }
 
-fn sweep(path: &str, source: &str, runs: u64, events: usize) -> String {
-    let Ok(initial) = ReactiveSession::from_source(source) else {
+fn sweep(path: &str, source: &str, runs: u64, events: usize, open: Open) -> String {
+    let Ok(initial) = open(source) else {
         return format!("{path} skipped");
     };
     let signatures = initial.snapshot().events;
@@ -157,7 +166,8 @@ fn sweep(path: &str, source: &str, runs: u64, events: usize) -> String {
     )
 }
 
-fn main() {
+/// The whole example but for how a program is opened.
+pub fn run(open: Open) {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let runs = args
         .first()
@@ -174,8 +184,12 @@ fn main() {
             continue;
         }
         match std::fs::read_to_string(path) {
-            Ok(source) => println!("{}", sweep(path, &source, runs, events)),
+            Ok(source) => println!("{}", sweep(path, &source, runs, events, open)),
             Err(error) => println!("{path} unreadable {error}"),
         }
     }
+}
+
+fn main() {
+    run(ReactiveSession::from_source)
 }

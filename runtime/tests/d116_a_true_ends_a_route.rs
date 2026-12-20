@@ -10,7 +10,7 @@
 //! marked as 1.5.0's were written by the published 1.5.0 package (sha256
 //! 96d62570…, docs/releases/v1.5.0-npm-publication.json).
 use caveat_runtime::link::{self, BundlePart};
-use caveat_runtime::reactive::{ModuleBindings, ReactiveSession, RestoreOptions};
+use caveat_runtime::reactive::{Defaults, ModuleBindings, ReactiveSession, RestoreOptions};
 use serde_json::Value;
 
 const DECLARATION: &str = "work skips other routes;\n";
@@ -49,8 +49,11 @@ fn reports(members: usize, declared: bool, head: &str, guard: &str) -> String {
     source
 }
 
+/// Loaded under Caveat 1's defaults, where the declaration decides whether a
+/// copy routed elsewhere counts. Under Caveat 2's none counts, declared or
+/// not (spec/caveat-defaults-0.1.md; `tests/defaults.rs` reads both).
 fn load(source: &str, guard: &str, declared: bool) -> ReactiveSession {
-    ReactiveSession::from_source(source)
+    ReactiveSession::from_source_under(source, Defaults::Caveat1)
         .unwrap_or_else(|error| panic!("{guard} (declared {declared}): {error:?}"))
 }
 

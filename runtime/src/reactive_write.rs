@@ -2842,18 +2842,20 @@ bind h.few = latest(few) when has_sample(few);
     #[cfg(debug_assertions)]
     #[should_panic(expected = "is numbered in graph order")]
     fn a_restore_checks_the_relation_lists() {
-        let save = ReactiveSession::from_source_cached(TWO_STANCES)
+        // A save that names no defaults restores under Caveat 1's, so the
+        // program is loaded under those: a restore starts from the session
+        // this thread loaded last under the defaults it continues.
+        let save = ReactiveSession::from_source_cached_under(TWO_STANCES, Defaults::Caveat1)
             .unwrap()
             .save()
             .unwrap();
-        // A restore starts from the session this thread loaded last.
         LOADED.with_borrow_mut(|loaded| {
             let (.., session) = loaded
                 .iter_mut()
                 .find(|(source, bindings, defaults, _)| {
                     source == TWO_STANCES
                         && *bindings == ModuleBindings::Scoped
-                        && *defaults == Defaults::FRESH
+                        && *defaults == Defaults::Caveat1
                 })
                 .expect("the program loaded");
             misnumber(session);
