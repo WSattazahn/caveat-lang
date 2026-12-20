@@ -8,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { formatUndoList, undoList, UNDO_SCHEMA } from '../lib/explain.mjs';
+import { createServer } from '../lib/serve.mjs';
 import { real } from './helpers.mjs';
 
 const cli = fileURLToPath(new URL('../bin/caveat.mjs', import.meta.url));
@@ -192,4 +193,60 @@ test('each withdrawal names only its own reinstatement across a second round tri
     { id: 'display@1', on: ['inspection'] },
     { id: 'display@2', on: ['inspection@2'] },
   ]);
+});
+
+// Closing the loop: what the host did about a listed revision is that
+// revision's outcome (spec/caveat-outcomes-0.1.md), and the list carries it.
+test('a call-back recorded as the revision\'s outcome shows on the list, and a rule can wait for it', () => {
+  const source = `claim fit;
+evidence inspection from "condition report";
+evidence mismatch from "possible case number mismatch";
+evidence takedown from "registrar confirms the drawing is back in storage";
+decisions display limit 4;
+event inspect; event question; event taken_down; event again;
+on inspect reveal inspection supports fit;
+on inspect commit display because enough using qualified(1, inspection);
+on question reveal mismatch;
+on question withdraw inspection because mismatch;
+on question reopen display because mismatch;
+on taken_down reveal takedown;
+on taken_down resolve revision(display, 1) = 0 because takedown;
+on again when not resolved(revision(display, 1)) reject "Take the drawing down first.";
+on again commit display because enough using qualified(0, mismatch);
+`;
+  const session = real.open(source);
+  try {
+    for (const name of ['inspect', 'question']) assert.equal(session.dispatch(name, {}).outcome, 'accepted', name);
+    assert.equal(undoList(session.snapshot()).decisions[0].outcome, undefined);
+    const early = session.dispatch('again', {});
+    assert.deepEqual([early.outcome, early.origin, early.code], ['rejected', 'policy', 'reject']);
+    for (const name of ['taken_down', 'again']) assert.equal(session.dispatch(name, {}).outcome, 'accepted', name);
+    const report = undoList(session.snapshot());
+    assert.deepEqual(report.decisions.map(({ id, status }) => ({ id, status })), [{ id: 'display@1', status: 'superseded' }]);
+    const { value, because, sequence, event } = report.decisions[0].outcome;
+    assert.deepEqual({ value, because, sequence, event }, { value: 0, because: ['takedown'], sequence: 3, event: 'taken_down' });
+    assert.match(formatUndoList(report), /Superseded\n {2}display@1 = 1 {2}outcome 0 at #3\n {4}rests on inspection withdrawn at #2/);
+  } finally { session.close(); }
+});
+
+// caveat serve: a host in another language asks for the list by op.
+test('serve answers undoList with the list of its session and changes nothing', () => {
+  const server = createServer({ runtime: real, source: museum, program: 'display.cav' });
+  const send = request => server.handle(JSON.stringify(request));
+  try {
+    assert.deepEqual(send({ id: 1, op: 'undoList' }),
+      { response: { id: 1, ok: true, report: { schema: UNDO_SCHEMA, sequence: 0, withdrawals: [], decisions: [] } }, exit: null, changed: false });
+    for (const event of ['inspect', 'question', 'confirm', 'reapprove']) {
+      assert.equal(send({ op: 'dispatch', event }).response.outcome, 'accepted', event);
+    }
+    const before = send({ op: 'save' }).response.save;
+    const { response, exit, changed } = send({ id: 'u', op: 'undoList' });
+    assert.deepEqual([response.id, response.ok, exit, changed], ['u', true, null, false]);
+    assert.deepEqual(response.report, undoList(send({ op: 'snapshot' }).response.snapshot));
+    assert.deepEqual(response.report.decisions.map(({ id, status }) => ({ id, status })), [{ id: 'display@1', status: 'superseded' }]);
+    assert.deepEqual(response.report.withdrawals[0].reinstated, cleared);
+    assert.equal(send({ op: 'save' }).response.save, before);
+    const extra = send({ id: 2, op: 'undoList', archive: [] }).response;
+    assert.deepEqual([extra.ok, extra.error.kind, extra.error.message], [false, 'request', 'undoList has no field archive']);
+  } finally { server.close(); }
 });

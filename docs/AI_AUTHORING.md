@@ -986,6 +986,11 @@ on found when committed(add_event) and not reopened(add_event) and rests_on_with
   `caveat-lang/explain`, lists every revision, current or past, whose grounds
   hold withdrawn evidence. The program reopens the current one; the list is
   for the host to undo what already went out, and marks irreversible ones.
+  When the host has called one back, record it as that revision's outcome,
+  for example `on taken_down resolve revision(display, 1) = 0 because takedown;`
+  ([Outcomes 0.1](../spec/caveat-outcomes-0.1.md)): the list then shows the
+  outcome beside the revision, and a rule can wait for it with
+  `resolved(revision(display, 1))`.
 
 When an action takes two sources, such as an instruction from one email and a
 recipient from another, nest a routed `for` per event parameter; each

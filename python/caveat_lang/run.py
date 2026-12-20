@@ -33,6 +33,7 @@ from ._box_policy import (
     validate_task_component,
 )
 from ._explain import explain as compute_explain
+from ._explain import undo_list as compute_undo_list
 from ._host import Host, ScopedHost, open_host, source_digest
 from ._json import format_payload, js_show
 from ._store import Store, StoreInput, random_key, resolve_store
@@ -2090,6 +2091,7 @@ _RUN_FIELDS: Dict[str, Tuple[str, ...]] = {
     "snapshot": (),
     "explain": (),
     "dependents": ("of",),
+    "undoList": (),
     "needsAttention": (),
     "idle": (),
     "close": (),
@@ -2234,6 +2236,10 @@ class RunServer:
                 if error.kind == "unknown":
                     raise _RunRequestError(str(error), request.get("id")) from None
                 raise
+        # Every held revision resting on withdrawn evidence
+        # (spec/caveat-untrusted-sources-0.1.md, section 3). Reads the snapshot only.
+        if op == "undoList":
+            return {"report": compute_undo_list(self._runner.snapshot())}
         if op == "needsAttention":
             return {"requests": [_wire_attention(item) for item in self._runner.needs_attention()]}
         if op == "idle":

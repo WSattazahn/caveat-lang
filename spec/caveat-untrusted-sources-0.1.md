@@ -216,6 +216,15 @@ It exits 0 when the events are accepted, whether or not anything is listed.
 The text lists the entries in force first, then the reopened, then the
 superseded.
 
+What the host then did about a listed revision is an outcome of that revision,
+recorded as [Outcomes 0.1](caveat-outcomes-0.1.md) records any other:
+`resolve revision(SERIES, K) = VALUE because EVIDENCE`, citing the evidence
+that the action was called back, with a value the program gives its meaning
+(0 for called back, say). The entry stays listed, because its grounds still
+hold the withdrawn evidence, and now carries that `outcome`; a rule can wait
+for it with `resolved(revision(SERIES, K))`. This is Outcomes 0.1 as it
+stands, so a revision holds one outcome.
+
 The list is a reading of the snapshot. It reopens nothing, changes no status
 and does not judge whether a withdrawal was right. An empty list means no held
 revision's grounds hold withdrawn evidence; it does not authenticate the
@@ -298,8 +307,12 @@ record refused it.
 - Spending a permission grant, or any reason other than a retained caveat's.
 - Unspending a reason, or undoing a withdrawal.
 - Withdrawing readings by value, or the readings sampled after the effect.
-- The undo list in `caveat serve` or the MCP tools, and in the views. A host
-  that holds a snapshot calls `undoList`.
+- The undo list in the views. A host that holds a snapshot calls `undoList`.
+  From 1.10.0 a host without the library asks for it: the `undoList` request
+  of `caveat serve` ([Serve 0.1](caveat-serve-0.1.md)) and of `caveat run`
+  ([Runner 0.1](caveat-runner-0.1.md)), and `undoList: true` on the MCP tools
+  `caveat_explain` and `caveat_dispatch`, which adds the report as
+  `undo_list`. Each returns the report of section 3 and changes nothing.
 - Revisions whose lineage, not grounds, holds withdrawn evidence, and revisions
   whose permission grant is withdrawn. Lineage is not what a decision rests on
   (Withdrawal 0.1); a withdrawn grant refuses later commits (Permission 0.1).
@@ -350,4 +363,10 @@ package and on this branch, with the same results.
 - 2026-12-19: from 1.10.0 the undo list names the reinstatement of a
   withdrawn occurrence (section 3). 1.9.0 listed a revision resting on
   reinstated evidence exactly as one resting on evidence still withdrawn.
+  Test: `kit/test/undo-list.test.mjs`.
+- 2026-12-19: from 1.10.0 the undo list is a request of `caveat serve` and
+  `caveat run` and an option of the MCP tools (it was "not in this
+  profile"). The report is unchanged.
+- 2026-12-19: section 3 says how a call-back is recorded (an outcome of the
+  revision, as Outcomes 0.1 has allowed since 1.3.0). No behavior changes.
   Test: `kit/test/undo-list.test.mjs`.
