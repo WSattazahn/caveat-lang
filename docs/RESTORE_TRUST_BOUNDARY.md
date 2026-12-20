@@ -1,5 +1,15 @@
 # Restore acceptance and host trust
 
+**The rule in one line: restore is a capability check, not a provenance
+check.** It refuses a save that the loaded program could not have written,
+and accepts one it could have, without asking whether a session did. Every
+check below applies that rule to one part of a save; guards are never
+re-run, because a save does not carry their historical values. The reasons a
+session records are true of that session. A save a host hands back is an
+account the program permits, not proof of what happened, so a host that
+needs that proof keeps the save text intact where only it writes, or signs
+it ([save contract](../spec/caveat-save-0.1.md#host-trust-boundary)).
+
 The 1.5.0 [module-binding correction](../spec/caveat-save-0.1.md#module-binding-interpretation)
 adds an optional interpretation marker and restore choice. A source digest
 identifies bytes, not which historical linker interpreted them. The choice
