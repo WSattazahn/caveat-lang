@@ -1,6 +1,6 @@
 # Related work
 
-Caveat builds on ideas that predate it. This note places it beside fourteen
+Caveat builds on ideas that predate it. This note places it beside fifteen
 of them. It is not a benchmark and not a ranking. These systems solve different
 problems and are not interchangeable products. Caveat claims none of the ideas
 below as its own invention.
@@ -16,7 +16,8 @@ in its own documented behavior. Each comparison is marked:
 
 Sources were read on 2026-10-10, those for the W3C PROV and agent decision
 record entries on 2026-10-12, and those for the TMS, Hyperon and Watson
-entries and the four entries from bitemporal databases onward on 2026-10-25.
+entries and the four entries from bitemporal databases onward on 2026-10-25,
+and Rattle's on 2026-12-19.
 Caveat's behavior is summarized in
 [What is checked, and how](VERIFICATION.md).
 
@@ -319,6 +320,30 @@ deleting it.
   library. From that summary, Graphiti does not record decisions or mark
   what was derived from an invalidated edge. Do not repeat this as a
   finding.
+
+## Verified programs (Rattle, 2026)
+
+Anthropic, [Rattle](https://github.com/anthropics/rattle), released on
+2026-12-17 as an unmaintained research preview under Apache-2.0. Rattle is a
+Rust-like language whose functions carry `requires` and `ensures` contracts,
+written in its proof assistant, AnTT. The compiler turns each contract into a
+proof obligation, and its verified backends carry the proof down to an x86-64
+Linux executable. Its README argues that formal verification matters more
+when language models write most code, and it ships two Agent Skills for
+writing Rattle.
+
+- **[checked]** Rattle proves that a program meets its stated contract for
+  every input. Caveat proves nothing about a program's behavior against a
+  specification. It records what each decision rested on and keeps that
+  record as the evidence changes ([What is checked, and how](VERIFICATION.md)).
+- **[checked]** Both leave the statement to the reader. Rattle's threat model
+  asks readers to review contracts and specifications, since a contract can
+  say less than it appears to. Caveat checks that a citation was recorded,
+  not that it was the right reason ([Precise claims](VERIFICATION.md#precise-claims)).
+- **[unverified]** The two could meet: a decision could cite a verified
+  result as evidence and be reopened if that result's assumptions fail, as
+  the [Lean bridge example](../examples/lean-bridge/README.md) does with Lean
+  theorems. We have not tried this with Rattle.
 
 ## What this note does not claim
 

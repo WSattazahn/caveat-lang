@@ -276,6 +276,36 @@ npm run test:rescue
 
 Run `npm run build` before the Node and Playwright suites (`npm run test:kit`, `npm run test:kit-package`, `npm run test:beacon`, `npm run test:rescue`, `npm run test:slime-glow`, `npm run test:trail-rescue`, `npm run test:launch`). See [developing the kit](docs/KIT_DEVELOPMENT.md) and [what is checked, and how](docs/VERIFICATION.md) for the full test matrix.
 
+## Open questions
+
+Problems Caveat has not solved. Each is a reason to read a record with care,
+and a place where help is welcome.
+
+- **Who said so, and is it true?** Caveat records the evidence and events a
+  host supplies. It does not check that evidence is true, who sent an event,
+  or that a saved history happened. Can a record carry proof of who supplied
+  each piece of evidence, without making Caveat a signing service?
+- **Does a record help a reviewer?** The case for Caveat is that a reviewer
+  catches a bad decision sooner when its reasons are in a checkable record.
+  That has not yet been shown on real decisions.
+- **Can people read the record?** `explain` prints what each decision rests
+  on, but the rules behind it are code. How should a record read for someone
+  who will never read the program?
+- **Records that read differently than they seem.** A few 1.x defaults record
+  more or less than a reader expects, such as `min` resting on every value it
+  compared ([threat model](docs/THREAT_MODEL.md#in-short)). The
+  [2.0 list](docs/2.0-CANDIDATES.md) collects them; each needs a release that
+  may change what old programs record.
+- **Long histories.** Windows retire old records, but some reason chains keep
+  growing, and in some programs each event costs more as the record holds
+  more names ([Limits](docs/LIMITS.md)). What should a record that runs for
+  years keep?
+- **Many writers.** A record has one writer at a time. How should several
+  agents, in several processes, share one record and still agree on its order?
+- **Verified results as evidence.** A decision can rest on a Lean theorem today
+  ([Lean bridge](examples/lean-bridge/README.md)). What should it record when
+  a verified program's own assumptions turn out wrong?
+
 ## Release history
 
 All 1.x releases honor the [compatibility commitment](docs/COMPATIBILITY.md): 1.x minors only add, and earlier 1.x saves continue restoring. Full verification receipts and checksums live in [`docs/releases/`](docs/releases/).
