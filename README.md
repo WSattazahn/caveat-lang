@@ -12,9 +12,9 @@ If you know these fields: Caveat addresses a problem shared by truth maintenance
 
 [Limits](docs/LIMITS.md) states up front what Caveat does **not** do (verify that evidence is true, sign saves, or authenticate who sent an event) and what it costs.
 
-> **Published release `caveat-lang@1.9.0`** · [1.x compatibility commitment](docs/COMPATIBILITY.md)
-> If a review clears a withdrawn observation, your program can reinstate it and record why. The original withdrawal and each decision's grounds stay on record.
-> [1.9.0 release record](docs/releases/v1.9.0.md) · [npm receipt](docs/releases/v1.9.0-npm-publication.json) · [PyPI receipt](docs/releases/v1.9.0-pypi-publication.json) · [What Caveat is for (one page)](https://wsattazahn.github.io/caveat-lang/about.html)
+> **Published release `caveat-lang@1.10.0`** · [1.x compatibility commitment](docs/COMPATIBILITY.md)
+> Announces what [Caveat 2.0 will change](docs/UPGRADING_TO_2.0.md) and adds `caveat check --caveat-2` to find the lines it reads differently. `caveat explain --trusted` lists the evidence each decision in force took on trust.
+> [1.10.0 release record](docs/releases/v1.10.0.md) · [npm receipt](docs/releases/v1.10.0-npm-publication.json) · [PyPI receipt](docs/releases/v1.10.0-pypi-publication.json) · [What Caveat is for (one page)](https://wsattazahn.github.io/caveat-lang/about.html)
 
 ## When Caveat is useful
 
@@ -36,7 +36,7 @@ In an empty directory with Node 20 or later (no Rust installation needed):
 
 ```sh
 npm init -y
-npm install caveat-lang@1.9.0
+npm install caveat-lang@1.10.0
 ```
 
 From Python 3.9 or later, `pip install caveat-lang` installs the same runtime at the same version ([Python guide](python/README.md)).
@@ -205,25 +205,25 @@ The package includes a local MCP server, `caveat-lang mcp`, that gives an agent 
   "mcpServers": {
     "caveat-language": {
       "command": "npx",
-      "args": ["-y", "caveat-lang@1.9.0", "mcp"]
+      "args": ["-y", "caveat-lang@1.10.0", "mcp"]
     }
   }
 }
 ```
 
-The [distribution record](docs/releases/v1.9.0-distribution.json) tracks the MCP Registry listing separately from the npm package. To use the hosted service, connect to `https://caveat-mcp.waltersattazahn.workers.dev/mcp`. The [1.9.0 hosted check](docs/releases/v1.9.0-mcp-hosted.json) verified all seven tools, including reinstatement and full history recovery from a brief response. See the [hosted limits and privacy terms](hosted-mcp/README.md). The Worker deploys independently of npm. Check the server version during initialization if your program requires a particular runtime.
+The [distribution record](docs/releases/v1.10.0-distribution.json) tracks the MCP Registry listing separately from the npm package. To use the hosted service, connect to `https://caveat-mcp.waltersattazahn.workers.dev/mcp`. The [1.9.0 hosted check](docs/releases/v1.9.0-mcp-hosted.json) verified all seven tools, including reinstatement and full history recovery from a brief response. See the [hosted limits and privacy terms](hosted-mcp/README.md). The Worker deploys independently of npm. Check the server version during initialization if your program requires a particular runtime.
 
 | Tool | Inputs | Result |
 | --- | --- | --- |
 | `caveat_validate` | source | Whether the program loads and what it declares |
-| `caveat_check` | source, optional strict | Authoring diagnostics and suppressed warnings |
-| `caveat_test` | source, scenarios | Scenario results, invariant checks, and check warnings |
-| `caveat_explain` | source, optional events, brief, currentOnly | Decisions, their exact grounds, caveats, and history |
-| `caveat_dependents` | source, subject, optional events | What depends on the named evidence, stream, or caveat |
-| `caveat_dispatch` (from 1.5.0) | source, optional save, moduleBindings, events, brief, currentOnly | The explanation after the events and the compact save to pass back next time |
-| `caveat_find` (from 1.5.0) | source, records, query | Past decisions matching every word, with their grounds and whether they still stand |
+| `caveat_check` | source, optional strict, caveat2 | Authoring diagnostics and suppressed warnings |
+| `caveat_test` | source, scenarios, optional defaults | Scenario results, invariant checks, and check warnings |
+| `caveat_explain` | source, optional events, brief, currentOnly, undoList, defaults | Decisions, their exact grounds, caveats, and history |
+| `caveat_dependents` | source, subject, optional events, defaults | What depends on the named evidence, stream, or caveat |
+| `caveat_dispatch` (from 1.5.0) | source, optional save, moduleBindings, events, brief, currentOnly, undoList, defaults | The explanation after the events and the compact save to pass back next time |
+| `caveat_find` (from 1.5.0) | source, records, query, optional defaults | Past decisions matching every word, with their grounds and whether they still stand |
 
-From 1.9.0, `brief: true` requests a shorter explanation. Add `currentOnly: true` to focus on current revisions and the evidence they use.
+From 1.9.0, `brief: true` requests a shorter explanation. Add `currentOnly: true` to focus on current revisions and the evidence they use. From 1.10.0, `undoList: true` adds the decisions that went out on evidence withdrawn later, and `caveat2: true` flags the lines Caveat 2.0 reads differently.
 
 Every tool works on inline source text and supplied events. The server has no file, network, or persistent-session tools, and runs each call in a fresh subprocess with a 10-second limit. It speaks MCP `2026-07-28` and `2025-11-25`. [MCP setup and limits](kit/docs/MCP.md) covers the protocol, result format, limits, and host configs. A tool's report does not authorize an external action or authenticate its evidence.
 
@@ -310,6 +310,7 @@ and a place where help is welcome.
 
 All 1.x releases honor the [compatibility commitment](docs/COMPATIBILITY.md): 1.x minors only add, and earlier 1.x saves continue restoring. Full verification receipts and checksums live in [`docs/releases/`](docs/releases/).
 
+- **1.10.0** ([release record](docs/releases/v1.10.0.md)) announces the four defaults [Caveat 2.0 will change](docs/UPGRADING_TO_2.0.md) and adds the ways to prepare (`caveat check --caveat-2`, `--defaults 1`), `caveat explain --trusted`, the undo list through MCP, `caveat serve` and `caveat run`, and `min`, `clamp` and program functions in a `resolve` value.
 - **1.9.0** ([release record](docs/releases/v1.9.0.md)) adds [Reinstatement 0.1](spec/caveat-reinstatement-0.1.md), shorter explanations in the npm CLI and MCP tools, and offline replay of recorded boxed tasks with `verify-try` in Node and Python.
 - **1.8.0** ([release record](docs/releases/v1.8.0.md)) adds [Evidence Triggers 0.1](spec/caveat-evidence-triggers-0.1.md), optional event logging for `caveat serve`, optional input records for boxed tasks and a [task runner example](kit/examples/task-runner/README.md).
 - **1.7.0** ([release record](docs/releases/v1.7.0.md)): adds the task runner (`caveat-lang/run`, `caveat run`, `caveat_lang.run`, `python -m caveat_lang run`), which runs caller-supplied tasks for waiting decision requests with retries, idempotency keys, `lookup` and handoff to a person; boxed WebAssembly tasks (`caveat-lang/box`, `caveat run --component`, `create_wasmtime_box`) that run untrusted task code with only the files, clock, randomness and web origins they are granted; and **Decision Series Windows 0.1** (`decisions NAME window N`), so a decision series keeps taking revisions while old ones retire and depart. Includes the review fixes D117–D138.

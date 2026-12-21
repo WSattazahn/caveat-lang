@@ -4,7 +4,7 @@ caveat-lang's decisions about caveat-lang, kept in Caveat. `project.cav` is
 the program, `events.jsonl` the record of what happened in the order it
 happened, `project.scenarios.json` the tests of what the ledger must say,
 and `replay-check.mjs` the check that the record still replays.
-The 1.9.0 runtime replayed all 754 events through the 1.9.0 release.
+The 1.10.0 runtime replayed all 793 events through the 1.10.0 release.
 Run `npm run test:ledger` to check the current record on your build.
 
 This exists because the language's claim is that a decision should carry
@@ -79,7 +79,7 @@ The withdrawn inference reads the same way:
 | claims | `divergences_were_runtime`, `fix_complete`, `patch_safe`, `minor_safe`, `runtime_correct`, `approved_by_owner`, `plugin_listable` | what evidence bears on |
 | caveats | `inferred_not_traced`, `changes_saves`, `uncovered_windows`, `latent_since_1_0_0`, `fix_regressed`, `notes_name_old_runtime`, `chosen_by_team` | what a reader must see next to a piece of evidence |
 | evidence | the all-nine inference, the D012 repro, the 1.0.0 bisect, fuzz reruns (a stream of divergence counts), CI runs (renewable), release trees (renewable), main runs at a minor release (renewable), findings (a stream of D-numbers), named findings decisions rest on, the randomized checks, the reports decisions rest on, OpenAI's plugin review, owner approvals (a stream of item codes) | sources, each declared with where it comes from |
-| decisions | `merge_259`, `release` (value: the version), `scope_1_0_2`, `record_fix`, `gaps_1_1`, `latest_gap_1_1`, `next_1_2`, `openai_listing`, `minor_release` (value: the minor, 110 for 1.1.0), `restore_size` (value: the option chosen for restore's 16 MiB limit) | series: each may be reopened and revised, never overwritten |
+| decisions | `merge_259`, `release` (value: the version), `scope_1_0_2`, `record_fix`, `gaps_1_1`, `latest_gap_1_1`, `next_1_2`, `openai_listing`, `minor_release` (value: the minor, 110 for 1.1.0, 11000 for 1.10.0), `restore_size` (value: the option chosen for restore's 16 MiB limit) | series: each may be reopened and revised, never overwritten |
 | events | one per thing that happens: `rerun`, `ci_run`, `approve`, `merge`, `cherry_pick`, `ship`, `main_run`, `ship_minor`, `find`, `release_build_shows`, `review`, the `report_*` reports and `decide_*` cards, `plugin_review`, `publish_plugin` | what gets appended to the record |
 
 A decision is refused until its grounds exist and the owner has approved
@@ -90,7 +90,7 @@ version; a second `ship` while the current release stands is refused until
 to have passed and an approval for the version; it leaves the 1.0.x line
 alone. The next minor reopens the one standing, citing that approval, and a
 minor that has already shipped is refused. An approval is a reading in `approvals` whose
-value is the item code: a PR number, a version (101, 102, 103, 110, 120), or a card option
+value is the item code: a PR number, a version (101, 102, 103, 110, 120, and from 1.10.0 five digits, 11000), or a card option
 (1021/1022 for 1.0.2's scope, 41–42 for the record fix's order, 1101–1103 for
 the two forms' place in 1.1, 1111–1113 for `carries(latest(STREAM), C)` in 1.1, 1201–1204 for what follows 1.1,
 1301–1303 for what to explore after 1.2 (study first, 1303), 1311–1313 for its follow-up (the authoring card, 1311),
@@ -168,7 +168,7 @@ of the ledger is to find them on the project's own decisions.
   session should also [retain its archive](../kit/docs/HISTORY.md).
   If upgrading from the old fixed limit, replay the log from the start.
   Saves are tied to the exact program source.
-- **Other limits.** After #603, `ci` holds 283 of 1,024 runs and `findings`
+- **Other limits.** After #621, `ci` holds 301 of 1,024 runs and `findings`
   holds 100 of 256 readings. These still use fixed limits. An event past a
   limit is refused with `limit/renewal_limit` or `limit/history_limit`.
   Neither limit counts approvals. The replay check validates one snapshot at
@@ -184,8 +184,12 @@ of the ledger is to find them on the project's own decisions.
   series name says minor because no patch had shipped from main when it was
   written. `minor_release`, `main_tree` and `branch_tree` were raised from 8
   to 64 after 1.6.0 filled `minor_release` at 8 of 8 (still in 1.0 syntax,
-  with total declared history capacity 632 of 1,024); after 1.9.0 they hold
-  11, 10 and 1 of 64.
+  with total declared history capacity 632 of 1,024); after 1.10.0 they hold
+  12, 11 and 1 of 64.
+- **From 1.10.0 a version code has five digits.** One digit each for the
+  minor and the patch ended at 199, and 200 would read as 2.0.0. 1.10.0 is
+  11000, 1.10.1 is 11001 and 1.11.0 is 11100; 1.9.0 stays 190. `ship_minor`
+  and `ship_patch` refuse a code between the two forms.
 - **A 1.0 sample needs a stance.** `sample approvals = item` must say what
   claim it bears on; `approved_by_owner` exists for that alone.
 

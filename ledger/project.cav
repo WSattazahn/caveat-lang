@@ -64,7 +64,7 @@ decisions gaps_1_1 limit 4;     # value: 1 both forms in 1.1, 2 neither, 3 readi
 decisions latest_gap_1_1 limit 4;  # value: 1 add, then a fresh-author check; 2 add only; 3 the docs warning only
 decisions next_1_2 limit 4;     # value: 1 both halves, 2 language only, 3 speed only, 4 stop the checks
 decisions openai_listing limit 4;  # value: the plugin version published (111 is 1.1.1)
-decisions minor_release limit 64; # value: the 1.x release that stands, from main or its line's release branch (110, ..., 151, 160)
+decisions minor_release limit 64; # value: the 1.x release that stands, from main or its line's release branch (110, ..., 151, 160, 11000)
 decisions restore_size limit 4;  # value: 1 remove the limit, 2 keep it and refuse events that would take a save past it, 3 raise it, 4 keep a default and let hosts raise it
 
 # Bases the decisions read. A late caveat on their evidence reaches these
@@ -109,9 +109,9 @@ event decide_next option min 1 max 4;
 event plugin_review approved min 0 max 1;  # OpenAI's verdict on a submitted plugin version
 event publish_plugin version min 100 max 199;  # the owner publishes that version
 event main_run green min 0 max 1;           # the Runtime run on main at a minor's merge
-event ship_minor version min 110 max 199;   # a 1.x mainline release (110 is 1.1.0, 141 is 1.4.1)
+event ship_minor version min 110 max 19999; # a 1.x mainline release (110 is 1.1.0, 141 is 1.4.1; from 1.10.0 five digits, 11000 is 1.10.0)
 event branch_run green min 0 max 1;         # the Runtime run on a release/MAJOR.MINOR.x branch at a patch's merge
-event ship_patch version min 111 max 199;   # a 1.x patch cut from its line's release branch (151 is 1.5.1)
+event ship_patch version min 111 max 19999; # a 1.x patch cut from its line's release branch (151 is 1.5.1, 11001 is 1.10.1)
 event report_restore_size;                  # restore refused saves longer than 16 MiB that sessions write
 event decide_restore_size option min 1 max 4;
 
@@ -162,6 +162,7 @@ on main_run when green == 1 reveal main_tree supports minor_safe;
 on main_run when green == 0 reveal main_tree opposes minor_safe;
 on main_run set main_green = green;
 
+on ship_minor when version > 199 and version < 11000 reject "from 1.10.0 a version is five digits: 11000 is 1.10.0";
 on ship_minor when not observed(main_tree) reject "no main run to ship from";
 on ship_minor when main_green == 0 reject "main's last Runtime run did not pass";
 on ship_minor when committed(minor_release) and version <= latest(minor_release) reject "that minor has already shipped";
@@ -177,6 +178,7 @@ on branch_run when green == 1 reveal branch_tree supports patch_safe;
 on branch_run when green == 0 reveal branch_tree opposes patch_safe;
 on branch_run set branch_green = green;
 
+on ship_patch when version > 199 and version < 11000 reject "from 1.10.0 a version is five digits: 11000 is 1.10.0";
 on ship_patch when not observed(branch_tree) reject "no release branch run to ship from";
 on ship_patch when branch_green == 0 reject "the release branch's last Runtime run did not pass";
 on ship_patch when committed(minor_release) and version <= latest(minor_release) reject "that release has already shipped";
@@ -274,6 +276,7 @@ bind ledger.release_basis_doubted = if(has_caveat(release_basis, uncovered_windo
 bind ledger.release_basis_regressed = if(has_caveat(release_basis, fix_regressed), 1, 0);
 bind ledger.minor_release = "none yet";
 bind ledger.minor_release = "1." + number_text(floor((latest(minor_release) - 100) / 10)) + "." + number_text(wrap(latest(minor_release), 10)) + " stands" when committed(minor_release) and not reopened(minor_release);
+bind ledger.minor_release = "1." + number_text(floor((latest(minor_release) - 10000) / 100)) + "." + number_text(wrap(latest(minor_release), 100)) + " stands" when committed(minor_release) and not reopened(minor_release) and latest(minor_release) >= 11000;
 bind ledger.merge_259 = "not merged";
 bind ledger.merge_259 = "merged on a rerun of " + number_text(latest(merge_259)) + " divergences" when committed(merge_259);
 bind ledger.last_rerun = latest(reruns) when has_sample(reruns);
