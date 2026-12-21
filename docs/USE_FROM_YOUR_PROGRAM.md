@@ -251,7 +251,7 @@ glue ([MCP setup and limits](../kit/docs/MCP.md)):
   `node /path/to/node_modules/caveat-lang/bin/caveat.mjs mcp`), speaking MCP
   `2026-07-28` and `2025-11-25`.
 - **Hosted Streamable HTTP:** `https://caveat-mcp.waltersattazahn.workers.dev/mcp`
-  ([source and limits](../hosted-mcp/README.md), [1.9.0 live check](releases/v1.9.0-mcp-hosted.json)).
+  ([source and limits](../hosted-mcp/README.md), [1.10.0 live check](releases/v1.10.0-mcp-hosted.json)).
 
 The seven tools are:
 
