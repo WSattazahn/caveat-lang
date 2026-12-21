@@ -172,7 +172,8 @@ ModuleBindings = Literal["scoped", "legacy-hold-capture"]
 # (spec/caveat-defaults-0.1.md).
 Defaults = Literal[1, 2]
 # The defaults a session opened without ``defaults`` has in this release: 1 in
-# every 1.x release. They are also the latest ``open`` opens a session under.
+# every 1.x release, 2 from 2.0.0-rc.1. They are also the latest ``open`` opens
+# a session under.
 DEFAULTS: Defaults = 2 if NativeSession.fresh_defaults() == 2 else 1
 # The first line of a module bundle (spec/caveat-0.5-draft.md).
 _BUNDLE_MARKER = "#caveat-bundle 1"

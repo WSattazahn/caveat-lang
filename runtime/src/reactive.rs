@@ -2819,7 +2819,7 @@ impl Defaults {
     /// release, and the newest a restore continues: a save that names later
     /// ones is refused, since this release does not promise to read a
     /// program as they do.
-    pub const FRESH: Self = Self::Caveat1;
+    pub const FRESH: Self = Self::Caveat2;
 
     /// The number a host names these defaults by (`OpenOptions`): 1 for
     /// Caveat 1's, 2 for Caveat 2's.
