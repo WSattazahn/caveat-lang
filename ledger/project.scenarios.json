@@ -373,6 +373,31 @@
         { "send": "ship_patch", "payload": { "version": 151 }, "rejected": "that release has already shipped" },
         { "send": "ship_patch", "payload": { "version": 150 }, "rejected": "that release has already shipped" }
       ]
+    },
+    {
+      "id": "L12",
+      "title": "From 1.10.0 a version is five digits: 1.10.0 is 11000 and supersedes 1.9.0, and a code between the two forms is refused",
+      "steps": [
+        { "send": "main_run", "payload": { "green": 1 } },
+        { "send": "approve", "payload": { "item": 190 } },
+        { "send": "ship_minor", "payload": { "version": 190 } },
+        { "expect": { "/bindings/ledger/minor_release": "1.9.0 stands" } },
+        { "send": "approve", "payload": { "item": 200 } },
+        { "send": "ship_minor", "payload": { "version": 200 }, "rejected": "from 1.10.0 a version is five digits: 11000 is 1.10.0" },
+        { "send": "ship_patch", "payload": { "version": 10999 }, "rejected": "from 1.10.0 a version is five digits: 11000 is 1.10.0" },
+        { "send": "ship_minor", "payload": { "version": 11000 }, "rejected": { "origin": "policy", "code": "not_permitted" } },
+        { "send": "approve", "payload": { "item": 11000 } },
+        { "send": "ship_minor", "payload": { "version": 11000 } },
+        { "expect": { "/bindings/ledger/minor_release": "1.10.0 stands" } },
+        { "send": "ship_minor", "payload": { "version": 191 }, "rejected": "that minor has already shipped" },
+        { "send": "branch_run", "payload": { "green": 1 } },
+        { "send": "approve", "payload": { "item": 11012 } },
+        { "send": "ship_patch", "payload": { "version": 11012 } },
+        { "expect": { "/bindings/ledger/minor_release": "1.10.12 stands" } },
+        { "send": "approve", "payload": { "item": 11100 } },
+        { "send": "ship_minor", "payload": { "version": 11100 } },
+        { "expect": { "/bindings/ledger/minor_release": "1.11.0 stands" } }
+      ]
     }
   ]
 }

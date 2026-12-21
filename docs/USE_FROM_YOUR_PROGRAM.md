@@ -247,7 +247,7 @@ Regenerate the file whenever the `.cav` program changes.
 Use MCP when an AI agent or IDE tool host needs Caveat without custom host
 glue ([MCP setup and limits](../kit/docs/MCP.md)):
 
-- **Local stdio:** `npx -y caveat-lang@1.9.0 mcp` (or
+- **Local stdio:** `npx -y caveat-lang@1.10.0 mcp` (or
   `node /path/to/node_modules/caveat-lang/bin/caveat.mjs mcp`), speaking MCP
   `2026-07-28` and `2025-11-25`.
 - **Hosted Streamable HTTP:** `https://caveat-mcp.waltersattazahn.workers.dev/mcp`
@@ -292,7 +292,7 @@ for an external side effect ([Threat model](THREAT_MODEL.md)).
 Check which version you have installed (`caveat-lang --version` or
 `python -c "from importlib.metadata import version; print(version('caveat-lang'))"`)
 against the [compatibility commitment](COMPATIBILITY.md) and the latest
-release record ([1.9.0](releases/v1.9.0.md)):
+release record ([1.10.0](releases/v1.10.0.md)):
 
 - **1.5.1** ships the npm CLI, JS/TS session and starter libraries, `caveat
   serve` (stdio and `--state`), `caveat types` (TypeScript), all seven MCP
@@ -313,6 +313,9 @@ release record ([1.9.0](releases/v1.9.0.md)):
 - **1.9.0** adds [reinstatement](../spec/caveat-reinstatement-0.1.md),
   `caveat explain --json --brief` in Node, compact MCP reports and offline
   replay of recorded boxed tasks with `verify-try` in Node and Python.
+- **1.10.0** adds `caveat check --caveat-2` and the `defaults` option
+  ([upgrading to 2.0](UPGRADING_TO_2.0.md)), `explain --trusted`, and the undo
+  list through MCP, `caveat serve` and `caveat run`.
 
 ## Further reading
 
