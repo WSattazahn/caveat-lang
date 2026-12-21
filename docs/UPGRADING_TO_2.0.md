@@ -1,9 +1,10 @@
 # Upgrading to Caveat 2.0
 
-**Status:** written ahead of the release. Caveat 2.0 is not out, and no date
-is set. This page describes it as [Defaults 0.1](../spec/caveat-defaults-0.1.md),
-a draft, plans it. Everything under "Today" works in 1.10.0. If the plan
-changes, a 1.x release's notes and this page say so before 2.0 ships.
+**Status:** 2.0.0-rc.1, the first release candidate for Caveat 2.0, makes
+these changes, as [Defaults 0.1](../spec/caveat-defaults-0.1.md) states them.
+2.0.0 is not out, and no date is set. Everything under "Before you upgrade"
+works in 1.10.0 as it does in 2.0, so it can be done first. If anything
+changes before 2.0.0, a release candidate's notes and this page say so.
 
 Caveat 2.0 changes four defaults: what a program or a host gets where it does
 not say otherwise. Each has been in 1.x since 1.4.0 to 1.6.0 as something to
@@ -18,8 +19,9 @@ changes nothing else that [1.x promises](COMPATIBILITY.md).
    2.0 exactly as 1.x read its program.
 3. **Lists of events you send again.** If you keep the events a session
    accepted and replay them (`caveat explain`, `caveat replay`, your own
-   code), add `--defaults 1` or `defaults: 1` now. It changes nothing today,
-   and under 2.0 it keeps those lists read the way they were accepted.
+   code), add `--defaults 1` or `defaults: 1` before you upgrade. It changes
+   nothing in 1.10.0, and under 2.0 it keeps those lists read the way they
+   were accepted.
 4. **JavaScript hosts.** If your code writes into the view that
    `dispatchView` returns, pass `{ reuse: false }`.
 
@@ -45,17 +47,17 @@ kit's alone: the Python package has no such option and does not change.
   reading it was opened with, through every save and restore, under any
   later release. Nothing converts it.
 - **Every opt-in still loads.** A program with `work skips other routes;`,
-  `irreversible strict`, `lowest` or `highest` means under 2.0 what it means
-  today.
+  `irreversible strict`, `lowest` or `highest` means under 2.0 what it meant
+  in 1.x.
 - **No value changes.** A `min` or a `max` returns the same number. `if`,
   `clamp`, a function of your own around `min` or `max`, and a fold with
-  `min` or `max` as its reducer rest on what they rest on today.
+  `min` or `max` as its reducer rest on what they rested on in 1.x.
 - **Refusal codes.** None is new, renamed or removed.
 - **Formats.** Views, snapshots, explanations and reports keep their
   schemas. A save gains one optional field, described under
   ["Going back"](#going-back).
 
-## Today: find what 2.0 reads differently
+## Before you upgrade: find what 2.0 reads differently
 
 ```sh
 npx --no-install caveat check --caveat-2 program.cav
@@ -75,7 +77,7 @@ to write. [Check 0.1](../spec/caveat-check-0.1.md#c014-caveat-2-routed-work-c015
 has the rules and an example.
 
 The warnings are the runtime's own answer: the check loads the program the
-way 2.0 will, and reports what that load found. So **a program that gets none
+way 2.0 does, and reports what that load found. So **a program that gets none
 of the three gives the same outcomes, views and saves under 2.0, byte for
 byte.**
 
@@ -94,7 +96,7 @@ makes it a gate for a build. Through MCP, pass `caveat2: true` to
 `caveat_check`. The check reads a single-file program, not a module bundle:
 read a bundle's modules against the three rows by hand.
 
-## Today: answer each warning
+## Before you upgrade: answer each warning
 
 For each warning there are three answers in the source, and one in the host.
 Take the first that fits.
@@ -134,7 +136,7 @@ restore after it. If a program has sessions that must go on, either leave it
 as it is, since those sessions keep the 1.x reading anyway, or move them to
 the edited program with `carrySave`.
 
-## Today: sessions you already have
+## Before you upgrade: sessions you already have
 
 **Saves, state files and stores need nothing.** `runtime.restore`,
 `caveat serve --state`, `caveat run`, `openHost` and Python's `restore`,
@@ -156,7 +158,8 @@ rest on other grounds. So say which reading the list belongs to. `1` is the
 | The MCP tools | `defaults: 1` among the arguments of `caveat_test`, `caveat_explain`, `caveat_dependents` and `caveat_find`, and of the `caveat_dispatch` call that starts a ledger (the one with no `save`) |
 
 In 1.10.0 this asks for what is already so, and asking for `2` is refused, so
-you can write it today and leave it there through the upgrade.
+you can write it before you upgrade and leave it there. In 2.0 `1` opens the
+session 1.10.0 opens, and `2` asks for what is already so.
 `session.defaults` is the number to keep beside a list of events: it is `1`
 for every session in 1.x.
 
@@ -176,7 +179,7 @@ Three cases are easy to miss:
   `caveat_dispatch` needs nothing: it goes on from the save each call
   returns, under the reading it began with.
 
-## Today: the view in a JavaScript host
+## Before you upgrade: the view in a JavaScript host
 
 Under 2.0 `session.dispatchView(event, payload)` returns the reused view.
 Its JSON text is the same, byte for byte. What differs is the object: it is
@@ -187,10 +190,11 @@ with it.
 - A host that only reads the view needs nothing, and gets faster.
 - A host that writes into the view, or relies on each view being a separate
   copy, passes `{ reuse: false }`. Every release from 1.5.0 on accepts that
-  and returns what `dispatchView` returns today. In TypeScript the option
-  compiles from 1.10.0, whose declarations are the first to name it.
+  and returns a new object each time, as `dispatchView` did in 1.x. In
+  TypeScript the option compiles from 1.10.0, whose declarations are the
+  first to name it.
 - A call that names `fields` is unchanged.
-- In TypeScript the default return type becomes read-only, so code that
+- In TypeScript the default return type is read-only from 2.0, so code that
   assigns into the view stops compiling until it passes `{ reuse: false }`.
 
 `dispatch`, `view`, `snapshot`, `whatIf` and `dispatchViewDelta` are

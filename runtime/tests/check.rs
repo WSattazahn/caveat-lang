@@ -3175,7 +3175,7 @@ const READINGS: &str = "evidence ea from \"a\";\nevidence eb from \"b\";\nreadin
 #[test]
 fn c016_is_reported_where_a_call_of_min_or_max_is_written() {
     // Each program with the first words of the statements that write a call.
-    let written: [(&str, &[&str]); 14] = [
+    let written: [(&str, &[&str]); 15] = [
         ("on put set v = min(latest(a), latest(b));\n", &["on put set v"]),
         ("on put set v = max(latest(a), latest(b));\n", &["on put set v"]),
         (
@@ -3226,6 +3226,11 @@ fn c016_is_reported_where_a_call_of_min_or_max_is_written() {
         (
             "define smaller = min(latest(a), latest(b));\nstate w = 0;\non put set w = max(smaller, 0);\non put set v = smaller;\n",
             &["define smaller", "on put set w"],
+        ),
+        // D139 (#617): a resolve value is expanded as any other expression.
+        (
+            "decisions rating limit 2;\non put commit rating because enough using latest(a);\non put resolve rating = min(latest(a), latest(b)) because latest(a);\n",
+            &["on put resolve"],
         ),
     ];
     for (rest, statements) in written {

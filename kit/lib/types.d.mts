@@ -85,8 +85,8 @@ export interface TypedSession<T extends ProgramTypes> {
     <K extends EventName<T>>(...args: DispatchArgs<T, K, { reuse: true }>): DispatchViewOutcome<DeepReadonly<TypedView<T>>>;
     <K extends EventName<T>>(...args: DispatchArgs<T, K, { reuse: false }>): TypedDispatchViewOutcome<T>;
     <K extends EventName<T>>(...args: DispatchArgs<T, K, { reuse: boolean }>): DispatchViewOutcome<DeepReadonly<TypedView<T>>>;
-    <K extends EventName<T>>(...args: DispatchArgs<T, K>): TypedDispatchViewOutcome<T>;
-    <K extends DefaultEvent<T>>(...args: DefaultDispatchArgs<T, K>): TypedDispatchViewOutcome<T>;
+    <K extends EventName<T>>(...args: DispatchArgs<T, K>): DispatchViewOutcome<DeepReadonly<TypedView<T>>>;
+    <K extends DefaultEvent<T>>(...args: DefaultDispatchArgs<T, K>): DispatchViewOutcome<DeepReadonly<TypedView<T>>>;
   };
   snapshotText: () => string;
   snapshot: () => Snapshot;

@@ -152,14 +152,14 @@ function validOutcome(outcome, accepted = 'snapshot') {
   return false;
 }
 
-// dispatchView's reuse option: true, or false when it is absent. Checked
-// before the runtime is called.
+// dispatchView's reuse option: true or false, or null when the call names
+// none. Checked before the runtime is called.
 function reuseOption(options) {
-  if (options === undefined || options === null) return false;
+  if (options === undefined || options === null) return null;
   const { reuse } = options;
-  if (reuse === undefined || reuse === false) return false;
-  if (reuse !== true) throw new TypeError('reuse must be true or false');
-  return true;
+  if (reuse === undefined) return null;
+  if (reuse !== true && reuse !== false) throw new TypeError('reuse must be true or false');
+  return reuse;
 }
 
 // The View 0.1 patch (spec/caveat-view-patch-0.1.md) applied to the view the
@@ -1144,12 +1144,22 @@ export class CaveatSession {
   // sequence and last_event. The runtime builds no other field. An unknown or
   // repeated name throws TypeError, and a runtime build without selection
   // throws CaveatError("load"); either leaves the session untouched.
+  //
+  // From Caveat 2.0 a call that names neither reuse nor fields gets the view
+  // of { reuse: true }, and { reuse: false } asks for a new object each time,
+  // as every 1.x release gave such a call (docs/UPGRADING_TO_2.0.md). A
+  // runtime build that cannot give the reused view (one older than 1.5.0)
+  // gives such a call the whole view frozen, so the view it returns is
+  // read-only whichever build answers; an explicit { reuse: true } still
+  // throws CaveatError("load") there.
   dispatchView(event, payload = {}, options = {}) {
     this.#usable();
     const fields = viewFields(options);
     const agent = agentOption(options);
-    if (reuseOption(options)) {
-      if (fields !== null) throw new TypeError('reuse and fields cannot be combined');
+    const reuse = reuseOption(options);
+    if (reuse === true && fields !== null) throw new TypeError('reuse and fields cannot be combined');
+    const readOnly = reuse ?? fields === null;
+    if (reuse === true || (readOnly && this.#givesReusedView(agent))) {
       return this.#dispatchReusedView(event, payload, agent);
     }
     if (agent !== null && fields === null && typeof this.#inner.dispatch_view_outcome_as !== 'function') throw predatesAgents('dispatch_view_outcome_as');
@@ -1183,7 +1193,17 @@ export class CaveatSession {
       error.received = outcome;
       throw this.#fail(error);
     }
+    if (readOnly && outcome.outcome === 'accepted') deepFreezeNew(outcome.view);
     return outcome;
+  }
+
+  // Whether this runtime build can give the reused view to a call sent as
+  // agent (null for none): the binary patch, or the JSON patch before it.
+  #givesReusedView(agent) {
+    const inner = this.#inner;
+    return agent === null
+      ? typeof inner.dispatch_view_patch_binary_outcome === 'function' || typeof inner.dispatch_view_patch_outcome === 'function'
+      : typeof inner.dispatch_view_patch_binary_outcome_as === 'function' || typeof inner.dispatch_view_patch_outcome_as === 'function';
   }
 
   // dispatchView(event, payload, { reuse: true }): the same view, read-only,

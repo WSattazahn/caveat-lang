@@ -145,6 +145,14 @@ export async function host(runtime: CaveatRuntime, source: string, directory: st
     separate.view.bindings.gauge satisfies object | undefined;
   }
   typedSession.dispatchView('read', { celsius: 17 }, { reuse: false, fields: ['bindings'] });
+  // From 2.0 a call that names neither reuse nor fields gets the reused view.
+  const unnamed = typedSession.dispatchView('read', { celsius: 17 });
+  if (unnamed.outcome === 'accepted') {
+    unnamed.view.sequence satisfies number;
+    unnamed.view.bindings.gauge satisfies object | undefined;
+    // @ts-expect-error the view a call without reuse gets is read-only
+    unnamed.view.sequence = 0;
+  }
   // Chosen by a value, the view is read as the read-only one.
   const either = typedSession.dispatchView('read', { celsius: 17 }, { reuse: source.length > 0 });
   if (either.outcome === 'accepted') {
@@ -281,6 +289,9 @@ export function namedSenders(session: SenderSession, event: 'request' | 'approve
   }
   const separate = session.dispatchView('request', { order: 'O-1' }, { agent: 'support', reuse: false });
   if (separate.outcome === 'accepted') separate.view.sequence = 0;
+  const unnamed = session.dispatchView('request', { order: 'O-1' }, { agent: 'support' });
+  // @ts-expect-error the view a call without reuse gets is read-only
+  if (unnamed.outcome === 'accepted') unnamed.view.sequence = 0;
 
   // @ts-expect-error manager may approve but may not report a refund
   session.dispatch('refunded', { receipt: 'R-1' }, { agent: 'manager' });
@@ -429,6 +440,13 @@ export function namedViews(runtime: CaveatRuntime, source: string): void {
       // @ts-expect-error reused views are readonly
       reused.view.sequence = 0;
     }
+    // From 2.0 a call that names neither reuse nor fields gets the reused view.
+    const plain = session.dispatchView('decide', {}, { agent: 'main' });
+    if (plain.outcome === 'accepted') {
+      plain.view.sequence satisfies number;
+      // @ts-expect-error the view a call without reuse gets is read-only
+      plain.view.sequence = 0;
+    }
     const either = session.dispatchView('decide', {}, { reuse: source.length > 0 });
     // @ts-expect-error chosen by a value, it may be the reused view
     if (either.outcome === 'accepted') either.view.sequence = 0;
@@ -450,6 +468,9 @@ export function namedViews(runtime: CaveatRuntime, source: string): void {
       // @ts-expect-error reused views are readonly
       reused.view.sequence = 0;
     }
+    const plain = scope.dispatchView('decide');
+    // @ts-expect-error a scope's call without reuse gets its session's reused view
+    if (plain.outcome === 'accepted') plain.view.sequence = 0;
     const either = scope.dispatchView('decide', {}, { reuse: source.length > 0 });
     // @ts-expect-error chosen by a value, it may be the reused view
     if (either.outcome === 'accepted') either.view.sequence = 0;

@@ -85,11 +85,15 @@ event are those of `dispatch_view_outcome`.
 
 `session.dispatchView(event, payload, { reuse: true })` in the developer kit
 returns the same view, read-only, built from a patch of what the event
-changed, with every part it left alone the same object as before. See
+changed, with every part it left alone the same object as before. From
+Caveat 2.0 a call that names neither `reuse` nor `fields` returns it too. See
 [View Patch 0.1](caveat-view-patch-0.1.md).
 
 ## Changes
 
+- 2026-12-21: from 2.0.0-rc.1 the reused view is what a `dispatchView` call
+  that names neither `reuse` nor `fields` returns. The view's content is
+  unchanged.
 - 2026-10-31: the reused view, built from the [view patch](caveat-view-patch-0.1.md).
   The full view and every other call are unchanged.
 

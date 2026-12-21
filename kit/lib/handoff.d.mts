@@ -47,7 +47,8 @@ export declare class ScopedSession {
   readonly accepted: AcceptedEvent[];
   /** Options may repeat the scope's own agent, never name another: that throws `TypeError`. */
   dispatch(event: string, payload?: object, options?: DispatchOptions): DispatchOutcome;
-  dispatchView(event: string, payload?: object, options?: DispatchOptions): DispatchViewOutcome;
+  /** As the session's: from 2.0 the reused, read-only view. */
+  dispatchView(event: string, payload?: object, options?: DispatchOptions): DispatchViewOutcome<DeepReadonly<View>>;
   dispatchView(event: string, payload: object, options: DispatchOptions & { fields: readonly ViewField[]; reuse?: false }): DispatchViewOutcome<ViewSelection>;
   /** The session's own `reuse`: `true` for the reused, read-only view, `false` for a new object each time. */
   dispatchView(event: string, payload: object, options: DispatchOptions & { reuse: true }): DispatchViewOutcome<DeepReadonly<View>>;

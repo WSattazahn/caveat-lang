@@ -70,8 +70,10 @@ that a release up to 1.4.1 wrote of a bundle whose modules use `hold` or
 
 From 1.10.0, `caveat.open(source, defaults=1)` names the defaults the session
 reads its program under: `1` for Caveat 1's, as every 1.x release reads a
-program, or `2` for Caveat 2's, drafted for Caveat 2.0. In 1.x the first asks
-for what is already so, and the second raises `LoadError`. It is for a host
+program, or `2` for Caveat 2's, as Caveat 2.0 reads it from 2.0.0-rc.1. In
+1.x the first asks for what is already so, and the second raises `LoadError`;
+from 2.0.0-rc.1 the first opens the session a 1.x release opens, and the
+second asks for what is already so. It is for a host
 that keeps a record of events, not saves: with `defaults=1` it can go on
 sending a record that a 1.x release accepted to a session that reads it the
 same way under a later release. `caveat.DEFAULTS` is this release's own

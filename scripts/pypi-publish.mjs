@@ -62,7 +62,10 @@ export const normalizeName = name => String(name).toLowerCase().replace(/[-_.]+/
 // --- The version rule -------------------------------------------------------
 // The Python package carries the npm package's version, because both carry the
 // same runtime and are held to the same bytes (docs/design/general-layer.md,
-// "What step 1 adds"). Every version field in python/ equals kit/package.json.
+// "What step 1 adds"). Every version field in python/ equals kit/package.json,
+// spelled as PyPI and Cargo each spell it: a release candidate X.Y.Z-rc.N is
+// X.Y.ZrcN in pyproject.toml and __init__.py (PEP 440), and X.Y.Z-rc.N in
+// Cargo.toml and Cargo.lock (SemVer), as in kit/package.json.
 export const VERSION_FILES = {
   pyproject: 'python/pyproject.toml',
   crate: 'python/Cargo.toml',
@@ -89,15 +92,26 @@ export function readVersions(texts) {
   return versions;
 }
 
+const RELEASE_VERSION = /^(\d+\.\d+\.\d+)(?:-rc\.(\d+))?$/;
+const PEP_440_FILES = new Set(['pyproject', 'module']);
+
+// The version PyPI lists for an npm version: X.Y.Z as it is, X.Y.Z-rc.N as
+// X.Y.ZrcN.
+export function pypiVersion(version) {
+  const match = RELEASE_VERSION.exec(version ?? '');
+  assert.ok(match, `kit/package.json's version ${version} is neither a release version nor a release candidate (X.Y.Z-rc.N); the Python package's version rule has no spelling for it.`);
+  return match[2] === undefined ? match[1] : `${match[1]}rc${match[2]}`;
+}
+
 // A post-release (1.5.1.post1) would change no code and be built from a branch
 // off the release's tag; the release gate accepts no such branch yet, so the
-// rule accepts no suffix. A prerelease would need its PEP 440 spelling.
+// rule accepts no suffix but a release candidate's. Returns the npm version.
 export function checkVersionRule(versions) {
   const { kit, ...python } = versions;
-  assert.match(kit ?? '', /^\d+\.\d+\.\d+$/,
-    `kit/package.json's version ${kit} is not a release version; the Python package's version rule has no spelling for it yet.`);
+  const pypi = pypiVersion(kit);
   for (const [key, value] of Object.entries(python)) {
-    assert.equal(value, kit, `${VERSION_FILES[key]} says ${value}, but the Python package carries the npm package's version, ${kit} (kit/package.json).`);
+    const spelled = PEP_440_FILES.has(key) ? pypi : kit;
+    assert.equal(value, spelled, `${VERSION_FILES[key]} says ${value}, but the Python package carries the npm package's version, ${kit} (kit/package.json)${spelled === kit ? '' : `, which it spells ${spelled}`}.`);
   }
   return kit;
 }
@@ -112,10 +126,12 @@ export async function repositoryVersions(root = ROOT) {
 // The workflow runs from the release tag, so GITHUB_SHA is the revision PyPI's
 // attestations name. vVERSION-pypi publishes a version npm already published
 // from vVERSION, whose shipped code it must have. A dry run, which uploads
-// nothing, may also run from the head of main or a release branch.
-export function parsePypiInputs({ tag, dryRun, ref, revision, version }) {
+// nothing, may also run from the head of main or a release branch. version is
+// the version PyPI lists; release, the npm version the release tag names, is
+// spelled otherwise for a release candidate (pypiVersion).
+export function parsePypiInputs({ tag, dryRun, ref, revision, version, release = version }) {
   assert.match(revision ?? '', SHA, 'The workflow revision must be a complete Git SHA.');
-  const releaseTag = `v${version}`;
+  const releaseTag = `v${release}`;
   if (!tag) {
     assert.ok(dryRun, `A publish runs from its release tag, such as ${releaseTag}; name it.`);
     const branch = /^refs\/heads\/(.+)$/.exec(ref ?? '')?.[1];
@@ -616,9 +632,10 @@ function option(args, name) {
 
 async function main() {
   const [command, directory, ...rest] = process.argv.slice(2);
-  const version = checkVersionRule(await repositoryVersions());
+  const release = checkVersionRule(await repositoryVersions());
+  const version = pypiVersion(release);
   const inputs = parsePypiInputs({ tag: process.env.PYPI_TAG || null, dryRun: process.env.PYPI_DRY_RUN === 'true',
-    ref: process.env.GITHUB_REF, revision: process.env.GITHUB_SHA, version });
+    ref: process.env.GITHUB_REF, revision: process.env.GITHUB_SHA, version, release });
   const repository = process.env.GITHUB_REPOSITORY;
   if (command === 'inputs') {
     await output({ version, release_tag: inputs.releaseTag, same_code: inputs.sameCode, dry_run: inputs.dryRun });
