@@ -11,9 +11,9 @@
 // the view it holds goes stale and the next patch must start from nothing.
 //
 // The other side says { reuse: false } and does not leave it out: a call
-// that names no reuse returns that view in a 1.x release and the reused one
-// under Caveat 2.0 (docs/2.0-CANDIDATES.md, item 4), where leaving it out
-// would compare the reused view with itself.
+// that names no reuse returned that view in every 1.x release and returns the
+// reused one from Caveat 2.0 (docs/2.0-CANDIDATES.md, item 4), so leaving it
+// out would compare the reused view with itself.
 //
 // DISPATCH_VIEW_EVENTS sets the random events per program (default 120) and
 // DISPATCH_VIEW_SEED the seed (default 20260929).
@@ -23,7 +23,7 @@ import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { CaveatError, createRuntime } from '../lib/session.mjs';
-import { Real, real, repo, thermostat } from './helpers.mjs';
+import { Real, faulty, real, repo, thermostat } from './helpers.mjs';
 import { loadStreams } from './workload-streams.mjs';
 
 const EVENTS = Number(process.env.DISPATCH_VIEW_EVENTS ?? 120);
@@ -257,24 +257,56 @@ test('reuse: false with fields gives the selection, and a call may change from o
   } finally { session.close(); twin.close(); }
 });
 
-// The one check here that is of this release and not of a view: Caveat 2.0
-// turns it around (docs/2.0-CANDIDATES.md, item 4), and then a call that
-// names neither reuse nor fields gets the reused view.
-test('this release gives a dispatchView call that names no reuse the view of reuse: false', () => {
+// The one check here that is of this release and not of a view: from Caveat
+// 2.0 a call that names neither reuse nor fields gets the reused view, where
+// every 1.x release gave it the view of reuse: false (docs/2.0-CANDIDATES.md,
+// item 4).
+test('this release gives a dispatchView call that names neither reuse nor fields the reused view', () => {
   const session = real.open(thermostat);
+  const twin = real.open(thermostat);
   try {
-    const views = [
-      session.dispatchView('read', { value: 20 }),
-      session.dispatchView('read', { value: 20 }, {}),
-      session.dispatchView('read', { value: 20 }, { reuse: undefined }),
-    ].map(outcome => outcome.view);
-    for (const view of views) {
-      assert.ok(parts(view).every(part => !Object.isFrozen(part)));
-      view.bindings.extra = 1;
+    let last = null;
+    let lastTwin = null;
+    for (const [value, options] of [[20, undefined], [21, {}], [21, { reuse: undefined }], [25, undefined]]) {
+      const at = `read ${value}, asked with ${JSON.stringify(options) ?? 'no options'}`;
+      const outcome = options === undefined ? session.dispatchView('read', { value }) : session.dispatchView('read', { value }, options);
+      const reused = twin.dispatchView('read', { value }, { reuse: true });
+      assert.equal(JSON.stringify(outcome), JSON.stringify(reused), at);
+      assert.ok(parts(outcome.view).every(part => Object.isFrozen(part)), `${at}: every part is read-only`);
+      assert.throws(() => { outcome.view.bindings.extra = 1; }, TypeError, at);
+      if (last !== null) {
+        for (const key of Object.keys(outcome.view)) {
+          assert.equal(outcome.view[key] === last[key], reused.view[key] === lastTwin[key], `${at}: ${key} is shared as with reuse: true`);
+        }
+      }
+      last = outcome.view;
+      lastTwin = reused.view;
     }
-    assert.notEqual(views[1].relations, views[0].relations, 'no part is shared');
-    assert.notEqual(views[2].bindings, views[1].bindings, 'no part is shared');
-  } finally { session.close(); }
+  } finally { session.close(); twin.close(); }
+});
+
+// A runtime build older than 1.5.0 has no reused view. There a call that
+// names no reuse gets the whole view, frozen, so the view such a call returns
+// is read-only whichever build answers; { reuse: true } throws as it always
+// has, and { reuse: false } is the host's to write to.
+test('on a runtime build with no view patch, a call that names no reuse gets the whole view read-only', () => {
+  const { runtime } = faulty();
+  const session = runtime.open(thermostat);
+  const twin = real.open(thermostat);
+  try {
+    const first = session.dispatchView('read', { value: 20 });
+    assert.equal(JSON.stringify(first), JSON.stringify(twin.dispatchView('read', { value: 20 }, { reuse: false })));
+    assert.ok(parts(first.view).every(part => Object.isFrozen(part)), 'every part is read-only');
+    assert.throws(() => { first.view.bindings.extra = 1; }, TypeError);
+    const second = session.dispatchView('read', { value: 21 }, {});
+    assert.ok(parts(second.view).every(part => Object.isFrozen(part) && !parts(first.view).includes(part)), 'read-only, and a new object');
+    assert.throws(() => session.dispatchView('read', { value: 22 }, { reuse: true }),
+      error => error instanceof CaveatError && error.kind === 'load' && /predates dispatchView reuse/.test(error.message));
+    const writable = session.dispatchView('read', { value: 22 }, { reuse: false });
+    assert.ok(parts(writable.view).every(part => !Object.isFrozen(part)), 'reuse: false is the host\'s to write to');
+    const refused = session.dispatchView('missing', {});
+    assert.equal(refused.outcome, 'rejected');
+  } finally { session.close(); twin.close(); }
 });
 
 test('malformed or truncated binary view patches are fatal and never return accepted', () => {

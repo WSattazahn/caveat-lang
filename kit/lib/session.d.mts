@@ -59,7 +59,7 @@ export interface DispatchAccepted {
   snapshot: Snapshot;
 }
 
-/** A value no part of which can be written: what `dispatchView` returns with `reuse`. */
+/** A value no part of which can be written: the view `dispatchView` returns unless a call asks for `reuse: false` or `fields`. */
 export type DeepReadonly<T> = T extends (infer E)[]
   ? readonly DeepReadonly<E>[]
   : T extends object
@@ -186,12 +186,17 @@ export declare class CaveatSession {
   /**
    * The same outcome, read-only, with every part the event left alone the
    * same object as in the view the last such call returned. The JSON text is
-   * the same as without `reuse`. Cannot be combined with `fields`. See
+   * the same as with `{ reuse: false }`. Cannot be combined with `fields`. See
    * spec/caveat-view-patch-0.1.md.
    */
   dispatchView(event: string, payload: object, options: DispatchOptions & { reuse: true }): DispatchViewOutcome<DeepReadonly<View>>;
-  /** The same transaction as `dispatch`, with the view in place of the snapshot. */
-  dispatchView(event: string, payload?: object, options?: DispatchOptions): DispatchViewOutcome;
+  /**
+   * The same transaction as `dispatch`, with the view in place of the
+   * snapshot. From 2.0 it is the view of `{ reuse: true }`, read-only
+   * (docs/UPGRADING_TO_2.0.md). A runtime build older than 1.5.0, which has
+   * no reused view, gives the whole view frozen instead.
+   */
+  dispatchView(event: string, payload?: object, options?: DispatchOptions): DispatchViewOutcome<DeepReadonly<View>>;
   /**
    * The same, with only the named view fields (plus `schema`, `sequence` and
    * `last_event`), each exactly as `view()` has it. The runtime builds no
@@ -200,8 +205,8 @@ export declare class CaveatSession {
   dispatchView(event: string, payload: object, options: DispatchOptions & { fields: readonly ViewField[]; reuse?: false }): DispatchViewOutcome<ViewSelection>;
   /**
    * The view as a new object each time, which the host may write to: what
-   * `dispatchView` returns in every 1.x release where a call names no
-   * `reuse`. Under Caveat 2.0 such a call returns the reused view, and
+   * `dispatchView` returned in every 1.x release where a call named no
+   * `reuse`. From 2.0 such a call returns the reused view, and
    * `{ reuse: false }` goes on returning this one
    * (docs/UPGRADING_TO_2.0.md). Accepted since 1.5.0, and by these
    * declarations from 1.10.0.
