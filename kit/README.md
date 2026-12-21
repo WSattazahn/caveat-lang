@@ -484,10 +484,12 @@ explains the ambiguity and the corresponding `serve` option.
 
 From 1.10.0, `runtime.open(source, { defaults: 1 })` names the defaults the
 session reads its program under: `1` for Caveat 1's, as every 1.x release
-reads a program, or `2` for Caveat 2's, drafted for Caveat 2.0. In 1.x the
-first asks for what is already so, and the second throws
-`CaveatError("load")`. It is for a host that keeps a record of events, not
-saves: with `defaults: 1` it can go on sending a record that a 1.x release
+reads a program, or `2` for Caveat 2's, as Caveat 2.0 reads it from
+2.0.0-rc.1. In 1.x the first asks for what is already so, and the second throws
+`CaveatError("load")`; from 2.0.0-rc.1 the first opens the session a 1.x
+release opens, and the second asks for what is already so. It is for a host
+that keeps a record of events, not saves: with `defaults: 1` it can go on
+sending a record that a 1.x release
 accepted to a session that reads it the same way under a later release.
 `runtime.defaults` is the runtime's own number. `session.defaults` is the
 number to ask for, to open a session that reads the program as that one
@@ -517,7 +519,11 @@ is what `session.view()` then returns, or the same rejected outcome as
 `dispatch`. The runtime does not build the snapshot for it. Its payload checks
 and failures are `dispatch`'s, and after the same events either way the session
 is the same. Read the view it returns: calling `session.view()` after it builds
-the same view again.
+the same view again. From 2.0 the view is read-only, and every part the event
+left alone is the same object as in the view before
+([view patch](https://github.com/WSattazahn/caveat-lang/blob/main/spec/caveat-view-patch-0.1.md)).
+A host that writes into its view passes `{ reuse: false }` for a new object
+each time, as every 1.x release gave it.
 
 To ask what an event would do without doing it, call
 `session.whatIf(event, payload)`. It returns exactly what `dispatchView` would,

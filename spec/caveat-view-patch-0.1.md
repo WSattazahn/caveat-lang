@@ -13,15 +13,16 @@ reused view.
 ## The reused view
 
 `session.dispatchView(event, payload, { reuse: true })` in the developer kit
-returns the same outcome as `session.dispatchView(event, payload)`: the same
-JSON text, byte for byte, for every accepted event and every refusal. Three
-things differ.
+returns the same outcome as `session.dispatchView(event, payload, { reuse: false })`:
+the same JSON text, byte for byte, for every accepted event and every refusal.
+Three things differ.
 
 - The view is read-only. Every object and array in it is frozen, so writing
   to it throws in strict code and does nothing otherwise. A host that edits
   the view it is given asks with `{ reuse: false }` for the other one: a new
-  object each time, which is also what a call that names no `reuse` returns
-  in every 1.x release. Caveat 2.0 gives such a call the reused view
+  object each time, which is also what a call that names no `reuse` returned
+  in every 1.x release. From Caveat 2.0 such a call, if it names no `fields`
+  either, gets the reused view
   ([Upgrading to Caveat 2.0](../docs/UPGRADING_TO_2.0.md)), and
   `{ reuse: false }` goes on naming the other.
 - Each accepted event gives a new view object. A member, a map entry or a
@@ -119,6 +120,13 @@ untouched.
 
 ## Changes
 
+- 2026-12-21: from 2.0.0-rc.1 a `dispatchView` call that names neither
+  `reuse` nor `fields` returns the reused view, read-only, where every 1.x
+  release returned a new object (Caveat 2.0's fourth default,
+  [Upgrading to Caveat 2.0](../docs/UPGRADING_TO_2.0.md)). `{ reuse: false }`
+  goes on returning the new object, and the TypeScript declarations give the
+  call's view the read-only type. Tests: `kit/test/dispatch-view-reuse.test.mjs`,
+  `kit/type-tests/program-types.mts`.
 - 2026-12-20: `{ reuse: false }` is the name of the view as a new object
   each time, for a host that edits its view. The kit has accepted it since
   1.5.0, and its TypeScript declarations accept it from 1.10.0, on a

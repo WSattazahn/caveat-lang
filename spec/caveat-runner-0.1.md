@@ -606,8 +606,8 @@ python -m caveat_lang run [--defaults <1|2>] [--tasks <module_or_file>]
 
 `--defaults <1|2>` (from 1.10.0) names the defaults a new store's session is
 opened under: `1` for Caveat 1's, as every 1.x release opens it, or `2` for
-Caveat 2's ([Defaults 0.1](caveat-defaults-0.1.md#asking-for-the-defaults), a
-draft for Caveat 2.0). A session the runner resumes from the store's
+Caveat 2's ([Defaults 0.1](caveat-defaults-0.1.md#asking-for-the-defaults), Caveat
+2.0's from 2.0.0-rc.1). A session the runner resumes from the store's
 checkpoint keeps the defaults it has. A runtime that opens no session under
 the defaults asked for is reported as a runtime that cannot be loaded is: a
 ready line with `ready: false` and `"kind":"runtime"`, and exit status `2`.

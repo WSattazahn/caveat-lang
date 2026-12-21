@@ -151,8 +151,8 @@ Later starts use the saved marker without the flag.
 
 From 1.10.0, `caveat serve --defaults 1 PROGRAM` opens the session under
 Caveat 1's defaults, as every 1.x release opens it, whatever the runtime's
-own are ([Defaults 0.1](caveat-defaults-0.1.md#asking-for-the-defaults), a
-draft for Caveat 2.0). `--defaults 2` asks for Caveat 2's. A runtime that
+own are ([Defaults 0.1](caveat-defaults-0.1.md#asking-for-the-defaults), Caveat
+2.0's from 2.0.0-rc.1). `--defaults 2` asks for Caveat 2's. A runtime that
 opens no session under the defaults asked for cannot serve: as for a
 `--runtime` directory that holds no runtime, the command writes one line to
 standard error and exits with status 2, with no ready line.
