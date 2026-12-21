@@ -10,14 +10,16 @@
 //! defaults, `"defaults":"2"`, only where they are Caveat 2's and the program
 //! can read differently under Caveat 1's. A save that names none continues
 //! under Caveat 1's, so every save a 1.x release wrote goes on as that
-//! release read it. This release opens every session under Caveat 1's and
-//! refuses a save that names Caveat 2's: the tests open and restore under
-//! Caveat 2's through `from_source_under` and `restore_json_under`. A host
-//! may ask for the defaults of a session it opens fresh (`OpenOptions`),
-//! which is how a record of events is sent again as the release that
-//! accepted them read the program; this release opens under Caveat 1's when
-//! asked and refuses to open under Caveat 2's, and the tests ask as a later
-//! release will through `from_source_cached_asked`.
+//! release read it. This release, Caveat 2, opens every session under Caveat
+//! 2's and continues a save that names them; every 1.x release opened under
+//! Caveat 1's and refuses such a save. The tests open and restore under
+//! either through `from_source_under` and `restore_json_under`, whose last
+//! argument is the newest defaults the release they stand for continues. A
+//! host may ask for the defaults of a session it opens fresh
+//! (`OpenOptions`), which is how a record of events is sent again as the
+//! release that accepted them read the program: this release opens under
+//! Caveat 1's when asked, and the tests ask as a 1.x release from 1.10.0 did
+//! through `from_source_cached_asked`.
 use caveat_runtime::link::{self, BundlePart};
 use caveat_runtime::reactive::{
     Defaults, ModuleBindings, OpenOptions, ReactiveSession, RestoreOptions,
@@ -282,26 +284,38 @@ fn restored(source: &str, saved: &str, newest: Defaults) -> ReactiveSession {
 const LATER: &str = "cannot restore save: its session reads the program under Caveat 2's defaults, which this release does not read; restore it with Caveat 2";
 
 #[test]
-fn this_release_opens_a_session_under_caveat_1s_defaults() {
-    assert_eq!(Defaults::FRESH, V1);
+fn this_release_opens_a_session_under_caveat_2s_defaults() {
+    assert_eq!(Defaults::FRESH, V2);
     assert!(V1 < V2);
-    // Every copy counts, and a guard's caveat is not asked about.
+    // A copy the payload routes elsewhere costs no work, and the saves name
+    // the defaults.
     let source = reports(MEMBERS, false, "", BY_MEMBER);
     for mut session in [
         ReactiveSession::from_source(&source).unwrap(),
         ReactiveSession::from_source_cached(&source).unwrap(),
     ] {
-        refused_at_the_limit(&outcome(&mut session, "retract", PAYLOAD), "fresh");
+        let mut under = open(&source, V2);
+        assert_eq!(
+            accept(&mut session, "retract", PAYLOAD),
+            accept(&mut under, "retract", PAYLOAD)
+        );
+        let written = forms(&session);
+        assert_eq!(written, forms(&under));
+        for saved in &written {
+            assert!(saved.contains(MARKER), "{saved}");
+        }
     }
+    // An irreversible commit reads its whole lineage, its guard included:
+    // the payout whose gate rests on the customer's own email is refused.
     let source = refund(PLAIN, "");
     for mut session in [
         ReactiveSession::from_source(&source).unwrap(),
         ReactiveSession::from_source_cached(&source).unwrap(),
     ] {
         accept(&mut session, "read_email", "{}");
-        accept(&mut session, "pay", "{}");
+        refuse_irreversible(&mut session, "pay");
         for saved in forms(&session) {
-            assert!(!saved.contains("defaults"), "{saved}");
+            assert!(saved.contains(MARKER), "{saved}");
         }
     }
 }
@@ -319,19 +333,17 @@ fn asked(
 }
 
 #[test]
-fn this_release_opens_under_caveat_1s_defaults_when_asked_and_not_under_caveat_2s() {
-    // Asked for none or for Caveat 1's, a host gets the session it gets
-    // unasked: every copy counts, and a guard's caveat is not asked about.
+fn this_release_opens_under_caveat_1s_defaults_when_asked() {
+    // Asked for none or for Caveat 2's, a host gets the session it gets
+    // unasked: a copy routed elsewhere costs no work, and the payout whose
+    // gate rests on an unchecked email is refused.
     let limited = reports(MEMBERS, false, "", BY_MEMBER);
     let paid = refund(PLAIN, "");
-    for defaults in [None, Some(V1)] {
+    for defaults in [None, Some(V2)] {
         let options = OpenOptions { defaults };
         let mut session =
             ReactiveSession::from_source_cached_with_options(&limited, &options).unwrap();
-        refused_at_the_limit(
-            &outcome(&mut session, "retract", PAYLOAD),
-            &format!("asked for {defaults:?}"),
-        );
+        accept(&mut session, "retract", PAYLOAD);
         let mut session =
             ReactiveSession::from_source_cached_with_options(&paid, &options).unwrap();
         let mut unasked = ReactiveSession::from_source(&paid).unwrap();
@@ -345,18 +357,29 @@ fn this_release_opens_under_caveat_1s_defaults_when_asked_and_not_under_caveat_2
         }
         assert_eq!(forms(&session), forms(&unasked), "{defaults:?}");
     }
-    // Asked for Caveat 2's, this release refuses, whatever the source is.
-    let options = OpenOptions { defaults: Some(V2) };
-    for source in [limited.as_str(), paid.as_str(), "not a program"] {
+    // Asked for Caveat 1's, it reads as every 1.x release did: every copy
+    // counts, a guard's caveat is not asked about, and its saves name no
+    // defaults.
+    let options = OpenOptions { defaults: Some(V1) };
+    let mut session = ReactiveSession::from_source_cached_with_options(&limited, &options).unwrap();
+    refused_at_the_limit(&outcome(&mut session, "retract", PAYLOAD), "asked");
+    let mut session = ReactiveSession::from_source_cached_with_options(&paid, &options).unwrap();
+    let mut released = open(&paid, V1);
+    assert_eq!(forms(&session), forms(&released));
+    for event in ["read_email", "pay"] {
         assert_eq!(
-            ReactiveSession::from_source_cached_with_options(source, &options)
-                .err()
-                .as_deref(),
-            Some(LATER_ASKED)
+            accept(&mut session, event, "{}"),
+            accept(&mut released, event, "{}"),
+            "{event}"
         );
     }
+    let written = forms(&session);
+    assert_eq!(written, forms(&released));
+    for saved in &written {
+        assert!(!saved.contains("defaults"), "{saved}");
+    }
     // A program that does not load fails as it does unasked.
-    for defaults in [None, Some(V1)] {
+    for defaults in [None, Some(V1), Some(V2)] {
         assert_eq!(
             ReactiveSession::from_source_cached_with_options(
                 "not a program",
@@ -364,6 +387,13 @@ fn this_release_opens_under_caveat_1s_defaults_when_asked_and_not_under_caveat_2
             )
             .err(),
             ReactiveSession::from_source_cached("not a program").err()
+        );
+    }
+    // A 1.x release asked for Caveat 2's refused, whatever the source was.
+    for source in [limited.as_str(), paid.as_str(), "not a program"] {
+        assert_eq!(
+            asked(source, Some(V2), V1).err().as_deref(),
+            Some(LATER_ASKED)
         );
     }
     assert_eq!(OpenOptions::default(), OpenOptions { defaults: None });
@@ -891,37 +921,51 @@ fn a_restored_session_goes_on_under_the_defaults_its_save_names() {
 }
 
 #[test]
-fn this_release_refuses_a_save_that_names_caveat_2s_defaults() {
+fn this_release_continues_a_save_that_names_caveat_2s_defaults() {
     for source in [
         reports(MEMBERS, false, "", BY_MEMBER),
         refund(PLAIN, ""),
-        // A program the defaults read alike is refused too: the marker says
-        // which runtime the save is for, and this one does not read as it
-        // does.
+        // A program the defaults read alike: its marker changes nothing.
         refund(STRICT, ""),
     ] {
         let mut session = open(&source, V1);
-        let event = if source.contains("event ping") {
-            "ping"
+        let (event, next, payload) = if source.contains("event ping") {
+            ("ping", "retract", PAYLOAD)
         } else {
-            "read_email"
+            ("read_email", "pay", "{}")
         };
         accept(&mut session, event, "{}");
         for (form, saved) in forms(&session).into_iter().enumerate() {
             let saved = marked(&saved);
-            for refused in [
-                ReactiveSession::restore_json(&source, &saved),
-                ReactiveSession::restore_json_with_options(
-                    &source,
-                    &saved,
-                    &RestoreOptions {
-                        module_bindings: Some(ModuleBindings::Scoped),
-                    },
-                ),
-                restore(&source, &saved, V1),
-            ] {
-                assert_eq!(refused.err().as_deref(), Some(LATER), "{}", FORMS[form]);
-            }
+            // As a release that continues Caveat 2's saves restores it.
+            let mut expected = restored(&source, &saved, V2);
+            let mut continued = ReactiveSession::restore_json(&source, &saved)
+                .unwrap_or_else(|error| panic!("{}: {error}", FORMS[form]));
+            assert_eq!(continued.named_defaults(), expected.named_defaults());
+            assert_eq!(forms(&continued), forms(&expected), "{}", FORMS[form]);
+            assert_eq!(
+                outcome(&mut continued, next, payload),
+                outcome(&mut expected, next, payload),
+                "{}",
+                FORMS[form]
+            );
+            assert_eq!(forms(&continued), forms(&expected), "{}", FORMS[form]);
+            let scoped = ReactiveSession::restore_json_with_options(
+                &source,
+                &saved,
+                &RestoreOptions {
+                    module_bindings: Some(ModuleBindings::Scoped),
+                },
+            )
+            .unwrap_or_else(|error| panic!("{}: {error}", FORMS[form]));
+            assert_eq!(scoped.named_defaults(), expected.named_defaults());
+            // Every 1.x release refuses it.
+            assert_eq!(
+                restore(&source, &saved, V1).err().as_deref(),
+                Some(LATER),
+                "{}",
+                FORMS[form]
+            );
             // A save of another source is refused as that first: no runtime
             // could restore it here.
             let other = format!("{source}\n");
@@ -939,12 +983,14 @@ fn this_release_refuses_a_save_that_names_caveat_2s_defaults() {
         let mut save = session.save().unwrap();
         assert_eq!(save.defaults, None);
         save.defaults = Some(V2);
+        assert!(ReactiveSession::restore(&source, &save).is_ok());
+        let options = RestoreOptions::default();
         assert_eq!(
-            ReactiveSession::restore(&source, &save).err().as_deref(),
+            ReactiveSession::restore_under(&source, &save, &options, V1)
+                .err()
+                .as_deref(),
             Some(LATER)
         );
-        let options = RestoreOptions::default();
-        assert!(ReactiveSession::restore_under(&source, &save, &options, V2).is_ok());
     }
 }
 
@@ -1038,12 +1084,18 @@ fn the_program_cache_keeps_each_defaults_to_their_own_sessions() {
         let saved = forms(&pinged(&source, V2));
         accept(&mut restored(&source, &saved[1], V2), "retract", PAYLOAD);
         refused_at_the_limit(
-            &outcome(
-                &mut ReactiveSession::from_source_cached(&source).unwrap(),
-                "retract",
-                PAYLOAD,
-            ),
+            &outcome(&mut cached(V1).unwrap(), "retract", PAYLOAD),
             "after a restore",
+        );
+        // A session this release opens fresh shares Caveat 2's program.
+        accept(
+            &mut ReactiveSession::from_source_cached(&source).unwrap(),
+            "retract",
+            PAYLOAD,
+        );
+        refused_at_the_limit(
+            &outcome(&mut cached(V1).unwrap(), "retract", PAYLOAD),
+            "after a fresh session",
         );
     });
     let caveat_2_first = std::thread::spawn(|| {
@@ -1676,6 +1728,57 @@ fn a_restored_session_keeps_its_reading_of_min_and_max() {
             }
         }
     }
+}
+
+/// D139 (#617) made a `resolve` value expand the program's functions as every
+/// other expression does. Its `min` is then the standard one, which Caveat
+/// 2's defaults read as resting on the argument it returns: a session under
+/// them names them, and `caveat check --caveat-2` reports the line
+/// (`c016_is_reported_where_a_call_of_min_or_max_is_written` in
+/// runtime/tests/check.rs).
+const RESOLVED_MIN: &str = r#"claim pilot_working;
+evidence plan_review from "planning review";
+evidence usage_feed from "weekly active users";
+evidence seats_feed from "seats on the plan";
+readings usage from usage_feed limit 4;
+readings seats from seats_feed limit 4;
+decisions pilot limit 2;
+event plan score min 0 max 10;
+event count users min 0 max 1000, cap min 0 max 1000;
+event close;
+on plan reveal plan_review supports pilot_working;
+on plan commit pilot because enough using qualified(score, plan_review);
+on count sample usage = users;
+on count sample seats = cap;
+on close resolve pilot = min(latest(usage), latest(seats)) because latest(usage);
+bind pilot.outcome = outcome(pilot) when resolved(pilot);
+"#;
+
+#[test]
+fn d139_a_resolve_value_that_calls_min_is_read_under_the_sessions_defaults() {
+    let record = [
+        ("plan", r#"{"score":7}"#),
+        ("count", r#"{"users":60,"cap":80}"#),
+        ("close", "{}"),
+    ];
+    let sessions = [V1, V2].map(|defaults| {
+        let mut session = open(RESOLVED_MIN, defaults);
+        for (event, payload) in record {
+            accept(&mut session, event, payload);
+        }
+        session
+    });
+    assert_eq!(sessions[0].named_defaults(), V1);
+    assert_eq!(sessions[1].named_defaults(), V2);
+    for (session, named) in sessions.iter().zip([false, true]) {
+        assert_eq!(snapshot(session)["bindings"]["pilot"]["outcome"], 60.0);
+        for saved in forms(session) {
+            assert_eq!(saved.contains(MARKER), named, "{saved}");
+        }
+    }
+    // This release opens it under Caveat 2's.
+    let fresh = ReactiveSession::from_source(RESOLVED_MIN).unwrap();
+    assert_eq!(fresh.named_defaults(), V2);
 }
 
 /// The project's own ledger (ledger/README.md) is an affected program: it

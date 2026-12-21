@@ -80,8 +80,8 @@ grounds of every program that uses them would change, and with them its
 [1.x promise](../docs/COMPATIBILITY.md) keeps those bytes. A program opts in
 by writing `lowest` where it means "rests on the smallest".
 
-Caveat 2.0 is to change them.
-[Defaults 0.1](caveat-defaults-0.1.md#min-and-max), a draft, gives a call of
+Caveat 2.0 changes them, from 2.0.0-rc.1.
+[Defaults 0.1](caveat-defaults-0.1.md#min-and-max) gives a call of
 `min` or `max` outside a function body the grounds of `lowest` or `highest`
 in a session under Caveat 2's defaults, and leaves `if` as it is. No 1.x
 release opens such a session, and a session restored from a 1.x save keeps

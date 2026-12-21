@@ -244,7 +244,7 @@ the [correction record](../docs/reviews/2026-11-28-route-reading-correction.md).
 
 No 1.x release writes the optional field `"defaults":"2"`, and every 1.x
 release refuses a save that has it. It is the marker of
-[Defaults 0.1](caveat-defaults-0.1.md), a draft for Caveat 2.0: a session
+[Defaults 0.1](caveat-defaults-0.1.md), Caveat 2.0's from 2.0.0-rc.1: a session
 that reads its program under Caveat 2's defaults names them in its saves,
 after `routes` or `module_bindings` where they are present and otherwise
 right after the source digest, where the program can read differently under

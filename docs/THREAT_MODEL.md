@@ -46,16 +46,20 @@ accepts an event:
 - **The release.** The npm and PyPI packages are built by CI from the named
   revision, with provenance; see [supply chain](#supply-chain-and-release).
 
-**Where a record can read differently than it seems.** These hold under the
-1.x defaults; the [2.0 list](2.0-CANDIDATES.md) records the ones a later
-default may change.
+**Where a record can read differently than it seems.** These hold under
+Caveat 1's defaults, which every 1.x session has and a session restored from a
+1.x save keeps. Under Caveat 2's, which a session opened fresh has from
+2.0.0-rc.1 ([Defaults 0.1](../spec/caveat-defaults-0.1.md)), the first two
+change as they say; the [2.0 list](2.0-CANDIDATES.md) records why.
 
 - `min`, `max` and `if` rest on every value they compared, not only the one
   they returned, so a withdrawn reading that never won still marks the result.
-  `lowest`, `highest` and `choose` rest only on the value returned.
+  `lowest`, `highest` and `choose` rest only on the value returned, and so do
+  `min` and `max` under Caveat 2's defaults.
 - An irreversible commit is refused for an unnamed caveat on its grounds, but
   not for one on the evidence that only opened its gate (its guard or grant)
-  unless its series says `strict`.
+  unless its series says `strict`. Under Caveat 2's defaults every
+  irreversible commit reads its whole lineage.
 - A decision that reads `withdrawn(…)` in its expression rests on the
   withdrawal's reason as well.
 - A procedure's arguments pass their evidence to everything the procedure
@@ -139,7 +143,7 @@ caller-supplied tasks it is given, for requests waiting when it starts them.
   not count the rules an event's payload routes elsewhere; their cost is
   bounded by the program's size instead: the rules on the event and, in a
   program with a window, the procedures they call. Under Caveat 2's defaults
-  ([Defaults 0.1](../spec/caveat-defaults-0.1.md), a draft for 2.0; no 1.x
+  ([Defaults 0.1](../spec/caveat-defaults-0.1.md), from 2.0.0-rc.1; no 1.x
   session has them) every program is counted that way. From 1.4.0 an expression
   whose lineage or evaluation would outgrow its caps is refused as
   `limit/provenance_limit` or `limit/evaluation_limit`

@@ -1,7 +1,7 @@
 # MCP authoring tools
 
 <!-- caveat-package:identity -->
-Package: **`caveat-lang@1.10.0`**.
+Package: **`caveat-lang@2.0.0-rc.1`**.
 <!-- /caveat-package:identity -->
 
 This package exposes existing Caveat authoring operations to a local MCP
@@ -245,11 +245,11 @@ A program that gets none of them reads the same under both. With
 `defaults` names the defaults a session reads its program under: `1` for
 Caveat 1's, as every 1.x release reads it, and `2` for Caveat 2's
 ([Defaults 0.1](../../spec/caveat-defaults-0.1.md#asking-for-the-defaults),
-a draft). `caveat_test`, `caveat_explain`, `caveat_dependents` and
+from 2.0.0-rc.1). `caveat_test`, `caveat_explain`, `caveat_dependents` and
 `caveat_find` take it, for every session the call opens, and so does a
 `caveat_dispatch` call that passes no `save`. Without it a session has the
 defaults of the release that serves the call. In a 1.x release `defaults: 1`
-asks for what is already so. From 2.0.0 on it reads a list of events as the
+asks for what is already so. From 2.0.0-rc.1 on it reads a list of events as the
 1.x release that accepted them read the program, so pass it wherever the
 events are the record of a 1.x session. The hosted server follows the latest
 release, which makes the argument the way to keep such a record on its

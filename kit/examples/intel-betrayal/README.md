@@ -30,7 +30,7 @@ Eva radios: the south gate is guarded.
 You try the south gate.
   (None of your intel says that gate is clear.)
 You go north.
-  [saved: 112 bytes]
+  [saved: 127 bytes]
 Ocelot was working for the other side.
 You confront Ocelot again.
   (Already exposed.)

@@ -14,7 +14,7 @@ import { deflateRawSync } from 'node:zlib';
 import {
   ENVIRONMENT, PYTHON_FILE_IMPORTS, PYTHON_IMPORTS, REQUIRES_PYTHON, SDIST_ARTIFACT, WHEELS, WORKFLOW, checkEnvironment, checkMetadata,
   checkProvenance, checkRelease, checkSdist, checkVersionRule, checkWheel, compareShipped, expandTags, parsePypiInputs,
-  readVersions, repositoryVersions, requireUnpublished, runRustAudit, scanPython, sdistName, selectPythonRun, verifyDistributions,
+  pypiVersion, readVersions, repositoryVersions, requireUnpublished, runRustAudit, scanPython, sdistName, selectPythonRun, verifyDistributions,
   verifyPublication, wheelName, withoutVersion, zipEntries, zipRead,
 } from './pypi-publish.mjs';
 
@@ -41,7 +41,27 @@ test('the version rule holds every version field in python/ to the npm package\'
     assert.throws(() => checkVersionRule(readVersions(changed)), /says 1\.5\.0, but the Python package carries/, key);
   }
   assert.throws(() => checkVersionRule(readVersions(texts('1.5.1.post1'))), /says 1\.5\.1\.post1/);
-  assert.throws(() => checkVersionRule(readVersions(texts('1.6.0-rc.1', '1.6.0-rc.1'))), /not a release version/);
+  assert.throws(() => checkVersionRule(readVersions(texts('1.6.0-rc.1', '1.6.0-rc.1'))),
+    /python\/pyproject\.toml says 1\.6\.0-rc\.1, but the Python package carries the npm package's version, 1\.6\.0-rc\.1 \(kit\/package\.json\), which it spells 1\.6\.0rc1/);
+  for (const kit of ['2.0.0-beta.1', '2.0.0rc1', '2.0.0-rc.1.post1', '2.0']) {
+    assert.throws(() => checkVersionRule(readVersions(texts(kit, kit))), /is neither a release version nor a release candidate/, kit);
+  }
+});
+
+test('a release candidate\'s version is spelled X.Y.ZrcN for PyPI and as npm spells it for Cargo', () => {
+  const candidate = { ...texts('2.0.0rc1', '2.0.0-rc.1'), crate: texts('2.0.0-rc.1').crate, lock: texts('2.0.0-rc.1').lock };
+  assert.equal(checkVersionRule(readVersions(candidate)), '2.0.0-rc.1');
+  assert.equal(pypiVersion('2.0.0-rc.1'), '2.0.0rc1');
+  assert.equal(pypiVersion('2.0.0-rc.12'), '2.0.0rc12');
+  assert.equal(pypiVersion(VERSION), VERSION);
+  for (const key of ['pyproject', 'module']) {
+    assert.throws(() => checkVersionRule(readVersions({ ...candidate, [key]: texts('2.0.0-rc.1')[key] })), /says 2\.0\.0-rc\.1, .*which it spells 2\.0\.0rc1/, key);
+  }
+  for (const key of ['crate', 'lock']) {
+    assert.throws(() => checkVersionRule(readVersions({ ...candidate, [key]: texts('2.0.0rc1')[key] })), /says 2\.0\.0rc1, but the Python package carries the npm package's version, 2\.0\.0-rc\.1 \(kit\/package\.json\)\.(?:\n|$)/, key);
+  }
+  assert.equal(wheelName('2.0.0rc1', WHEELS[0]), 'caveat_lang-2.0.0rc1-cp39-abi3-manylinux_2_28_x86_64.whl');
+  assert.equal(sdistName('2.0.0rc1'), 'caveat_lang-2.0.0rc1.tar.gz');
   assert.throws(() => readVersions({ ...texts(), lock: '[[package]]\nname = "other"\nversion = "1.5.1"\n' }), /python\/Cargo\.lock names no version/);
 });
 
@@ -59,6 +79,11 @@ test('a publish runs from its release tag, or from vVERSION-pypi with the releas
   assert.deepEqual(parsePypiInputs({ ...base, tag: null, dryRun: true, ref: 'refs/heads/release/1.5.x' }),
     { tag: null, version: VERSION, releaseTag: 'v1.5.1', sameCode: false, dryRun: true, revision });
   assert.equal(parsePypiInputs({ ...base, tag: '', dryRun: true, ref: 'refs/heads/main' }).tag, null);
+  const candidate = { dryRun: false, revision, version: '2.0.0rc1', release: '2.0.0-rc.1' };
+  assert.deepEqual(parsePypiInputs({ ...candidate, tag: 'v2.0.0-rc.1', ref: 'refs/tags/v2.0.0-rc.1' }),
+    { tag: 'v2.0.0-rc.1', version: '2.0.0rc1', releaseTag: 'v2.0.0-rc.1', sameCode: false, dryRun: false, revision });
+  assert.equal(parsePypiInputs({ ...candidate, tag: 'v2.0.0-rc.1-pypi', ref: 'refs/tags/v2.0.0-rc.1-pypi' }).sameCode, true);
+  assert.throws(() => parsePypiInputs({ ...candidate, tag: 'v2.0.0rc1', ref: 'refs/tags/v2.0.0rc1' }), /must be v2\.0\.0-rc\.1, or v2\.0\.0-rc\.1-pypi/);
   const refusals = [
     [{ tag: 'v1.5.0', ref: 'refs/tags/v1.5.0' }, /must be v1\.5\.1, or v1\.5\.1-pypi/],
     [{ tag: '1.5.1', ref: 'refs/tags/1.5.1' }, /must be v1\.5\.1/],

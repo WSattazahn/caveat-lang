@@ -84,7 +84,7 @@ runtime again to continue.
 ## Saves
 
 `session.save({ compact: true, positional: true })` writes each accepted
-event as a few digits: the intel story saves in 112 bytes. It holds about
+event as a few digits: the intel story saves in 127 bytes. It holds about
 4,096 / (2 × (parameters + 1)) events; after that the save is the full state
 save, which is larger. Clock events count as events.
 

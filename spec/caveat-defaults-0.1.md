@@ -1,6 +1,6 @@
-# CAVEAT Defaults 0.1 (draft) — what a program means where it does not say
+# CAVEAT Defaults 0.1 — what a program means where it does not say
 
-**Status:** not part of the [compatibility commitment](../docs/COMPATIBILITY.md#what-is-not-stable); it may change in any release. Draft for Caveat 2.0. No 1.x release opens a session under Caveat 2's defaults, writes the marker below or restores a save that has it, so every 1.x program, save and output is unchanged. The runtime carries the mechanism so that 2.0 changes one setting; it is tested in `runtime/tests/defaults.rs`.
+**Status:** not part of the [compatibility commitment](../docs/COMPATIBILITY.md#what-is-not-stable) before 2.0.0; it may change in any release until then. Caveat 2.0's: from 2.0.0-rc.1, its first release candidate, a session opened fresh reads its program under Caveat 2's defaults. No 1.x release opens a session under Caveat 2's defaults, writes the marker below or restores a save that has it, so every 1.x program, save and output is unchanged. Tested in `runtime/tests/defaults.rs`.
 
 The [2.0 candidates](../docs/2.0-CANDIDATES.md) are changes to what a program
 means where it does not say: how an event's work is counted, what an
@@ -65,7 +65,7 @@ interface and snapshot do not name them.
 ## Which defaults a session has
 
 - A session opened fresh has the defaults of the runtime that opens it:
-  Caveat 1's in every 1.x release, Caveat 2's from 2.0.0 on. A host may
+  Caveat 1's in every 1.x release, Caveat 2's from 2.0.0-rc.1 on. A host may
   [ask for earlier ones](#asking-for-the-defaults).
 - A restored session has the defaults its save names, and Caveat 1's when the
   save names none. No restore option chooses: the marker, or its absence,
@@ -98,7 +98,7 @@ the number `1` for Caveat 1's, `2` for Caveat 2's.
   ```
 
   So in a 1.x release `1` asks for what is already so, and `2` is refused.
-  From 2.0.0 on, `1` opens the session a 1.x release opens, and `2` asks for
+  From 2.0.0-rc.1 on, `1` opens the session a 1.x release opens, and `2` asks for
   what is already so.
 - A session opened this way is the session a runtime with those defaults
   opens. It gives the same outcomes, views and saves, its saves name its
@@ -328,8 +328,8 @@ nothing is saved and no host gets a session, so the paragraphs above hold.
 
 ## Implementation
 
-- `runtime/src/reactive.rs`: `Defaults`, with `Defaults::FRESH` the one
-  setting 2.0 changes; the session keeps its defaults, whether its saves name
+- `runtime/src/reactive.rs`: `Defaults`, with `Defaults::FRESH`, Caveat 2's
+  from 2.0.0-rc.1, the one setting 2.0 changed; the session keeps its defaults, whether its saves name
   them, and whether a rule routed elsewhere costs no work; a program that
   does not declare the statement compiles its routes as Routed Work 0.1 reads
   them under Caveat 2's defaults; the commit check reads the lineage of
@@ -383,13 +383,13 @@ nothing is saved and no host gets a session, so the paragraphs above hold.
 - `runtime/tests/defaults.rs`: each row of the table under both defaults and
   with its opt-in; what is marked and what keeps its bytes; a restored
   session keeps its defaults, through each format; a replay save is sent
-  again under its own; this release's refusal, after the identity check;
+  again under its own; a 1.x release's refusal, after the identity check;
   malformed markers; a marker dropped where the defaults agree; the program
   cache; bundles; the three markers together and apart; the replay bound;
   `min` and `max` in a rule, a procedure, a binding, a define, a state, a
   nested call, a function body, a fold and a module, through a withdrawal
-  and a restore; a request for defaults in this release and in one whose
-  own are Caveat 2's; a session's answer, before a save and after its
+  and a restore; a request for defaults in this release and in a 1.x
+  release; a resolve value that calls `min` (D139); a session's answer, before a save and after its
   restore; a record of events sent again as the release that accepted it
   read the program.
 - `kit/test/defaults.test.mjs`: the request through the kit, its functions
@@ -446,3 +446,5 @@ nothing is saved and no host gets a session, so the paragraphs above hold.
   MCP tools" leaves "Not in this profile": an agent that replays a 1.x
   record through MCP had no way to keep it on its reading, and the hosted
   server follows the latest release.
+- 2026-12-21: in effect from 2.0.0-rc.1, the first release candidate for
+  Caveat 2.0: a session opened fresh has Caveat 2's defaults.

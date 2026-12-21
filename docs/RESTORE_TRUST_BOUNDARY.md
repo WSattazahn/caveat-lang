@@ -20,7 +20,7 @@ or establishes that its recorded history happened. The 1.5.1
 second optional marker, with no restore option: in an affected routed-work
 program its presence or absence says how the program's routes are read, and it
 authenticates nothing either. [Defaults 0.1](../spec/caveat-defaults-0.1.md),
-a draft for Caveat 2.0, adds a third, again with no restore option: where a
+Caveat 2.0's from 2.0.0-rc.1, adds a third, again with no restore option: where a
 program reads differently under Caveat 2's defaults, the marker says the
 session reads it under them. No 1.x release writes it, and every 1.x release
 refuses a save that has it. Like the others it is editable data that says
