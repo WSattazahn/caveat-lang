@@ -131,7 +131,7 @@ __all__ = [
     "verify_try_inputs",
 ]
 
-__version__ = "1.10.0"
+__version__ = "2.0.0rc1"
 
 DISPATCH_SCHEMA = "caveat-dispatch/0.1"
 
