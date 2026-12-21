@@ -37,7 +37,7 @@ node bench/carmack/profile.mjs --native runtime/target/release/examples/carmack_
 
 ## 2. Replay
 
-`replay-core.mjs` drives each program in `replay.mjs`'s list with seeded random events (some out of range on purpose, so refusals are compared too), saves at a random step both ways, restores both saves, and runs the rest of the sequence on all three sessions. On each platform the three must agree event by event. Every outcome and save is hashed with SHA-256; `--compare` then requires the digests from Node on Linux, Windows and macOS and from Chromium, Firefox and WebKit to be byte-identical.
+`replay-core.mjs` drives each program in `replay.mjs`'s list with seeded random events (some out of range on purpose, so refusals are compared too), saves at a random step both ways, restores both saves, and runs the rest of the sequence on all three sessions. On each platform the three must agree event by event. Every outcome and save is hashed with SHA-256; `--compare` then requires the digests from Node on Linux (x86-64 and arm64), Windows and macOS (x86-64) and from Chromium, Firefox and WebKit to be byte-identical.
 
 ```sh
 node bench/carmack/replay.mjs --browsers chromium,firefox,webkit

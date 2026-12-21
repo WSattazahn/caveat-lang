@@ -69,7 +69,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        # macos-15-intel, not macos-latest: GitHub's arm64 macOS pool gave up
+        # on 16 of 257 of these jobs from 2026-11-25 to 2026-12-21 ("not
+        # acquired by Runner of type hosted even after multiple attempts"),
+        # while python.yml's jobs on the Intel pool always got a machine.
+        # ubuntu-24.04-arm keeps an arm64 processor in the comparison. Revisit
+        # before macos-15-intel retires in Fall 2027.
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -86,22 +92,22 @@ jobs:
       # system packages are cached and time-bounded with retry, matching
       # runtime.yml instead of re-fetching 150+ .deb packages uncached.
       - uses: ./.github/actions/playwright-browsers
-        if: runner.os == 'Linux'
+        if: matrix.os == 'ubuntu-24.04'
         with:
           browsers: chromium firefox webkit
       - name: Replay seeded sequences with a save and restore
         shell: bash
         run: |
           browsers=""
-          if [[ "$RUNNER_OS" == "Linux" ]]; then browsers="--browsers chromium,firefox,webkit"; fi
+          if [[ "${{ matrix.os }}" == "ubuntu-24.04" ]]; then browsers="--browsers chromium,firefox,webkit"; fi
           node bench/carmack/replay.mjs --runtime carmack-runtime --out test-results/carmack $browsers
       # WebKit 26.0 trapped in about 1% of fresh pages at session creation;
       # 200 fresh pages catch a return of that rate about four times in five.
       - name: Start the runtime in 200 fresh WebKit pages
-        if: runner.os == 'Linux'
+        if: matrix.os == 'ubuntu-24.04'
         run: node bench/carmack/webkit-stress.mjs --runtime carmack-runtime --pages 200
       - name: The break page recovers from a trap at session creation
-        if: runner.os == 'Linux'
+        if: matrix.os == 'ubuntu-24.04'
         run: node scripts/test-break-recovery.mjs --runtime carmack-runtime --browsers webkit,chromium
       - uses: ./.github/actions/upload-artifact
         if: always()
