@@ -185,7 +185,10 @@ something, that promise stands.
   before removal in 2.0.
 - The npm version and schema versions move independently.
 - The Python package's version is the npm package's version: a check holds
-  every version field in `python/` to `kit/package.json`.
+  every version field in `python/` to `kit/package.json`. A release
+  candidate's is spelled as PyPI and Cargo spell it: npm's 2.0.0-rc.1 is
+  2.0.0rc1 in `pyproject.toml` and `caveat_lang.__version__`, and
+  2.0.0-rc.1 in `Cargo.toml`.
 
 ## Saves, archives and source
 
