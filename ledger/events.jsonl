@@ -801,3 +801,8 @@
 {"event":"approve","payload":{"item":626}}
 {"event":"ci_run","payload":{"green":1}}
 {"event":"approve","payload":{"item":625}}
+{"event":"ci_run","payload":{"green":1}}
+{"event":"approve","payload":{"item":627}}
+{"event":"main_run","payload":{"green":1}}
+{"event":"approve","payload":{"item":20000}}
+{"event":"ship_minor","payload":{"version":20000}}
