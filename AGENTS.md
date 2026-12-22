@@ -27,10 +27,10 @@ says what the proofs and tests cover and where they stop.
   and `caveat test` against the program, and use `explain` or `dependents` to
   inspect what its decisions rest on.
 
-Identify the package version before following commands. Caveat 1.10.0 is on
+Identify the package version before following commands. Caveat 2.0.0 is on
 npm and PyPI. The npm kit provides the `caveat-lang` CLI (also `caveat`),
 including `doctor` and `demo agent`.
-The [verified publication record](docs/releases/v1.10.0.md) identifies its exact
+The [verified publication record](docs/releases/v2.0.0.md) identifies its exact
 tested artifacts. Do not infer publication from a checkout's version.
 In a checkout with doctor support, after building, `node kit/bin/caveat.mjs doctor --json`
 checks the runtime and `node kit/bin/caveat.mjs demo agent` demonstrates the

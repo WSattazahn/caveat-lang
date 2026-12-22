@@ -77,9 +77,9 @@ with the volunteer. Ask separately before quoting them or filing an issue.
 
 ## Optional two-week integration
 
-If the developer opts in, use the [published 1.10.0 release](../releases/v1.10.0.md).
+If the developer opts in, use the [published 2.0.0 release](../releases/v2.0.0.md).
 Ask them to run the [readiness example](../../kit/examples/readiness/README.md)
-with `caveat-lang@1.10.0`. Together, write one policy for one real approval
+with `caveat-lang@2.0.0`. Together, write one policy for one real approval
 step, integrate the [starter](../../kit/docs/STARTER.md) in their environment
 and review the outcome once. Record installation and correct integration
 separately. Hosting and ongoing support are outside the pilot.
