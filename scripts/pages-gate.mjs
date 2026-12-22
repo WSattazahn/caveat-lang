@@ -91,18 +91,11 @@ export async function selectCandidate({ api, repository, eventName, event, ref }
   requireValue(artifact.workflow_run?.id === runId && artifact.workflow_run?.head_sha === sourceSha,
     'The browser-dist artifact does not match the selected runtime run and revision.');
 
-  // workflow_run has no push.before. Preserve the scope already decided by
-  // runtime CI, including multi-commit pushes, instead of guessing with HEAD^.
-  const jobs = await pages(api, `/repos/${repository}/actions/runs/${runId}/jobs?filter=latest`, 'jobs');
-  const door = jobs.filter(job => job.name === 'Legacy Door 3D QA');
-  requireValue(door.length === 1 && ['success', 'skipped'].includes(door[0].conclusion),
-    'The runtime run has no conclusive Legacy Door regression scope.');
   return {
     source_sha: sourceSha,
     runtime_run_id: runId,
     runtime_run_attempt: positiveId(run.run_attempt, 'runtime run attempt'),
     artifact_id: positiveId(artifact.id, 'browser-dist artifact ID'),
-    legacy_door: door[0].conclusion === 'success',
   };
 }
 

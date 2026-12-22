@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#141b33">
+  <link rel="icon" href="data:,">
+  <title>Hearsay Gorge — a Caveat game</title>
+  <meta name="description" content="A bridge puzzle about who to believe. The birds know which stones are sound, but some of them make things up. Catch one and every plank laid on its word falls.">
+  <link rel="stylesheet" href="./night-wood.css">
+  <style>
+    main { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 12px 28px; max-width: 1040px; margin: 0 auto; padding: 0 16px 20px; align-items: start; }
+    .gorge { position: relative; justify-self: center; --cell: 92px; width: calc(var(--cell) * var(--columns) + 44px); max-width: 100%; }
+    .bank { position: relative; height: 54px; background: #3e5a3f; }
+    .bank.far { border-radius: 60px 80px 26px 34px / 34px 30px 16px 20px; }
+    .bank.near { border-radius: 30px 24px 70px 60px / 18px 14px 30px 34px; }
+    .bank::after { content: ""; position: absolute; left: 6%; right: 6%; height: 9px; background: #2a3f32; border-radius: 9px; }
+    .bank.far::after { bottom: -5px; } .bank.near::after { top: -5px; }
+    .bank .home { position: absolute; right: 12%; bottom: 8px; width: 46px; }
+    .water { position: relative; margin: 0 8px; padding: 6px 14px; background: linear-gradient(90deg, #1b3a63, #235180 50%, #1b3a63); }
+    .flow { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .flow path { stroke: #5f93bd; stroke-width: 2.5; fill: none; stroke-linecap: round; opacity: .5; animation: drift 7s ease-in-out infinite alternate; }
+    @keyframes drift { from { transform: translateX(-10px); } to { transform: translateX(14px); } }
+    .stones { position: relative; z-index: 0; display: grid; grid-template-columns: repeat(var(--columns), var(--cell)); }
+    .stone { position: relative; width: var(--cell); height: var(--cell); padding: 0; border: 0; background: none; }
+    .stone > svg.rock { position: absolute; inset: 5%; width: 90%; height: 90%; overflow: visible; }
+    .stone .top { fill: #7c88a6; } .stone .side { fill: #4d5876; }
+    .stone.reach .top { fill: #97a5c6; }
+    .stone.proved-good .top { fill: #a9c98f; } .stone.proved-good .side { fill: #5e7d52; }
+    .stone.rotten .top { fill: #6a5a58; } .stone.rotten .side { fill: #43383a; }
+    .stone:not(.reach) { cursor: default; }
+    .stone.reach:hover .top { filter: brightness(1.08); }
+    .stone .crack { stroke: #2b2226; stroke-width: 3; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    .stone .tick { stroke: #2f5a2c; stroke-width: 5; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    .words { position: absolute; left: 0; right: 0; bottom: 9%; display: flex; justify-content: center; gap: 1px; z-index: 4; }
+    .word { position: relative; width: calc(var(--cell) * .3); height: calc(var(--cell) * .3); }
+    .word svg { width: 100%; }
+    .word i { position: absolute; right: -3px; bottom: 1px; width: 46%; height: 46%; border-radius: 50%; background: var(--good); display: grid; place-items: center; border: 1.5px solid #1f2a2a; }
+    .word.no i { background: var(--bad); }
+    .word i::before { content: ""; width: 48%; height: 26%; border: solid #16301a; border-width: 0 0 2px 2px; transform: rotate(-45deg) translate(6%, -18%); }
+    .word.no i::before { width: 56%; height: 56%; border: 0; transform: none; background: linear-gradient(45deg, transparent 41%, #4a130c 41% 59%, transparent 59%), linear-gradient(-45deg, transparent 41%, #4a130c 41% 59%, transparent 59%); }
+    .word.caught { opacity: .34; filter: grayscale(1); }
+    .listening .word:not(.spoke) { opacity: .16; }
+    .listening .word.spoke { transform: scale(1.18); }
+    .decks { position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: visible; width: 100%; height: 100%; }
+    .deck rect { fill: #c98d4e; } .deck path { stroke: #8d5c2c; stroke-width: 2; }
+    .deck.weak rect { fill: #e0a662; }
+    .deck.fall { animation: tumble .8s ease-in forwards; transform-box: fill-box; transform-origin: center; }
+    @keyframes tumble { 30% { transform: rotate(9deg) translateY(4px); opacity: 1; } 100% { transform: rotate(48deg) translateY(70px) scale(.5); opacity: 0; } }
+    .stone.weakest .rock .top { stroke: var(--lamp); stroke-width: 4; }
+    #mole { position: absolute; z-index: 6; width: calc(var(--cell) * .52); left: 0; top: 0; transition: left .34s ease, top .34s ease, opacity .3s; pointer-events: none; transform: translate(-50%, -82%); }
+    #mole.in { opacity: 0; transition-duration: .3s; transform: translate(-50%, -20%) scale(.5); }
+    #ripple { position: absolute; z-index: 5; width: 20px; height: 20px; margin: -10px; border: 3px solid #cfe6f7; border-radius: 50%; opacity: 0; pointer-events: none; }
+    #ripple.go { animation: ripple .8s ease-out; } @keyframes ripple { from { opacity: 1; transform: scale(.4); } to { opacity: 0; transform: scale(5); } }
+    aside { display: grid; gap: 14px; }
+    .brief { font-size: 1.05rem; } .brief strong { color: var(--lamp); }
+    .birds { display: grid; gap: 6px; }
+    .bird { display: grid; grid-template-columns: 46px 1fr; gap: 10px; align-items: center; text-align: left; min-height: 52px; padding: 4px 12px 4px 6px; border-radius: 14px; border: 2px solid transparent; background: var(--night-2); font-weight: 400; }
+    .bird:hover:not(:disabled) { border-color: var(--line); } .bird[aria-pressed="true"] { border-color: var(--lamp); }
+    .bird b { display: block; line-height: 1.15; } .bird span { color: var(--soft); font-size: .88rem; line-height: 1.2; display: block; }
+    .bird.caught { background: transparent; border-color: #5b3b45; } .bird.caught svg { filter: grayscale(1); opacity: .55; } .bird.caught b { text-decoration: line-through; } .bird.caught span { color: var(--bad); }
+    .tools { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .tool { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 56px; border-radius: 14px; border: 2px solid var(--line); background: var(--night-2); }
+    .tool svg { width: 34px; } .tool.stones-tool svg { width: 26px; }
+    .tool[aria-pressed="true"] { background: var(--paper); color: var(--ink); border-color: var(--paper); }
+    .tool:disabled { opacity: .5; }
+    #say { min-height: 4.4em; padding: 12px 14px; border-radius: 14px; background: var(--paper); color: var(--ink); }
+    .dock { display: grid; gap: 14px; } .controls { display: grid; gap: 8px; }
+    .row { display: flex; gap: 8px; } .row .main { flex: 1; } 
+    .levels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 14px; }
+    .levels button { min-height: 58px; border-radius: 12px; border: 2px solid #b9ac8f; background: #fff8; color: var(--ink); line-height: 1.1; }
+    .levels button small { display: block; font-weight: 400; font-size: .74rem; } .levels button.now { border-color: var(--ink); } .levels button.done { background: #cfe3b4; }
+    @media (max-width: 760px) {
+      main { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 0 12px calc(12px + env(safe-area-inset-bottom)); }
+      
+      .birds { grid-template-columns: repeat(auto-fit, minmax(62px, 1fr)); }
+      .bird { grid-template-columns: 1fr; justify-items: center; text-align: center; gap: 0; padding: 4px 2px 6px; } .bird svg { width: 38px; } .bird b { font-size: .84rem; } .bird span { font-size: .72rem; }
+      aside { display: contents; } .brief { font-size: .95rem; order: -1; } #say { min-height: 3.6em; padding: 7px 11px; font-size: .92rem; line-height: 1.35; }
+      .dock { gap: 8px; position: sticky; bottom: 0; z-index: 8; margin: 0 -12px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); background: var(--night); }
+      .controls { grid-template-columns: 2fr 3fr; gap: 6px; } .tools, .row { gap: 6px; } .row .btn { flex: 1 1 auto; }
+      .tool { min-height: 46px; gap: 5px; } .tool svg { display: none; } .tool, .row .btn { padding: 4px; font-size: .92rem; border-radius: 11px; }
+      .bank { height: 40px; } .bank .home { width: 34px; bottom: 5px; }
+    }
+  </style>
+</head>
+<body>
+<header class="bar">
+  <a class="home" href="./">Night Wood</a>
+  <h1 id="title">Hearsay Gorge</h1>
+  <span class="spacer"></span>
+  <button class="btn quiet" id="help" type="button" data-keep>Help</button>
+  <button class="btn quiet" id="levels" type="button" data-keep>Crossings</button>
+  <button class="btn quiet" id="sound" type="button" data-keep></button>
+</header>
+<p id="stopped" role="alert" hidden>Something went wrong and the game has stopped. Reload the page to carry on from your last move.</p>
+<main>
+  <section class="gorge" id="gorge" aria-label="The gorge">
+    <div class="bank far"><div class="home" id="den" aria-hidden="true"></div></div>
+    <div class="water">
+      <svg class="flow" preserveAspectRatio="none" viewBox="0 0 400 400" aria-hidden="true"><path d="M20 40q20-10 44 0t44 0M250 90q20-10 44 0t44 0M60 180q20-10 44 0t44 0M280 230q20-10 44 0t44 0M20 300q20-10 44 0t44 0M220 360q20-10 44 0t44 0"/></svg>
+      <div class="stones" id="stones"></div>
+    </div>
+    <div class="bank near"></div>
+    <div id="mole" aria-hidden="true"></div>
+    <div id="ripple" aria-hidden="true"></div>
+  </section>
+  <aside>
+    <p class="brief" id="brief"></p>
+    <div class="birds" id="birds" role="group" aria-label="The birds. Press one to see what it said."></div>
+    <div class="dock">
+    <p id="say" role="status" aria-live="polite">Setting out the stones…</p>
+    <div class="controls">
+    <div class="tools" role="group" aria-label="What a press on a stone does">
+      <button class="tool" id="use-plank" type="button" aria-pressed="true"></button>
+      <button class="tool stones-tool" id="use-pebble" type="button" aria-pressed="false"></button>
+    </div>
+    <div class="row">
+      <button class="btn" id="undo" type="button">Undo</button>
+      <button class="btn" id="restart" type="button">Restart</button>
+      <button class="btn main" id="cross" type="button">Cross</button>
+    </div>
+    </div>
+    </div>
+  </aside>
+</main>
+<dialog id="sheet" aria-labelledby="sheet-title"><div class="sheet"></div></dialog>
+<script type="module" src="./hearsay-gorge.js"></script>
+</body>
+</html>

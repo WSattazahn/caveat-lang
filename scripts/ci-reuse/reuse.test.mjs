@@ -57,7 +57,7 @@ function pullRequest({ approval = '{"event":"ci_run"}\n{"event":"approve"}\n' } 
 }
 
 const NOW = Date.parse('2026-11-13T02:00:00Z');
-const ENV = { GITHUB_EVENT_NAME: 'pull_request', GITHUB_REPOSITORY: 'o/r', GITHUB_RUN_ID: '200', GITHUB_RUN_ATTEMPT: '1', GAMES: 'true', LEGACY_DOOR: 'true' };
+const ENV = { GITHUB_EVENT_NAME: 'pull_request', GITHUB_REPOSITORY: 'o/r', GITHUB_RUN_ID: '200', GITHUB_RUN_ATTEMPT: '1', GAMES: 'true' };
 const eventOf = pr => ({
   action: 'synchronize', before: pr.before,
   pull_request: { head: { sha: pr.head, ref: 'feature', repo: { full_name: 'o/r' } }, base: { sha: pr.base, ref: 'main' } },
@@ -74,7 +74,7 @@ function github(pr, { round1 = {}, runs, jobs, annotations } = {}) {
     status: 'completed', conclusion: 'success', updated_at: '2026-11-13T01:55:00Z',
     html_url: 'https://github.com/o/r/actions/runs/100', run_attempt: 1, ...round1,
   };
-  const record = formatRecord({ tree: pr.local.tree(pr.before), head: pr.before, games: 'true', legacy_door: 'true', reuse: false });
+  const record = formatRecord({ tree: pr.local.tree(pr.before), head: pr.before, games: 'true', reuse: false });
   const calls = [];
   const api = async url => {
     calls.push(url);
@@ -100,16 +100,16 @@ const decideFor = (pr, { env = {}, event = {}, ...state } = {}) => {
 test('the tested-tree record reads back exactly and nothing else reads as one', () => {
   const tree = 'a'.repeat(40);
   const head = 'b'.repeat(40);
-  const text = formatRecord({ tree, head, games: 'true', legacy_door: 'false', reuse: false });
-  assert.equal(text, `tree=${tree} head=${head} games=true legacy_door=false reuse=false`);
-  assert.deepEqual(parseRecord(text), { tree, head, games: 'true', legacy_door: 'false', reuse: false });
+  const text = formatRecord({ tree, head, games: 'true', reuse: false });
+  assert.equal(text, `tree=${tree} head=${head} games=true reuse=false`);
+  assert.deepEqual(parseRecord(text), { tree, head, games: 'true', reuse: false });
   assert.equal(parseRecord(text.replace('reuse=false', 'reuse=true')).reuse, true);
   for (const bad of [`${text} `, ` ${text}`, text.replace(tree, tree.toUpperCase()), text.replace(tree, tree.slice(1)),
     text.replace('games=true', 'games=yes'), text.replace(' head=', '  head='), `${text}\n${text}`, '', null, undefined, 42]) {
     assert.equal(parseRecord(bad), null, `${JSON.stringify(bad)} read as a record`);
   }
-  assert.equal(formatRecord({ tree, head: undefined, games: 'true', legacy_door: 'false', reuse: false }), null);
-  assert.equal(formatRecord({ tree, head, games: '', legacy_door: 'false', reuse: false }), null);
+  assert.equal(formatRecord({ tree, head: undefined, games: 'true', reuse: false }), null);
+  assert.equal(formatRecord({ tree, head, games: '', reuse: false }), null);
   assert.equal(escapeData('50% done\r\nnext'), '50%25 done%0D%0Anext');
 });
 
@@ -151,7 +151,7 @@ test('carries round 1 when the push only adds ledger lines and round 1 ran green
   assert.equal(decision.url, 'https://github.com/o/r/actions/runs/100/attempts/1');
   assert.equal(decision.tree, pr.local.tree(pr.before));
   // When round 1 last finished a carried job, not when the run last changed.
-  assert.equal(decision.finished, '2026-11-13T01:47:00Z');
+  assert.equal(decision.finished, '2026-11-13T01:46:00Z');
   assert.match(decision.reason, /^round 1 \(https:\/\/github\.com\/o\/r\/actions\/runs\/100\/attempts\/1\) ran these jobs to success on tree [0-9a-f]{40}; this push only adds lines at the end of ledger\/events\.jsonl$/);
   assert.equal(calls.length, 3);
   // Only the newest earlier run of this pull request's previous head counts.
@@ -233,7 +233,7 @@ test('refuses unless round 1 ran green, lately, on the same tree, and ran every 
   const pr = pullRequest();
   const tree = pr.local.tree(pr.before);
   const record = overrides => [{ annotation_level: 'notice', title: RECORD_TITLE,
-    message: formatRecord({ tree, head: pr.before, games: 'true', legacy_door: 'true', reuse: false, ...overrides }) }];
+    message: formatRecord({ tree, head: pr.before, games: 'true', reuse: false, ...overrides }) }];
   const scope = { id: 7, name: SCOPE_JOB, conclusion: 'success', steps: [] };
   const carried = CARRIED_NAMES.map((name, index) => fullJob(name, 10 + index));
   const url = 'https://github.com/o/r/actions/runs/100/attempts/1';
@@ -254,11 +254,10 @@ test('refuses unless round 1 ran green, lately, on the same tree, and ran every 
     [{ annotations: record({ tree: 'd'.repeat(40) }) }, 'round 1 tested a merge with another main than this head holds (main moved, or the head was behind it)'],
     [{ annotations: record({ reuse: true }) }, 'round 1 itself carried an earlier result'],
     [{ annotations: record({ games: 'false' }) }, 'round 1 decided a different set of browser QA jobs'],
-    [{ annotations: record({ legacy_door: 'false' }) }, 'round 1 decided a different set of browser QA jobs'],
     [{ jobs: [scope, ...carried.slice(1)] }, `round 1's ${CARRIED_NAMES[0]} did not run to success`],
     [{ jobs: [scope, ...carried.map((job, index) => (index === 3 ? { ...job, conclusion: 'skipped' } : job))] }, `round 1's ${CARRIED_NAMES[3]} did not run to success`],
-    [{ jobs: [scope, ...carried.map((job, index) => (index === 7 ? { ...job, steps: [{ name: CARRY_STEP, conclusion: 'success' }] } : job))] },
-      `round 1's ${CARRIED_NAMES[7]} did not run in full`],
+    [{ jobs: [scope, ...carried.map((job, index) => (index === 6 ? { ...job, steps: [{ name: CARRY_STEP, conclusion: 'success' }] } : job))] },
+      `round 1's ${CARRIED_NAMES[6]} did not run in full`],
     [{ jobs: [scope, ...carried.map((job, index) => (index === 2 ? { ...job, steps: [] } : job))] }, `round 1's ${CARRIED_NAMES[2]} did not run in full`],
     // A re-run of other jobs, late: the run changed lately, but it copied this
     // job with the time it really ran.
@@ -290,12 +289,12 @@ test('main leaves the tested tree, decides, and writes its outputs in one write 
   const carried = await run(github(pr).api);
   assert.equal(carried.decision.reuse, true);
   assert.deepEqual(carried.logs, [
-    `::notice title=${RECORD_TITLE}::tree=${headTree} head=${pr.head} games=true legacy_door=true reuse=true`,
+    `::notice title=${RECORD_TITLE}::tree=${headTree} head=${pr.head} games=true reuse=true`,
     `::notice title=${DECISION_TITLE}::Carrying round 1's result: ${carried.decision.reason}.`,
   ]);
   assert.equal(carried.outputs, [
     'reuse=true', 'url=https://github.com/o/r/actions/runs/100/attempts/1', `tree=${pr.local.tree(pr.before)}`,
-    'finished=2026-11-13T01:47:00Z', `names=${CARRIED_NAMES.join('; ')}`, 'attempt=1', '',
+    'finished=2026-11-13T01:46:00Z', `names=${CARRIED_NAMES.join('; ')}`, 'attempt=1', '',
   ].join('\n'));
   assert.match(carried.summary, /^### Round-1 carry\n\nCarrying: round 1 /);
 
@@ -304,7 +303,7 @@ test('main leaves the tested tree, decides, and writes its outputs in one write 
   assert.deepEqual(failed.decision, { reuse: false, reason: 'the decision failed (GitHub answered 503 for /repos/o/r/actions/workflows/runtime.yml/runs)' });
   assert.deepEqual(failed.logs, [
     `::warning title=${DECISION_TITLE}::Running everything: the decision failed (GitHub answered 503 for /repos/o/r/actions/workflows/runtime.yml/runs)`,
-    `::notice title=${RECORD_TITLE}::tree=${headTree} head=${pr.head} games=true legacy_door=true reuse=false`,
+    `::notice title=${RECORD_TITLE}::tree=${headTree} head=${pr.head} games=true reuse=false`,
     `::notice title=${DECISION_TITLE}::Running everything: the decision failed (GitHub answered 503 for /repos/o/r/actions/workflows/runtime.yml/runs).`,
   ]);
   assert.equal(failed.outputs, 'reuse=false\nurl=\ntree=\nfinished=\nnames=\nattempt=\n');

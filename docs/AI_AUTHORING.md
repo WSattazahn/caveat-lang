@@ -738,8 +738,7 @@ The complete [Trail Rescue source](../game/trail_rescue.cav) demonstrates this
 with limited scouting, conflicting reports, timed evidence, frozen decisions
 and direct save/resume. Its host only translates envelopes and projects source
 bindings. After `npm run build`, run `npm run test:trail-rescue` for the
-registered scenarios and seeded invariant checks, and
-`npm run test:trail-rescue-page` for desktop and mobile browser flows.
+registered scenarios and seeded invariant checks.
 
 Journal entries expose the source clock as `elapsed` and the decision's frozen
 numeric `using` value as `value`. Read `because` for acquisition order; grounds

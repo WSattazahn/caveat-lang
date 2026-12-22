@@ -21,7 +21,6 @@ function fixture() {
       event: 'push', head_branch: 'main', head_sha: sha, status: 'completed', conclusion: 'success' },
     artifacts: [{ id: 45, name: 'browser-dist', expired: false,
       workflow_run: { id: 23, head_sha: sha } }],
-    jobs: [{ name: 'Legacy Door 3D QA', conclusion: 'success' }],
     runs: [{ id: 23 }],
   };
   const requests = [];
@@ -42,9 +41,6 @@ function fixture() {
       values = state.runs; key = 'workflow_runs';
     } else if (url.pathname === `${base}/actions/runs/23/artifacts`) {
       values = state.artifacts; key = 'artifacts';
-    } else if (url.pathname === `${base}/actions/runs/23/jobs`) {
-      assert.equal(url.searchParams.get('filter'), 'latest');
-      values = state.jobs; key = 'jobs';
     } else throw new Error(`Unexpected API request: ${path}`);
     const page = Number(url.searchParams.get('page'));
     return { [key]: structuredClone(values.slice((page - 1) * 100, page * 100)) };
@@ -54,13 +50,11 @@ function fixture() {
   return { state, requests, args };
 }
 
-test('selects the exact successful main run and immutable artifact, preserving regression scope', async () => {
-  const { args, state } = fixture();
+test('selects the exact successful main run and immutable artifact', async () => {
+  const { args } = fixture();
   assert.deepEqual(await selectCandidate(args), {
-    source_sha: sha, runtime_run_id: 23, runtime_run_attempt: 1, artifact_id: 45, legacy_door: true,
+    source_sha: sha, runtime_run_id: 23, runtime_run_attempt: 1, artifact_id: 45,
   });
-  state.jobs[0].conclusion = 'skipped';
-  assert.equal((await selectCandidate(args)).legacy_door, false);
 });
 
 test('fresh API state overrides a stale successful event', async () => {
@@ -134,21 +128,11 @@ test('missing, expired, ambiguous and mismatched artifacts all refuse deployment
   }
 });
 
-test('selection paginates artifact and regression-job metadata', async () => {
+test('selection paginates artifact metadata', async () => {
   const { args, state, requests } = fixture();
   state.artifacts.unshift(...Array.from({ length: 100 }, (_, i) => ({ name: `unrelated-${i}` })));
-  state.jobs.unshift(...Array.from({ length: 100 }, (_, i) => ({ name: `other job ${i}` })));
   assert.equal((await selectCandidate(args)).artifact_id, 45);
   assert.ok(requests.some(path => path.includes('/artifacts?per_page=100&page=2')));
-  assert.ok(requests.some(path => path.includes('/jobs?filter=latest&per_page=100&page=2')));
-});
-
-test('missing, ambiguous or failed legacy scope cannot silently skip its live QA', async () => {
-  for (const jobs of [[], [{ name: 'Legacy Door 3D QA', conclusion: 'failure' }],
-    [{ name: 'Legacy Door 3D QA', conclusion: 'success' }, { name: 'Legacy Door 3D QA', conclusion: 'skipped' }]]) {
-    const { args, state } = fixture(); state.jobs = jobs;
-    await assert.rejects(selectCandidate(args), /no conclusive Legacy Door regression scope/);
-  }
 });
 
 test('final check catches main moving and runtime being rerun while deployment was queued', async () => {

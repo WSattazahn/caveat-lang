@@ -1,0 +1,163 @@
+// Hearsay Gorge: cross a gorge on planks laid on what the birds told you.
+//
+// Every plank rests on whoever vouched for the stone under it. A pebble proves
+// one stone. A bird the pebble proves wrong is caught, and everything it ever
+// said is withdrawn: a plank left with nobody to vouch for it falls.
+//
+// The page draws the gorge and decides which stones are within reach. Who said
+// what, what each plank rests on and why one fell are decided and kept here.
+scene "Hearsay Gorge: cross on what the birds told you, and mind who you believe.";
+place gorge kind spot;
+entity wren kind bird at gorge;
+entity magpie kind bird at gorge;
+entity heron kind bird at gorge;
+entity finch kind bird at gorge;
+entity jay kind bird at gorge;
+entity s1 kind stone at gorge;
+entity s2 kind stone at gorge;
+entity s3 kind stone at gorge;
+entity s4 kind stone at gorge;
+entity s5 kind stone at gorge;
+entity s6 kind stone at gorge;
+entity s7 kind stone at gorge;
+entity s8 kind stone at gorge;
+entity s9 kind stone at gorge;
+entity s10 kind stone at gorge;
+entity s11 kind stone at gorge;
+entity s12 kind stone at gorge;
+entity s13 kind stone at gorge;
+entity s14 kind stone at gorge;
+entity s15 kind stone at gorge;
+entity s16 kind stone at gorge;
+entity s17 kind stone at gorge;
+entity s18 kind stone at gorge;
+entity s19 kind stone at gorge;
+entity s20 kind stone at gorge;
+
+evidence pebble from "a pebble you threw";
+evidence footstep from "where the mole trod";
+evidence hands from "you, picking a plank back up";
+
+// Setting out a gorge: what is true of each stone, and what was said about it.
+event set_out supply min 0 max 9, timber min 1 max 20;
+// Written for Caveat 2.0, where a rule about one stone costs nothing when the
+// event is about another: every gorge has twenty.
+# caveat check: allow caveat-2-routed-work
+event ground stone kind stone, truth in rotten good;
+event tell bird kind bird, stone kind stone, word in rotten good;
+// Playing it.
+event throw stone kind stone;
+event lay stone kind stone;
+event lift stone kind stone;
+event route stone kind stone;
+event cross;
+event step stone kind stone;
+event arrive;
+
+state pebbles = 0 min 0 max 9;
+state planks = 0 min 0 max 20;
+// 0 playing, 1 crossing, 2 across, 3 in the water.
+state stage = 0 min 0 max 3;
+// What the bridge holds is what its weakest plank holds: 1 for each bird still
+// vouching for the stone, 9 for a stone a pebble proved. From Caveat 2.0 `min`
+// rests on the plank it returns, so this names the weakest one and whose word
+// it is.
+state weakest = 99 min 0 max 99;
+decisions crossing limit 1;
+readings throws from pebble limit 20;
+readings steps from footstep limit 20;
+
+on set_out set pebbles = supply;
+on set_out set planks = timber;
+on throw when stage != 0 reject "The crossing has begun.";
+on throw when pebbles == 0 reject "No pebbles left.";
+on lay when stage != 0 reject "The crossing has begun.";
+on lay when planks == 0 reject "No planks left. Pick one up, or undo.";
+on lift when stage != 0 reject "The crossing has begun.";
+on route when stage != 0 reject "The crossing has begun.";
+on cross when stage != 0 reject "The crossing has begun.";
+on cross when weakest == 99 reject "There is no bridge yet.";
+on lift when not observed(hands) reveal hands;
+on throw set pebbles = pebbles - 1;
+on step when stage != 1 reject "Nobody is crossing.";
+on arrive when stage != 1 reject "Nobody is crossing.";
+
+for bird as $b {
+    evidence $b_word from "what the $b said";
+    evidence $b_slip from "the pebble that proved the $b wrong";
+    state $b_caught = 0 min 0 max 1;
+};
+
+for stone as $s routed by stone {
+    claim $s_good;
+    state $s_truth = 0 min 0 max 1;
+    // What a pebble proved: 0 nothing yet, 1 rotten, 2 good.
+    state $s_proved = 0 min 0 max 2;
+    decisions $s_plank limit 40;
+    on ground when truth == truth.good set $s_truth = 1;
+
+    on throw when $s_proved != 0 reject "You have already proved that stone.";
+    on throw when $s_truth == 1 sample throws = 2 supports $s_good;
+    on throw when $s_truth == 0 sample throws = 1 opposes $s_good;
+    on throw set $s_proved = latest(throws);
+
+    for bird as $b {
+        readings $s_$b from $b_word limit 1;
+        on tell when bird == bird.$b and word == word.good sample $s_$b = 1 supports $s_good;
+        on tell when bird == bird.$b and word == word.rotten sample $s_$b = 0 opposes $s_good;
+        // One word a pebble disproves, and nothing else the bird said counts.
+        on throw when has_sample($s_$b) and $b_caught == 0 and latest($s_$b) != latest(throws) - 1
+            reveal $b_slip;
+        on throw when has_sample($s_$b) and $b_caught == 0 and observed($b_slip)
+            withdraw every $b_word because $b_slip;
+        on throw when has_sample($s_$b) and $b_caught == 0 and observed($b_slip) set $b_caught = 1;
+    };
+
+    // Only the birds that vouched and still stand behind the stone are grounds.
+    define $s_vouched = sum(for bird as $b: only_if(has_sample($s_$b) and $b_caught == 0 and latest($s_$b) == 1, latest($s_$b)));
+    define $s_holds = only_if($s_proved == 2, $s_proved + 7) + only_if($s_proved == 0, $s_vouched);
+
+    on lay when committed($s_plank) and not reopened($s_plank) reject "There is a plank there already.";
+    on lay when $s_proved == 1 reject "A pebble proved that stone rotten.";
+    on lay when $s_holds == 0 reject "Nobody you can still believe vouches for that stone.";
+    on lay when history_count($s_plank) == 40 reject "That plank is worn out.";
+    on lay commit $s_plank because enough using $s_holds;
+    on lift when not committed($s_plank) or reopened($s_plank) reject "There is no plank there.";
+    on lift reopen $s_plank because hands;
+
+    on route when not committed($s_plank) or reopened($s_plank) reject "There is a gap in the bridge.";
+    # caveat check: allow caveat-2-min-max
+    on route set weakest = min(weakest, $s_holds);
+    on step sample steps = $s_truth;
+};
+
+on lay set planks = planks - 1;
+on lift set planks = planks + 1;
+
+// A plank falls when its last voucher is gone, or its stone is proved rotten.
+for stone as $s {
+    # caveat check: allow unrouted-member-rule
+    on throw when committed($s_plank) and not reopened($s_plank) and $s_holds == 0
+        reopen $s_plank because latest(throws);
+};
+
+on cross commit crossing because enough using weakest;
+on cross set stage = 1;
+on step when latest(steps) == 0 resolve crossing = 0 because latest(steps);
+on step when latest(steps) == 0 set stage = 3;
+on arrive resolve crossing = 1 because latest(steps);
+on arrive set stage = 2;
+
+bind hud.pebbles = pebbles;
+bind hud.planks = planks;
+bind hud.stage = stage;
+bind hud.weakest = weakest;
+for bird as $b { bind $b.caught = $b_caught; };
+for stone as $s {
+    bind $s.proved = $s_proved;
+    bind $s.holds = $s_holds;
+    // 0 no plank, 1 a plank in place, 2 one that fell or was picked back up.
+    bind $s.plank = 0;
+    bind $s.plank = 1 when committed($s_plank) and not reopened($s_plank);
+    bind $s.plank = 2 when committed($s_plank) and reopened($s_plank);
+};

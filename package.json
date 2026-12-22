@@ -16,10 +16,6 @@
     "test:lean-grounds": "node --test scripts/check-lean-grounds.test.mjs",
     "assemble": "node scripts/build-web.mjs --assemble-only",
     "serve": "node scripts/serve.mjs",
-    "test:beacon": "node scripts/test-beacon.mjs",
-    "test:launch": "node scripts/test-launch.mjs",
-    "package:game": "node scripts/package-standalone.mjs",
-    "test:rescue": "node scripts/test-rescue.mjs",
     "test:slime-glow": "node scripts/test-slime-glow.mjs",
     "test:glowcap": "node scripts/test-glowcap.mjs",
     "test:glowcap-page": "node scripts/test-glowcap-page.mjs",
@@ -29,13 +25,14 @@
     "test:trail-rescue": "node experiments/trail-rescue/harness.mjs",
     "test:before-the-rain": "node kit/bin/caveat.mjs test game/before_the_rain.scenarios.json",
     "test:caveatism": "node kit/bin/caveat.mjs validate caveatism/canon/archive.cav && node kit/bin/caveat.mjs check --strict caveatism/canon/archive.cav && node kit/bin/caveat.mjs test caveatism/canon/archive.scenarios.json",
+    "test:night-wood": "node kit/bin/caveat.mjs check --strict --unused --names --caveat-2 game/hearsay_gorge.cav && node kit/bin/caveat.mjs check --strict --unused --names --caveat-2 game/doubtful_stew.cav && node kit/bin/caveat.mjs check --strict --unused --names --caveat-2 game/owl_on_watch.cav && node kit/bin/caveat.mjs test game/hearsay_gorge.scenarios.json game/doubtful_stew.scenarios.json game/owl_on_watch.scenarios.json && node --test scripts/games/night-wood.test.mjs",
+    "test:night-wood-pages": "node scripts/test-night-wood-pages.mjs",
     "test:break": "node scripts/test-break.mjs",
     "test:author-skill": "node scripts/test-author-skill/check.mjs",
     "test:agents-demo": "node kit/bin/caveat.mjs validate web/agents.cav && node kit/bin/caveat.mjs check --strict --unused --withdrawals --names web/agents.cav && node kit/bin/caveat.mjs test web/agents.scenarios.json",
     "test:agents-page": "node scripts/test-agents-page.mjs",
     "test:lean-bridge": "node kit/bin/caveat.mjs check --strict examples/lean-bridge/grounds.cav && node kit/bin/caveat.mjs test examples/lean-bridge/grounds.scenarios.json",
     "test:task-examples": "node --test scripts/test-task-examples.mjs",
-    "test:trail-rescue-page": "node scripts/test-trail-rescue-page.mjs",
     "test:kit": "npm --prefix kit test",
     "test:ledger": "node --test ledger/replay-check.test.mjs && node kit/bin/caveat.mjs check --strict ledger/project.cav && node kit/bin/caveat.mjs test ledger/project.scenarios.json && node ledger/replay-check.mjs",
     "test:done-check": "node kit/bin/caveat.mjs check --strict --unused scripts/done-check/done.cav && node kit/bin/caveat.mjs test scripts/done-check/done.scenarios.json && node --test scripts/done-check/done.test.mjs",
@@ -60,9 +57,6 @@
     "verify:lean-conformance": "node scripts/verify-lean-conformance.mjs",
     "verify:lean-sources": "node scripts/verify-lean-sources.mjs",
     "check:kit-docs": "node scripts/kit-docs.mjs --check"
-  },
-  "dependencies": {
-    "three": "0.186.0"
   },
   "devDependencies": {
     "playwright": "1.64.1"

@@ -51,7 +51,7 @@ Update that clean advisory clone to the fetched commit and rerun when needed.
   isolated project configuration forbids advisory ignores and platform/severity
   filters. The database commit and raw response are retained.
 - **Development and site dependencies.** Separate npm audits cover the root
-  project (including three.js and Playwright), the editor, the CLI collision
+  project (including Playwright), the editor, the CLI collision
   fixture and the official MCP client fixture. All dependency categories are
   included explicitly. Their findings never masquerade as npm dependencies of
   the shipped language package. Fixture overrides appear in the receipt.
