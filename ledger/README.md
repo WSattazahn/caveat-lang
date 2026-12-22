@@ -79,7 +79,7 @@ The withdrawn inference reads the same way:
 | claims | `divergences_were_runtime`, `fix_complete`, `patch_safe`, `minor_safe`, `runtime_correct`, `approved_by_owner`, `plugin_listable` | what evidence bears on |
 | caveats | `inferred_not_traced`, `changes_saves`, `uncovered_windows`, `latent_since_1_0_0`, `fix_regressed`, `notes_name_old_runtime`, `chosen_by_team` | what a reader must see next to a piece of evidence |
 | evidence | the all-nine inference, the D012 repro, the 1.0.0 bisect, fuzz reruns (a stream of divergence counts), CI runs (renewable), release trees (renewable), main runs at a minor release (renewable), findings (a stream of D-numbers), named findings decisions rest on, the randomized checks, the reports decisions rest on, OpenAI's plugin review, owner approvals (a stream of item codes) | sources, each declared with where it comes from |
-| decisions | `merge_259`, `release` (value: the version), `scope_1_0_2`, `record_fix`, `gaps_1_1`, `latest_gap_1_1`, `next_1_2`, `openai_listing`, `minor_release` (value: the minor, 110 for 1.1.0, 11000 for 1.10.0), `restore_size` (value: the option chosen for restore's 16 MiB limit) | series: each may be reopened and revised, never overwritten |
+| decisions | `merge_259`, `release` (value: the version), `scope_1_0_2`, `record_fix`, `gaps_1_1`, `latest_gap_1_1`, `next_1_2`, `openai_listing`, `minor_release` (value: the 1.x release that stands, 110 for 1.1.0, 11000 for 1.10.0), `release_2x` (value: the 2.x release that stands, 20000 for 2.0.0), `restore_size` (value: the option chosen for restore's 16 MiB limit) | series: each may be reopened and revised, never overwritten |
 | events | one per thing that happens: `rerun`, `ci_run`, `approve`, `merge`, `cherry_pick`, `ship`, `main_run`, `ship_minor`, `find`, `release_build_shows`, `review`, the `report_*` reports and `decide_*` cards, `plugin_review`, `publish_plugin` | what gets appended to the record |
 
 A decision is refused until its grounds exist and the owner has approved
@@ -89,8 +89,9 @@ version; a second `ship` while the current release stands is refused until
 `review` has reopened it. `ship_minor` needs main's last Runtime run
 to have passed and an approval for the version; it leaves the 1.0.x line
 alone. The next minor reopens the one standing, citing that approval, and a
-minor that has already shipped is refused. An approval is a reading in `approvals` whose
-value is the item code: a PR number, a version (101, 102, 103, 110, 120, and from 1.10.0 five digits, 11000), or a card option
+minor that has already shipped is refused. 1.x and 2.x each have the release
+that stands, so 2.0.0 leaves 1.10.0 standing. An approval is a reading in `approvals` whose
+value is the item code: a PR number, a version (101, 102, 103, 110, 120, and from 1.10.0 five digits, 11000, 20000), or a card option
 (1021/1022 for 1.0.2's scope, 41–42 for the record fix's order, 1101–1103 for
 the two forms' place in 1.1, 1111–1113 for `carries(latest(STREAM), C)` in 1.1, 1201–1204 for what follows 1.1,
 1301–1303 for what to explore after 1.2 (study first, 1303), 1311–1313 for its follow-up (the authoring card, 1311),
@@ -190,6 +191,11 @@ of the ledger is to find them on the project's own decisions.
   minor and the patch ended at 199, and 200 would read as 2.0.0. 1.10.0 is
   11000, 1.10.1 is 11001 and 1.11.0 is 11100; 1.9.0 stays 190. `ship_minor`
   and `ship_patch` refuse a code between the two forms.
+- **2.x has its own standing release.** 2.0.0 is 20000 and 2.0.1 is 20001,
+  sent with the same `ship_minor` and `ship_patch`. A version from 20000 on
+  is recorded in `release_2x`, not `minor_release`. In one series, the
+  1.10.x security patches that [SECURITY.md](../SECURITY.md) promises until
+  June 30, 2027 would be refused after 2.0.0 as versions already shipped.
 - **A 1.0 sample needs a stance.** `sample approvals = item` must say what
   claim it bears on; `approved_by_owner` exists for that alone.
 
