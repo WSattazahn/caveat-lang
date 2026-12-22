@@ -68,8 +68,9 @@ export function parseArguments(args) {
   return result;
 }
 
-// A just-published version can take a little while to appear everywhere.
-async function fetchOk(url, attempts = 10) {
+// npm processes a new version before it serves it: 2.0.0-rc.1 took between
+// three and nine minutes to appear. Ten minutes of tries fit the job's twenty.
+async function fetchOk(url, attempts = 41) {
   for (let attempt = 1; ; attempt++) {
     const response = await fetch(url);
     if (response.ok || attempt === attempts) {
