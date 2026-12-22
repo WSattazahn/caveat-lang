@@ -14,7 +14,7 @@ function requireValue(condition, message) {
 }
 
 // What was retried, from a warning the retry wrappers leave:
-//   'npm run test:beacon' failed (exit 1); trying once more
+//   'npm run test:glowcap-page' failed (exit 1); trying once more
 //   playwright install webkit failed or stalled; trying once more
 export function retriedCommand(message) {
   if (typeof message !== 'string' || !message.trim().endsWith(RETRY_MARK)) return null;

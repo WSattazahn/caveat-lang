@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#141b33">
+  <link rel="icon" href="data:,">
+  <title>Doubtful Stew — a Caveat game</title>
+  <meta name="description" content="Feed the camp for seven nights on things you are not sure about. Every doubt goes into the pot with the food, and you have to own up to it before you serve.">
+  <link rel="stylesheet" href="./night-wood.css">
+  <style>
+    :root { --a: #f7a35c; --b: #c3a6ff; --c: #74d3c4; }
+    main { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 14px 26px; max-width: 1080px; margin: 0 auto; padding: 0 16px 20px; align-items: start; }
+    .status { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 22px; }
+    .status b { font-size: 1.1rem; } .icons { display: inline-flex; gap: 4px; align-items: center; }
+    #hearts svg { width: 24px; } #candles svg { width: 14px; }
+    .camp { position: relative; border-radius: 22px; background: radial-gradient(120% 90% at 58% 82%, #5b3f3b 0, #33304f 42%, #1c2546 78%); padding: 12px 14px 14px; overflow: hidden; }
+    .scene { position: relative; height: 262px; }
+    #badger { position: absolute; left: 0; bottom: 6px; width: 35%; max-width: 170px; }
+    #badger.stir { animation: stir .5s ease; } @keyframes stir { 40% { transform: rotate(4deg) translateY(-4px); } }
+    .cauldron { position: absolute; right: 0; bottom: 0; width: 66%; max-width: 330px; }
+    .cauldron .flame { animation: flicker 1.1s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: 50% 100%; }
+    .cauldron .flame:nth-child(2) { animation-duration: .8s; } @keyframes flicker { to { transform: scaleY(1.14) skewX(3deg); } }
+    #inside { position: absolute; right: 0; bottom: 154px; width: 66%; max-width: 330px; display: flex; justify-content: center; gap: 1%; }
+    #inside button, #inside span { width: 17%; aspect-ratio: 1; padding: 0; border-radius: 50%; border: 2px dashed #ffffff40; background: none; }
+    #inside button { border: 0; animation: drop .35s ease-out; } @keyframes drop { from { transform: translateY(-46px) rotate(-30deg); opacity: 0; } }
+    #inside button:hover { transform: translateY(-4px); }
+    .bowls { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 4px; }
+    .bowls i { width: 19px; height: 12px; border-radius: 2px 2px 10px 10px; border: 2px solid #8d97ba; }
+    .bowls i.full { background: var(--lamp); border-color: var(--lamp); } .bowls i.more { background: var(--good); border-color: var(--good); }
+    .count { font-weight: 700; } .count.enough { color: var(--good); }
+    .carries { min-height: 34px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+    .chip { display: inline-block; padding: 2px 8px; border-radius: 9px; font-size: .84rem; font-weight: 700; line-height: 1.25; color: #1d1a2e; background: var(--tone); }
+    .chip.nothing { background: none; color: var(--soft); text-decoration: line-through; box-shadow: inset 0 0 0 1.5px var(--line); }
+    [data-worry="a"] { --tone: var(--a); } [data-worry="b"] { --tone: var(--b); } [data-worry="c"] { --tone: var(--c); }
+    .finds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; }
+    .find { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; min-height: 136px; padding: 9px 4px 8px; border-radius: 15px; border: 2px solid transparent; background: var(--paper); color: var(--ink); line-height: 1.15; transition: transform .15s; }
+    .find:hover:not(:disabled) { transform: translateY(-3px); } .find .art { width: 50px; }
+    .find .name { font-size: .9rem; } .find .worth { font-size: .8rem; font-weight: 600; color: #5d566f; }
+    .find .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; } .find .chip { font-size: .72rem; padding: 2px 6px; }
+    .find[aria-pressed="true"] { background: #d8c9a6; border-color: var(--lamp); } .find[aria-pressed="true"]::after { content: "in the pot"; position: absolute; top: 5px; right: 5px; font-size: .66rem; padding: 1px 6px; border-radius: 7px; background: var(--ink); color: var(--paper); }
+    .find.gone { background: transparent; color: #98a1c0; border: 2px dashed var(--line); } .find.gone .art { opacity: .35; filter: grayscale(1); } .find.gone .worth { color: inherit; }
+    .worries { display: grid; gap: 8px; }
+    .worry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 8px 8px 8px 12px; min-height: 62px; border-radius: 14px; background: var(--night-2); border-left: 6px solid var(--tone); }
+    .worry p { font-size: .92rem; line-height: 1.3; } .worry p span:not(.chip) { color: var(--soft); }
+    .worry .btn { display: inline-flex; align-items: center; gap: 8px; } .worry .btn svg { width: 11px; }
+    .worry.known { border-left-color: var(--line); }
+    .side { display: grid; gap: 14px; }
+    #say { min-height: 3.4em; padding: 11px 14px; border-radius: 14px; background: var(--paper); color: var(--ink); }
+    .dock { display: grid; gap: 10px; } .row { display: flex; gap: 8px; } .row .main { flex: 1; font-size: 1.08rem; min-height: 52px; }
+    .worked { list-style: none; padding: 0 !important; margin: 12px 0 !important; display: grid; gap: 9px; }
+    .worked li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 9px; align-items: start; } .worked .chip { margin-top: 2px; }
+    .suppers { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: .9rem; } .suppers th { text-align: left; } .suppers td, .suppers th { padding: 5px 8px 5px 0; border-top: 1px solid #d9ccae; vertical-align: top; } .suppers td:nth-child(2) { white-space: nowrap; } .suppers .bad { color: #a3321f; font-weight: 700; }
+    .sheet .icons svg { width: 26px; } .sheet .big { font-size: 2rem; }
+    @media (max-width: 760px) {
+      main { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 0 10px calc(10px + env(safe-area-inset-bottom)); }
+      .side { display: contents; } .status { gap: 4px 16px; padding: 0 2px; }
+      .camp { padding: 8px 10px 9px; border-radius: 16px; } .scene { height: 96px; } #badger { width: 86px; }
+      .cauldron { width: 210px; right: 0; } #inside { bottom: 60px; width: 210px; } .cauldron.cauldron { height: 64px; overflow: hidden; }
+      .bowls i { width: 15px; height: 10px; } .bowls { gap: 3px; } .carries { min-height: 28px; margin-top: 3px; }
+      .finds { gap: 6px; } .find { min-height: 118px; padding: 6px 2px; } .find .art { width: 38px; } .find .name { font-size: .82rem; } .find .chip { font-size: .68rem; padding: 1px 5px; }
+      .find[aria-pressed="true"]::after { content: "in"; }
+      .worry { min-height: 52px; padding: 5px 5px 5px 9px; } .worry p { font-size: .86rem; } .worry .btn { padding: 6px 10px; font-size: .9rem; }
+      .dock { position: sticky; bottom: 0; z-index: 8; margin: 0 -10px; padding: 7px 10px calc(7px + env(safe-area-inset-bottom)); background: var(--night); gap: 6px; }
+      #say { min-height: 0; padding: 7px 11px; font-size: .9rem; line-height: 1.35; } .row .btn { min-height: 46px; }
+    }
+  </style>
+</head>
+<body>
+<header class="bar">
+  <a class="home" href="./">Night Wood</a>
+  <h1>Doubtful Stew</h1>
+  <span class="spacer"></span>
+  <button class="btn quiet" id="help" type="button" data-keep>Help</button>
+  <button class="btn quiet" id="again" type="button" data-keep>New week</button>
+  <button class="btn quiet" id="sound" type="button" data-keep></button>
+</header>
+<p id="stopped" role="alert" hidden>Something went wrong and the game has stopped. Reload the page to carry on from your last move.</p>
+<main>
+  <div class="status"><b id="night"></b><span class="icons" id="hearts"></span><span class="icons" id="candles"></span><span id="total"></span></div>
+  <section class="camp" aria-label="The pot">
+    <div class="scene">
+      <div id="badger" aria-hidden="true"></div>
+      <svg class="cauldron" viewBox="0 0 330 190" preserveAspectRatio="xMidYMin slice" aria-hidden="true"><g><path class="flame" d="M96 188q-10-34 16-54 0 20 14 26 0-22 18-36 0 24 16 30 4-16 18-26 0 22 14 30 8-8 8-20 22 24 12 50z" fill="#f28a3a"/><path class="flame" d="M122 188q-6-20 12-34 2 14 14 18 2-14 14-22 2 16 14 22 6-6 8-14 14 14 6 30z" fill="#f8c552"/></g><path d="M44 40q-22 116 72 128h98q94-12 72-128z" fill="#39415f"/><path d="M58 60q-8 76 48 96" stroke="#5b6690" stroke-width="7" fill="none" stroke-linecap="round"/><ellipse cx="165" cy="40" rx="126" ry="24" fill="#4c567f"/><ellipse id="broth" cx="165" cy="41" rx="110" ry="17" fill="#8a5a34"/><path id="bubbles" d="M112 40h.1M150 46h.1M205 38h.1M232 43h.1" stroke="#c98d4e" stroke-width="10" stroke-linecap="round"/></svg>
+      <div id="inside" role="group" aria-label="In the pot"></div>
+    </div>
+    <div class="bowls" id="bowls" aria-hidden="true"></div>
+    <p class="count" id="count"></p>
+    <div class="carries" id="carries"></div>
+  </section>
+  <div class="side">
+    <section class="finds" id="finds" aria-label="Tonight's basket"></section>
+    <section class="worries" id="worries" aria-label="Doubts"></section>
+    <div class="dock">
+      <p id="say" role="status" aria-live="polite">Lighting the fire…</p>
+      <div class="row"><button class="btn" id="undo" type="button">Undo</button><button class="btn main" id="serve" type="button">Serve supper</button></div>
+    </div>
+  </div>
+</main>
+<dialog id="sheet" aria-labelledby="sheet-title"><div class="sheet"></div></dialog>
+<script type="module" src="./doubtful-stew.js"></script>
+</body>
+</html>

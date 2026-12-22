@@ -158,11 +158,6 @@ try {
     await cp(source, path.join(dist, entry.name));
   }
   await cp(path.join(root, 'examples/slime_glow_ability.cav'), path.join(dist, 'slime_glow_ability.cav'));
-  await mkdir(path.join(dist, 'vendor'), { recursive: true });
-  for (const name of ['three.module.js', 'three.core.js']) {
-    await cp(path.join(root, 'node_modules/three/build', name), path.join(dist, 'vendor', name));
-  }
-  await cp(path.join(root, 'node_modules/three/LICENSE'), path.join(dist, 'vendor/THREE-LICENSE.txt'));
   // The site ships the runtime, so it carries Caveat's license and the notices
   // of the crates compiled into it.
   for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) await cp(path.join(root, name), path.join(dist, name));
@@ -178,7 +173,7 @@ try {
   }
   await writeFile(path.join(dist, 'caveat-explain.js'), browserExplain);
   await writeFile(path.join(dist, '.nojekyll'), '');
-  console.log('Built dist/: CAVEAT WebAssembly, game sources, browser assets, and local Three.js.');
+  console.log('Built dist/: CAVEAT WebAssembly, game sources and browser assets.');
 } catch (error) {
   console.error(`Build failed: ${error.message}`);
   process.exitCode = 1;

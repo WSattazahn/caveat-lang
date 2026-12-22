@@ -1,5 +1,7 @@
 # The Last Beacon
 
+> **Retired.** This game left the site in December 2026, when [Night Wood](NIGHT_WOOD.md) replaced it. Its page is at [f7aac9c2](https://github.com/WSattazahn/caveat-lang/tree/f7aac9c2/web/last-beacon.html). The program stays in `game/`, where the runtime's tests use it.
+
 The Last Beacon is a six-decision mystery on stormbound Saint Orin. Thirty-two ferry passengers are approaching a failing lighthouse. The player investigates, tests provisional plans, and decides which uncertainties to carry into a final order. Earlier knowledge changes both available actions and how that order turns out.
 
 [`game/the_last_beacon.cav`](../game/the_last_beacon.cav) owns the game: evidence, attention, requirements, commitments, reopening, outcome rules, prose, world topology, coordinates, cameras, and traversal paths. Rust evaluates that source. The browser draws semantic templates and animates generic commands. The same program can run in the native terminal without a browser.

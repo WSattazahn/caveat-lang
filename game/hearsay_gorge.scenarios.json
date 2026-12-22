@@ -1,0 +1,120 @@
+{
+  "schema": "caveat-scenarios/0.1",
+  "source": "hearsay_gorge.cav",
+  "scenarios": [
+    {
+      "id": "G01",
+      "title": "Catching a bird takes back everything it said, and only the planks nobody else vouches for fall",
+      "steps": [
+        {"send": "set_out", "payload": {"supply": 2, "timber": 4}},
+        {"send": "ground", "payload": {"stone": "s1", "truth": "good"}},
+        {"send": "ground", "payload": {"stone": "s2", "truth": "good"}},
+        {"send": "tell", "payload": {"bird": "wren", "stone": "s1", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "wren", "stone": "s2", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "magpie", "stone": "s2", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "magpie", "stone": "s3", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "magpie", "stone": "s4", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "heron", "stone": "s4", "word": "rotten"}},
+        {"send": "lay", "payload": {"stone": "s1"}},
+        {"send": "lay", "payload": {"stone": "s2"}},
+        {"send": "lay", "payload": {"stone": "s4"}},
+        {"expect": {"/bindings/s1/holds": 1, "/bindings/s2/holds": 2, "/bindings/hud/planks": 1, "/commitment_grounds/s2_plank@1/evidence": ["s2_magpie@1", "s2_wren@1"]}},
+        {"send": "throw", "payload": {"stone": "s3"}},
+        {"expect": {"/bindings/s3/proved": 1, "/bindings/magpie/caught": 1, "/bindings/wren/caught": 0, "/bindings/s1/plank": 1, "/bindings/s2/plank": 1, "/bindings/s2/holds": 1, "/bindings/s4/plank": 2, "/bindings/s4/holds": 0, "/bindings/hud/planks": 1, "/bindings/hud/pebbles": 1}},
+        {"send": "lay", "payload": {"stone": "s4"}, "rejected": "Nobody you can still believe vouches for that stone."},
+        {"send": "lay", "payload": {"stone": "s3"}, "rejected": "A pebble proved that stone rotten."}
+      ]
+    },
+    {
+      "id": "G02",
+      "title": "A plank on a stone you proved does not depend on who vouched for it",
+      "steps": [
+        {"send": "set_out", "payload": {"supply": 2, "timber": 4}},
+        {"send": "ground", "payload": {"stone": "s1", "truth": "good"}},
+        {"send": "ground", "payload": {"stone": "s2", "truth": "good"}},
+        {"send": "tell", "payload": {"bird": "wren", "stone": "s1", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "wren", "stone": "s2", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "magpie", "stone": "s2", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "magpie", "stone": "s3", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "magpie", "stone": "s4", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "heron", "stone": "s4", "word": "rotten"}},
+        {"send": "throw", "payload": {"stone": "s2"}},
+        {"send": "lay", "payload": {"stone": "s2"}},
+        {"expect": {"/bindings/s2/holds": 9, "/commitment_grounds/s2_plank@1/evidence": ["throws@1"]}},
+        {"send": "throw", "payload": {"stone": "s3"}},
+        {"expect": {"/bindings/magpie/caught": 1, "/bindings/s2/plank": 1, "/bindings/hud/pebbles": 0}},
+        {"send": "throw", "payload": {"stone": "s4"}, "rejected": "No pebbles left."}
+      ]
+    },
+    {
+      "id": "G03",
+      "title": "The crossing rests on the weakest plank and on whose word that one is",
+      "steps": [
+        {"send": "set_out", "payload": {"supply": 2, "timber": 4}},
+        {"send": "ground", "payload": {"stone": "s1", "truth": "good"}},
+        {"send": "ground", "payload": {"stone": "s2", "truth": "good"}},
+        {"send": "tell", "payload": {"bird": "wren", "stone": "s1", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "wren", "stone": "s2", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "magpie", "stone": "s2", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "magpie", "stone": "s3", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "magpie", "stone": "s4", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "heron", "stone": "s4", "word": "rotten"}},
+        {"send": "lay", "payload": {"stone": "s1"}},
+        {"send": "lay", "payload": {"stone": "s2"}},
+        {"send": "cross", "rejected": "There is no bridge yet."},
+        {"send": "route", "payload": {"stone": "s1"}},
+        {"send": "route", "payload": {"stone": "s2"}},
+        {"send": "cross"},
+        {"expect": {"/bindings/hud/weakest": 1, "/bindings/hud/stage": 1, "/commitment_grounds/crossing@1/evidence": ["s1_wren@1"]}},
+        {"send": "lay", "payload": {"stone": "s4"}, "rejected": "The crossing has begun."},
+        {"send": "step", "payload": {"stone": "s1"}},
+        {"send": "step", "payload": {"stone": "s2"}},
+        {"send": "arrive"},
+        {"expect": {"/bindings/hud/stage": 2}}
+      ]
+    },
+    {
+      "id": "G04",
+      "title": "A rotten stone drops the mole in the water",
+      "steps": [
+        {"send": "set_out", "payload": {"supply": 2, "timber": 4}},
+        {"send": "ground", "payload": {"stone": "s1", "truth": "good"}},
+        {"send": "ground", "payload": {"stone": "s2", "truth": "good"}},
+        {"send": "tell", "payload": {"bird": "wren", "stone": "s1", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "wren", "stone": "s2", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "magpie", "stone": "s2", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "magpie", "stone": "s3", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "magpie", "stone": "s4", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "heron", "stone": "s4", "word": "rotten"}},
+        {"send": "lay", "payload": {"stone": "s3"}},
+        {"send": "route", "payload": {"stone": "s3"}},
+        {"send": "cross"},
+        {"send": "step", "payload": {"stone": "s3"}},
+        {"expect": {"/bindings/hud/stage": 3}},
+        {"send": "arrive", "rejected": "Nobody is crossing."}
+      ]
+    },
+    {
+      "id": "G05",
+      "title": "Picking a plank up gives it back, and a gap cannot be crossed",
+      "steps": [
+        {"send": "set_out", "payload": {"supply": 2, "timber": 4}},
+        {"send": "ground", "payload": {"stone": "s1", "truth": "good"}},
+        {"send": "ground", "payload": {"stone": "s2", "truth": "good"}},
+        {"send": "tell", "payload": {"bird": "wren", "stone": "s1", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "wren", "stone": "s2", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "magpie", "stone": "s2", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "magpie", "stone": "s3", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "magpie", "stone": "s4", "word": "good"}},
+        {"send": "tell", "payload": {"bird": "heron", "stone": "s4", "word": "rotten"}},
+        {"send": "lay", "payload": {"stone": "s1"}},
+        {"send": "lift", "payload": {"stone": "s1"}},
+        {"expect": {"/bindings/hud/planks": 4, "/bindings/s1/plank": 2}},
+        {"send": "lift", "payload": {"stone": "s1"}, "rejected": "There is no plank there."},
+        {"send": "route", "payload": {"stone": "s1"}, "rejected": "There is a gap in the bridge."},
+        {"send": "lay", "payload": {"stone": "s1"}},
+        {"expect": {"/bindings/s1/plank": 1, "/bindings/hud/planks": 3}}
+      ]
+    }
+  ]
+}

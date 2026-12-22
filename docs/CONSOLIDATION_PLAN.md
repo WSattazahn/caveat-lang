@@ -187,17 +187,11 @@ Local browser equivalents for the scripted game checks:
 ```powershell
 npx playwright install chromium webkit
 npm run test:glowcap-page
-npm run test:trail-rescue-page
-npm run test:beacon
-npm run test:rescue
-npm run package:game
-npm run test:launch
+npm run test:night-wood-pages
 ```
 
 On Ubuntu runners use `npx playwright install --with-deps chromium webkit`.
-The remaining Mr. Caveat, Moon Garden 2D/3D and conditional Legacy Door tests
-are embedded in the workflow; do not omit them because they lack npm aliases.
-Runtime changes require Legacy Door's regression scope. Inspect fresh game
+Inspect fresh game
 screenshots and actually exercise desktop/mobile input, explanations,
 reopening, reset/restore, and launch failure/retry. The user retains final
 interactive visual judgment.
@@ -229,14 +223,13 @@ of the full runtime/browser checks. The follow-up [Pages deployment
 gate](PAGES_DEPLOYMENT.md) consumes the exact tested distribution after the
 complete runtime workflow succeeds, checks the current main revision again
 before deployment, and adds live Glowcap and Trail Rescue smoke checks.
-It retains the existing Mr. Caveat, Moon Garden 2D/3D and conditional Legacy
-Door live checks.
+Night Wood's live checks replaced the earlier games' in December 2026.
 
 The gate's first run on the default branch must pass before tagging a release
 candidate; a pull request cannot prove the `workflow_run` deployment trigger.
 A release is not complete until both final-main workflows succeed and the
 deployed revision/build hashes match. Also run live smoke checks for the
-retained Beacon/rescue games, including desktop/mobile screenshots. Local
+[Night Wood](NIGHT_WOOD.md) games, including desktop/mobile screenshots. Local
 success is not evidence about the public URL.
 
 ## Preserve and reproduce registered studies

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#141b33">
+  <link rel="icon" href="data:,">
+  <title>Owl on Watch — a Caveat game</title>
+  <meta name="description" content="You can only look down one path at a time. Hoot the hedgehogs home on what you last saw, and look again before it gets old.">
+  <link rel="stylesheet" href="./night-wood.css">
+  <style>
+    body { display: flex; flex-direction: column; height: 100dvh; min-height: 480px; }
+    main { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100%; max-width: 1080px; margin: 0 auto; padding: 0 12px calc(10px + env(safe-area-inset-bottom)); gap: 8px; }
+    .status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; }
+    .status b { font-variant-numeric: tabular-nums; }
+    #scares { display: inline-flex; gap: 4px; } #scares i { width: 26px; height: 20px; opacity: .42; filter: grayscale(1) brightness(1.5); } #scares i.on { opacity: 1; filter: none; }
+    .sky { flex: 1; min-width: 130px; display: flex; align-items: center; gap: 8px; font-size: .88rem; color: var(--soft); }
+    .sky div { position: relative; flex: 1; height: 8px; border-radius: 8px; background: linear-gradient(90deg, #26305a 55%, #d98a5a); }
+    #moon { position: absolute; top: -5px; left: 0; width: 18px; height: 18px; border-radius: 50%; background: #fdf3cf; box-shadow: 0 0 10px #fdf3cf90; }
+    .wood { position: relative; flex: 1; min-height: 300px; border-radius: 22px; overflow: hidden; background: #0f1730; }
+    #wood { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; }
+    .trail { fill: none; stroke: #35426b; stroke-linecap: round; } .hit { fill: none; stroke: transparent; stroke-width: 56; pointer-events: stroke; }
+    .seen { fill: none; stroke-linecap: round; stroke: #b8d98a; } .path.danger .seen { stroke: #e2763a; }
+    .path.now .trail { stroke: #66739f; }
+    .sign circle.base { fill: #1a2344; stroke: #46527e; stroke-width: 2; } .sign .left { fill: none; stroke: #b8d98a; stroke-width: 4; } .sign.danger .left { stroke: #e2763a; }
+    .sign text { fill: #c3cae0; font-weight: 800; font-size: 17px; text-anchor: middle; dominant-baseline: central; }
+    .sign.now .base { stroke: var(--lamp); stroke-width: 3; }
+    .hog .up, .hog .ball { transition: opacity .12s; } .hog .ball { opacity: 0; } .hog.curled .ball { opacity: 1; } .hog.curled .up { opacity: 0; }
+    .hog .why { opacity: 0; font-weight: 800; font-size: 20px; fill: var(--paper); text-anchor: middle; } .hog.curled.stopped .why { opacity: 1; }
+    .fox { opacity: 0; transition: opacity .25s; } .fox.seen { opacity: 1; }
+    .eyes { opacity: 0; } .eyes.on { opacity: 1; animation: blink 1.4s infinite; } @keyframes blink { 0%, 62%, 74%, 100% { opacity: 1; } 68% { opacity: 0; } }
+    .wave { fill: none; stroke: var(--lamp); stroke-width: 3; opacity: 0; } .wave.go { animation: wave .8s ease-out; } @keyframes wave { from { opacity: .9; transform: scale(.3); } to { opacity: 0; transform: scale(1.6); } }
+    #paused { position: absolute; inset: 0; display: grid; place-items: center; background: #0a0f22c8; } #paused .btn { font-size: 1.2rem; padding: 14px 30px; }
+    .dock { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+    #say { padding: 9px 14px; min-height: 58px; border-radius: 14px; background: var(--paper); color: var(--ink); line-height: 1.32; font-size: .97rem; display: flex; align-items: center; }
+    #hoot { min-width: 132px; font-size: 1.15rem; }
+    .nights { display: grid; gap: 8px; margin-top: 14px; } .nights button { display: flex; justify-content: space-between; gap: 10px; text-align: left; } .nights span { font-weight: 400; }
+    @media (max-width: 760px) { main { padding: 0 10px calc(8px + env(safe-area-inset-bottom)); gap: 6px; } .status { gap: 2px 14px; font-size: .95rem; } .wood { border-radius: 16px; min-height: 260px; } #say { font-size: .88rem; padding: 6px 10px; min-height: 62px; } #hoot { min-width: 100px; } #scares i { width: 22px; height: 16px; } }
+  </style>
+</head>
+<body>
+<header class="bar">
+  <a class="home" href="./">Night Wood</a>
+  <h1 id="title">Owl on Watch</h1>
+  <span class="spacer"></span>
+  <button class="btn quiet" id="help" type="button" data-keep>Help</button>
+  <button class="btn quiet" id="nights" type="button" data-keep>Nights</button>
+  <button class="btn quiet" id="pause" type="button">Pause</button>
+  <button class="btn quiet" id="sound" type="button" data-keep></button>
+</header>
+<p id="stopped" role="alert" hidden>Something went wrong and the game has stopped. Reload the page to start the night again.</p>
+<main>
+  <div class="status"><b id="home"></b><span id="scares" role="img"></span><div class="sky"><div aria-hidden="true"><span id="moon"></span></div><span id="dawn"></span></div></div>
+  <div class="wood"><svg id="wood" tabindex="0" role="application" aria-label="The wood. Left and right arrows turn the owl, space hoots."></svg><div id="paused" hidden><button class="btn main" id="resume" type="button">Carry on</button></div></div>
+  <div class="dock"><p id="say" role="status" aria-live="polite">The owl wakes up…</p><button class="btn main" id="hoot" type="button">Hoot</button></div>
+</main>
+<dialog id="sheet" aria-labelledby="sheet-title"><div class="sheet"></div></dialog>
+<script type="module" src="./owl-on-watch.js"></script>
+</body>
+</html>

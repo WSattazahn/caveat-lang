@@ -1,0 +1,90 @@
+// Owl on Watch: bring the hedgehogs home on what you last saw.
+//
+// The owl sees one path at a time. A hoot tells the hedgehog on a path that the
+// way is clear, and it walks for as long as the owl's last look down that path
+// is fresh. A look goes stale after a few seconds, and seeing a fox takes the
+// hoot back at once. Either way the hedgehog curls up, safe, and waits.
+//
+// The page moves the hedgehogs and foxes and draws them. What the owl has seen,
+// how old it is, which hoots still stand and what each one rested on are here.
+scene "Owl on Watch: every hoot is only as good as your last look.";
+place wood kind spot;
+entity p1 kind path at wood;
+entity p2 kind path at wood;
+entity p3 kind path at wood;
+entity p4 kind path at wood;
+entity p5 kind path at wood;
+entity p6 kind path at wood;
+entity p7 kind path at wood;
+
+caveat stale consequence material;
+display stale "You have not looked there for a while.";
+evidence eyes from "what the owl saw";
+evidence doorstep from "a hedgehog at the log pile";
+evidence squeal from "a fox on the path";
+
+event dusk memory min 1 max 30;
+event advance dt min 0 max 1;
+clock advance every 0.05;
+// One look down one path: what was on it.
+# caveat check: allow caveat-2-routed-work
+event look path kind path, sight in fox clear;
+event hoot path kind path;
+event home path kind path;
+event scare path kind path;
+
+state remembers = 7 min 1 max 30;
+state homes = 0 min 0 max 99;
+state scares = 0 min 0 max 99;
+readings arrivals from doorstep limit 60;
+readings frights from squeal limit 12;
+
+on dusk set remembers = memory;
+on home sample arrivals = 1;
+on scare sample frights = 1;
+
+for path as $p routed by path {
+    claim $p_clear;
+    readings $p_look from eyes limit 90;
+    decisions $p_hoot limit 30 reopened by $p_look opposing $p_clear;
+    state $p_seen_at = 0 min 0 max 100000;
+    define $p_stands = committed($p_hoot) and not reopened($p_hoot);
+    define $p_fresh = has_sample($p_look) and not carries(latest($p_look), stale);
+
+    on look when sight == sight.clear sample $p_look = 1 supports $p_clear;
+    on look when sight == sight.fox sample $p_look = 0 opposes $p_clear;
+    on look qualify latest($p_look) with stale after remembers;
+    on look set $p_seen_at = elapsed();
+
+    on hoot when $p_stands reject "It is already on its way.";
+    on hoot when not has_sample($p_look) reject "You have not looked down that path yet.";
+    on hoot when not $p_fresh reject "Your last look down that path is too old.";
+    on hoot when latest($p_look) == 0 reject "There is a fox on that path.";
+    on hoot commit $p_hoot because enough using latest($p_look);
+
+    on home when not $p_stands reject "Nobody was on their way.";
+    on home resolve $p_hoot = 1 because latest(arrivals);
+    on home reopen $p_hoot because latest(arrivals);
+
+    on scare when not $p_stands reject "A curled-up hedgehog is safe.";
+    on scare resolve $p_hoot = 0 because latest(frights);
+    on scare reopen $p_hoot because latest(frights);
+};
+on home set homes = homes + 1;
+on scare set scares = scares + 1;
+
+// A hoot does not outlast the look behind it. Looking again keeps it going.
+for path as $p {
+    # caveat check: allow unrouted-member-rule
+    on advance when $p_stands and not $p_fresh reopen $p_hoot because latest($p_look);
+};
+
+bind hud.homes = homes;
+bind hud.scares = scares;
+for path as $p {
+    // 0 never looked, 1 a fox was there, 2 it was clear.
+    bind $p.sight = if(has_sample($p_look), latest($p_look) + 1, 0);
+    bind $p.fresh = $p_fresh;
+    bind $p.seen_at = $p_seen_at;
+    bind $p.walking = $p_stands;
+};

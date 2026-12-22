@@ -11,7 +11,7 @@
 //
 // Reads GITHUB_EVENT_PATH, GITHUB_EVENT_NAME, GITHUB_REPOSITORY,
 // GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_TOKEN, GITHUB_API_URL,
-// GITHUB_OUTPUT, GITHUB_STEP_SUMMARY, GAMES, LEGACY_DOOR and ROUND1_REUSE.
+// GITHUB_OUTPUT, GITHUB_STEP_SUMMARY, GAMES and ROUND1_REUSE.
 // Always exits 0.
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
@@ -43,8 +43,7 @@ export const CARRIED = Object.freeze([
   { job: 'compatibility', names: ['rc.15 compatibility and departure gates'] },
   { job: 'lean-conformance', names: ['Lean runtime comparison'] },
   { job: 'reproducible', names: ['reproducible WebAssembly'] },
-  { job: 'last-beacon', names: ['The Last Beacon browser QA'] },
-  { job: 'light-the-way', names: ['Light the Way (chromium)', 'Light the Way (webkit)'] },
+  { job: 'night-wood', names: ['Night Wood (chromium)', 'Night Wood (webkit)'] },
 ]);
 export const CARRIED_NAMES = Object.freeze(CARRIED.flatMap(entry => entry.names));
 
@@ -54,18 +53,18 @@ export const CARRIED_NAMES = Object.freeze(CARRIED.flatMap(entry => entry.names)
 export const isReleaseFile = file => file === 'kit/package.json' || file.startsWith('docs/releases/');
 
 const HEX40 = /^[0-9a-f]{40}$/;
-const RECORD = /^tree=([0-9a-f]{40}) head=([0-9a-f]{40}) games=(true|false) legacy_door=(true|false) reuse=(true|false)$/;
+const RECORD = /^tree=([0-9a-f]{40}) head=([0-9a-f]{40}) games=(true|false) reuse=(true|false)$/;
 const short = revision => String(revision).slice(0, 12);
 
 // The record a pull request run leaves on its regression scope job.
-export function formatRecord({ tree, head, games, legacy_door, reuse }) {
-  const text = `tree=${tree} head=${head} games=${games} legacy_door=${legacy_door} reuse=${reuse}`;
+export function formatRecord({ tree, head, games, reuse }) {
+  const text = `tree=${tree} head=${head} games=${games} reuse=${reuse}`;
   return RECORD.test(text) ? text : null;
 }
 
 export function parseRecord(text) {
   const match = RECORD.exec(typeof text === 'string' ? text : '');
-  return match && { tree: match[1], head: match[2], games: match[3], legacy_door: match[4], reuse: match[5] === 'true' };
+  return match && { tree: match[1], head: match[2], games: match[3], reuse: match[4] === 'true' };
 }
 
 // Workflow command data: % and line breaks would end or change the command.
@@ -184,7 +183,7 @@ export async function decide({ env, event, git, api, now }) {
     return refuse('round 1 tested a merge with another main than this head holds (main moved, or the head was behind it)');
   }
   if (record.reuse) return refuse('round 1 itself carried an earlier result');
-  if (record.games !== env.GAMES || record.legacy_door !== env.LEGACY_DOOR) return refuse('round 1 decided a different set of browser QA jobs');
+  if (record.games !== env.GAMES) return refuse('round 1 decided a different set of browser QA jobs');
   let last = null;
   for (const name of CARRIED_NAMES) {
     const job = jobs.find(candidate => candidate.name === name);
@@ -223,7 +222,7 @@ export async function main({ env = process.env, now = Date.now(), git = localGit
   let decision;
   try {
     const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
-    record = formatRecord({ tree: git.tree('HEAD'), head: event.pull_request?.head?.sha, games: env.GAMES, legacy_door: env.LEGACY_DOOR, reuse: false });
+    record = formatRecord({ tree: git.tree('HEAD'), head: event.pull_request?.head?.sha, games: env.GAMES, reuse: false });
     decision = await decide({ env, event, git, api: api ?? githubApi(env), now });
   } catch (error) {
     decision = { reuse: false, reason: `the decision failed (${error.message})` };

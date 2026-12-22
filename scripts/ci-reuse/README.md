@@ -11,8 +11,7 @@ cannot see them carry round 1's result instead of running again.
 ## What still runs on that push
 
 - **core semantics**, which replays the whole ledger with the new lines
-  (`npm run test:ledger`), and the jobs that wait for it: the MCP workers,
-  Mr. Caveat, Moon Garden 2D and 3D, and Legacy Door when it is in scope.
+  (`npm run test:ledger`), and the MCP workers, which wait for it.
 - **Evidence games browser QA** and **packed kit dependency security**. The
   security audit checks the packed kit against today's RustSec and npm
   advisories, which change from day to day, so round 1's answer can be out of
@@ -38,8 +37,7 @@ cannot see them carry round 1's result instead of running again.
 | `compatibility` | rc.15 compatibility and departure gates |
 | `lean-conformance` | Lean runtime comparison |
 | `reproducible` | reproducible WebAssembly |
-| `last-beacon` | The Last Beacon browser QA |
-| `light-the-way` | Light the Way (chromium), Light the Way (webkit) |
+| `night-wood` | Night Wood (chromium), Night Wood (webkit) |
 
 None of these jobs reads `ledger/events.jsonl`. To keep it that way, every
 full run of them puts the file out of the job's reach right after the checkout
@@ -61,7 +59,7 @@ Two things are outside the hide's reach:
 
 - **Core's browser build.** Core semantics replays the ledger, so it keeps the
   events, and it makes the browser build with them in reach. The Lean
-  comparison, both games' browser QA and reproducible WebAssembly use that
+  comparison, the games' browser QA and reproducible WebAssembly use that
   build. Reproducible
   WebAssembly rebuilds it with the events out of reach and requires every
   file to match, so a build that came to depend on them fails in round 1.
@@ -98,9 +96,8 @@ wrong runs everything: GitHub not answering within 10 seconds, a missing
 permission, a crash. The decision step continues on error and has a 2-minute
 limit. If the regression scope job fails, native runtime, the reactive-only
 suite, the compatibility gates, the Lean comparison and reproducible
-WebAssembly run in full. The Last Beacon and Light the Way need its games
-output, so they are skipped then, as they were before, and Light the Way's
-required checks stay waiting.
+WebAssembly run in full. Night Wood needs its games output, so its steps are
+skipped then.
 
 A run carries only in the attempt that decided. A re-run of failed jobs keeps
 the regression scope's outputs from the earlier attempt, so the carried jobs

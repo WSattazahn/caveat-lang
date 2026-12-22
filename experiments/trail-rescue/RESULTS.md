@@ -12,7 +12,7 @@ The registered requirements were not amended.
 [The program](../../game/trail_rescue.cav) owns the hidden physical conditions,
 three-token scouting budget, two fallible reports, all observations, thirty-second
 aging, disputed assessments, frozen route plans, reopening, and rescue outcomes.
-[The page](../../web/trail-rescue.html) provides the controls, ordered notebook
+[The page](https://github.com/WSattazahn/caveat-lang/blob/f7aac9c2/web/trail-rescue.html) provides the controls, ordered notebook
 and decision history, local save/resume, and optional hidden-condition controls.
 
 The [shared adapter](../../web/trail-rescue-policy.js) validates and translates
@@ -23,7 +23,8 @@ one binary64 addition; the runtime reserves the literal event name `tick` for
 steps no larger than 0.1 seconds. Projection orders set-valued grounds by the
 source's observation ordinal and uses the journal's order for decisions.
 
-Run `npm run build`, `npm run serve`, and open
+The page left the site in December 2026. To play it, check out `f7aac9c2`, run
+`npm run build` and `npm run serve`, and open
 `http://127.0.0.1:4173/trail-rescue.html`.
 
 ## Language and runtime improvements
