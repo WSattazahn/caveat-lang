@@ -5,7 +5,7 @@
 // notes left at the old games' addresses. Run after `npm run build`.
 //   BROWSERS=chromium,webkit   which browsers (default chromium)
 //   WATCHES=5                  how many nights of Owl on Watch to win (default 1)
-//   GAMES=gorge,stew,owl,edges  which parts (default all)
+//   NIGHT_WOOD_PARTS=gorge,stew,owl,edges  which parts (default all)
 //   BROWSER_PATH=...           a browser already on this machine
 //   SITE_URL=...               test a deployed copy instead
 import assert from 'node:assert/strict';
@@ -23,7 +23,11 @@ const port = process.env.PORT || '4187';
 const site = process.env.SITE_URL || `http://127.0.0.1:${port}/`;
 const at = page => new URL(page, site.endsWith('/') ? site : `${site}/`).href;
 const watches = Number(process.env.WATCHES || 1);
-const only = process.env.GAMES?.split(',');
+// Its own name, and unknown parts fail: the workflow already has a GAMES=true,
+// which once made this file pass without playing anything.
+const PARTS = ['gorge', 'stew', 'owl', 'edges'];
+const parts = process.env.NIGHT_WOOD_PARTS ? process.env.NIGHT_WOOD_PARTS.split(',') : PARTS;
+assert.deepEqual(parts.filter(part => !PARTS.includes(part)), [], 'NIGHT_WOOD_PARTS names a part that does not exist');
 let server;
 
 async function startServer() {
@@ -433,7 +437,7 @@ try {
       const { defaultBrowserType, ...phone } = playwright.devices['iPhone 13'];
       const desk = { viewport: { width: 1200, height: 760 } };
       const calm = { reducedMotion: 'reduce' };
-      const run = (game, work) => (only && !only.includes(game) ? null : work());
+      const run = (game, work) => (parts.includes(game) ? work() : null);
       await Promise.all([
         run('gorge', () => gorge(browser, `${kind}-desktop`, desk)),
         run('gorge', () => gorge(browser, `${kind}-phone`, phone, calm)),
@@ -448,7 +452,7 @@ try {
         run('owl', () => owl(browser, `${kind}-desktop`, desk, watches)),
         run('owl', () => owl(browser, `${kind}-phone`, phone, watches)),
       ]);
-      console.log(`${kind}: Night Wood pages passed on desktop and phone.`);
+      console.log(`${kind}: Night Wood pages passed on desktop and phone (${parts.join(', ')}).`);
     } finally { await browser.close(); }
   }
 } finally { server?.kill(); }
