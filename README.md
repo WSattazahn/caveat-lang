@@ -310,6 +310,7 @@ and a place where help is welcome.
 
 All 1.x releases honor the [compatibility commitment](docs/COMPATIBILITY.md): 1.x minors only add, and earlier 1.x saves continue restoring. Full verification receipts and checksums live in [`docs/releases/`](docs/releases/).
 
+- **2.0.0-rc.1** ([release record](docs/releases/v2.0.0-rc.1.md)) is the first release candidate for Caveat 2.0. It makes the four announced defaults what a program and a host get where they do not say otherwise. It is on npm under `next` and on PyPI as the pre-release 2.0.0rc1; an install that names no version still gets 1.10.0.
 - **1.10.0** ([release record](docs/releases/v1.10.0.md)) announces the four defaults [Caveat 2.0 will change](docs/UPGRADING_TO_2.0.md) and adds the ways to prepare (`caveat check --caveat-2`, `--defaults 1`), `caveat explain --trusted`, the undo list through MCP, `caveat serve` and `caveat run`, and `min`, `clamp` and program functions in a `resolve` value.
 - **1.9.0** ([release record](docs/releases/v1.9.0.md)) adds [Reinstatement 0.1](spec/caveat-reinstatement-0.1.md), shorter explanations in the npm CLI and MCP tools, and offline replay of recorded boxed tasks with `verify-try` in Node and Python.
 - **1.8.0** ([release record](docs/releases/v1.8.0.md)) adds [Evidence Triggers 0.1](spec/caveat-evidence-triggers-0.1.md), optional event logging for `caveat serve`, optional input records for boxed tasks and a [task runner example](kit/examples/task-runner/README.md).

@@ -1,0 +1,96 @@
+{
+  "schema": "caveat-pypi-publication-record/0.1",
+  "status": "verified",
+  "verifiedAt": "2026-12-22T03:15:50.346Z",
+  "project": "caveat-lang",
+  "version": "2.0.0rc1",
+  "index": "https://pypi.org",
+  "page": "https://pypi.org/project/caveat-lang/2.0.0rc1/",
+  "tag": "v2.0.0-rc.1",
+  "tagObject": "03936ed616bad4797f43092b56c10be4f9ee0422",
+  "revision": "f7aac9c20e3cb3eb981e327261e6ac40174b258c",
+  "branch": "main",
+  "releaseTag": "v2.0.0-rc.1",
+  "releaseRevision": "f7aac9c20e3cb3eb981e327261e6ac40174b258c",
+  "files": [
+    {
+      "file": "caveat_lang-2.0.0rc1-cp39-abi3-manylinux_2_28_x86_64.whl",
+      "platform": "Linux x86_64",
+      "bytes": 2663703,
+      "sha256": "6fd78459d3a7b568e753eb9ae09d46de7825d2427e53742c12fcf711691b550d",
+      "url": "https://files.pythonhosted.org/packages/f0/55/a6eb3d856f78d8c286cb972e832484864b144d12bec6175aa4a8d56bad58/caveat_lang-2.0.0rc1-cp39-abi3-manylinux_2_28_x86_64.whl",
+      "uploadTime": "2026-12-22T03:14:38.922013Z",
+      "attestations": 1
+    },
+    {
+      "file": "caveat_lang-2.0.0rc1-cp39-abi3-manylinux_2_28_aarch64.whl",
+      "platform": "Linux aarch64",
+      "bytes": 2391457,
+      "sha256": "cdfeeeeb4b33834f81feec1f311af407b2d32fecdd20813c95ccdef253827fa6",
+      "url": "https://files.pythonhosted.org/packages/78/94/a2c8873b3cb0046fc95bc8a72a03e255242344e020bfc7ea4c61b9597312/caveat_lang-2.0.0rc1-cp39-abi3-manylinux_2_28_aarch64.whl",
+      "uploadTime": "2026-12-22T03:14:37.432195Z",
+      "attestations": 1
+    },
+    {
+      "file": "caveat_lang-2.0.0rc1-cp39-abi3-macosx_10_12_x86_64.macosx_11_0_arm64.macosx_10_12_universal2.whl",
+      "platform": "macOS",
+      "bytes": 4795011,
+      "sha256": "3c3e7749f6bcf1f77ecd36c8e0a66d222c5a9ab7a7b9b654ef0f9d16473cd622",
+      "url": "https://files.pythonhosted.org/packages/2d/0e/9a7c5d9eaa11aa09bf872d06854bb6f4af4e95b7181c4a58d33481f2522b/caveat_lang-2.0.0rc1-cp39-abi3-macosx_10_12_x86_64.macosx_11_0_arm64.macosx_10_12_universal2.whl",
+      "uploadTime": "2026-12-22T03:14:35.904055Z",
+      "attestations": 1
+    },
+    {
+      "file": "caveat_lang-2.0.0rc1-cp39-abi3-win_amd64.whl",
+      "platform": "Windows x86_64",
+      "bytes": 2744084,
+      "sha256": "b9d59adabb8dc78f7138beaa02c18b1a618a2b93ac24f97ca8fe40c8e8393cfb",
+      "url": "https://files.pythonhosted.org/packages/34/de/70317b3af7b6978915598f1e84da3d38d5c036b277342be686efc0a9e94b/caveat_lang-2.0.0rc1-cp39-abi3-win_amd64.whl",
+      "uploadTime": "2026-12-22T03:14:40.954397Z",
+      "attestations": 1
+    },
+    {
+      "file": "caveat_lang-2.0.0rc1.tar.gz",
+      "platform": "source",
+      "bytes": 1589734,
+      "sha256": "e4f34344b32373c352217b9868967dd405cb48c540dabd2a3f29783633e912af",
+      "url": "https://files.pythonhosted.org/packages/01/a1/85bbf2d51ff78169801f6e904250a9ec425b8d810c3904f9cd539457df53/caveat_lang-2.0.0rc1.tar.gz",
+      "uploadTime": "2026-12-22T03:14:42.697728Z",
+      "attestations": 1
+    }
+  ],
+  "publication": {
+    "method": "workflow",
+    "workflow": ".github/workflows/publish-pypi.yml",
+    "run": "https://github.com/WSattazahn/caveat-lang/actions/runs/50939099652",
+    "runAttempt": 1,
+    "authentication": "PyPI trusted publishing (OIDC), environment pypi-publish",
+    "approval": "The owner authorized publication and the WSattazahn account approved pypi-publish on GitHub.",
+    "provenance": true
+  },
+  "verificationArtifact": {
+    "name": "pypi-publication-verification",
+    "id": 17506268765,
+    "run": "https://github.com/WSattazahn/caveat-lang/actions/runs/50939099652",
+    "runAttempt": 1,
+    "digest": "sha256:025374fbd059ff97fb9c0be2cae0f3295c85a4d74614728fa67a9bc70ee34e0a",
+    "file": "verification.json",
+    "fileSha256": null,
+    "note": "The session that wrote this record cannot download artifacts, so the file inside was not read. The verify job (157324121108) passed at 2026-12-22T03:15:02Z. verifiedAt is a separate run of verifyPublication (scripts/pypi-publish.mjs) in that session, against the digests the publish job attested."
+  },
+  "checks": {
+    "approvedBytesRechecked": true,
+    "pypiListsExactlyTheApprovedFiles": true,
+    "servedBytesMatch": true,
+    "notYanked": true,
+    "attestationsNameThePublisher": true,
+    "attestationSubjectsAreTheFiles": true,
+    "freshInstall": {
+      "from": "https://pypi.org/simple",
+      "onlyBinary": true,
+      "wheel": "caveat_lang-2.0.0rc1-cp39-abi3-manylinux_2_28_x86_64.whl",
+      "version": "2.0.0rc1",
+      "sessionTests": 47
+    }
+  }
+}
