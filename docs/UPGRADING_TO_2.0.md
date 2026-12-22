@@ -1,10 +1,10 @@
 # Upgrading to Caveat 2.0
 
-**Status:** 2.0.0-rc.1, the first release candidate for Caveat 2.0, makes
-these changes, as [Defaults 0.1](../spec/caveat-defaults-0.1.md) states them.
-2.0.0 is not out, and no date is set. Everything under "Before you upgrade"
-works in 1.10.0 as it does in 2.0, so it can be done first. If anything
-changes before 2.0.0, a release candidate's notes and this page say so.
+**Status:** 2.0.0 makes these changes, as
+[Defaults 0.1](../spec/caveat-defaults-0.1.md) states them, and its release
+candidate 2.0.0-rc.1 made the same ones first. Everything under "Before you
+upgrade" works in 1.10.0 as it does in 2.0, so it can be done first. 1.10
+gets security fixes until June 30, 2027 ([security policy](../SECURITY.md)).
 
 Caveat 2.0 changes four defaults: what a program or a host gets where it does
 not say otherwise. Each has been in 1.x since 1.4.0 to 1.6.0 as something to
