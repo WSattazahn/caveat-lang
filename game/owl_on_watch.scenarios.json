@@ -1,0 +1,76 @@
+{
+  "schema": "caveat-scenarios/0.1",
+  "source": "owl_on_watch.cav",
+  "scenarios": [
+    {
+      "id": "O01",
+      "title": "A hoot needs a fresh look at a clear path",
+      "steps": [
+        {"send": "dusk", "payload": {"memory": 7}},
+        {"send": "hoot", "payload": {"path": "p1"}, "rejected": "You have not looked down that path yet."},
+        {"send": "look", "payload": {"path": "p1", "sight": "fox"}},
+        {"send": "hoot", "payload": {"path": "p1"}, "rejected": "There is a fox on that path."},
+        {"send": "look", "payload": {"path": "p1", "sight": "clear"}},
+        {"send": "hoot", "payload": {"path": "p1"}},
+        {"expect": {"/bindings/p1/walking": true, "/bindings/p2/walking": false, "/commitment_grounds/p1_hoot@1/evidence": ["p1_look@2"]}},
+        {"send": "hoot", "payload": {"path": "p1"}, "rejected": "It is already on its way."}
+      ]
+    },
+    {
+      "id": "O02",
+      "title": "The hoot stops standing when the look behind it goes stale",
+      "steps": [
+        {"send": "dusk", "payload": {"memory": 7}},
+        {"send": "look", "payload": {"path": "p1", "sight": "clear"}},
+        {"send": "hoot", "payload": {"path": "p1"}},
+        {"send": "advance", "payload": {"dt": 0.0625}, "repeat": 111},
+        {"expect": {"/bindings/p1/walking": true}},
+        {"send": "advance", "payload": {"dt": 0.0625}, "repeat": 2},
+        {"expect": {"/bindings/p1/walking": false, "/bindings/p1/fresh": false}},
+        {"send": "hoot", "payload": {"path": "p1"}, "rejected": "Your last look down that path is too old."}
+      ]
+    },
+    {
+      "id": "O03",
+      "title": "Looking again keeps it walking past the first look",
+      "steps": [
+        {"send": "dusk", "payload": {"memory": 7}},
+        {"send": "look", "payload": {"path": "p1", "sight": "clear"}},
+        {"send": "hoot", "payload": {"path": "p1"}},
+        {"send": "advance", "payload": {"dt": 0.0625}, "repeat": 80},
+        {"send": "look", "payload": {"path": "p1", "sight": "clear"}},
+        {"send": "advance", "payload": {"dt": 0.0625}, "repeat": 80},
+        {"expect": {"/bindings/p1/walking": true}},
+        {"send": "home", "payload": {"path": "p1"}},
+        {"expect": {"/bindings/p1/walking": false, "/bindings/hud/homes": 1}}
+      ]
+    },
+    {
+      "id": "O04",
+      "title": "Seeing a fox takes back the hoot on that path and no other",
+      "steps": [
+        {"send": "dusk", "payload": {"memory": 7}},
+        {"send": "look", "payload": {"path": "p1", "sight": "clear"}},
+        {"send": "hoot", "payload": {"path": "p1"}},
+        {"send": "look", "payload": {"path": "p2", "sight": "clear"}},
+        {"send": "hoot", "payload": {"path": "p2"}},
+        {"send": "look", "payload": {"path": "p1", "sight": "fox"}},
+        {"expect": {"/bindings/p1/walking": false, "/bindings/p2/walking": true}},
+        {"send": "scare", "payload": {"path": "p1"}, "rejected": "A curled-up hedgehog is safe."},
+        {"send": "home", "payload": {"path": "p1"}, "rejected": "Nobody was on their way."}
+      ]
+    },
+    {
+      "id": "O05",
+      "title": "A fox nobody saw scares a walking hedgehog, and the record keeps the look it walked on",
+      "steps": [
+        {"send": "dusk", "payload": {"memory": 7}},
+        {"send": "look", "payload": {"path": "p3", "sight": "clear"}},
+        {"send": "hoot", "payload": {"path": "p3"}},
+        {"send": "advance", "payload": {"dt": 0.0625}, "repeat": 48},
+        {"send": "scare", "payload": {"path": "p3"}},
+        {"expect": {"/bindings/hud/scares": 1, "/bindings/p3/walking": false, "/decision_series/p3_hoot/revisions/0/outcome/value": 0, "/commitment_grounds/p3_hoot@1/evidence": ["p3_look@1"]}}
+      ]
+    }
+  ]
+}

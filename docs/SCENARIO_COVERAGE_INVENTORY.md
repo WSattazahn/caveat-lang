@@ -51,7 +51,7 @@ being asked, so a scenario author writes only expectations.
 | A hidden physical change does not leak | 1 | S | Needs "view unchanged by an accepted event". |
 | A negative-time source clock restores its journal and timers | 1 | S | Variant source, a resume, and a journal entry at elapsed −1. |
 | Seeded event and restore invariants | 200 × 80 events, seed `0x7a11beef` | R | Domain invariants: scout count, evidence limits, history prefix. The generic ones duplicate runner checks 2–4. |
-| `scripts/test-trail-rescue-page.mjs` | browser | R | Real buttons in the shipped page. |
+| `scripts/test-trail-rescue-page.mjs` | browser | R | Real buttons in the shipped page. Removed with the page in December 2026. |
 
 ## Glowcap — `experiments/glowcap/`
 
@@ -80,7 +80,7 @@ Scenarios apply to phases through `since` and `until`.
 | `test-glowcap.mjs` | S for program facts; H for `web/glowcap-explain.js` text | Labels, grounds, journal, late caveats, and two rejections: `already absorbed` (policy) and `does not accept meadow` (input). It already parses rejection text with a helper. |
 | `test-slime-glow.mjs` | S for program assertions; H for the wrapper's `reset()` and `free()`; R for build freshness | Needs comparison with an earlier step (relations and commitment bases unchanged since acquisition) and a snapshot growth bound (+128 bytes). `reset()` replaces the session inside `SlimeGlowPolicy`, so "reset equals initial" tests the wrapper. Vessel consumes this program; its side is not covered here. |
 | `test-elapsed-clock.mjs` | R (runtime conformance) | Clock-only invalidation, rollback, a manufactured save above `1e12`, signed zero. The manufactured and signed-zero saves are the first candidates for save-compatibility fixtures. |
-| `test-beacon.mjs`, `test-rescue.mjs`, `test-launch.mjs`, `test-glowcap-page.mjs` | R | Browser flows; the beacon and rescue games use sessions outside the reactive profile. `test-rescue.mjs`'s `historyComputation` is a browser smoke test of `thermostat_history.cav`. |
+| `test-beacon.mjs`, `test-rescue.mjs`, `test-launch.mjs`, `test-glowcap-page.mjs` | R | Browser flows; the beacon and rescue games use sessions outside the reactive profile. `test-rescue.mjs`'s `historyComputation` is a browser smoke test of `thermostat_history.cav`. The first three left with their games in December 2026. |
 
 ## Authoring studies — `experiments/agent-authoring/v1`, `v2`
 

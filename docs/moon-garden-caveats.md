@@ -1,5 +1,7 @@
 # Moon Garden development caveat ledger
 
+> **Retired.** The pages named here left the site in December 2026, when [Night Wood](NIGHT_WOOD.md) replaced the older games. They are at [f7aac9c2](https://github.com/WSattazahn/caveat-lang/tree/f7aac9c2/web/). The programs stay in `game/`.
+
 This file is deliberately part of the feature. CAVEAT should not only model uncertainty inside the story; the work on the story should record the important uncertainties and what was done about them.
 
 ## Caveat: this could become another technical demo instead of a game

@@ -1,0 +1,128 @@
+{
+  "schema": "caveat-scenarios/0.1",
+  "source": "doubtful_stew.cav",
+  "scenarios": [
+    {
+      "id": "S01",
+      "title": "The pot carries every doubt of what is in it, and loses it when the find comes out",
+      "steps": [
+        {"send": "dusk", "payload": {"night": "night1", "guests": 7, "light": 1, "bad_a": 1, "bad_b": 0, "bad_c": 0}},
+        {"send": "forage", "payload": {"find": "f1", "food": 3, "with_a": 0, "with_b": 0, "with_c": 0}},
+        {"send": "forage", "payload": {"find": "f2", "food": 5, "with_a": 1, "with_b": 0, "with_c": 0}},
+        {"send": "forage", "payload": {"find": "f3", "food": 4, "with_a": 0, "with_b": 1, "with_c": 0}},
+        {"send": "forage", "payload": {"find": "f4", "food": 7, "with_a": 0, "with_b": 1, "with_c": 1}},
+        {"send": "put", "payload": {"find": "f1"}},
+        {"expect": {"/bindings/hud/pot": 3, "/bindings/a/in_pot": false}},
+        {"send": "put", "payload": {"find": "f2"}},
+        {"expect": {"/bindings/hud/pot": 8, "/bindings/a/in_pot": true}},
+        {"send": "take", "payload": {"find": "f2"}},
+        {"expect": {"/bindings/hud/pot": 3, "/bindings/a/in_pot": false}}
+      ]
+    },
+    {
+      "id": "S02",
+      "title": "Supper is not served until each doubt in the pot has been owned up to",
+      "steps": [
+        {"send": "dusk", "payload": {"night": "night1", "guests": 7, "light": 1, "bad_a": 1, "bad_b": 0, "bad_c": 0}},
+        {"send": "forage", "payload": {"find": "f1", "food": 3, "with_a": 0, "with_b": 0, "with_c": 0}},
+        {"send": "forage", "payload": {"find": "f2", "food": 5, "with_a": 1, "with_b": 0, "with_c": 0}},
+        {"send": "forage", "payload": {"find": "f3", "food": 4, "with_a": 0, "with_b": 1, "with_c": 0}},
+        {"send": "forage", "payload": {"find": "f4", "food": 7, "with_a": 0, "with_b": 1, "with_c": 1}},
+        {"send": "serve", "payload": {"night": "night1", "say_a": 0, "say_b": 0, "say_c": 0}, "rejected": "The pot is empty."},
+        {"send": "put", "payload": {"find": "f4"}},
+        {"send": "serve", "payload": {"night": "night1", "say_a": 0, "say_b": 0, "say_c": 0}, "rejected": "There is a doubt in the pot you have not owned up to."},
+        {"send": "serve", "payload": {"night": "night1", "say_a": 0, "say_b": 1, "say_c": 0}, "rejected": "There is a doubt in the pot you have not owned up to."},
+        {"send": "serve", "payload": {"night": "night1", "say_a": 0, "say_b": 1, "say_c": 1}},
+        {"expect": {"/commitment_grounds/night1_supper@1": {"evidence": ["f4_food@1"], "caveats": ["doubt_b", "doubt_c"]}}},
+        {"send": "morning", "payload": {"night": "night1"}},
+        {"expect": {"/bindings/hud/eaten": 7, "/bindings/hud/hearts": 3, "/bindings/hud/fed": 7}}
+      ]
+    },
+    {
+      "id": "S03",
+      "title": "A doubt that was right spoils the food it was on and costs a heart, and so does hunger",
+      "steps": [
+        {"send": "dusk", "payload": {"night": "night1", "guests": 7, "light": 1, "bad_a": 1, "bad_b": 0, "bad_c": 0}},
+        {"send": "forage", "payload": {"find": "f1", "food": 3, "with_a": 0, "with_b": 0, "with_c": 0}},
+        {"send": "forage", "payload": {"find": "f2", "food": 5, "with_a": 1, "with_b": 0, "with_c": 0}},
+        {"send": "forage", "payload": {"find": "f3", "food": 4, "with_a": 0, "with_b": 1, "with_c": 0}},
+        {"send": "forage", "payload": {"find": "f4", "food": 7, "with_a": 0, "with_b": 1, "with_c": 1}},
+        {"send": "put", "payload": {"find": "f1"}},
+        {"send": "put", "payload": {"find": "f2"}},
+        {"send": "serve", "payload": {"night": "night1", "say_a": 1, "say_b": 0, "say_c": 0}},
+        {"send": "morning", "payload": {"night": "night1"}},
+        {"expect": {"/bindings/a/came_true": true, "/bindings/f2/spoiled": 1, "/bindings/f1/spoiled": 0, "/bindings/hud/eaten": 3, "/bindings/hud/hearts": 1, "/decision_series/night1_supper/revisions/0/outcome/materialized": ["doubt_a"]}}
+      ]
+    },
+    {
+      "id": "S04",
+      "title": "Looking into a doubt that was nothing clears it, and leaves the other doubt where it was",
+      "steps": [
+        {"send": "dusk", "payload": {"night": "night1", "guests": 7, "light": 1, "bad_a": 1, "bad_b": 0, "bad_c": 0}},
+        {"send": "forage", "payload": {"find": "f1", "food": 3, "with_a": 0, "with_b": 0, "with_c": 0}},
+        {"send": "forage", "payload": {"find": "f2", "food": 5, "with_a": 1, "with_b": 0, "with_c": 0}},
+        {"send": "forage", "payload": {"find": "f3", "food": 4, "with_a": 0, "with_b": 1, "with_c": 0}},
+        {"send": "forage", "payload": {"find": "f4", "food": 7, "with_a": 0, "with_b": 1, "with_c": 1}},
+        {"send": "put", "payload": {"find": "f3"}},
+        {"send": "put", "payload": {"find": "f4"}},
+        {"send": "inspect", "payload": {"worry": "b"}},
+        {"expect": {"/bindings/b/known": 1, "/bindings/b/in_pot": false, "/bindings/c/in_pot": true, "/bindings/hud/pot": 11, "/bindings/hud/candles": 0}},
+        {"send": "inspect", "payload": {"worry": "c"}, "rejected": "No candles left tonight."},
+        {"send": "serve", "payload": {"night": "night1", "say_a": 0, "say_b": 0, "say_c": 1}},
+        {"expect": {"/commitment_grounds/night1_supper@1": {"evidence": ["f3_food@2", "f4_food@2"], "caveats": ["doubt_c"]}}}
+      ]
+    },
+    {
+      "id": "S05",
+      "title": "Looking into a doubt that was right throws the food out",
+      "steps": [
+        {"send": "dusk", "payload": {"night": "night1", "guests": 7, "light": 1, "bad_a": 1, "bad_b": 0, "bad_c": 0}},
+        {"send": "forage", "payload": {"find": "f1", "food": 3, "with_a": 0, "with_b": 0, "with_c": 0}},
+        {"send": "forage", "payload": {"find": "f2", "food": 5, "with_a": 1, "with_b": 0, "with_c": 0}},
+        {"send": "forage", "payload": {"find": "f3", "food": 4, "with_a": 0, "with_b": 1, "with_c": 0}},
+        {"send": "forage", "payload": {"find": "f4", "food": 7, "with_a": 0, "with_b": 1, "with_c": 1}},
+        {"send": "put", "payload": {"find": "f1"}},
+        {"send": "put", "payload": {"find": "f2"}},
+        {"send": "inspect", "payload": {"worry": "a"}},
+        {"expect": {"/bindings/a/known": 2, "/bindings/f2/here": 0, "/bindings/f2/in_pot": 0, "/bindings/hud/in_pot": 1, "/bindings/hud/pot": 3}},
+        {"send": "put", "payload": {"find": "f2"}, "rejected": "That was thrown out."}
+      ]
+    },
+    {
+      "id": "S06",
+      "title": "A doubt from one night does not follow the next supper",
+      "steps": [
+        {"send": "dusk", "payload": {"night": "night1", "guests": 7, "light": 1, "bad_a": 1, "bad_b": 0, "bad_c": 0}},
+        {"send": "forage", "payload": {"find": "f1", "food": 3, "with_a": 0, "with_b": 0, "with_c": 0}},
+        {"send": "forage", "payload": {"find": "f2", "food": 5, "with_a": 1, "with_b": 0, "with_c": 0}},
+        {"send": "forage", "payload": {"find": "f3", "food": 4, "with_a": 0, "with_b": 1, "with_c": 0}},
+        {"send": "forage", "payload": {"find": "f4", "food": 7, "with_a": 0, "with_b": 1, "with_c": 1}},
+        {"send": "put", "payload": {"find": "f4"}},
+        {"send": "serve", "payload": {"night": "night1", "say_a": 0, "say_b": 1, "say_c": 1}},
+        {"send": "morning", "payload": {"night": "night1"}},
+        {"send": "dusk", "payload": {"night": "night2", "guests": 3, "light": 2, "bad_a": 1, "bad_b": 1, "bad_c": 1}},
+        {"send": "forage", "payload": {"find": "f1", "food": 2, "with_a": 0, "with_b": 0, "with_c": 0}},
+        {"send": "forage", "payload": {"find": "f4", "food": 3, "with_a": 0, "with_b": 0, "with_c": 0}},
+        {"send": "put", "payload": {"find": "f1"}},
+        {"send": "put", "payload": {"find": "f4"}},
+        {"send": "serve", "payload": {"night": "night2", "say_a": 0, "say_b": 0, "say_c": 0}},
+        {"expect": {"/commitment_grounds/night2_supper@1/caveats": []}},
+        {"send": "morning", "payload": {"night": "night2"}},
+        {"expect": {"/bindings/hud/eaten": 5, "/bindings/hud/hearts": 3, "/bindings/hud/fed": 12}}
+      ]
+    },
+    {
+      "id": "S07",
+      "title": "The camp stops eating here when the hearts run out",
+      "steps": [
+        {"send": "dusk", "payload": {"night": "night1", "guests": 40, "light": 0, "bad_a": 1, "bad_b": 1, "bad_c": 1}},
+        {"send": "forage", "payload": {"find": "f1", "food": 3, "with_a": 1, "with_b": 1, "with_c": 1}},
+        {"send": "put", "payload": {"find": "f1"}},
+        {"send": "serve", "payload": {"night": "night1", "say_a": 1, "say_b": 1, "say_c": 1}},
+        {"send": "morning", "payload": {"night": "night1"}},
+        {"expect": {"/bindings/hud/hearts": 0}},
+        {"send": "dusk", "payload": {"night": "night2", "guests": 1, "light": 0, "bad_a": 0, "bad_b": 0, "bad_c": 0}, "rejected": "The camp has had enough of your cooking."}
+      ]
+    }
+  ]
+}

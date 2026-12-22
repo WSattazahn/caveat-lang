@@ -29,6 +29,10 @@ export const newerThanBaseline = {
   // load refusal and current save sweep are checked independently.
   'kit/examples/task-runner/labels.cav': /^agent \w+ sends\b/m,
   'experiments/model-votes/votes.cav': /\bwithdraw every\b/,
+  // rc.15 refuses a sample that supports no claim.
+  'game/owl_on_watch.cav': /^on home sample arrivals = 1;$/m,
+  'game/hearsay_gorge.cav': /\bwithdraw every\b/,
+  'game/doubtful_stew.cav': /\birreversible\b/,
   'bench/carmack/programs/release-gate.cav': /\bunqualify\b/,
   'kit/examples/intel-betrayal/intel.cav': /\bwithdraw every\b|\bsum\s*\(\s*for\s/,
   'python/tests/fixtures/agents.cav': /^agent \w+ sends\b/m,

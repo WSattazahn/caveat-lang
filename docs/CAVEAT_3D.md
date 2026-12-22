@@ -1,5 +1,7 @@
 # CAVEAT 3D
 
+> **Retired.** The pages that used this layer left the site in December 2026, when [Night Wood](NIGHT_WOOD.md) replaced the older games. The renderer is at [f7aac9c2](https://github.com/WSattazahn/caveat-lang/tree/f7aac9c2/web/caveat3d.js). The layer itself stays in the runtime, tested by `runtime/tests/source_motion.rs`.
+
 CAVEAT 3D is a scene/world layer for CAVEAT programs. The language owns world identity, state, interaction, evidence, caveats, commitments, and transitions. A renderer owns rasterization.
 
 ## Principle

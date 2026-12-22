@@ -99,16 +99,15 @@ test('exactly the carried jobs can carry, under the check names the decision che
 test('a carried job waits for the regression scope; when the scope fails, the jobs that did not need it before still run', () => {
   // native, native-reactive and compatibility did not wait for the
   // regression scope before, and lean-conformance and reproducible waited
-  // only for core: they must still run when it fails. last-beacon and
-  // light-the-way need its games output, and were skipped then before too.
+  // only for core: they must still run when it fails. night-wood
+  // needs its games output.
   const expected = {
     native: '${{ !cancelled() }}',
     'native-reactive': '${{ !cancelled() }}',
     compatibility: '${{ !cancelled() }}',
     'lean-conformance': "${{ !cancelled() && needs.core.result == 'success' }}",
     reproducible: "${{ !cancelled() && needs.core.result == 'success' }}",
-    'last-beacon': "needs.changes.outputs.games == 'true'",
-    'light-the-way': undefined,
+    'night-wood': undefined,
   };
   assert.deepEqual(Object.keys(expected).sort(), CARRIED.map(entry => entry.job).sort());
   for (const [id, condition] of Object.entries(expected)) {
@@ -165,7 +164,7 @@ test('the browser build that carried jobs use must match a rebuild made with the
   // Core semantics builds it with the events in reach and does not hide them.
   const users = CARRIED.map(entry => entry.job)
     .filter(id => stepsOf(job(id)).some(step => step.uses?.startsWith('actions/download-artifact@') && step.lines.includes('          name: browser-dist')));
-  assert.deepEqual(users.sort(), ['last-beacon', 'lean-conformance', 'light-the-way', 'reproducible']);
+  assert.deepEqual(users.sort(), ['lean-conformance', 'night-wood', 'reproducible']);
   const steps = stepsOf(job('reproducible'));
   const build = steps.findIndex(step => step.run === 'npm run build');
   assert.ok(build > steps.findIndex(step => step.run === HIDE), 'the rebuild must come after the hide');

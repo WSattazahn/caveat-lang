@@ -235,10 +235,12 @@ Everything below runs in the browser on the WebAssembly runtime (demonstrations,
 - **[Three agents, one record](https://wsattazahn.github.io/caveat-lang/agents.html)** — three agents (`security`, `perf`, `comms`) contribute to one release ledger; withdraw one stale source and see selective reopening with live `caveat explain` and `caveat dependents` (`web/agents.cav`).
 - **[Try to break this](https://wsattazahn.github.io/caveat-lang/break.html)** — one precise claim about withdrawing evidence, checked step by step against five rules in your browser.
 - **[Glowcap explainer](https://wsattazahn.github.io/caveat-lang/glowcap.html)** — start with **Change what you know**: make a trust decision in one click, learn something new in a second, and see what reopened and what stayed frozen (`game/glowcap.cav`).
-- **[Trail Rescue](https://wsattazahn.github.io/caveat-lang/trail-rescue.html)** — weigh fallible scout reports, choose a tunnel, and reconsider when evidence ages (`game/trail_rescue.cav`, [protocol](experiments/trail-rescue/PROTOCOL.md), [results](experiments/trail-rescue/RESULTS.md)).
-- **[Light the Way](https://wsattazahn.github.io/caveat-lang/rescue.html)** — direct-control ferry rescue powered by the reactive runtime (`game/light_the_way.cav`, [design notes](docs/LIGHT_THE_WAY.md)).
-- **[The Last Beacon](https://wsattazahn.github.io/caveat-lang/last-beacon.html)** — 3D island mystery with nine evidence-dependent outcomes (`game/the_last_beacon.cav`, [design notes](docs/THE_LAST_BEACON.md)).
-- **[Moon Garden](https://wsattazahn.github.io/caveat-lang/)** ([3D version](https://wsattazahn.github.io/caveat-lang/moon-garden-3d.html)) & **[Mr. Caveat](https://wsattazahn.github.io/caveat-lang/mr-caveat.html)** — earlier story demos and the mechanical fortune teller.
+- **[Night Wood](https://wsattazahn.github.io/caveat-lang/)** — three small games whose rules are Caveat programs, written for the 2.0 defaults ([how each one uses the language](docs/NIGHT_WOOD.md)):
+  - **[Hearsay Gorge](https://wsattazahn.github.io/caveat-lang/hearsay-gorge.html)**, a bridge puzzle: catch a bird making things up, and every plank laid on its word falls (`game/hearsay_gorge.cav`).
+  - **[Doubtful Stew](https://wsattazahn.github.io/caveat-lang/doubtful-stew.html)**, a push-your-luck week of suppers: doubts go into the pot with the food, and have to be owned up to before serving (`game/doubtful_stew.cav`).
+  - **[Owl on Watch](https://wsattazahn.github.io/caveat-lang/owl-on-watch.html)**, in real time: a hoot stands only as long as the look behind it is fresh (`game/owl_on_watch.cav`).
+
+The earlier games (Trail Rescue, Light the Way, The Last Beacon, Moon Garden, Mr. Caveat and The Door) are no longer on the site. Their programs stay in [`game/`](game/), where the runtime's tests use them.
 
 ### Build and play
 
@@ -251,15 +253,13 @@ npm run build
 npm run serve
 ```
 
-The build also writes `dist/pkg-reactive/` (the reactive-only runtime built with `--no-default-features`, about a fifth smaller). Open `http://127.0.0.1:4173/about.html`, `glowcap.html`, `trail-rescue.html`, `rescue.html`, or `last-beacon.html`.
+The build also writes `dist/pkg-reactive/` (the reactive-only runtime built with `--no-default-features`, about a fifth smaller). Open `http://127.0.0.1:4173/` for the games, or `about.html` and `glowcap.html`.
 
 To play *The Last Beacon* in a terminal without a browser:
 
 ```sh
 cargo run --manifest-path runtime/Cargo.toml --bin caveat -- --game game/the_last_beacon.cav
 ```
-
-For standalone offline HTML copies (`dist/Light-the-Way.html`, `dist/The-Last-Beacon.html`), run `npm run package:game` after building.
 
 ### Verify
 
@@ -270,11 +270,11 @@ npm run test:kit
 npm run test:ledger
 npm run test:slime-glow
 npx playwright install chromium
-npm run test:beacon
-npm run test:rescue
+npm run test:night-wood
+npm run test:night-wood-pages
 ```
 
-Run `npm run build` before the Node and Playwright suites (`npm run test:kit`, `npm run test:kit-package`, `npm run test:beacon`, `npm run test:rescue`, `npm run test:slime-glow`, `npm run test:trail-rescue`, `npm run test:launch`). See [developing the kit](docs/KIT_DEVELOPMENT.md) and [what is checked, and how](docs/VERIFICATION.md) for the full test matrix.
+Run `npm run build` before the Node and Playwright suites (`npm run test:kit`, `npm run test:kit-package`, `npm run test:night-wood`, `npm run test:night-wood-pages`, `npm run test:slime-glow`, `npm run test:trail-rescue`). See [developing the kit](docs/KIT_DEVELOPMENT.md) and [what is checked, and how](docs/VERIFICATION.md) for the full test matrix.
 
 ## Open questions
 
@@ -347,7 +347,7 @@ All 1.x releases honor the [compatibility commitment](docs/COMPATIBILITY.md): 1.
 
 ## License
 
-Caveat's code and documentation are available under the [MIT License](LICENSE). Third-party components keep their own licenses: the Rust crates compiled into the WebAssembly runtime are listed with their notices in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and the site's copy of three.js ships with its license as `vendor/THREE-LICENSE.txt`.
+Caveat's code and documentation are available under the [MIT License](LICENSE). Third-party components keep their own licenses: the Rust crates compiled into the WebAssembly runtime are listed with their notices in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 Report vulnerabilities privately as the [security policy](SECURITY.md) describes; the [threat model](docs/THREAT_MODEL.md) sets out the trust boundaries. [CONTRIBUTING.md](CONTRIBUTING.md) says how to report bugs and what a pull request needs.
 

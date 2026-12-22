@@ -52,4 +52,4 @@ server.on('error', error => {
   console.error(error.message);
   process.exitCode = 1;
 });
-server.listen(port, host, () => console.log(`CAVEAT games: http://${host}:${port}/last-beacon.html`));
+server.listen(port, host, () => console.log(`CAVEAT games: http://${host}:${port}/`));

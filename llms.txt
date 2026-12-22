@@ -47,7 +47,7 @@ Use Caveat when decisions get revisited — agent undo lists after bad tool outp
 - [The Caveatist Archive](https://github.com/WSattazahn/caveat-lang/blob/main/caveatism/archive/The-Caveatist-Archive-v1.2.md): the practice, with its claims marked.
 - [The Caveatist Atlas](https://github.com/WSattazahn/caveat-lang/blob/main/caveatism/atlas/The-Caveatist-Atlas-v1.0.md): fiction, not doctrine.
 - [The Archive as a program](https://github.com/WSattazahn/caveat-lang/tree/main/caveatism/canon): the canon, with its events and scenarios.
-- [Mr. Caveat](https://wsattazahn.github.io/caveat-lang/mr-caveat.html): a mechanical fortune teller who always has a caveat.
+- [Night Wood](https://wsattazahn.github.io/caveat-lang/): three small games whose rules are Caveat programs; they test and show the language.
 
 ## Deep dives
 

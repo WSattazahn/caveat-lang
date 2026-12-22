@@ -1,5 +1,7 @@
 # Light the Way
 
+> **Retired.** This game left the site in December 2026, when [Night Wood](NIGHT_WOOD.md) replaced it. Its page is at [f7aac9c2](https://github.com/WSattazahn/caveat-lang/tree/f7aac9c2/web/rescue.html). The program stays in `game/`, where the runtime's tests use it.
+
 **Drag the light left or right. Reach the green harbor.**
 
 Light the Way turns Saint Orin into a short, directly controlled rescue game. A visible ferry advances toward the island while the player guides it past six rocks and a crosscurrent that shifts with two weather fronts. The green harbor ring rescues all thirty-two passengers. Three impacts, missing the harbor, or ninety seconds without arrival ends the attempt. A new session immediately restarts it.

@@ -1,0 +1,53 @@
+/* The look the Night Wood games share: a dark wood, lamplight and paper. */
+:root {
+  color-scheme: dark;
+  --night: #141b33; --night-2: #1e2747; --night-3: #2b365e; --line: #46527e;
+  --paper: #f8eed9; --ink: #242038; --soft: #c3cae0; --lamp: #f4bd52; --lamp-deep: #d9962a;
+  --good: #9ed67c; --bad: #ff9a82;
+  font: 17px/1.45 ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", Nunito, "Segoe UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--night); -webkit-text-size-adjust: 100%; }
+body { margin: 0; min-width: 320px; color: var(--paper); background: var(--night); overflow-wrap: break-word; }
+h1, h2, h3, p { margin: 0; }
+h1, h2, .big { font-weight: 800; letter-spacing: -.01em; line-height: 1.12; }
+a { color: var(--lamp); text-underline-offset: 3px; }
+svg { display: block; }
+[hidden] { display: none !important; }
+button { font: inherit; font-weight: 700; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+button:disabled { cursor: not-allowed; }
+:focus-visible { outline: 3px solid var(--lamp); outline-offset: 3px; border-radius: 8px; }
+.bar { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; padding: 10px 16px; padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+.bar h1 { font-size: 1.2rem; }
+.bar .home { color: var(--soft); text-decoration: none; min-height: 44px; display: inline-flex; align-items: center; }
+.bar .home:hover { color: var(--paper); text-decoration: underline; }
+.bar .spacer { flex: 1; }
+@media (max-width: 760px) {
+  .bar { padding: 2px 12px 4px; gap: 0 4px; } .bar h1 { order: 9; flex: 1 0 100%; font-size: 1.1rem; }
+  .bar .btn.quiet { padding: 6px 8px; font-size: .95rem; }
+  .sheet { padding: 20px; font-size: .95rem; line-height: 1.38; } .sheet li + li { margin-top: 3px; }
+}
+.btn { min-height: 44px; padding: 8px 16px; border-radius: 12px; border: 2px solid var(--line); background: var(--night-2); color: var(--paper); }
+.btn:hover:not(:disabled) { border-color: var(--soft); }
+.btn:disabled { color: #8c96b8; border-color: #333e66; background: transparent; }
+.btn.main { background: var(--lamp); border-color: var(--lamp); color: var(--ink); }
+.btn.main:hover:not(:disabled) { background: #ffd078; border-color: #ffd078; }
+.btn.main:disabled { background: transparent; color: #8c96b8; border-color: #333e66; }
+.btn.quiet { background: transparent; border-color: transparent; color: var(--soft); padding: 8px 10px; }
+.btn.quiet:hover:not(:disabled) { color: var(--paper); border-color: var(--line); }
+#stopped { margin: 12px auto; max-width: 640px; padding: 14px 18px; border-radius: 12px; background: #5a2a2a; }
+dialog { border: 0; padding: 0; background: transparent; color: var(--ink); width: min(92vw, 460px); max-height: 92dvh; }
+dialog::backdrop { background: #0a0f22cc; }
+.sheet { background: var(--paper); border-radius: 20px; padding: 24px; overflow: auto; max-height: 92dvh; }
+.sheet h2 { font-size: 1.55rem; margin-bottom: 10px; }
+.sheet p + p, .sheet ul + p, .sheet p + ul { margin-top: 10px; }
+.sheet a { color: #8a4b00; }
+.sheet .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.sheet .btn { background: #fff8; border-color: #b9ac8f; color: var(--ink); }
+.sheet .btn:hover:not(:disabled) { border-color: var(--ink); }
+.sheet .btn.main { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.sheet .btn.main:hover:not(:disabled) { background: #3b3557; }
+.sheet .btn:disabled { background: transparent; color: #8b8271; border-color: #d3c7ab; }
+.sheet ul { padding-left: 1.1em; margin: 0; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }

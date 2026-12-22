@@ -1,0 +1,232 @@
+// Doubtful Stew: cook supper from things you are not sure about.
+//
+// A find carries its doubts into the pot, and the pot carries every doubt of
+// everything in it. Looking into a doubt costs a candle: either there was nothing
+// in it, or the finds it was about are thrown out. Serving can't be taken back, so the cook
+// has to say each doubt still in the pot out loud first. In the morning each
+// one turns out to be nothing, or to have been right.
+//
+// The page draws the finds, names the doubts and rolls what is true. What the
+// pot carries, what supper was served on and how it turned out are kept here.
+scene "Doubtful Stew: feed the camp on things you are not sure about.";
+place camp kind spot;
+entity f1 kind find at camp;
+entity f2 kind find at camp;
+entity f3 kind find at camp;
+entity f4 kind find at camp;
+entity f5 kind find at camp;
+entity f6 kind find at camp;
+entity f7 kind find at camp;
+entity f8 kind find at camp;
+entity a kind worry at camp;
+entity b kind worry at camp;
+entity c kind worry at camp;
+entity night1 kind night at camp;
+entity night2 kind night at camp;
+entity night3 kind night at camp;
+entity night4 kind night at camp;
+entity night5 kind night at camp;
+entity night6 kind night at camp;
+entity night7 kind night at camp;
+
+caveat doubt_a consequence material;
+caveat doubt_b consequence material;
+caveat doubt_c consequence material;
+evidence basket from "what came back in the basket";
+evidence candle from "a closer look by candlelight";
+evidence dawn from "how everyone felt in the morning";
+
+// Setting out a night. Each worry's truth is rolled before it starts.
+event dusk night kind night, guests min 1 max 40, light min 0 max 3,
+    bad_a min 0 max 1, bad_b min 0 max 1, bad_c min 0 max 1;
+# caveat check: allow caveat-2-routed-work
+event forage find kind find, food min 1 max 9,
+    with_a min 0 max 1, with_b min 0 max 1, with_c min 0 max 1;
+// Playing it.
+event put find kind find;
+event take find kind find;
+event inspect worry kind worry;
+event serve night kind night, say_a min 0 max 1, say_b min 0 max 1, say_c min 0 max 1;
+event morning night kind night;
+
+state hungry = 0 min 0 max 40;
+state candles = 0 min 0 max 3;
+state hearts = 3 min 0 max 3;
+state fed = 0 min 0 max 400;
+state eaten = 0 min 0 max 99;
+// 0 cooking, 1 served, 2 morning.
+state stage = 2 min 0 max 2;
+state in_pot = 0 min 0 max 5;
+// What is really the matter with tonight's finds. The page never shows it.
+state truth_a = 0 min 0 max 1;
+state truth_b = 0 min 0 max 1;
+state truth_c = 0 min 0 max 1;
+// 0 open, 1 found to be nothing, 2 found to be right.
+state known_a = 0 min 0 max 2;
+state known_b = 0 min 0 max 2;
+state known_c = 0 min 0 max 2;
+state came_true_a = 0 min 0 max 1;
+state came_true_b = 0 min 0 max 1;
+state came_true_c = 0 min 0 max 1;
+readings looks from candle limit 24;
+readings mornings from dawn limit 7;
+
+for find as $f {
+    readings $f_food from basket limit 28;
+    state $f_worth = 0 min 0 max 9;
+    state $f_here = 0 min 0 max 1;
+    state $f_in = 0 min 0 max 1;
+    state $f_a = 0 min 0 max 1;
+    state $f_b = 0 min 0 max 1;
+    state $f_c = 0 min 0 max 1;
+};
+// What supper is made of. It carries every doubt of everything in it.
+define in_the_pot = sum(for find as $f: if($f_in == 1, latest($f_food), 0));
+state pot = 0 min 0 max 45;
+
+on dusk when hearts == 0 reject "The camp has had enough of your cooking.";
+on dusk when stage != 2 reject "Tonight is not over.";
+on dusk set hungry = guests;
+on dusk set candles = light;
+on dusk set eaten = 0;
+on dusk set in_pot = 0;
+on dusk set pot = 0;
+on dusk set stage = 0;
+on dusk set truth_a = bad_a;
+on dusk set truth_b = bad_b;
+on dusk set truth_c = bad_c;
+on put when stage != 0 reject "Supper is served.";
+on put when in_pot == 5 reject "The pot is full. Take something out first.";
+on take when stage != 0 reject "Supper is served.";
+on inspect when stage != 0 reject "Supper is served.";
+on inspect when candles == 0 reject "No candles left tonight.";
+on serve when stage != 0 reject "Supper is served.";
+on serve when in_pot == 0 reject "The pot is empty.";
+on morning when stage != 1 reject "Nothing has been served.";
+
+for worry as $w { on dusk set known_$w = 0; on dusk set came_true_$w = 0; };
+for find as $f { on dusk set $f_here = 0; on dusk set $f_in = 0; };
+
+for find as $f routed by find {
+    on forage sample $f_food = food;
+    on forage set $f_worth = food;
+    on forage set $f_here = 1;
+    for worry as $w {
+        on forage set $f_$w = with_$w;
+        // A doubt goes with the find, and into whatever is made from it.
+        on forage when with_$w == 1 qualify latest($f_food) with doubt_$w;
+    };
+    on put when $f_here == 0 reject "That was thrown out.";
+    on put when $f_in == 1 reject "That is in the pot already.";
+    on put set $f_in = 1;
+    on take when $f_in == 0 reject "That is not in the pot.";
+    on take set $f_in = 0;
+};
+on put set in_pot = in_pot + 1;
+on take set in_pot = in_pot - 1;
+on put set pot = in_the_pot;
+on take set pot = in_the_pot;
+
+for worry as $w routed by worry {
+    on inspect when known_$w != 0 reject "You have looked into that already.";
+    on inspect sample looks = truth_$w;
+    on inspect set known_$w = 1 + truth_$w;
+    for find as $f {
+        // Nothing in it: the closer look is a new reading of every find the
+        // doubt was on, which carries only the doubts still open.
+        on inspect when truth_$w == 0 and $f_here == 1 and $f_$w == 1 sample $f_food = $f_worth;
+        for worry as $v {
+            # caveat check: allow unrouted-member-rule
+            on inspect when truth_$w == 0 and $f_here == 1 and $f_$w == 1 and $f_$v == 1 and known_$v == 0
+                qualify latest($f_food) with doubt_$v;
+        };
+        // It was right: out with everything it was about.
+        on inspect when truth_$w == 1 and $f_here == 1 and $f_$w == 1 and $f_in == 1 set in_pot = in_pot - 1;
+        on inspect when truth_$w == 1 and $f_here == 1 and $f_$w == 1 set $f_in = 0;
+        on inspect when truth_$w == 1 and $f_here == 1 and $f_$w == 1 set $f_here = 0;
+    };
+};
+on inspect set candles = candles - 1;
+on inspect set pot = in_the_pot;
+
+for worry as $w {
+    on serve when has_caveat(pot, doubt_$w) and say_$w == 0 reject "There is a doubt in the pot you have not owned up to.";
+};
+for night as $n routed by night {
+    // From 2.0 an irreversible decision answers for everything it read, not
+    // only what is in the pot, so no doubt gets past the cook by a side door.
+    # caveat check: allow caveat-2-irreversible-lineage
+    decisions $n_supper limit 1 irreversible;
+    on serve when not has_caveat(pot, doubt_a) and not has_caveat(pot, doubt_b) and not has_caveat(pot, doubt_c)
+        commit $n_supper because enough using pot;
+    on serve when not has_caveat(pot, doubt_a) and not has_caveat(pot, doubt_b) and has_caveat(pot, doubt_c)
+        commit $n_supper because enough using pot retaining doubt_c;
+    on serve when not has_caveat(pot, doubt_a) and has_caveat(pot, doubt_b) and not has_caveat(pot, doubt_c)
+        commit $n_supper because enough using pot retaining doubt_b;
+    on serve when not has_caveat(pot, doubt_a) and has_caveat(pot, doubt_b) and has_caveat(pot, doubt_c)
+        commit $n_supper because enough using pot retaining doubt_b, doubt_c;
+    on serve when has_caveat(pot, doubt_a) and not has_caveat(pot, doubt_b) and not has_caveat(pot, doubt_c)
+        commit $n_supper because enough using pot retaining doubt_a;
+    on serve when has_caveat(pot, doubt_a) and not has_caveat(pot, doubt_b) and has_caveat(pot, doubt_c)
+        commit $n_supper because enough using pot retaining doubt_a, doubt_c;
+    on serve when has_caveat(pot, doubt_a) and has_caveat(pot, doubt_b) and not has_caveat(pot, doubt_c)
+        commit $n_supper because enough using pot retaining doubt_a, doubt_b;
+    on serve when has_caveat(pot, doubt_a) and has_caveat(pot, doubt_b) and has_caveat(pot, doubt_c)
+        commit $n_supper because enough using pot retaining doubt_a, doubt_b, doubt_c;
+};
+on serve set stage = 1;
+
+// Morning. A doubt that was right spoils every find it was on, and costs a
+// heart. So does sending anyone to bed hungry.
+for worry as $w {
+    on morning when has_caveat(pot, doubt_$w) and truth_$w == 1 set came_true_$w = 1;
+};
+for find as $f {
+    state $f_spoiled = 0 min 0 max 1;
+    on dusk set $f_spoiled = 0;
+    on morning when $f_in == 1 and any(for worry as $w: $f_$w == 1 and came_true_$w == 1) set $f_spoiled = 1;
+};
+on morning set eaten = sum(for find as $f: if($f_in == 1 and $f_spoiled == 0, latest($f_food), 0));
+on morning sample mornings = eaten;
+define hurt = came_true_a + came_true_b + came_true_c + if(eaten < hungry, 1, 0);
+on morning set hearts = if(hurt > hearts, 0, hearts - hurt);
+on morning set fed = fed + eaten;
+on morning set stage = 2;
+for night as $n routed by night {
+    on morning when came_true_a == 0 and came_true_b == 0 and came_true_c == 0
+        resolve $n_supper = eaten because latest(mornings);
+    on morning when came_true_a == 0 and came_true_b == 0 and came_true_c == 1
+        resolve $n_supper = eaten because latest(mornings) materialized doubt_c;
+    on morning when came_true_a == 0 and came_true_b == 1 and came_true_c == 0
+        resolve $n_supper = eaten because latest(mornings) materialized doubt_b;
+    on morning when came_true_a == 0 and came_true_b == 1 and came_true_c == 1
+        resolve $n_supper = eaten because latest(mornings) materialized doubt_b, doubt_c;
+    on morning when came_true_a == 1 and came_true_b == 0 and came_true_c == 0
+        resolve $n_supper = eaten because latest(mornings) materialized doubt_a;
+    on morning when came_true_a == 1 and came_true_b == 0 and came_true_c == 1
+        resolve $n_supper = eaten because latest(mornings) materialized doubt_a, doubt_c;
+    on morning when came_true_a == 1 and came_true_b == 1 and came_true_c == 0
+        resolve $n_supper = eaten because latest(mornings) materialized doubt_a, doubt_b;
+    on morning when came_true_a == 1 and came_true_b == 1 and came_true_c == 1
+        resolve $n_supper = eaten because latest(mornings) materialized doubt_a, doubt_b, doubt_c;
+};
+
+bind hud.stage = stage;
+bind hud.guests = hungry;
+bind hud.candles = candles;
+bind hud.hearts = hearts;
+bind hud.fed = fed;
+bind hud.eaten = eaten;
+bind hud.pot = pot;
+bind hud.in_pot = in_pot;
+for worry as $w {
+    bind $w.known = known_$w;
+    bind $w.in_pot = has_caveat(pot, doubt_$w);
+    bind $w.came_true = came_true_$w == 1;
+};
+for find as $f {
+    bind $f.here = $f_here;
+    bind $f.in_pot = $f_in;
+    bind $f.food = if(has_sample($f_food), latest($f_food), 0);
+    bind $f.spoiled = $f_spoiled;
+};
