@@ -398,6 +398,35 @@
         { "send": "ship_minor", "payload": { "version": 11100 } },
         { "expect": { "/bindings/ledger/minor_release": "1.11.0 stands" } }
       ]
+    },
+    {
+      "id": "L13",
+      "title": "2.x has its own standing release: 2.0.0 leaves 1.10.0 standing, a 1.10.x patch still ships after it, and each line refuses a version it already shipped",
+      "steps": [
+        { "send": "main_run", "payload": { "green": 1 } },
+        { "send": "approve", "payload": { "item": 11000 } },
+        { "send": "ship_minor", "payload": { "version": 11000 } },
+        { "expect": { "/bindings/ledger/release_2x": "none yet" } },
+        { "send": "ship_minor", "payload": { "version": 20000 }, "rejected": { "origin": "policy", "code": "not_permitted" } },
+        { "send": "approve", "payload": { "item": 20000 } },
+        { "send": "ship_minor", "payload": { "version": 20000 } },
+        { "expect": { "/bindings/ledger/release_2x": "2.0.0 stands", "/bindings/ledger/minor_release": "1.10.0 stands" } },
+        { "send": "ship_minor", "payload": { "version": 20000 }, "rejected": "that minor has already shipped" },
+        { "send": "ship_patch", "payload": { "version": 11001 }, "rejected": "no release branch run to ship from" },
+        { "send": "branch_run", "payload": { "green": 1 } },
+        { "send": "ship_patch", "payload": { "version": 11001 }, "rejected": { "origin": "policy", "code": "not_permitted" } },
+        { "send": "approve", "payload": { "item": 11001 } },
+        { "send": "ship_patch", "payload": { "version": 11001 } },
+        { "expect": { "/bindings/ledger/release_2x": "2.0.0 stands", "/bindings/ledger/minor_release": "1.10.1 stands" } },
+        { "send": "ship_patch", "payload": { "version": 11000 }, "rejected": "that release has already shipped" },
+        { "send": "approve", "payload": { "item": 20001 } },
+        { "send": "ship_patch", "payload": { "version": 20001 } },
+        { "expect": { "/bindings/ledger/release_2x": "2.0.1 stands" } },
+        { "send": "ship_patch", "payload": { "version": 20000 }, "rejected": "that release has already shipped" },
+        { "send": "approve", "payload": { "item": 20112 } },
+        { "send": "ship_minor", "payload": { "version": 20112 } },
+        { "expect": { "/bindings/ledger/release_2x": "2.1.12 stands", "/bindings/ledger/minor_release": "1.10.1 stands" } }
+      ]
     }
   ]
 }

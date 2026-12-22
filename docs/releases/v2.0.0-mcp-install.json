@@ -1,0 +1,114 @@
+{
+  "schema": "caveat-mcp-install-verification/0.1",
+  "status": "verified",
+  "verifiedAt": "2026-12-22T21:55:31Z",
+  "name": "caveat-lang",
+  "version": "2.0.0",
+  "tag": "v2.0.0",
+  "revision": "e537c53bcb4caddd717ea4e91a559fd4bba0b200",
+  "command": "npx -y caveat-lang@2.0.0 mcp",
+  "launch": {
+    "platform": "linux",
+    "architecture": "x64",
+    "node": "v22.23.5",
+    "cwd": "isolated consumer after npm install from the npm registry",
+    "thirdPartyLifecycleScripts": false
+  },
+  "package": {
+    "resolved": "https://registry.npmjs.org/caveat-lang/-/caveat-lang-2.0.0.tgz",
+    "integrity": "sha512-weSeCopFO/7bU2ABdOv88StzKUwI3OgY9iiZV5tW8bT0+X7nZJbdMryZjSoePwD4AtMmDtrMDjvACjZ5U/GWuw==",
+    "buildRevision": "e537c53bcb4caddd717ea4e91a559fd4bba0b200",
+    "freshInstallFromRegistry": true
+  },
+  "sdkClient": {
+    "client": "@modelcontextprotocol/sdk@1.32.1",
+    "server": {
+      "name": "caveat-lang",
+      "title": "CAVEAT Language",
+      "version": "2.0.0"
+    },
+    "catalog": {
+      "count": 7,
+      "sha256": "d837218ca77ed2e50b6a9bb5f703ade0676138765388d19caf5bb74d7b5e0b28"
+    },
+    "calls": [
+      {
+        "name": "caveat_validate",
+        "schema": "caveat-validate/0.1",
+        "exitCode": 0
+      },
+      {
+        "name": "caveat_check",
+        "schema": "caveat-check/0.1",
+        "exitCode": 0
+      },
+      {
+        "name": "caveat_test",
+        "schema": "caveat-scenario-report/0.1",
+        "exitCode": 0
+      },
+      {
+        "name": "caveat_explain",
+        "schema": "caveat-explain/0.1",
+        "exitCode": 0
+      },
+      {
+        "name": "caveat_dependents",
+        "schema": "caveat-dependents/0.1",
+        "exitCode": 0
+      },
+      {
+        "name": "caveat_dispatch",
+        "schema": "caveat-dispatch-step/0.1",
+        "exitCode": 0
+      },
+      {
+        "name": "caveat_find",
+        "schema": "caveat-find/0.1",
+        "exitCode": 0
+      }
+    ],
+    "invalidSource": true,
+    "virtualPathRefused": true,
+    "retry": true,
+    "stderr": 0
+  },
+  "stateless": {
+    "protocolVersion": "2026-07-28",
+    "server": {
+      "name": "caveat-lang",
+      "version": "2.0.0",
+      "title": "CAVEAT Language"
+    },
+    "catalog": {
+      "count": 7,
+      "sha256": "0a3924ce201a95072c684f360ef4c493730677e1c6b561d8f0f9368566970f88"
+    },
+    "discover": true,
+    "toolsCall": "validate",
+    "unsupportedVersion": -32022
+  },
+  "npx": {
+    "command": "npx -y caveat-lang@2.0.0 mcp",
+    "protocolVersion": "2025-11-25",
+    "serverInfo": {
+      "name": "caveat-lang",
+      "version": "2.0.0",
+      "title": "CAVEAT Language"
+    },
+    "toolNames": [
+      "caveat_validate",
+      "caveat_check",
+      "caveat_test",
+      "caveat_explain",
+      "caveat_dependents",
+      "caveat_dispatch",
+      "caveat_find"
+    ],
+    "catalogSha256": "0a3924ce201a95072c684f360ef4c493730677e1c6b561d8f0f9368566970f88"
+  },
+  "limits": [
+    "These probes ran the package from a fresh npm registry install, and through npx with an empty cache, in a Linux x86_64 cloud session.",
+    "These probes cover local stdio. The hosted Worker requires separate live verification."
+  ]
+}
