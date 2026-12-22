@@ -77,7 +77,7 @@
       .bird { grid-template-columns: 1fr; justify-items: center; text-align: center; gap: 0; padding: 4px 2px 6px; } .bird svg { width: 38px; } .bird b { font-size: .84rem; } .bird span { font-size: .72rem; }
       aside { display: contents; } .brief { font-size: .95rem; order: -1; } #say { min-height: 3.6em; padding: 7px 11px; font-size: .92rem; line-height: 1.35; }
       .dock { gap: 8px; position: sticky; bottom: 0; z-index: 8; margin: 0 -12px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); background: var(--night); }
-      .controls { grid-template-columns: 2fr 3fr; gap: 6px; } .tools, .row { gap: 6px; } .row .btn { flex: 1 1 auto; }
+      .controls { display: flex; flex-wrap: wrap; gap: 6px; } .tools { flex: 2 1 auto; } .row { flex: 3 1 auto; } .tools, .row { gap: 6px; } .row .btn { flex: 1 1 auto; }
       .tool { min-height: 46px; gap: 5px; } .tool svg { display: none; } .tool, .row .btn { padding: 4px; font-size: .92rem; border-radius: 11px; }
       .bank { height: 40px; } .bank .home { width: 34px; bottom: 5px; }
     }

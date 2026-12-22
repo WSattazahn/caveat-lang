@@ -418,6 +418,17 @@ async function edges(browser, name, device) {
   await page.screenshot({ path: path.join(results, `night-wood-front-${name}.png`) });
   await page.done();
 
+  // The narrowest phones, and a phone whose font runs wide.
+  for (const [game, start] of [['hearsay-gorge', 'Play'], ['doubtful-stew', 'Cook'], ['owl-on-watch', 'Start the night']]) {
+    const narrow = await fresh(browser, { ...device, viewport: { width: 320, height: 568 } });
+    await narrow.goto(at(`${game}.html`));
+    await narrow.press1(button(narrow, start));
+    await fits(narrow, `${game} at 320px`);
+    await narrow.addStyleTag({ content: ':root { font-family: Verdana, "DejaVu Sans", sans-serif !important; }' });
+    await fits(narrow, `${game} at 320px in a wide font`);
+    await narrow.done();
+  }
+
   // If the runtime does not arrive, each game says so.
   for (const game of ['hearsay-gorge', 'doubtful-stew', 'owl-on-watch']) {
     const broken = await fresh(browser, device);
@@ -437,7 +448,12 @@ try {
       const { defaultBrowserType, ...phone } = playwright.devices['iPhone 13'];
       const desk = { viewport: { width: 1200, height: 760 } };
       const calm = { reducedMotion: 'reduce' };
-      const run = (game, work) => (parts.includes(game) ? work() : null);
+      // Every part runs to its own end, so one failure does not hide another.
+      const failures = [];
+      const run = async (game, work) => {
+        if (!parts.includes(game)) return;
+        try { await work(); } catch (error) { failures.push(error); console.error(`${kind} ${game}: ${error.stack}`); }
+      };
       await Promise.all([
         run('gorge', () => gorge(browser, `${kind}-desktop`, desk)),
         run('gorge', () => gorge(browser, `${kind}-phone`, phone, calm)),
@@ -452,6 +468,7 @@ try {
         run('owl', () => owl(browser, `${kind}-desktop`, desk, watches)),
         run('owl', () => owl(browser, `${kind}-phone`, phone, watches)),
       ]);
+      assert.equal(failures.length, 0, `${kind}: ${failures.length} parts failed`);
       console.log(`${kind}: Night Wood pages passed on desktop and phone (${parts.join(', ')}).`);
     } finally { await browser.close(); }
   }
