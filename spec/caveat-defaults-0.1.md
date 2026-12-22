@@ -1,6 +1,6 @@
 # CAVEAT Defaults 0.1 — what a program means where it does not say
 
-**Status:** not part of the [compatibility commitment](../docs/COMPATIBILITY.md#what-is-not-stable) before 2.0.0; it may change in any release until then. Caveat 2.0's: from 2.0.0-rc.1, its first release candidate, a session opened fresh reads its program under Caveat 2's defaults. No 1.x release opens a session under Caveat 2's defaults, writes the marker below or restores a save that has it, so every 1.x program, save and output is unchanged. Tested in `runtime/tests/defaults.rs`.
+**Status:** stable from 2.0.0 under the [compatibility commitment](../docs/COMPATIBILITY.md). Caveat 2.0's: in 2.0.0, as in its release candidate 2.0.0-rc.1, a session opened fresh reads its program under Caveat 2's defaults. No 1.x release opens a session under Caveat 2's defaults, writes the marker below or restores a save that has it, so every 1.x program, save and output is unchanged. Tested in `runtime/tests/defaults.rs`.
 
 The [2.0 candidates](../docs/2.0-CANDIDATES.md) are changes to what a program
 means where it does not say: how an event's work is counted, what an
@@ -448,3 +448,4 @@ nothing is saved and no host gets a session, so the paragraphs above hold.
   server follows the latest release.
 - 2026-12-21: in effect from 2.0.0-rc.1, the first release candidate for
   Caveat 2.0: a session opened fresh has Caveat 2's defaults.
+- 2026-12-22: stable from 2.0.0, under the compatibility commitment.

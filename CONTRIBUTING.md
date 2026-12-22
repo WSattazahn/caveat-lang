@@ -27,8 +27,8 @@ Open a pull request against `main`. A pull request is accepted when:
    format check run on every pull request. A push that only adds lines to the
    ledger's events carries round 1's result for the jobs that cannot read
    them ([round-1 carry](scripts/ci-reuse/README.md)).
-3. **It keeps the 1.x promise.** A 1.x minor only adds: the same programs give
-   the same output bytes and exit statuses ([COMPATIBILITY.md](docs/COMPATIBILITY.md)).
+3. **It keeps the compatibility promise.** A minor only adds: the same programs
+   give the same output bytes and exit statuses ([COMPATIBILITY.md](docs/COMPATIBILITY.md)).
    A change to what the language means is its own specification pull request
    in `spec/`, with a sweep of the existing programs it affects.
 

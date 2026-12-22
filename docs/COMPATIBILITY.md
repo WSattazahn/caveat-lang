@@ -1,8 +1,12 @@
 # Caveat compatibility commitment
 
-Status: **the promise for 1.0.0 and every 1.x release**, written under
-[Path to 1.0](releases/path-to-1.0.md) (PR A2, blocker B2). Changing it follows
-the policy below. The 0.1.0 release candidates came before this promise.
+Status: **the promise for 1.0.0 and every 1.x release, and for 2.0.0 and
+every 2.x release**, written under [Path to 1.0](releases/path-to-1.0.md)
+(PR A2, blocker B2). Changing it follows the policy below. The 0.1.0 release
+candidates came before this promise. Within 1.x, and within 2.x, a later
+release keeps everything this page calls stable. 2.0.0 changes only what the
+[versioning policy](#versioning-policy) says it changes, and a save a 1.x
+release wrote goes on in 2.x as 1.x read it.
 
 The promise covers the `caveat-lang` npm package and the runtime it carries,
 and, from its first release on PyPI, the `caveat-lang` Python package as the
@@ -12,7 +16,7 @@ repository.
 
 ## What is stable
 
-| Surface | What 1.x keeps | Where it is defined |
+| Surface | What stays | Where it is defined |
 | --- | --- | --- |
 | Language | Syntax, and what an accepted program computes, decides, refuses and explains | [`spec/caveat-0.1.md`](../spec/caveat-0.1.md) and every implemented profile in `spec/`, listed under "Specifications" below |
 | Dispatch outcomes | `accepted` or `rejected`; every rejection's `origin` and `code`; a fatal error is neither | [Dispatch 0.1](../spec/caveat-dispatch-0.1.md), "Origins and codes" |
@@ -36,7 +40,7 @@ repository.
 `caveat-dispatch-step/0.1` (from 1.5.0), `caveat-find/0.1` (from 1.5.0),
 `caveat-starter-checkpoint/0.1`, `caveat-starter-log-checkpoint/0.1` (from 1.6.0),
 `caveat-run/0.1`, `caveat-runner-state/0.1` (from 1.7.0), `caveat-try-inputs/0.1` (from 1.8.0), `caveat-try-verify/0.1` (from 1.9.0).
-Package 1.0 does not rename them. A schema changes its version only by a new
+1.x and 2.x do not rename them. A schema changes its version only by a new
 name beside the old one.
 
 ### Rejection origins and codes
@@ -51,11 +55,11 @@ The origins are `policy`, `input`, `evaluation` and `limit`. The codes in
 `already_committed`, from 1.2.0 `foreclosed` and
 `caveated_irreversible`, from 1.3.0 `already_resolved` and
 `not_retained`, and from 1.4.0 `reason_spent`, `provenance_limit`,
-`evaluation_limit` and `wrong_agent`, and from 1.4.1 `text_limit`, and from 1.5.0 `unset_state`, and from 1.9.0 `withdrawn_reason`. A 1.x
-release never renames or removes
-one, and never moves an input from one code to another, except by a fix that
-makes behavior match a documented promise, as the route-reading correction
-below does for some events. It may add a code only
+`evaluation_limit` and `wrong_agent`, and from 1.4.1 `text_limit`, and from 1.5.0 `unset_state`, and from 1.9.0 `withdrawn_reason`.
+No 1.x or 2.x release renames or removes one, and 2.0.0 keeps them all.
+Within 1.x, and within 2.x, a release never moves an input from one code to
+another, except by a fix that makes behavior match a documented promise, as
+the route-reading correction below does for some events. It may add a code only
 for an input that was refused or fatal before, or for new syntax. Hosts should
 treat an unknown code as a refusal.
 
@@ -68,21 +72,6 @@ checks that the two agree.
 - Drafts: `caveat-0.2-draft.md`, `caveat-0.3-draft.md`, `caveat-0.4-draft.md`,
   `caveat-0.5-draft.md` and `caveat-member-symbols-0.1.md`, which nothing
   implements yet.
-- Caveat 2.0: `caveat-defaults-0.1.md`, how 2.0 changes what a program means
-  where it does not say, and the save marker that keeps a 1.x save on the 1.x
-  reading. No 1.x release opens a session under
-  Caveat 2's defaults or writes the marker, and every 1.x release refuses a
-  save that has it. From 1.10.0 a host may name the defaults a session is
-  opened under (the command line's `--defaults`, the kit's `defaults` option,
-  Python's `defaults=`, the MCP tools' `defaults`); a 1.x release opens under
-  Caveat 1's and refuses a request for Caveat 2's, so naming them changes
-  nothing in 1.x and keeps an old record on the 1.x reading when the same
-  call runs under 2.0. From 1.10.0 `caveat check --caveat-2`, and
-  `caveat_check` with `caveat2` over MCP, report where a program is one the
-  two read differently ([Check 0.1](../spec/caveat-check-0.1.md), C014 to
-  C016), and [Upgrading to Caveat 2.0](UPGRADING_TO_2.0.md) says what to do
-  about it. 2.0.0-rc.1, a release candidate, opens every session fresh under
-  Caveat 2's defaults; the profile is not stable before 2.0.0.
 - Games and presentation: `game-session-0.1.md`, `caveat3d-0.1.md`,
   `caveat3d-0.2.md` and `presentation.md`.
 - Native only: `caveat-rs-0.1.md`, `source-library-0.1.md` and
@@ -94,6 +83,19 @@ checks that the two agree.
 
 `caveat-0.1.md` is the founding vocabulary. It is stable, and the reactive
 profiles define what the package does with it.
+
+[Defaults 0.1](../spec/caveat-defaults-0.1.md) is stable from 2.0.0. It says
+what 2.0 changes in what a program means where it does not say, which
+defaults a session reads its program under, and the save marker that keeps a
+1.x save on the 1.x reading. No 1.x release opens a session under Caveat 2's
+defaults, and every 1.x release refuses a save that names them. From 1.10.0 a
+host may name the defaults a session is opened under (the command line's
+`--defaults`, the kit's `defaults` option, Python's `defaults=`, the MCP
+tools' `defaults`), so a call that names Caveat 1's keeps an old record on
+the 1.x reading in 2.x too. From 1.10.0 `caveat check --caveat-2`, and
+`caveat_check` with `caveat2` over MCP, report where a program is one the two
+read differently ([Check 0.1](../spec/caveat-check-0.1.md), C014 to C016), and
+[Upgrading to Caveat 2.0](UPGRADING_TO_2.0.md) says what to do about it.
 
 ## What is not stable
 
@@ -129,7 +131,7 @@ profiles define what the package does with it.
 
 With enough users, every behavior a host can observe will be depended on by
 somebody, promised or not. This section names behaviors a host can see today
-that 1.x does not promise, and what to depend on instead. It narrows nothing
+that neither 1.x nor 2.x promises, and what to depend on instead. It narrows nothing
 above: where "What is stable", the versioning policy or a stable spec keeps
 something, that promise stands.
 
@@ -152,7 +154,7 @@ something, that promise stands.
   know as a refusal, as said above, and should not rely on an input staying
   fatal to stop its own work.
 - **A limit refusing.** Refusals at the limits listed under "Limits" may turn
-  into acceptance when a 1.x raises the number. A host that needs a bound
+  into acceptance when a release raises the number. A host that needs a bound
   writes it into the program, as a declared `limit` or a rule, where the
   program keeps it.
 - **What is not there yet.** An unknown CLI option exits 2 today, and a minor
@@ -174,20 +176,24 @@ something, that promise stands.
 
 ## Versioning policy
 
-- **1.x patch:** a fix that makes behavior match a documented promise.
-- **1.x minor:** additions only. New syntax, schemas, operations, optional
+- **Patch (1.x or 2.x):** a fix that makes behavior match a documented promise.
+- **Minor (1.x or 2.x):** additions only. New syntax, schemas, operations, optional
   fields, CLI flags or exports. A program, input, save or archive that worked
   before works the same way, with the same output bytes, unless a fix
   restores a documented promise.
-- **2.0:** removing or renaming anything stable, changing what an accepted
+- **Major:** removing or renaming anything stable, changing what an accepted
   program computes, decides or refuses, changing a code, or making a valid
-  1.x save unrestorable.
+  save of an earlier release unrestorable. 2.0 is the first; the next is 3.0.
 - **Deprecation:** announced in the release notes at least one minor release
-  before removal in 2.0.
+  before the major that removes or changes it.
 - **2.0.0** changes the four defaults that
   [Upgrading to Caveat 2.0](UPGRADING_TO_2.0.md) lists, which 1.10.0's notes
-  announced, and nothing else this page promises. Its release candidates,
-  from 2.0.0-rc.1, carry those changes before it.
+  announced, and nothing else this page promises: a session opened fresh
+  reads its program under Caveat 2's defaults ([Defaults 0.1](../spec/caveat-defaults-0.1.md)),
+  and a session restored from a 1.x save goes on under Caveat 1's. Its
+  release candidates, from 2.0.0-rc.1, carry those changes before it.
+- **1.x after 2.0.0:** the only 1.x releases are 1.10.x patches with
+  security fixes, until June 30, 2027 ([security policy](../SECURITY.md)).
 - The npm version and schema versions move independently.
 - The Python package's version is the npm package's version: a check holds
   every version field in `python/` to `kit/package.json`. A release
@@ -250,21 +256,27 @@ qualification change; decisions, values, refusals and saves do not.
 
 - A save binds the exact source it was made under. Restore refuses a save made
   under any other source text, including one that differs only in a comment
-  ("it belongs to a different program"). This stays as it is in 1.x.
-- With that same source and any later 1.x runtime, a save written by an
-  earlier 1.x runtime restores, and later events give the outcomes the earlier
-  runtime would have given, with the explicit historical interpretation
-  required for the ambiguous module-binding case above.
+  ("it belongs to a different program"). This stays as it is in 1.x and 2.x.
+- With that same source and any later 1.x or 2.x runtime, a save written by
+  an earlier 1.x or 2.x runtime restores, and later events give the outcomes
+  the earlier runtime would have given, with the explicit historical
+  interpretation required for the ambiguous module-binding case above. A save
+  a 1.x runtime wrote goes on under Caveat 1's defaults in 2.x, as
+  [Defaults 0.1](../spec/caveat-defaults-0.1.md) says, and so does a save of
+  a 2.x session opened under them. A save that names Caveat 2's defaults
+  restores in 2.x, and in no 1.x release; removing that marker is not a safe
+  downgrade. Saves 2.0.0's release candidates wrote restore in 2.x as 2.0.0's
+  do.
 - A compact save (`save({ compact: true })`, from 1.1.0) is a replay save
   while the session's accepted events fit in 4,096 bytes and that is smaller,
-  and otherwise the same state save `save()` writes. Later 1.x runtimes
-  restore it like any save. A runtime before 1.1.0 does not, so a host that
+  and otherwise the same state save `save()` writes. Later 1.x and 2.x
+  runtimes restore it like any save. A runtime before 1.1.0 does not, so a host that
   may move saves back to one keeps using `save()`, subject to the
   marker restrictions above.
 - A save is not a promise across edited source. A host that changes its
   program starts new sessions, or migrates its own data outside Caveat.
-- Archives drained from a 1.x session stay readable by `explain` and
-  `dependents` in later 1.x runtimes.
+- Archives drained from a 1.x or 2.x session stay readable by `explain` and
+  `dependents` in later 1.x and 2.x runtimes.
 - Saves record a SHA-256 of their source, and `explain` shows it beside past
   decisions, so a reader can tell which source a historical decision was made
   under. A save made before that field exists shows the source as "not
@@ -275,8 +287,8 @@ qualification change; decisions, values, refusals and saves do not.
 
 ## Limits
 
-Stable does not mean unbounded. These are limits, not defects, and 1.x may
-change their numbers only upward:
+Stable does not mean unbounded. These are limits, not defects, and a 1.x or
+2.x release may change their numbers only upward:
 
 - **Held records.** A windowed program refuses an event that would hold more
   than 65,536 windowed records ([Withdrawal Collection 0.1](../spec/caveat-withdrawal-collection-0.1.md)).

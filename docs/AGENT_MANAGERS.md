@@ -9,8 +9,9 @@ When agents write most of the code, a new language matters less as something
 people type. Caveat is not mainly a language for people to type. It is what you
 have an agent write when you need to check the agent's reasoning: the program
 keeps each claim with its evidence and caveats, and the record it produces can
-be checked and replayed. Within 1.x that record keeps the same meaning: minors
-only add, keeping output bytes and exit statuses ([compatibility](COMPATIBILITY.md)).
+be checked and replayed. Within 1.x, and within 2.x, that record keeps the same
+meaning: minors only add, keeping output bytes and exit statuses, and a save
+from 1.x goes on in 2.x as 1.x read it ([compatibility](COMPATIBILITY.md)).
 
 The lead line stays the one from #402: **Caveat keeps an AI's reasons in a
 record you can check.**
