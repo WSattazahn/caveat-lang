@@ -4,8 +4,11 @@
 
 | Version | Supported |
 | --- | --- |
-| Latest 1.x release | Yes: security fixes ship as a patch or the next minor |
-| Earlier 1.x releases | Upgrade to the latest 1.x; the [1.x promise](docs/COMPATIBILITY.md) keeps that upgrade safe |
+| Latest 2.x release | Yes: security fixes ship as a patch or the next minor |
+| Earlier 2.x releases | Upgrade to the latest 2.x; the [compatibility promise](docs/COMPATIBILITY.md) keeps that upgrade safe |
+| 1.10 | Security fixes ship as 1.10.x patches until June 30, 2027. Then upgrade to 2.x, as [Upgrading to Caveat 2.0](docs/UPGRADING_TO_2.0.md) describes |
+| Earlier 1.x releases | Upgrade to 1.10, or to 2.x |
+| 2.0.0 release candidates | No: upgrade to 2.0.0 or later |
 | 0.1.0 release candidates | No |
 
 The supported packages are `caveat-lang` on npm (the developer kit, CLI, MCP
@@ -42,7 +45,7 @@ MCP server reach files or processes it should not, is a security report. The tru
 
 ## Verifying a release
 
-- Each 1.x release is published to npm from GitHub Actions with
+- Each 1.x and 2.x release is published to npm from GitHub Actions with
   [npm provenance](https://docs.npmjs.com/generating-provenance-statements);
   check it with `npm audit signatures` after installing.
 - Each GitHub release attaches the published tarball and its `SHA256SUMS`,

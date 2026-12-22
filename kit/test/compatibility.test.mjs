@@ -27,13 +27,13 @@ test('every specification\'s status line says whether the compatibility commitme
     const status = (await readFile(path.join(repo, 'spec', name), 'utf8')).split('\n')[2] ?? '';
     assert.match(status, /^\*\*Status:\*\* /, `spec/${name}: the line under its title is not its status`);
     if (notStable.has(name)) assert.match(status, /not part of the \[compatibility commitment\]/, `spec/${name} is listed as not stable`);
-    else assert.match(status, /stable from 1\.\d+\.\d+ under the \[compatibility commitment\]/, `spec/${name} is stable by COMPATIBILITY.md`);
+    else assert.match(status, /stable from \d+\.\d+\.\d+ under the \[compatibility commitment\]/, `spec/${name} is stable by COMPATIBILITY.md`);
   }
 });
 
 test('the permanent rejection codes are Dispatch 0.1\'s catalog and the kit\'s declared codes', async () => {
   const text = section('### Rejection origins and codes');
-  const promised = ticked(text.slice(text.indexOf('are permanent:'), text.indexOf('A 1.x release')));
+  const promised = ticked(text.slice(text.indexOf('are permanent:'), text.indexOf('No 1.x or 2.x release')));
   assert.equal(promised.length, 31);
   const dispatch = await readFile(path.join(repo, 'spec', 'caveat-dispatch-0.1.md'), 'utf8');
   const catalog = [...dispatch.matchAll(/^\| `(\w+)` \| `(\w+)` \|/gm)];
