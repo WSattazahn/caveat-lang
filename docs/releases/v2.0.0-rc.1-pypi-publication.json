@@ -90,7 +90,8 @@
       "onlyBinary": true,
       "wheel": "caveat_lang-2.0.0rc1-cp39-abi3-manylinux_2_28_x86_64.whl",
       "version": "2.0.0rc1",
-      "sessionTests": 47
+      "sessionTests": 47,
+      "sessionTestsSkipped": 1
     }
   }
 }
