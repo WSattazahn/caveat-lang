@@ -347,14 +347,36 @@ All releases from 1.0.0 honor the [compatibility commitment](docs/COMPATIBILITY.
 
 > Do not save CAVEAT by redefining it. If the computational model collapses into an existing paradigm, record the result.
 
+## Official places to get Caveat
+
+Caveat is published only here:
+
+- **Source, issues and releases:** [github.com/WSattazahn/caveat-lang](https://github.com/WSattazahn/caveat-lang)
+- **npm:** [`caveat-lang`](https://www.npmjs.com/package/caveat-lang)
+- **PyPI:** [`caveat-lang`](https://pypi.org/project/caveat-lang/)
+- **MCP Registry:** `io.github.WSattazahn/caveat-lang`, and the hosted server at `https://caveat-mcp.waltersattazahn.workers.dev/mcp`
+- **Plugin directories:** the Caveatist plugin `caveat` in Anthropic's and OpenAI's plugin directories
+- **Websites:** [wsattazahn.github.io/caveat-lang](https://wsattazahn.github.io/caveat-lang/) for the language, and [mrcaveat.com](https://mrcaveat.com) for Mr. Caveat
+- **YouTube:** Mr. Caveat's channel [youtube.com/@MrCaveat](https://www.youtube.com/@MrCaveat)
+
+A package, app, account or site that uses the name and is not linked from one of these places is not ours. Neither Caveat nor Mr. Caveat sells a coin or token, or asks for passwords or card details. If you find a copy that claims to be official, please [open an issue](https://github.com/WSattazahn/caveat-lang/issues).
+
 ## License
 
 Caveat's code and documentation are available under the [MIT License](LICENSE). Third-party components keep their own licenses: the Rust crates compiled into the WebAssembly runtime are listed with their notices in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
+The MIT License lets anyone copy, change and republish the code. That makes a copy allowed, not official: a fork or a repackaged copy is not this project, and the name on it does not mean we made or checked it. The official copies are the ones listed under [Official places to get Caveat](#official-places-to-get-caveat).
+
 Report vulnerabilities privately as the [security policy](SECURITY.md) describes; the [threat model](docs/THREAT_MODEL.md) sets out the trust boundaries. [CONTRIBUTING.md](CONTRIBUTING.md) says how to report bugs and what a pull request needs.
+
+## Meet Mr. Caveat
+
+Mr. Caveat is a programming language that got up and started talking. He is Caveat in person: everything he says comes with a caveat, and when one of them turns out to be true, he reopens what he decided instead of pretending he was right all along. His home is [mrcaveat.com](https://mrcaveat.com), where his comics are.
+
+The programs in his stories are real Caveat programs, kept here and tested with every change. [Is It Dark Out?](examples/mr-caveat/README.md) is the one from his vampire story: a vampire asks four times whether it is safe to go out, and each yes is reopened when the caveat it rested on comes true. You can run it yourself.
 
 ## Culture
 
-Caveatism is the philosophy that grew up around Mr. Caveat, a mechanical fortune teller who always has a caveat; it lives in [`caveatism/`](caveatism/README.md) and is culture, not a contract of the language. The [Archive](caveatism/archive/The-Caveatist-Archive-v1.2.md) and [Atlas](caveatism/atlas/The-Caveatist-Atlas-v1.0.md) are its texts, and [the canon](caveatism/canon/README.md) keeps the Archive as a Caveat program with scenarios.
+Caveatism is the philosophy that grew up around Mr. Caveat; it lives in [`caveatism/`](caveatism/README.md) and is culture, not a contract of the language. The [Archive](caveatism/archive/The-Caveatist-Archive-v1.2.md) and [Atlas](caveatism/atlas/The-Caveatist-Atlas-v1.0.md) are its texts, and [the canon](caveatism/canon/README.md) keeps the Archive as a Caveat program with scenarios.
 
 ![Mr. Caveat holding a fortune ticket whose fine print runs off the card](caveatism/character/mr-caveat-hero.png)

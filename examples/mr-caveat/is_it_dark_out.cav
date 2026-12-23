@@ -1,0 +1,62 @@
+scene "A vampire would like to go out.";
+
+claim it_is_dark_out;
+evidence first_look from "Mr. Caveat, at the stage door, around noon";
+evidence second_look from "Mr. Caveat, at the stage door, a little later";
+evidence third_look from "Mr. Caveat, at the stage door, after sunset";
+evidence complete_list from "Mr. Caveat, reading out every caveat he has";
+evidence the_garlic_band from "a marching band dressed as garlic, out after dark";
+evidence the_sun from "the sun";
+
+caveat my_hat_was_over_my_eyes consequence high;
+caveat it_is_an_eclipse consequence high;
+caveat garlic_festival_tonight consequence high;
+caveat bats_about consequence low;
+caveat cobbles_are_slippery consequence low;
+caveat door_sticks consequence low;
+caveat moon_is_quite_bright consequence low;
+caveat that_took_all_night consequence high;
+my_hat_was_over_my_eyes qualifies first_look;
+it_is_an_eclipse qualifies second_look;
+garlic_festival_tonight qualifies third_look;
+garlic_festival_tonight qualifies complete_list;
+bats_about qualifies complete_list;
+cobbles_are_slippery qualifies complete_list;
+door_sticks qualifies complete_list;
+moon_is_quite_bright qualifies complete_list;
+that_took_all_night qualifies complete_list;
+
+state dark = 0;
+decisions go_out limit 4;
+
+event looks_at_noon;
+event looks_a_little_later;
+event looks_after_sunset;
+event reads_every_caveat;
+event vampire_goes_out;
+event hat_comes_off;
+event eclipse_ends;
+event garlic_band_marches_by;
+event sun_comes_up;
+
+on looks_at_noon reveal first_look supports it_is_dark_out;
+on looks_at_noon set dark = qualified(1, first_look);
+on looks_a_little_later reveal second_look supports it_is_dark_out;
+on looks_a_little_later set dark = qualified(1, second_look);
+on looks_after_sunset reveal third_look supports it_is_dark_out;
+on looks_after_sunset set dark = qualified(1, third_look);
+on reads_every_caveat reveal complete_list supports it_is_dark_out;
+on reads_every_caveat set dark = qualified(1, complete_list);
+on vampire_goes_out when dark == 1 commit go_out because enough using dark;
+
+on hat_comes_off reveal the_sun opposes it_is_dark_out;
+on hat_comes_off withdraw first_look because the_sun;
+on hat_comes_off when rests_on_withdrawn(go_out) reopen go_out because the_sun;
+on eclipse_ends withdraw second_look because the_sun;
+on eclipse_ends when rests_on_withdrawn(go_out) reopen go_out because the_sun;
+on garlic_band_marches_by reveal the_garlic_band supports it_is_dark_out;
+on garlic_band_marches_by reopen go_out because the_garlic_band;
+on sun_comes_up withdraw complete_list because the_sun;
+on sun_comes_up when rests_on_withdrawn(go_out) reopen go_out because the_sun;
+
+bind screen.dark_out = "YES" when dark == 1 because dark;

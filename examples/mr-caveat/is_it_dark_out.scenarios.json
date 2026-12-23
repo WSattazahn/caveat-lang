@@ -1,0 +1,74 @@
+{
+  "schema": "caveat-scenarios/0.1",
+  "source": "is_it_dark_out.cav",
+  "scenarios": [
+    {
+      "id": "D01",
+      "title": "Nobody has looked yet, so the vampire stays in",
+      "steps": [
+        { "send": "vampire_goes_out" },
+        { "expect": { "/decision_journal": [], "/bindings": {} } }
+      ]
+    },
+    {
+      "id": "D02",
+      "title": "The noon look rests on a hat over his eyes, and the sun reopens it",
+      "steps": [
+        { "send": "looks_at_noon" },
+        { "send": "vampire_goes_out" },
+        {
+          "expect": {
+            "/bindings/screen/dark_out": "YES",
+            "/decision_journal/0/change": "committed",
+            "/decision_journal/0/because": ["first_look"],
+            "/decision_journal/0/caveats": ["my_hat_was_over_my_eyes"]
+          }
+        },
+        { "send": "hat_comes_off" },
+        {
+          "expect": {
+            "/decision_journal/1/change": "reopened",
+            "/decision_journal/1/because": ["the_sun"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "D03",
+      "title": "The whole film: four tries, each reopened by what it rested on",
+      "steps": [
+        { "send": "looks_at_noon" },
+        { "send": "vampire_goes_out" },
+        { "send": "hat_comes_off" },
+        { "send": "looks_a_little_later" },
+        { "send": "vampire_goes_out" },
+        { "send": "eclipse_ends" },
+        { "send": "looks_after_sunset" },
+        { "send": "vampire_goes_out" },
+        { "send": "garlic_band_marches_by" },
+        { "send": "reads_every_caveat" },
+        { "send": "vampire_goes_out" },
+        { "send": "sun_comes_up" },
+        {
+          "expect": {
+            "/decision_journal/2/because": ["second_look"],
+            "/decision_journal/2/caveats": ["it_is_an_eclipse"],
+            "/decision_journal/3/change": "reopened",
+            "/decision_journal/3/because": ["the_sun"],
+            "/decision_journal/4/because": ["third_look"],
+            "/decision_journal/4/caveats": ["garlic_festival_tonight"],
+            "/decision_journal/5/change": "reopened",
+            "/decision_journal/5/because": ["the_garlic_band"],
+            "/decision_journal/6/change": "committed",
+            "/decision_journal/6/because": ["complete_list"],
+            "/decision_journal/6/caveats": ["bats_about", "cobbles_are_slippery", "door_sticks", "garlic_festival_tonight", "moon_is_quite_bright", "that_took_all_night"],
+            "/decision_journal/7/change": "reopened",
+            "/decision_journal/7/because": ["the_sun"],
+            "/bindings/screen/dark_out": "YES"
+          }
+        },
+        { "send": "vampire_goes_out", "rejected": { "origin": "limit", "code": "history_limit" } }
+      ]
+    }
+  ]
+}
