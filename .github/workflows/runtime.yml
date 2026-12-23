@@ -184,6 +184,8 @@ jobs:
         run: npm run test:caveatism
       - name: Lean bridge example checks clean and passes its scenarios
         run: npm run test:lean-bridge
+      - name: Mr. Caveat's Is It Dark Out? program checks and passes its scenarios
+        run: npm run test:mr-caveat
       - name: Task runner worked examples check clean, pass scenarios, and run
         run: npm run test:task-examples
       - name: Try to break this page checker, its examples and mutation controls

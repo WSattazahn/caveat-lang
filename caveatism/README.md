@@ -21,7 +21,7 @@ Three rules govern everything in this directory, and they come from the material
 
 ## Mr. Caveat
 
-A mechanical fortune teller who always has a caveat. Cautious, curious, confidently wrong, always with a fine print. He is a recurring figure, not an authority: the Archive leaves open whether he should be imitated, resisted, consulted or laughed at.
+A programming language that got up and started talking, and always has a caveat. Cautious, curious, confidently wrong, always with a fine print. He is a recurring figure, not an authority: the Archive leaves open whether he should be imitated, resisted, consulted or laughed at. His own website is [mrcaveat.com](https://mrcaveat.com).
 
 ## Licenses
 
