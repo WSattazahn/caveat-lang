@@ -22,6 +22,19 @@ runs:
       name: Read the installed playwright version
       shell: bash
       run: echo "playwright=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+    # The runner image's name and version are process environment variables,
+    # which the env context of a composite action does not hold: read as
+    # env.ImageOS they were empty, so every image shared one key, the cache
+    # hit exactly and was never saved again, and its packages went stale as
+    # the image moved on (on 2026-12-23 half of webkit's 221 MB came from the
+    # mirror, which stalled both attempts). Keyed by the image, each new image
+    # saves its own packages after its first successful install.
+    - id: image
+      name: Read the runner image
+      shell: bash
+      run: |
+        echo "os=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
+        echo "version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
     - uses: actions/cache@v5
       with:
         path: ~/.cache/ms-playwright
@@ -29,9 +42,12 @@ runs:
     - uses: actions/cache@v5
       with:
         path: ~/.cache/playwright-apt
-        key: playwright-apt-${{ env.ImageOS }}-${{ env.ImageVersion }}-${{ steps.version.outputs.playwright }}-${{ inputs.browsers }}
+        key: playwright-apt-${{ steps.image.outputs.os }}-${{ steps.image.outputs.version }}-${{ steps.version.outputs.playwright }}-${{ inputs.browsers }}
+        # A new image starts from the newest packages saved for an earlier
+        # one; apt downloads only those that changed.
         restore-keys: |
-          playwright-apt-${{ env.ImageOS }}-
+          playwright-apt-${{ steps.image.outputs.os }}-
+          playwright-apt-
     - name: Install system packages for ${{ inputs.browsers }}
       shell: bash
       env:
@@ -62,6 +78,10 @@ runs:
           done
           install_deps
         fi
+        # Keep only packages the mirror still offers, so a cache carried over
+        # from an earlier image does not grow with superseded versions.
+        sudo apt-get autoclean -qq || true
+        rm -rf "$HOME/.cache/playwright-apt"
         mkdir -p "$HOME/.cache/playwright-apt"
         cp /var/cache/apt/archives/*.deb "$HOME/.cache/playwright-apt/" 2>/dev/null || true
     - name: Download ${{ inputs.browsers }}
