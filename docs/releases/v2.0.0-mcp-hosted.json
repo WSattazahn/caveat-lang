@@ -1,0 +1,58 @@
+{
+  "status": "verified",
+  "version": "2.0.0",
+  "transport": "streamable-http",
+  "target": "https://caveat-mcp.waltersattazahn.workers.dev/mcp",
+  "deployedFrom": "d0469010f6c63e39428bf31782e622d487f98226",
+  "startedAt": "2026-12-22T22:31:58Z",
+  "finishedAt": "2026-12-22T22:31:58Z",
+  "requests": 3,
+  "toolCalls": 1,
+  "passed": true,
+  "runtimeRevision": "e537c53bcb4caddd717ea4e91a559fd4bba0b200",
+  "reactiveWasmSha256": "95faba6c557d9017f31db5166ebe135e6b1b6957b193002fc4239ad4f5ceb029",
+  "protocols": [
+    "2025-11-25"
+  ],
+  "tools": [
+    "caveat_validate",
+    "caveat_check",
+    "caveat_test",
+    "caveat_explain",
+    "caveat_dependents",
+    "caveat_dispatch",
+    "caveat_find"
+  ],
+  "toolsCalled": [
+    "caveat_check"
+  ],
+  "caveat2Check": {
+    "source": "claim late; evidence report from \"customer\"; event ask; on ask reveal report supports late;",
+    "exitCode": 0,
+    "isError": false
+  },
+  "calls": [
+    {
+      "id": 1,
+      "method": "initialize",
+      "label": "initialize",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 2,
+      "method": "tools/list",
+      "label": "tools/list",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 3,
+      "method": "tools/call",
+      "label": "caveat_check",
+      "http": 200,
+      "ok": true
+    }
+  ],
+  "note": "The owner deployed the Worker and ran this check with curl. It confirms the server version, the advertised tools and one caveat_check with caveat2. The other six tools were not called on the live Worker; v2.0.0-mcp-install.json covers all seven on the npm package the Worker bundles, and the hosted-mcp tests cover the Worker locally. Tool responses identified the runtime revision and WebAssembly digest. Exclude these three requests from adoption counts."
+}
