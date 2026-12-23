@@ -357,6 +357,7 @@ Caveat is published only here:
 - **MCP Registry:** `io.github.WSattazahn/caveat-lang`, and the hosted server at `https://caveat-mcp.waltersattazahn.workers.dev/mcp`
 - **Plugin directories:** the Caveatist plugin `caveat` in Anthropic's and OpenAI's plugin directories
 - **Websites:** [wsattazahn.github.io/caveat-lang](https://wsattazahn.github.io/caveat-lang/) for the language, and [mrcaveat.com](https://mrcaveat.com) for Mr. Caveat
+- **YouTube:** Mr. Caveat's channel [youtube.com/@MrCaveat](https://www.youtube.com/@MrCaveat)
 
 A package, app, account or site that uses the name and is not linked from one of these places is not ours. Neither Caveat nor Mr. Caveat sells a coin or token, or asks for passwords or card details. If you find a copy that claims to be official, please [open an issue](https://github.com/WSattazahn/caveat-lang/issues).
 
