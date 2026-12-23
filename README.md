@@ -359,7 +359,7 @@ Caveat is published only here:
 - **Websites:** [wsattazahn.github.io/caveat-lang](https://wsattazahn.github.io/caveat-lang/) for the language, and [mrcaveat.com](https://mrcaveat.com) for Mr. Caveat
 - **YouTube:** Mr. Caveat's channel [youtube.com/@MrCaveat](https://www.youtube.com/@MrCaveat)
 
-A package, app, account or site that uses the name and is not linked from one of these places is not ours. Neither Caveat nor Mr. Caveat sells a coin or token, or asks for passwords or card details. If you find a copy that claims to be official, please [open an issue](https://github.com/WSattazahn/caveat-lang/issues).
+A package, app, account or site that uses the name and is not linked from one of these places is not ours. Neither Caveat nor Mr. Caveat sells a coin or token, or asks for passwords or card details. If you find a copy that claims to be official, please [open an issue](https://github.com/WSattazahn/caveat-lang/issues). [Is this really Mr. Caveat?](https://mrcaveat.com/real/) says how to tell a fake and how to report one.
 
 ## License
 
@@ -371,7 +371,7 @@ Report vulnerabilities privately as the [security policy](SECURITY.md) describes
 
 ## Meet Mr. Caveat
 
-Mr. Caveat is a programming language that got up and started talking. He is Caveat in person: everything he says comes with a caveat, and when one of them turns out to be true, he reopens what he decided instead of pretending he was right all along. His home is [mrcaveat.com](https://mrcaveat.com), where his comics are.
+Mr. Caveat is a programming language that got up and started talking. He is Caveat in person: everything he says comes with a caveat, and when one of them turns out to be true, he reopens what he decided instead of pretending he was right all along. His home is [mrcaveat.com](https://mrcaveat.com), where his comics are. His videos are on YouTube: [Where I Come From](https://youtu.be/MV334ONM0tk) and [A Vampire Asks: Is It Dark Out?](https://youtu.be/_3i8lUTt2J0).
 
 The programs in his stories are real Caveat programs, kept here and tested with every change. [Is It Dark Out?](examples/mr-caveat/README.md) is the one from his vampire story: a vampire asks four times whether it is safe to go out, and each yes is reopened when the caveat it rested on comes true. You can run it yourself.
 
