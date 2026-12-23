@@ -248,6 +248,121 @@
      "ok": 1
     }
    ]
+  },
+  {
+   "type": "merge",
+   "pr": 632,
+   "title": "Link Mr. Caveat's videos and the Is this really Mr. Caveat? page",
+   "merged_at": "2026-12-23T20:20:01Z",
+   "head": "7cde9bab86334e52ae9957ebc5d3c3904997f085",
+   "merge_commit": "574eccb04347294245215a4f7b031533d6adb1fe",
+   "agent": true,
+   "facts": [
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_night_wood_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_night_wood_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_build_the_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_profile_footprint_and_target",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_macos_15_intel",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_ubuntu_24_04_arm",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_is_byte_identical_everywher",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "author_claude_code",
+     "ok": 1
+    }
+   ]
   }
  ]
 }
