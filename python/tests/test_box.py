@@ -694,7 +694,9 @@ def run_component(_bytes, mode, req, bridge, _grant):
                             "start": "refund_started",
                             "stop": "refund_stopped",
                             "attempts": 2,
-                            "timeout": 0.8,
+                            # The timeout includes starting the child process, which a
+                            # loaded CI machine can take most of a second to do.
+                            "timeout": 5.0,
                             "component": build_component_binary(
                                 imports=(HOST_INTERFACE, "wasi:http/outgoing-handler@0.2.2")
                             ),
@@ -711,6 +713,12 @@ def run_component(_bytes, mode, req, bridge, _grant):
                     runner.idle()
                     self.assertEqual(seen_keys, ["rk_same_loop_key", "rk_same_loop_key"])
                     self.assertEqual(runner.view()["bindings"]["refund"]["status"], "paid or failed")
+                    # D122: runner.json says the first try ran out of time.
+                    state = json.loads((tmp_path / "store" / "runner.json").read_text(encoding="utf-8"))
+                    self.assertEqual(
+                        state["requests"]["refund@1"]["failures"],
+                        [{"step": "perform", "attempt": 1, "reason": "timed_out"}],
+                    )
         finally:
             close_srv()
 
@@ -722,7 +730,7 @@ def run_component(_bytes, mode, req, bridge, _grant):
             key = req.path.split("key=", 1)[1] if "key=" in req.path else ""
             seen_keys.append(key)
             if len(seen_keys) == 1:
-                release_hung.wait(timeout=5.0)
+                release_hung.wait(timeout=60.0)
                 return
             body = json.dumps({"receipt": "re_hung_retry_ok"}).encode("utf-8")
             req.send_response(200)
@@ -763,7 +771,9 @@ def run_component(_bytes, mode, req, bridge, _grant):
                             "start": "refund_started",
                             "stop": "refund_stopped",
                             "attempts": 2,
-                            "timeout": 0.8,
+                            # The timeout includes starting the child process, which a
+                            # loaded CI machine can take most of a second to do.
+                            "timeout": 5.0,
                             "component": build_component_binary(
                                 imports=(HOST_INTERFACE, "wasi:http/outgoing-handler@0.2.2")
                             ),
@@ -778,6 +788,12 @@ def run_component(_bytes, mode, req, bridge, _grant):
                     runner.idle()
                     self.assertEqual(seen_keys, ["rk_same_hung_key", "rk_same_hung_key"])
                     self.assertEqual(runner.view()["bindings"]["refund"]["status"], "paid or failed")
+                    # D122: runner.json says the first try ran out of time.
+                    state = json.loads((tmp_path / "store" / "runner.json").read_text(encoding="utf-8"))
+                    self.assertEqual(
+                        state["requests"]["refund@1"]["failures"],
+                        [{"step": "perform", "attempt": 1, "reason": "timed_out"}],
+                    )
         finally:
             release_hung.set()
             close_srv()
