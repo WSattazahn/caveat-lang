@@ -15,6 +15,11 @@
 export const reviewedSaveChanges = new Set([
   'caveatism/canon/archive.cav',
   'docs/tutorials/agent-undo-list/hello.cav',
+  // D026: Mr. Caveat's Is It Dark Out? withdraws each look and reopens
+  // go_out through `rests_on_withdrawn`, so its lineage gains `withdrawn`.
+  // The first sweep (PR #631) gave rc.15 and current the same 1,200 saves,
+  // 148 refusals and no fatal outcome; only the digest differed.
+  'examples/mr-caveat/is_it_dark_out.cav',
   'experiments/agent-adoption/v1/evaluator/gold-tracker.cav',
   'experiments/agent-adoption/v1/results/2026-10-02/A01/submission/first.cav',
   'experiments/agent-adoption/v1/results/2026-10-02/A01/submission/tracker.cav',
