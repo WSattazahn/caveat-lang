@@ -1,6 +1,6 @@
 # Is It Dark Out?
 
-The program behind Mr. Caveat's vampire story. A vampire would like to go
+The program behind Mr. Caveat's vampire story, [A Vampire Asks: Is It Dark Out?](https://youtu.be/_3i8lUTt2J0) on YouTube. A vampire would like to go
 out, and asks Mr. Caveat at the stage door whether it is dark. Mr. Caveat
 says yes four times. Each yes rests on a look that has a caveat attached, and
 each time that caveat comes true the decision to go out is reopened:
