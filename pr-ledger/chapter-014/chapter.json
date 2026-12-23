@@ -1,0 +1,253 @@
+{
+ "schema": "caveat-pr-ledger/0.1",
+ "chapter": 14,
+ "sources": [
+  {
+   "id": "check_evidence_games_browser_qa",
+   "role": "check",
+   "name": "Evidence games browser QA"
+  },
+  {
+   "id": "check_lean_runtime_comparison",
+   "role": "check",
+   "name": "Lean runtime comparison"
+  },
+  {
+   "id": "check_mcp_worker_ubuntu_24_04",
+   "role": "check",
+   "name": "MCP worker / ubuntu-24.04"
+  },
+  {
+   "id": "check_mcp_worker_windows_latest",
+   "role": "check",
+   "name": "MCP worker / windows-latest"
+  },
+  {
+   "id": "check_night_wood_chromium",
+   "role": "check",
+   "name": "Night Wood (chromium)"
+  },
+  {
+   "id": "check_night_wood_webkit",
+   "role": "check",
+   "name": "Night Wood (webkit)"
+  },
+  {
+   "id": "check_vs_code_extension",
+   "role": "check",
+   "name": "VS Code extension"
+  },
+  {
+   "id": "check_build_the_runtime",
+   "role": "check",
+   "name": "build the runtime"
+  },
+  {
+   "id": "check_core_semantics",
+   "role": "check",
+   "name": "core semantics"
+  },
+  {
+   "id": "check_hosted_mcp_server",
+   "role": "check",
+   "name": "hosted MCP server"
+  },
+  {
+   "id": "check_native_runtime",
+   "role": "check",
+   "name": "native runtime"
+  },
+  {
+   "id": "check_native_runtime_optimized_builds",
+   "role": "check",
+   "name": "native runtime, optimized builds"
+  },
+  {
+   "id": "check_native_runtime_reactive_only_and_d",
+   "role": "check",
+   "name": "native runtime, reactive-only and diagnostic features"
+  },
+  {
+   "id": "check_packed_kit_dependency_security",
+   "role": "check",
+   "name": "packed kit dependency security"
+  },
+  {
+   "id": "check_profile_footprint_and_target",
+   "role": "check",
+   "name": "profile, footprint and target"
+  },
+  {
+   "id": "check_proofs",
+   "role": "check",
+   "name": "proofs"
+  },
+  {
+   "id": "check_rc_15_compatibility_and_departure",
+   "role": "check",
+   "name": "rc.15 compatibility and departure gates"
+  },
+  {
+   "id": "check_regression_scope",
+   "role": "check",
+   "name": "regression scope"
+  },
+  {
+   "id": "check_replay_macos_15_intel",
+   "role": "check",
+   "name": "replay / macos-15-intel"
+  },
+  {
+   "id": "check_replay_ubuntu_24_04",
+   "role": "check",
+   "name": "replay / ubuntu-24.04"
+  },
+  {
+   "id": "check_replay_ubuntu_24_04_arm",
+   "role": "check",
+   "name": "replay / ubuntu-24.04-arm"
+  },
+  {
+   "id": "check_replay_windows_latest",
+   "role": "check",
+   "name": "replay / windows-latest"
+  },
+  {
+   "id": "check_replay_is_byte_identical_everywher",
+   "role": "check",
+   "name": "replay is byte-identical everywhere"
+  },
+  {
+   "id": "check_reproducible_webassembly",
+   "role": "check",
+   "name": "reproducible WebAssembly"
+  },
+  {
+   "id": "check_rustfmt",
+   "role": "check",
+   "name": "rustfmt"
+  },
+  {
+   "id": "author_claude_code",
+   "role": "author",
+   "name": "Claude Code"
+  }
+ ],
+ "entries": [
+  {
+   "type": "merge",
+   "pr": 631,
+   "title": "Introduce Mr. Caveat on the front page and add his Is It Dark Out? program",
+   "merged_at": "2026-12-23T18:43:54Z",
+   "head": "08849780d70f08a30e12e401f27ec9499fa1f84c",
+   "merge_commit": "ca92ba7cd5d9bc03456af3ab53dcb42e2aa92fdc",
+   "agent": true,
+   "facts": [
+    {
+     "source": "check_evidence_games_browser_qa",
+     "ok": 1
+    },
+    {
+     "source": "check_lean_runtime_comparison",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_mcp_worker_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_night_wood_chromium",
+     "ok": 1
+    },
+    {
+     "source": "check_night_wood_webkit",
+     "ok": 1
+    },
+    {
+     "source": "check_vs_code_extension",
+     "ok": 1
+    },
+    {
+     "source": "check_build_the_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_core_semantics",
+     "ok": 1
+    },
+    {
+     "source": "check_hosted_mcp_server",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_optimized_builds",
+     "ok": 1
+    },
+    {
+     "source": "check_native_runtime_reactive_only_and_d",
+     "ok": 1
+    },
+    {
+     "source": "check_packed_kit_dependency_security",
+     "ok": 1
+    },
+    {
+     "source": "check_profile_footprint_and_target",
+     "ok": 1
+    },
+    {
+     "source": "check_proofs",
+     "ok": 1
+    },
+    {
+     "source": "check_rc_15_compatibility_and_departure",
+     "ok": 1
+    },
+    {
+     "source": "check_regression_scope",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_macos_15_intel",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_ubuntu_24_04",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_ubuntu_24_04_arm",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_windows_latest",
+     "ok": 1
+    },
+    {
+     "source": "check_replay_is_byte_identical_everywher",
+     "ok": 1
+    },
+    {
+     "source": "check_reproducible_webassembly",
+     "ok": 1
+    },
+    {
+     "source": "check_rustfmt",
+     "ok": 1
+    },
+    {
+     "source": "author_claude_code",
+     "ok": 1
+    }
+   ]
+  }
+ ]
+}
