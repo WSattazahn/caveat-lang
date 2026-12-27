@@ -33,6 +33,7 @@ entity check_replay_is_byte_identical_everywher kind source at repo;  # check: r
 entity check_reproducible_webassembly kind source at repo;  # check: reproducible WebAssembly
 entity check_rustfmt kind source at repo;  # check: rustfmt
 entity author_claude_code kind source at repo;  # author: Claude Code
+entity author_wsattazahn kind source at repo;  # author: WSattazahn
 
 evidence merges_seen from "GitHub's record that a pull request merged";
 renewable merges_seen limit 64;
@@ -47,7 +48,7 @@ decisions main limit 64;   # one revision per merge; value: the pull request num
 event pr number min 1 max 999999999;   # a merged pull request's record begins
 event saw name kind source, ok min 0 max 1;   # 1 passed, approved or wrote it; 0 failed or asked for changes
 event merge;                           # the pull request merged on what was sent since `pr`
-event wrong name kind source, index min 1 max 36;   # that source's Nth reading was later found wrong
+event wrong name kind source, index min 1 max 35;   # that source's Nth reading was later found wrong
 
 on pr set basis = number;
 on merge when observed(merges_seen) renew merges_seen;
@@ -57,7 +58,7 @@ on wrong reveal finding;
 
 for source as $s routed by name {
     evidence $s_report from "what GitHub said about $s on each pull request";
-    readings $s from $s_report limit 36;
+    readings $s from $s_report limit 35;
     on saw when ok == 1 sample $s = 1 supports sound;
     on saw when ok == 0 sample $s = 0 opposes sound;
     # Only what passed or approved is what the merge rested on.
