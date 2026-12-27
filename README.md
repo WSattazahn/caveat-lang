@@ -340,6 +340,7 @@ All releases from 1.0.0 honor the [compatibility commitment](docs/COMPATIBILITY.
 - `editors/vscode/` — VS Code TextMate syntax-highlighting extension for `.cav` files
 - `ledger/` — Caveat's own project decision ledger (`project.cav`, `events.jsonl`, scenarios)
 - `proofs/lean/` — Lean 4 mathematical model and conformance theorems
+- [Experimental contract runner](experiments/contract-runner/README.md) — check a JavaScript or Python implementation against a Caveat program and replay the first difference
 - `examples/` & `tests/` — standalone `.cav` examples and canonical semantic tests
 - `game/` & `web/` — playable browser demos, explainers, and `about.html` / `break.html`
 - `scripts/` — build, packaging, release-gate, distribution-check, and verification tooling

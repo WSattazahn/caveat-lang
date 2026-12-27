@@ -1,0 +1,526 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Caveat / Contract runs</title>
+<style>
+  :root {
+    --paper:#f6f4ec; --card:#fffef9; --ink:#1b312f; --muted:#576862; --line:#d7dcd1;
+    --teal:#075f55; --mint:#deefe8; --rust:#983c20; --peach:#ffebe1; --dark:#153632;
+    --mono:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+  }
+  * {box-sizing:border-box}
+  body {margin:0; color:var(--ink); background:var(--paper); font:16px/1.5 system-ui,sans-serif}
+  h1,h2,h3,p,dl,dd,pre {margin:0}
+  button,select {font:inherit; color:inherit; background:none; border:none; cursor:pointer}
+  button {padding:0; text-align:left}
+  button:disabled {cursor:default; opacity:.32}
+  :focus-visible {outline:3px solid #bd6a16; outline-offset:2px}
+  [hidden] {display:none !important}
+  .sr,.skip:not(:focus) {position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap}
+  .skip:focus {display:block; padding:12px; color:var(--ink)}
+  .icon {width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round}
+  .wrap {width:min(1260px,92%); margin:auto}
+  .row {display:flex; align-items:center; gap:10px}
+  .between {justify-content:space-between}
+  .label,dt,thead th {font:600 .72rem/1.4 var(--mono); text-transform:uppercase; letter-spacing:.085em; color:var(--muted)}
+  header {background:var(--dark); color:var(--card); border-bottom:3px solid #b9d7c4}
+  header .wrap {padding-block:26px; gap:24px}
+  .logo {color:#b9e8d1; width:46px; height:46px; margin-right:6px}
+  h1 {font:normal clamp(1.6rem,2.8vw,2.2rem)/1.2 Georgia,serif; letter-spacing:-.03em}
+  h1 i {color:#90c2ae; margin:0 .08em}
+  header p {font-size:.84rem; color:#c7dcd3; margin-top:3px}
+  .stats {display:flex; gap:0}
+  .stats div {display:flex; flex-direction:column-reverse; border-left:1px solid var(--line); padding-inline:clamp(14px,2vw,28px)}
+  .stats div:first-child {border:none; padding-left:0}
+  .stats div:last-child {padding-right:0}
+  header .stats div {border-color:#45615a}
+  header dt {color:#cee0d8; letter-spacing:.05em}
+  .stats dd {font:600 1.14rem/1.35 var(--mono); letter-spacing:-.045em}
+  header .stats dd {font-size:1.65rem; margin-bottom:3px; color:var(--card)}
+  header dd.alert {color:#ffb393}
+  .layout {display:grid; grid-template-columns:clamp(260px,24vw,320px) minmax(0,1fr); gap:clamp(26px,4vw,60px); padding-block:36px 60px}
+  nav,main,.run-text,.stage,.compare,.history,.source {min-width:0; overflow-wrap:anywhere}
+  #run-toggle {display:none}
+  .group {margin:0 0 10px 4px}
+  .group:not(:first-child) {border-top:1px solid var(--line); margin-top:22px; padding-top:22px}
+  .group p {font-size:.81rem; color:var(--muted); margin-top:4px}
+  .control-label {color:var(--rust)}
+  .run {display:flex; align-items:center; width:100%; gap:12px; border:1px solid transparent; border-radius:10px; padding:14px 12px; margin-block:4px}
+  .run:hover {background:#ebece3}
+  .run[aria-pressed=true] {background:var(--card); border-color:#b6cfc2; box-shadow:inset 3px 0 var(--teal),0 2px 4px #16352f09}
+  .run[aria-pressed=true].control {border-color:#ddbbac; box-shadow:inset 3px 0 var(--rust)}
+  .run-icon {background:#e7ebe1; color:var(--teal); border-radius:9px; flex:none; display:grid; place-items:center; width:40px; height:40px}
+  .run-icon svg {width:25px; height:25px; stroke-width:1.55}
+  .run[aria-pressed=true] .run-icon {color:var(--card); background:var(--teal)}
+  .run.control .run-icon {background:var(--peach); color:var(--rust)}
+  .run-text {font-weight:650; font-size:.955rem; line-height:1.32}
+  .run-meta {display:flex; flex-wrap:wrap; gap:3px 7px; margin-top:6px; font-size:.78rem; font-weight:500; color:var(--muted)}
+  .run-meta .icon {width:14px; height:14px}
+  .run-meta .row {gap:4px; font-weight:650}
+  .pass {color:var(--teal)}
+  .different {color:var(--rust)}
+  .incomplete {color:#675022}
+  .badge {display:inline-flex; align-items:center; flex:none; gap:5px; padding:5px 10px; background:var(--mint); font:650 .8rem/1.35 system-ui,sans-serif; border-radius:24px}
+  .badge.different {background:var(--peach)}
+  .badge.incomplete {background:#f2ead6}
+  .badge svg {width:16px; height:16px}
+  h2 {font:normal clamp(1.95rem,3.5vw,2.7rem)/1.1 Georgia,serif; letter-spacing:-.035em}
+  .headline {flex-wrap:wrap; gap:12px 16px; margin:8px 0 12px}
+  #summary {font-size:1.055rem; line-height:1.52; max-width:76ch}
+  .notes {margin-block:14px 19px; display:grid; grid-template-columns:auto 1fr; gap:4px 15px; font-size:.88rem; color:var(--muted)}
+  .notes dt {padding-top:.21rem}
+  #reason {background:#f2ead6; color:#675022; padding:9px 13px; margin:12px 0; border-radius:6px; font-size:.9rem}
+  main .stats {border-top:1px solid var(--line); padding:17px 0 22px; flex-wrap:wrap; row-gap:14px}
+  main .stats dd {margin:0 0 2px}
+  .history,.source {border:1px solid #cdd4ca; background:var(--card); border-radius:13px; box-shadow:0 2px 5px #14363205}
+  .pick {padding:16px 20px; gap:18px; border-bottom:1px solid var(--line)}
+  .pick label {font-weight:650; flex:none; font-size:.945rem}
+  .pick .icon {color:var(--teal)}
+  .select-wrap {position:relative; flex:1; min-width:0}
+  .select-wrap svg {position:absolute; right:12px; top:calc(50% - 9px); pointer-events:none}
+  select {display:block; width:100%; padding:10px 36px 10px 12px; border-radius:7px; border:1px solid #bccbc2; background:var(--card); font-size:.92rem; font-weight:550; appearance:none; text-overflow:ellipsis}
+  select:hover {border-color:var(--teal)}
+  .stage {display:grid; grid-template-columns:minmax(160px,26%) minmax(0,1fr)}
+  .track {background:#f9f9f3; border-right:1px solid var(--line); padding:19px 12px; border-bottom-left-radius:13px}
+  .track h3 {padding:0 10px 11px}
+  .step {display:flex; align-items:center; width:100%; position:relative; gap:10px; padding:8px; border:1px solid transparent; border-radius:7px; font:500 .85rem/1.35 var(--mono)}
+  .step::after {content:""; height:20px; width:1px; position:absolute; left:20px; top:calc(50% + 13px); background:#c3cfc5}
+  .step:last-child::after {display:none}
+  .step:hover {background:#edf2ec}
+  .num {display:grid; place-items:center; background:var(--card); color:var(--muted); border:1px solid #c8d2ca; border-radius:50%; width:25px; height:25px; flex:none; font-size:.78rem}
+  .step[aria-current] {background:var(--mint); color:var(--teal); font-weight:700; border-color:#c4dfd2}
+  .step[aria-current] .num {color:white; background:var(--teal); border-color:var(--teal)}
+  .step.issue {color:var(--rust)}
+  .step.issue .num {border-color:var(--rust); color:var(--rust)}
+  .step.issue[aria-current] {background:var(--peach); border-color:#eac7b4}
+  .step.issue[aria-current] .num {background:var(--rust); color:white}
+  .step .icon {height:15px; width:15px; margin-left:auto}
+  .compare {padding:16px 20px 18px}
+  .position {font:600 .74rem/1.4 var(--mono); text-transform:uppercase; color:var(--muted); letter-spacing:.04em}
+  .arrows {gap:4px}
+  .arrows button {border:1px solid var(--line); border-radius:6px; height:34px; width:38px; display:grid; place-items:center}
+  .arrows button:enabled:hover {background:var(--mint); border-color:#b6cfc2}
+  .event {display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-block:6px 12px}
+  #event {font:600 1.04rem/1.45 var(--mono)}
+  #payload {display:flex; gap:4px 12px; flex-wrap:wrap; margin:0 0 14px; font:.81rem/1.4 var(--mono); color:var(--muted)}
+  #payload b {color:var(--ink); font-weight:550}
+  table {width:100%; border-collapse:collapse; table-layout:fixed; text-align:left}
+  th,td {padding:8px 7px; vertical-align:top}
+  thead th {border-bottom:1px solid #c2cdc5; background:#eff2eb; font-size:.7rem; letter-spacing:.055em}
+  thead th:first-child {width:36%}
+  tbody {font:.86rem/1.35 var(--mono)}
+  tbody th {font-weight:500; color:var(--muted)}
+  tr+tr {border-top:1px solid #eaede6}
+  tr.mismatch {background:var(--peach)}
+  tr.mismatch th,tr.mismatch td:last-child {color:var(--rust); font-weight:700}
+  tr.mismatch th .icon {vertical-align:text-bottom; margin-right:5px; width:16px; height:16px}
+  .missing {font-style:italic; color:var(--rust)}
+  .source {margin-top:18px}
+  summary {cursor:pointer; display:flex; align-items:center; padding:15px 20px; gap:10px; font-size:.94rem; font-weight:620; list-style:none}
+  summary::-webkit-details-marker {display:none}
+  summary .icon {color:var(--teal)}
+  summary .icon:last-child {margin-left:auto}
+  details[open] summary .icon:last-child {transform:rotate(180deg)}
+  pre {border-radius:0 0 12px 12px; max-height:62vh; overflow:auto; background:var(--dark); color:#edfaf2; padding:20px; font:.86rem/1.58 var(--mono); tab-size:2}
+  footer {font-size:.81rem; color:var(--muted); margin-top:15px}
+  @media (max-width:980px) {
+    .wrap {width:94%}
+    .layout {grid-template-columns:226px minmax(0,1fr); gap:20px}
+    .run {padding:12px 9px; gap:9px}
+    .run-icon {width:32px; height:32px}
+    .run-icon svg {width:21px; height:21px}
+    .compare {padding:12px}
+    .track {padding:14px 6px}
+    .step {font-size:.8rem; gap:6px}
+    main .stats div {padding-inline:12px}
+    main .stats div:first-child {padding-left:0}
+    main .stats div:last-child {padding-right:0}
+    th,td {padding:7px 5px}
+  }
+  @media (max-width:820px) {
+    .wrap {width:92%}
+    header .wrap {flex-wrap:wrap; padding-block:20px; gap:18px}
+    .layout {display:block; padding-block:18px 36px}
+    nav {margin-bottom:24px}
+    #run-toggle {display:flex; width:100%; padding:10px 12px; font-size:.92rem; font-weight:650; background:var(--card); border:1px solid #cdd4ca; border-radius:7px}
+    #run-toggle svg {margin-left:auto}
+    #run-toggle[aria-expanded=true] svg {transform:rotate(180deg)}
+    #run-toggle[aria-expanded=false]+#runs {display:none}
+    #runs {padding-top:14px}
+    .run {padding:10px 12px}
+    .run-icon {width:38px; height:38px}
+    .group:not(:first-child) {margin-top:12px; padding-top:12px}
+  }
+  @media (max-width:660px) {
+    .stats {width:100%; justify-content:space-between}
+    .stats div {padding-inline:12px}
+    .stats dt {font-size:.66rem; letter-spacing:.03em}
+    header .stats dd {font-size:1.25rem}
+    .logo {width:38px; height:38px}
+    .headline {margin-block:5px 10px}
+    #summary {font-size:1rem}
+    .notes {gap:6px 12px}
+    main .stats {display:grid; grid-template-columns:1fr 1fr; gap:10px; padding-block:12px 18px}
+    main .stats div {border:0; padding:0; flex-direction:column-reverse}
+    main .stats dd {font-size:1.08rem}
+    .pick {display:block; padding:13px}
+    .pick label {margin-bottom:10px}
+    select {font-size:1rem}
+    .stage {display:block}
+    .track {border:0; border-bottom:1px solid var(--line); border-radius:0; padding:10px 12px}
+    .track h3 {padding:0 0 7px}
+    #steps {display:flex; flex-wrap:wrap; gap:5px}
+    .step {width:auto; padding:3px; border-radius:50%}
+    .step::after,.step .step-label,.step .icon {display:none}
+    .step.issue .num {border-style:dashed; border-width:2px}
+    .num {width:28px; height:28px}
+    .arrows button {width:43px; height:38px}
+    .event {margin-top:9px}
+    tbody {font-size:.8rem}
+    thead th {font-size:.65rem; letter-spacing:.01em}
+    th,td {padding:8px 4px}
+  }
+  @media (max-width:380px) {
+    .stats div {padding-inline:7px}
+    .stats dt {font-size:.62rem}
+    .compare {padding-inline:9px}
+    summary {padding:12px}
+  }
+  @media print {
+    header {background:none; color:var(--ink)}
+    header .stats dd,header p,header dt {color:var(--ink)}
+    .layout,.stage {display:block}
+    nav,.arrows,.track,.skip {display:none}
+    .wrap {width:100%}
+    tr {break-inside:avoid}
+    pre {white-space:pre-wrap; background:none; color:var(--ink); max-height:none}
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-photo" viewBox="0 0 24 24">
+    <path d="M2 9q0-2 2-2h3l2-3h6l2 3h3q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z"/>
+    <circle cx="12" cy="13" r="4"/>
+  </symbol>
+  <symbol id="i-control" viewBox="0 0 24 24"><path d="m12 3 10 18H2L12 3Zm0 7v4m0 3v.1"/></symbol>
+  <symbol id="i-pass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol id="i-different" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></symbol>
+  <symbol id="i-incomplete" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 4v5h5M3.5 9a9 9 0 1 1 0 6M12 7v5l3 2"/></symbol>
+</svg>
+<a class="skip" href="#main">Skip to selected run</a>
+<header>
+  <div class="wrap row between">
+    <div class="row">
+      <svg class="logo" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M35 10a18 18 0 1 0 5 23M17 23l7 7L42 9"/>
+        <circle cx="41.5" cy="9.5" r="3.2" stroke="none" fill="#f3c38c"/>
+      </svg>
+      <div><h1>Caveat <i>/</i> Contract runs</h1><p>Headless checks · Offline report</p></div>
+    </div>
+    <dl class="stats" aria-label="Totals excluding deliberate faults">
+      <div><dt>Runs passed</dt><dd id="passed">—</dd></div>
+      <div><dt>Histories tested</dt><dd id="tested">—</dd></div>
+      <div><dt>Histories failed</dt><dd id="failed">—</dd></div>
+    </dl>
+  </div>
+</header>
+<noscript><p class="wrap">Enable JavaScript to inspect these recorded results offline.</p></noscript>
+<p id="empty" class="wrap" hidden>No contract runs were recorded.</p>
+<div class="layout wrap" id="layout" hidden>
+  <nav aria-label="Contract runs">
+    <button id="run-toggle" class="row" aria-controls="runs" aria-expanded="false">
+      <span id="selected"></span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+    </button>
+    <div id="runs"></div>
+  </nav>
+  <main id="main" tabindex="-1" aria-labelledby="title">
+    <p id="number" class="label"></p>
+    <div class="headline row"><h2 id="title"></h2><span id="status"></span></div>
+    <p id="summary"></p>
+    <p id="reason" hidden></p>
+    <dl class="notes">
+      <dt>Coverage</dt><dd id="coverage"></dd>
+      <dt id="scope-label">Limits</dt><dd id="scope"></dd>
+      <dt id="source-label">Source</dt><dd id="source"></dd>
+    </dl>
+    <dl class="stats" aria-label="Selected run">
+      <div><dt>Histories tested</dt><dd id="run-tested"></dd></div>
+      <div><dt>Histories failed</dt><dd id="run-failed"></dd></div>
+      <div><dt id="depth-label">Depth limit</dt><dd id="depth"></dd></div>
+      <div><dt title="Nonempty histories generated by the search">Generated</dt><dd id="generated"></dd></div>
+    </dl>
+    <section class="history" aria-label="Recorded example">
+      <div class="pick row">
+        <label for="example" class="row"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg>Example history</label>
+        <div class="select-wrap">
+          <select id="example"></select>
+          <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+        </div>
+      </div>
+      <div id="stage" class="stage">
+        <div class="track">
+          <h3 class="label">Event steps</h3>
+          <div id="steps" role="group" aria-label="Event steps"></div>
+        </div>
+        <section class="compare" aria-label="Selected step">
+          <div class="row between">
+            <p id="position" class="position"></p>
+            <div class="row arrows">
+              <button id="prev" aria-label="Previous step"><svg class="icon" aria-hidden="true"><use href="#i-prev"/></svg></button>
+              <button id="next" aria-label="Next step"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
+            </div>
+          </div>
+          <div class="event"><h3 id="event"></h3><span id="comparison"></span></div>
+          <div id="payload"></div>
+          <table>
+            <caption class="sr">Field values at the selected step</caption>
+            <thead><tr><th scope="col">Field</th><th scope="col">Expected</th><th scope="col">Observed</th></tr></thead>
+            <tbody id="fields"></tbody>
+          </table>
+        </section>
+      </div>
+    </section>
+    <details id="program" class="source">
+      <summary><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg>Caveat source (.cav)<svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></summary>
+      <pre tabindex="0" aria-label="Caveat program"><code id="code"></code></pre>
+    </details>
+    <footer>Results cover the recorded histories within each run’s limits. Selecting a step shows saved values.</footer>
+  </main>
+</div>
+<div id="announce" class="sr" role="status"></div>
+<!--DATA-->
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const set = (id, text) => { $(id).textContent = text ?? '—'; };
+  const list = value => Array.isArray(value) ? value : [];
+  const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const fmt = value => Number.isFinite(value) ? value.toLocaleString('en-US') : '—';
+  const number = i => String(i+1).padStart(2, '0');
+  const runs = list(window.runs).filter(record);
+  const normal = runs.filter(r => !r.control);
+  const labels = {pass:'Passed', different:'Different', incomplete:'Incomplete'};
+  const status = run => Object.hasOwn(labels, run.status) ? run.status : 'incomplete';
+  const heading = run => run.title || run.id || 'Untitled run';
+  const node = (tag, cls='', text='') => {
+    const el = document.createElement(tag);
+    el.className = cls;
+    el.textContent = text;
+    return el;
+  };
+  function icon(name) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+    const use = document.createElementNS(svg.namespaceURI,'use');
+    svg.setAttribute('class','icon');
+    svg.setAttribute('aria-hidden','true');
+    use.setAttribute('href','#i-'+name);
+    svg.append(use);
+    return svg;
+  }
+  function mark(el, kind, text, cls='badge') {
+    el.className = cls+' '+kind;
+    el.replaceChildren(icon(kind),text);
+  }
+  if (!runs.length) {
+    $('empty').hidden = false;
+    return;
+  }
+  $('layout').hidden = false;
+  if (normal.length) {
+    set('passed',normal.filter(r => status(r)==='pass').length+' / '+normal.length);
+    for (const key of ['tested','failed']) {
+      const total = normal.reduce((sum,r) => sum + (Number.isFinite(r[key]) ? r[key] : NaN),0);
+      set(key,fmt(total));
+      if (key==='failed' && total>0) $(key).classList.add('alert');
+    }
+  }
+
+  let run, examples, frames, current;
+  const buttons = [];
+  runs.forEach((r,i) => {
+    const control = !!r.control;
+    if (!i || control !== !!runs[i-1].control) {
+      const group = node('div','group');
+      group.append(node('h2','label'+(control?' control-label':''),control?'Deliberate fault':'Contract runs'));
+      if (control) group.append(node('p','','Excluded from totals'));
+      $('runs').append(group);
+    }
+    const button = node('button','run'+(control?' control':''));
+    button.setAttribute('aria-controls','main');
+    const shape = node('span','run-icon');
+    const domain = control ? 'control' : r.domain==='photo' ? 'photo' : 'code';
+    shape.append(icon(domain));
+    const info = node('span','run-text',heading(r));
+    const meta = node('span','run-meta');
+    const badge = node('span');
+    mark(badge,status(r),labels[status(r)],'row');
+    meta.append(badge,node('span','','· '+fmt(r.tested)+' tested'));
+    info.append(meta);
+    button.append(shape,info);
+    button.onclick = () => {
+      selectRun(i);
+      if ($('run-toggle').getAttribute('aria-expanded')==='true') {
+        $('run-toggle').setAttribute('aria-expanded','false');
+        $('run-toggle').focus();
+      }
+    };
+    buttons.push(button);
+    $('runs').append(button);
+  });
+  $('run-toggle').onclick = e => {
+    const button = e.currentTarget;
+    button.setAttribute('aria-expanded',String(button.getAttribute('aria-expanded')!=='true'));
+  };
+
+  function selectRun(i) {
+    run = runs[i];
+    buttons.forEach((button,n) => button.setAttribute('aria-pressed',String(i===n)));
+    const control = !!run.control;
+    set('selected','Change run · '+heading(run));
+    set('number',control ? 'Deliberate fault · Excluded from totals' : 'Run '+number(i));
+    $('number').classList.toggle('control-label',control);
+    set('title',heading(run));
+    mark($('status'),status(run),labels[status(run)]);
+    set('summary',run.summary ?? '');
+    set('reason',run.reason);
+    $('reason').hidden = !run.reason;
+    for (const key of ['scope','source']) {
+      set(key,run[key]);
+      $(key).hidden = $(key+'-label').hidden = !run[key];
+    }
+    set('run-tested',fmt(run.tested));
+    set('run-failed',fmt(run.failed));
+    $('run-failed').classList.toggle('different',run.failed>0);
+    set('depth-label',run.mode==='replay' ? 'Replay length' : 'Depth limit');
+    set('depth',fmt(run.depth));
+    set('generated',fmt(run.challengeCount));
+    set('coverage',run.mode==='replay' ? 'Replay only' :
+      (run.follow==='accepted' ? 'Extend accepted prefixes only' : 'Continue after refusals')+
+      ' · '+fmt(run.alphabetSize)+' choices · Completed depth '+fmt(run.completedDepth));
+    $('program').open = false;
+    set('code',run.program ?? 'No program was recorded.');
+    examples = list(run.examples);
+    $('example').replaceChildren();
+    examples.forEach((ex,n) => {
+      const diff = Number.isInteger(ex?.firstDiff) ? ' · Difference at step '+ex.firstDiff : '';
+      $('example').add(new Option(number(n)+'  '+(ex?.label || 'History')+diff,String(n)));
+    });
+    $('stage').hidden = !examples.length;
+    $('example').disabled = !examples.length;
+    if (examples.length) {
+      const first = examples.findIndex(ex => Number.isInteger(ex?.firstDiff));
+      $('example').selectedIndex = Math.max(0,first);
+      selectExample();
+    } else {
+      $('example').add(new Option('No recorded examples'));
+      set('announce',heading(run)+', '+labels[status(run)]);
+    }
+  }
+
+  function frameAt(ex,i) {
+    const event = list(ex.events)[i-1];
+    const name = i===0 ? 'Initial state' : event?.event ?? 'Event unavailable';
+    const expected = list(ex.expected)[i], actual = list(ex.actual)[i];
+    const left = record(expected) ? expected : {};
+    const right = record(actual) ? actual : {};
+    const keys = new Set([...Object.keys(left),...Object.keys(right)]);
+    const values = [...keys].map(key => {
+      const a = Object.hasOwn(left,key) ? JSON.stringify(left[key]) : undefined;
+      const b = Object.hasOwn(right,key) ? JSON.stringify(right[key]) : undefined;
+      return {key,a,b,different:a!==b};
+    });
+    const kind = !record(expected) || !record(actual) ? 'incomplete' :
+      values.some(v => v.different) || ex.firstDiff===i ? 'different' : 'pass';
+    return {name:event?.agent ? event.agent+' → '+name : name, payload:event?.payload, values, kind};
+  }
+
+  function selectExample() {
+    const ex = examples[$('example').selectedIndex] ?? {};
+    const length = Math.max(list(ex.events).length+1,list(ex.expected).length,list(ex.actual).length);
+    frames = Array.from({length},(_,i) => frameAt(ex,i));
+    $('steps').replaceChildren();
+    frames.forEach(({name,kind},i) => {
+      const issue = kind!=='pass';
+      const button = node('button','step'+(issue?' issue':''));
+      const label = 'Step '+i+', '+name+(issue?', '+labels[kind]:'');
+      button.setAttribute('aria-label',label);
+      button.title = label;
+      button.append(node('span','num',i),node('span','step-label',name));
+      if (issue) button.append(icon(kind));
+      button.onclick = () => selectStep(i);
+      $('steps').append(button);
+    });
+    const first = frames.findIndex(f => f.kind!=='pass');
+    selectStep(first<0 ? frames.length-1 : first);
+  }
+
+  function selectStep(i) {
+    if (!frames[i]) return;
+    current = i;
+    const {name,payload,values,kind} = frames[i];
+    const steps = $('steps').children;
+    for (const step of steps) step.removeAttribute('aria-current');
+    steps[i].setAttribute('aria-current','step');
+    $('prev').disabled = i===0;
+    $('next').disabled = i===frames.length-1;
+    set('position',frames.length===1 ? 'No events' : 'Step '+i+' of '+(frames.length-1));
+    set('event',name);
+    const label = kind==='pass' ? 'Match' : kind==='different' ? 'Mismatch' : 'Missing view';
+    mark($('comparison'),kind,label);
+    $('payload').replaceChildren();
+    if (record(payload)) {
+      for (const [key,value] of Object.entries(payload)) {
+        const item = node('span','',key+' ');
+        item.append(node('b','',JSON.stringify(value)));
+        $('payload').append(item);
+      }
+    }
+    $('payload').hidden = !$('payload').childElementCount;
+    $('fields').replaceChildren();
+    for (const {key,a,b,different} of values) {
+      const tr = node('tr',different?'mismatch':'');
+      const th = node('th','',key);
+      th.scope = 'row';
+      if (different) th.prepend(icon('different'),node('span','sr','Mismatch in '));
+      tr.append(th);
+      for (const value of [a,b]) tr.append(value===undefined ? node('td','missing','Missing') : node('td','',value));
+      $('fields').append(tr);
+    }
+    if (!values.length) {
+      const tr = node('tr');
+      const td = node('td','','No fields recorded at this step.');
+      td.colSpan = 3;
+      tr.append(td);
+      $('fields').append(tr);
+    }
+    set('announce',[heading(run),labels[status(run)],$('example').selectedOptions[0].text,'Step '+i,name,label].join(', '));
+  }
+  $('example').onchange = selectExample;
+  $('prev').onclick = () => selectStep(current-1);
+  $('next').onclick = () => selectStep(current+1);
+  $('steps').onkeydown = e => {
+    const index = Array.prototype.indexOf.call($('steps').children,e.target);
+    const keys = {ArrowLeft:index-1, ArrowUp:index-1, ArrowRight:index+1, ArrowDown:index+1, Home:0, End:frames.length-1};
+    if (index<0 || !Object.hasOwn(keys,e.key)) return;
+    e.preventDefault();
+    const i = keys[e.key];
+    if (frames[i]) {
+      selectStep(i);
+      $('steps').children[i].focus();
+    }
+  };
+  selectRun(0);
+})();
+</script>
+</body>
+</html>
