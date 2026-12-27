@@ -8,7 +8,9 @@ export function invoke({command,args=[],cwd,env,timeout=90000},cases){
   const input=cases.map(({events})=>JSON.stringify({events})).join('\n')+'\n';
   if(Buffer.byteLength(input)>64*1024*1024)throw new Error('Input exceeds 64 MiB. Reduce the budget.');
   const proc=spawnSync(command,args,{cwd,env,windowsHide:true,shell:false,input,encoding:'utf8',timeout,maxBuffer:128*1024*1024});
-  if(proc.error||proc.status!==0)throw new Error('Adapter failed: '+(proc.error?.message??proc.stderr.slice(-900)??proc.status));
+  // An empty stderr is not an explanation. Fall through to the exit status.
+  if(proc.error||proc.status!==0)throw new Error('Adapter failed: '+(proc.error?.message||proc.stderr?.slice(-900)||
+    (proc.signal?'signal '+proc.signal:'exit status '+proc.status)));
   const raw=proc.stdout.replace(/\r?\n$/,'');
   const lines=raw?raw.split(/\r?\n/):[];
   if(lines.length!==cases.length)throw new Error('Expected '+cases.length+' output lines, got '+lines.length);

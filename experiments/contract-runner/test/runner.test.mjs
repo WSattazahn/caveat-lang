@@ -86,6 +86,9 @@ test('catches invalid adapters and nonzero exits',()=>{
  for(const code of ['process.exit(1)','console.log("bad")','console.log("[]")','console.log("[{}]")','console.log("[]\\n[]")'])
    assert.throws(()=>invoke({command:process.execPath,args:['-e',code]},[{events:[]}]));
 });
+test('a nonzero exit with no stderr still names its exit status',()=>{
+ assert.throws(()=>invoke({command:process.execPath,args:['-e','process.exit(3)']},[{events:[]}]),/Adapter failed: exit status 3$/);
+});
 test('CLI emits 0, 1, 2 and accepts saved replays on the same model',()=>{
  const p=cfg();const out=path('delta.json');
  assert.equal(cli([p]).status,0);
@@ -111,6 +114,10 @@ test('original JS and Python adapters agree on public fields and grounds',()=>{
   assert.equal(r.status,'pass');
   assert.deepEqual(r.examples.at(-1).actual.at(-1).grounds,['audit','photo@2']);
  }
+});
+test('heat.py also works on its own as an adapter',()=>{
+ const adapter={command:process.env.PYTHON??'python',args:['-B','examples/photo/heat.py'],cwd:root};
+ assert.equal(check(join(root,'examples/photo/contract.json'),adapter,{depth:2}).status,'pass');
 });
 test('strict check accepts the Photo Finish program',()=>{
  const r=spawnSync(process.execPath,['node_modules/caveat-lang/bin/caveat.mjs','check','--strict','examples/photo/steward.cav'],{cwd:root,encoding:'utf8'});

@@ -93,5 +93,7 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     for line in sys.stdin:
         if line.strip():
-            views = run(json.loads(line)["events"])
+            # Each step is an object such as {"event": "publish"}.
+            steps = json.loads(line)["events"]
+            views = run([step["event"] for step in steps])
             print(json.dumps(views, separators=(",", ":")), flush=True)
