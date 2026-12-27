@@ -3,6 +3,8 @@ export const staleTestTutorial = 'docs/tutorials/stale-test-evidence/readiness.c
 // Programs rc.15 cannot load have no rc.15 behavior to preserve. Each is
 // named here, and must retain the source construct that rc.15 refuses.
 export const newerThanBaseline = {
+  // Photo Finish restores a withdrawn reading with the post-rc.15 reinstate rule.
+  'experiments/contract-runner/examples/photo/steward.cav': /\breinstate photo because audit\b/,
   'experiments/take-back-sweep/programs/guarded.cav': /\bunqualify\b/,
   'experiments/take-back-sweep/programs/round8.cav': /\bunqualify\b/,
   'experiments/take-back-sweep/programs/windowed.cav': /\bunqualify\b/,

@@ -1,0 +1,21 @@
+{
+  "name": "caveat-contract",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Run Caveat behavior contracts against JSON Lines programs",
+  "license": "MIT",
+  "bin": {
+    "caveat-contract": "cli.mjs"
+  },
+  "engines": {
+    "node": ">=20.6"
+  },
+  "scripts": {
+    "test": "node --test test/runner.test.mjs",
+    "demo": "node scripts/demo.mjs"
+  },
+  "dependencies": {
+    "caveat-lang": "2.0.0"
+  }
+}

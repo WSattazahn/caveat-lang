@@ -1,0 +1,72 @@
+scene "Photo finish | single heat";
+evidence clock from "Transponder";
+evidence photo from "Finish camera";
+evidence clock_error from "Clock calibration fault";
+evidence photo_error from "Camera alignment fault";
+evidence audit from "Independent review of the camera record";
+
+state t = 0;
+state p = 0;
+decisions trophy limit 3;
+
+event clock_jade;
+event clock_ember;
+event photo_jade;
+event photo_ember;
+event publish;
+event void_clock;
+event void_photo;
+event restore_photo;
+
+# Each source submits exactly once, even across a withdrawal.
+proc transponder(racer) {
+  when observed(clock) reject "duplicate";
+  reveal clock;
+  set t = racer;
+};
+proc camera(racer) {
+  when observed(photo) reject "duplicate";
+  reveal photo;
+  set p = racer;
+};
+on clock_jade call transponder(1);
+on clock_ember call transponder(2);
+on photo_jade call camera(1);
+on photo_ember call camera(2);
+
+# A later reading never changes the grounds of an earlier decision.
+on publish when committed(trophy) and not reopened(trophy) reject "already_official";
+on publish when (not observed(photo) or withdrawn(photo)) and (not observed(clock) or withdrawn(clock)) reject "no_evidence";
+on publish when observed(photo) and not withdrawn(photo)
+    commit trophy because enough using qualified(p, photo);
+on publish when not observed(photo) or withdrawn(photo)
+    commit trophy because enough using qualified(t, clock);
+
+# Only the withdrawal of a ground reopens an award. The other source can
+# support a new decision, but cannot retroactively justify the current one.
+on void_clock when not observed(clock) or withdrawn(clock) reject "not_live";
+on void_clock reveal clock_error;
+on void_clock withdraw clock because clock_error;
+on void_clock when committed(trophy) and not reopened(trophy) and rests_on_withdrawn(trophy)
+    reopen trophy because clock_error;
+
+on void_photo when not observed(photo) or withdrawn(photo) reject "not_live";
+on void_photo when not observed(photo_error) reveal photo_error;
+on void_photo withdraw photo because photo_error;
+on void_photo when committed(trophy) and not reopened(trophy) and rests_on_withdrawn(trophy)
+    reopen trophy because photo_error;
+
+on restore_photo when not withdrawn(photo) reject "not_withdrawn";
+on restore_photo when observed(audit) reject "audit_used";
+on restore_photo reveal audit;
+on restore_photo reinstate photo because audit;
+
+bind race.status = "pending";
+bind race.status = "official" when committed(trophy) and not reopened(trophy);
+bind race.status = "review" when reopened(trophy);
+bind race.points = 0;
+bind race.points = 10 when committed(trophy) and not reopened(trophy);
+bind race.revision = history_count(trophy);
+bind race.winner = "none";
+bind race.winner = "jade" when committed(trophy) and latest(trophy) == 1;
+bind race.winner = "ember" when committed(trophy) and latest(trophy) == 2;

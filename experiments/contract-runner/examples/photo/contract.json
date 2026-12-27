@@ -1,0 +1,43 @@
+{
+  "title": "Photo Finish",
+  "domain": "photo",
+  "summary": "A withdrawn finish photo reopens the award, even if the clock names the same winner.",
+  "scope": "One heat. The projection checks status, winner, revision, points and current decision grounds.",
+  "source": "Synthetic Photo Finish example",
+  "program": "steward.cav",
+  "depth": 10,
+  "follow": "accepted",
+  "fields": {
+    "status": "race.status",
+    "winner": {
+      "binding": "race.winner",
+      "nullIf": "none"
+    },
+    "revision": "race.revision",
+    "points": "race.points",
+    "grounds": {
+      "grounds": "trophy"
+    }
+  },
+  "examples": [
+    {
+      "label": "Withdraw the photo",
+      "events": [
+        "clock_ember",
+        "photo_ember",
+        "publish",
+        "void_photo"
+      ]
+    },
+    {
+      "label": "Independent audit",
+      "events": [
+        "photo_jade",
+        "publish",
+        "void_photo",
+        "restore_photo",
+        "publish"
+      ]
+    }
+  ]
+}
