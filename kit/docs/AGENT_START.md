@@ -47,6 +47,11 @@ again. Both revisions remain inspectable and the original grounds stay frozen.
 These are illustrative scores. The demo writes no files;
 [CLI names](NAMES.md) explains command naming and PATH collisions.
 
+From 2.1.0, `npx --no-install caveat-lang demo ripple` shows the case Caveat is
+for: one fact behind several linked decisions turns out wrong, and Caveat
+lists what to redo, including decisions several steps away, and what still
+stands, with the commands to get the same answer from the shipped files.
+
 From 2.1.0, `npx --no-install caveat-lang guide` prints a short first page and
 the topics it can show, and `caveat-lang guide card` prints the authoring card.
 Each topic is one of this package's own documents, so it needs no network. On

@@ -1,0 +1,81 @@
+scene "A coding agent upgrades a library. Six decisions build on three facts. When a fact turns out wrong, every decision that rests on it reopens, however many steps away, and the rest stand.";
+
+claim keeps_connect;
+claim node18_droppable;
+claim branch_green;
+
+evidence library_docs from "Library docs: version 3 still has connect()";
+evidence user_message from "User: dropping Node 18 support is fine";
+evidence ci_run from "CI run 4812 passed on the branch";
+evidence docs_recheck from "Recheck: that docs page was for the version 4 beta; version 3 removed connect()";
+evidence user_followup from "User follow-up: a customer still runs Node 18";
+evidence ci_rerun from "CI rerun 4813: the earlier pass skipped the integration tests";
+
+readings docs_say from library_docs limit 2;
+readings user_said from user_message limit 2;
+readings ci_result from ci_run limit 2;
+
+decisions upgrade_to_v3 limit 2;
+decisions keep_connect_calls limit 2;
+decisions drop_node18 limit 2;
+decisions use_builtin_fetch limit 2;
+decisions write_changelog limit 2;
+decisions merge_pr limit 2;
+
+event plan;
+event docs_wrong;
+event user_wrong;
+event ci_wrong;
+
+# The agent records each fact, then each decision on what it read. A decision
+# built on another reads it with latest(), so it rests on that one's grounds too.
+on plan when has_sample(docs_say) reject "The plan is already recorded.";
+on plan sample docs_say = 1 supports keeps_connect;
+on plan sample user_said = 1 supports node18_droppable;
+on plan sample ci_result = 1 supports branch_green;
+on plan commit upgrade_to_v3 because enough using latest(docs_say);
+on plan commit keep_connect_calls because enough using latest(upgrade_to_v3);
+on plan commit drop_node18 because enough using latest(user_said);
+on plan commit use_builtin_fetch because enough using latest(drop_node18);
+on plan commit write_changelog because enough using latest(upgrade_to_v3) + latest(drop_node18);
+on plan commit merge_pr because enough using latest(keep_connect_calls) + latest(use_builtin_fetch) + latest(ci_result);
+
+# A fact turns out wrong: record why, withdraw it, and reopen every decision
+# whose grounds hold it. rests_on_withdrawn reads the grounds, so which
+# decisions reopen is worked out by Caveat, not listed here.
+proc fact_wrong(fact readings, why evidence, about claim) {
+    when not has_sample(fact) reject "Record the plan first.";
+    when withdrawn(latest(fact)) reject "That fact is already withdrawn.";
+    reveal why opposes about;
+    withdraw latest(fact) because why;
+    when committed(upgrade_to_v3) and not reopened(upgrade_to_v3) and rests_on_withdrawn(upgrade_to_v3) reopen upgrade_to_v3 because why;
+    when committed(keep_connect_calls) and not reopened(keep_connect_calls) and rests_on_withdrawn(keep_connect_calls) reopen keep_connect_calls because why;
+    when committed(drop_node18) and not reopened(drop_node18) and rests_on_withdrawn(drop_node18) reopen drop_node18 because why;
+    when committed(use_builtin_fetch) and not reopened(use_builtin_fetch) and rests_on_withdrawn(use_builtin_fetch) reopen use_builtin_fetch because why;
+    when committed(write_changelog) and not reopened(write_changelog) and rests_on_withdrawn(write_changelog) reopen write_changelog because why;
+    when committed(merge_pr) and not reopened(merge_pr) and rests_on_withdrawn(merge_pr) reopen merge_pr because why;
+};
+
+on docs_wrong call fact_wrong(docs_say, docs_recheck, keeps_connect);
+on user_wrong call fact_wrong(user_said, user_followup, node18_droppable);
+on ci_wrong call fact_wrong(ci_result, ci_rerun, branch_green);
+
+# What the agent reads back: stands, or redo once a decision is reopened.
+bind status.upgrade_to_v3 = "not decided";
+bind status.upgrade_to_v3 = "stands" when committed(upgrade_to_v3) and not reopened(upgrade_to_v3);
+bind status.upgrade_to_v3 = "redo" when reopened(upgrade_to_v3);
+bind status.keep_connect_calls = "not decided";
+bind status.keep_connect_calls = "stands" when committed(keep_connect_calls) and not reopened(keep_connect_calls);
+bind status.keep_connect_calls = "redo" when reopened(keep_connect_calls);
+bind status.drop_node18 = "not decided";
+bind status.drop_node18 = "stands" when committed(drop_node18) and not reopened(drop_node18);
+bind status.drop_node18 = "redo" when reopened(drop_node18);
+bind status.use_builtin_fetch = "not decided";
+bind status.use_builtin_fetch = "stands" when committed(use_builtin_fetch) and not reopened(use_builtin_fetch);
+bind status.use_builtin_fetch = "redo" when reopened(use_builtin_fetch);
+bind status.write_changelog = "not decided";
+bind status.write_changelog = "stands" when committed(write_changelog) and not reopened(write_changelog);
+bind status.write_changelog = "redo" when reopened(write_changelog);
+bind status.merge_pr = "not decided";
+bind status.merge_pr = "stands" when committed(merge_pr) and not reopened(merge_pr);
+bind status.merge_pr = "redo" when reopened(merge_pr);

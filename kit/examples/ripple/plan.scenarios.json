@@ -1,0 +1,43 @@
+{
+  "schema": "caveat-scenarios/0.1",
+  "source": "plan.cav",
+  "scenarios": [
+    {"id": "R01", "title": "The docs turn out wrong: the upgrade and everything built on it reopens, three steps away included; the Node 18 decisions stand",
+     "steps": [
+       {"send": "docs_wrong", "rejected": "Record the plan first."},
+       {"send": "plan"},
+       {"send": "docs_wrong"},
+       {"expect": {"/bindings/status/upgrade_to_v3": "redo",
+                   "/bindings/status/keep_connect_calls": "redo",
+                   "/bindings/status/write_changelog": "redo",
+                   "/bindings/status/merge_pr": "redo",
+                   "/bindings/status/drop_node18": "stands",
+                   "/bindings/status/use_builtin_fetch": "stands",
+                   "/withdrawals/0/evidence": "docs_say@1", "/withdrawals/0/because": "docs_recheck"}},
+       {"send": "docs_wrong", "rejected": "That fact is already withdrawn."}
+     ]},
+    {"id": "R02", "title": "The user's word turns out wrong: the Node 18 decisions, the changelog and the merge reopen; the upgrade stands",
+     "steps": [
+       {"send": "plan"},
+       {"send": "user_wrong"},
+       {"expect": {"/bindings/status/drop_node18": "redo",
+                   "/bindings/status/use_builtin_fetch": "redo",
+                   "/bindings/status/write_changelog": "redo",
+                   "/bindings/status/merge_pr": "redo",
+                   "/bindings/status/upgrade_to_v3": "stands",
+                   "/bindings/status/keep_connect_calls": "stands"}}
+     ]},
+    {"id": "R03", "title": "The CI pass turns out wrong: only the merge reopens",
+     "steps": [
+       {"send": "plan"},
+       {"send": "ci_wrong"},
+       {"expect": {"/bindings/status/merge_pr": "redo",
+                   "/bindings/status/upgrade_to_v3": "stands",
+                   "/bindings/status/keep_connect_calls": "stands",
+                   "/bindings/status/drop_node18": "stands",
+                   "/bindings/status/use_builtin_fetch": "stands",
+                   "/bindings/status/write_changelog": "stands"}},
+       {"send": "plan", "rejected": "The plan is already recorded."}
+     ]}
+  ]
+}

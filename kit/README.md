@@ -205,6 +205,25 @@ agent can follow its relative links. Every topic is a document this package
 already ships; `guide` loads no runtime and uses no network. An unknown topic
 exits 2 and suggests the nearest one.
 
+## See one wrong fact reach several decisions
+
+From 2.1.0, with this package installed:
+
+```sh
+npx --no-install caveat-lang demo ripple
+```
+
+A coding agent upgrading a library records three facts and six decisions,
+some built on others. Then the docs fact turns out wrong. The demo runs the
+shipped [plan program](https://github.com/WSattazahn/caveat-lang/blob/main/kit/examples/ripple/plan.cav)
+and prints which decisions Caveat reopened (`merge_pr` among them, three steps
+from the fact it never read), which still stand, and the grounds of each. It
+ends with the `dependents` and `explain` commands that give the same answer
+from the shipped files. `--json` returns the dependents report and each
+decision's grounds. Which decisions reopen comes from the runtime's
+`rests_on_withdrawn`, not from a list in the demo. Illustrative inputs; it
+writes no files.
+
 ## Use authoring tools from an MCP host
 
 This package can run `caveat-lang mcp` for the seven authoring
