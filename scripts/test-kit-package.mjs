@@ -250,6 +250,21 @@ for (const name of ['caveat', 'caveat-lang']) {
 }
 assert.deepEqual(commandReports.caveat, commandReports['caveat-lang']);
 report.checks.adoptionCommands = { aliases: Object.keys(commandReports), doctor: true, demo: true };
+// guide reads only the installed package's own documents: the kit's under
+// docs/, and the copies of repository files under docs/reference/.
+const guidePage = installedCommand(consumer, 'caveat-lang', ['guide']);
+assert.equal(guidePage.status, 0, guidePage.stdout + guidePage.stderr);
+assert.match(guidePage.stdout, new RegExp(`^CAVEAT Language ${manifest.version.replaceAll('.', '\\.')}: the guide\\.`));
+const guideTopics = [...guidePage.stdout.matchAll(/^  ([a-z]+)  /gm)].map(match => match[1]);
+assert.ok(guideTopics.includes('card') && guideTopics.includes('authoring'), 'guide lists its topics');
+for (const topic of guideTopics) {
+  const shown = installedCommand(consumer, 'caveat-lang', ['guide', topic]);
+  assert.equal(shown.status, 0, `${topic}: ${shown.stdout}${shown.stderr}`);
+  const file = /^File: (.+) \(its links are relative to it\)\n\n/.exec(shown.stdout)?.[1];
+  assert.ok(file && path.resolve(file).startsWith(path.join(path.resolve(installed), 'docs') + path.sep), `${topic} reads ${file}, inside the installed docs`);
+  assert.equal(shown.stdout.slice(shown.stdout.indexOf('\n\n') + 2), await readFile(file, 'utf8'), `${topic} prints its document unchanged`);
+}
+report.checks.guide = { topics: guideTopics };
 
 report.checks.cliCollision = await checkCliCollision({
   tarball, directory: path.join(run, 'cli-collision'), manifest, ...aliasOutputs.caveat,

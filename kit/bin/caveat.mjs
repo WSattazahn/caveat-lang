@@ -14,6 +14,7 @@
 // caveat run [--runtime <dir>] [--defaults <1|2>] [--tasks <module>] [--component <agent>:<answers>:<start>:<stop>=<file.wasm>]... --store <dir> [--agent <name>] [--http <port>] [--allow-close] <program.cav>
 // caveat verify-try [--json] [--timeout <ms>] [--events <events.jsonl>] [--id <rev>] [--agent <name>] [--component <file.wasm> | --component <agent>=<file.wasm>]... [--store <dir> | <try-inputs.jsonl>]
 // caveat init [<directory>]
+// caveat guide [<topic>]
 import { existsSync, statSync } from 'node:fs';
 import { mkdir, open, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -72,6 +73,7 @@ Usage:
                          [--component <file.wasm> | --component <agent>=<file.wasm>]...
                          [--store <dir> | <try-inputs.jsonl>]
   caveat-lang init [<directory>]
+  caveat-lang guide [<topic>]
   caveat-lang doctor [--runtime <dir>] [--json]
   caveat-lang demo agent [--runtime <dir>] [--json]
   caveat-lang mcp [--runtime <dir>]
@@ -238,6 +240,11 @@ persistent session or file access. stdout contains protocol messages only.
 init writes the getting-started program, its scenarios and an events file
 into a directory (default: the current one). It refuses to overwrite a file.
 
+guide prints a short first page for learning Caveat: what it is, the loop for
+writing a program and the topics. guide <topic> prints that topic's document,
+read from this package's own files; it needs no runtime and no network.
+  Exit status: 0 printed, 2 no such topic or its document could not be read.
+
   --runtime <dir>  directory holding caveat_runtime.js and caveat_runtime_bg.wasm
   --defaults <1|2> (test, explain, dependents, review, find, undo-list, replay,
                    serve, run) the defaults each session the command opens
@@ -325,6 +332,7 @@ const COMMANDS = {
   run: [1, 1, 'name one program'],
   'verify-try': [0, 1, 'name at most one try-inputs.jsonl file'],
   init: [0, 1, 'name at most one directory'],
+  guide: [0, 1, 'name at most one topic; caveat-lang guide lists them'],
   doctor: [0, 0, 'doctor takes no positional arguments'],
   mcp: [0, 0, 'mcp takes no positional arguments'],
   demo: [1, 1, 'name the demonstration: agent'],
@@ -338,10 +346,10 @@ const OPENING = ['test', 'explain', 'dependents', 'review', 'find', 'undo-list',
 const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--log', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--tasks', '--component', '--grant-http', '--grant-dir', '--grant-clock', '--grant-random', '--allow-loopback-http', '--record-try-inputs', '--record-try-error-messages', '--events', '--id', '--timeout', '--store', '--agent', '--runtime', '--defaults', '--withdrawals', '--caveat-2', '--later-caveats', '--lineage-notes', '--trusted', '--brief', '--current'];
 function optionFor(option, command) {
   return ({
-    '--json': !['replay', 'serve', 'run', 'init', 'mcp'].includes(command),
+    '--json': !['replay', 'serve', 'run', 'init', 'mcp', 'guide'].includes(command),
     '--python': command === 'types',
     '--all': command === 'review', '--summary': command === 'review', '--strict': command === 'check', '--unused': command === 'check', '--names': command === 'check', '--records': command === 'check', '--save': command === 'check',
-    '--from': command === 'types', '--state': command === 'serve', '--log': command === 'serve', '--restore-module-bindings': command === 'serve', '--http': command === 'serve' || command === 'run', '--allow-restore': command === 'serve', '--allow-drain-archive': command === 'serve', '--allow-close': command === 'serve' || command === 'run', '--tasks': command === 'run', '--component': command === 'run' || command === 'verify-try', '--grant-http': command === 'run', '--grant-dir': command === 'run', '--grant-clock': command === 'run', '--grant-random': command === 'run', '--allow-loopback-http': command === 'run', '--record-try-inputs': command === 'run', '--record-try-error-messages': command === 'run', '--events': command === 'verify-try', '--id': command === 'verify-try', '--timeout': command === 'verify-try', '--store': command === 'run' || command === 'verify-try', '--agent': command === 'run' || command === 'verify-try', '--runtime': command !== 'init' && command !== 'verify-try',
+    '--from': command === 'types', '--state': command === 'serve', '--log': command === 'serve', '--restore-module-bindings': command === 'serve', '--http': command === 'serve' || command === 'run', '--allow-restore': command === 'serve', '--allow-drain-archive': command === 'serve', '--allow-close': command === 'serve' || command === 'run', '--tasks': command === 'run', '--component': command === 'run' || command === 'verify-try', '--grant-http': command === 'run', '--grant-dir': command === 'run', '--grant-clock': command === 'run', '--grant-random': command === 'run', '--allow-loopback-http': command === 'run', '--record-try-inputs': command === 'run', '--record-try-error-messages': command === 'run', '--events': command === 'verify-try', '--id': command === 'verify-try', '--timeout': command === 'verify-try', '--store': command === 'run' || command === 'verify-try', '--agent': command === 'run' || command === 'verify-try', '--runtime': !['init', 'verify-try', 'guide'].includes(command),
     '--defaults': OPENING.includes(command),
     '--withdrawals': command === 'check', '--caveat-2': command === 'check', '--later-caveats': command === 'explain', '--lineage-notes': command === 'explain', '--trusted': command === 'explain',
     '--brief': command === 'explain', '--current': command === 'explain',
@@ -373,7 +381,7 @@ function parseArguments(argv) {
   const options = { command, files: [], all: false, summary: false, json: false, python: false, strict: false, unused: false, names: false, records: false, withdrawals: false, caveat2: false, laterCaveats: false, lineageNotes: false, trusted: false, brief: false, current: false, save: null, runtime: null, defaults: null, from: null, state: null, log: null, restoreModuleBindings: null, http: null, httpAllow: [], tasks: null, components: [], grantHttp: [], grantDirs: [], grantClock: [], grantRandom: [], allowLoopbackHttp: [], recordTryInputs: false, recordTryErrorMessages: false, events: null, id: null, timeout: 30_000, store: null, agent: null };
   for (let index = 0; index < rest.length; index++) {
     const argument = rest[index];
-    if (argument === '--json' && !['replay', 'serve', 'run', 'init', 'mcp'].includes(command)) options.json = true;
+    if (argument === '--json' && !['replay', 'serve', 'run', 'init', 'mcp', 'guide'].includes(command)) options.json = true;
     else if (argument === '--python' && command === 'types') options.python = true;
     else if (argument === '--all' && command === 'review') options.all = true;
     else if (argument === '--summary' && command === 'review') options.summary = true;
@@ -485,7 +493,7 @@ function parseArguments(argv) {
       options.agent = rest[++index];
       if (!options.agent) return { error: '--agent needs an agent name' };
     }
-    else if (argument === '--runtime' && command !== 'init' && command !== 'verify-try') {
+    else if (argument === '--runtime' && !['init', 'verify-try', 'guide'].includes(command)) {
       options.runtime = rest[++index];
       if (!options.runtime) return { error: '--runtime needs a directory' };
     }
@@ -1677,6 +1685,81 @@ async function demonstrate(options) {
   }
 }
 
+// The topics guide prints, each a document the package already carries, so
+// there is no second copy to drift: the kit's own under docs/, and copies of
+// repository files under docs/reference/ (kit/pack-docs.json), which a
+// checkout reads from the repository itself.
+const GUIDE_TOPICS = [
+  ['start', 'docs/AGENT_START.md', 'install, check the install, and build one small tested integration'],
+  ['card', 'docs/AUTHORING_CARD.md', 'one tested program, its scenarios and the costliest mistakes'],
+  ['language', 'docs/REFERENCE.md', 'the language on one page: commands, syntax, common mistakes'],
+  ['example', 'docs/WORKED_EXAMPLE.md', 'one program taken through validate, check, test and explain'],
+  ['authoring', 'reference:docs/AI_AUTHORING.md', 'the authoring loop, numeric ranges, the clock, evidence that ages'],
+  ['host', 'reference:docs/USE_FROM_YOUR_PROGRAM.md', 'use Caveat from JS or Python, serve, types or MCP'],
+  ['tutorial', 'docs/GETTING_STARTED.md', 'a first program, explained file by file'],
+  ['starter', 'docs/STARTER.md', 'a host for one program that an app can call, save and restart'],
+  ['mcp', 'docs/MCP.md', 'the MCP authoring tools and their limits'],
+  ['history', 'docs/HISTORY.md', 'history, departure and the host archive'],
+  ['games', 'docs/GAMES.md', 'Caveat in a game'],
+  ['upgrade', 'reference:docs/UPGRADING_TO_2.0.md', 'what changed in Caveat 2.0 and how to upgrade'],
+  ['names', 'docs/NAMES.md', 'the caveat-lang and caveat commands; other projects named Caveat'],
+  ['docs', 'docs/README.md', 'every document and specification in the package'],
+];
+
+function guideFile(document) {
+  const kitRoot = fileURLToPath(new URL('..', import.meta.url));
+  if (!document.startsWith('reference:')) return path.join(kitRoot, document);
+  const file = document.slice('reference:'.length);
+  const packed = path.join(kitRoot, 'docs', 'reference', file);
+  return existsSync(packed) ? packed : path.join(kitRoot, '..', file);
+}
+
+async function guide(options) {
+  const [topic] = options.files;
+  if (topic === undefined) {
+    const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+    const width = Math.max(...GUIDE_TOPICS.map(([name]) => name.length));
+    console.log(`CAVEAT Language ${manifest.version}: the guide. Everything here is in this package.
+
+Caveat keeps an AI's reasons in a record you can check. Values carry their
+evidence and caveats, decisions keep the grounds they were made on, and the
+program's rules reopen a decision when its evidence changes.
+
+The loop for writing a program:
+  1. caveat-lang init
+     writes a small program, its scenarios and an events file to start from
+  2. caveat-lang check PROGRAM.cav
+     does it load, and is anything worth a second look?
+  3. caveat-lang test FILE.scenarios.json
+     does it give the outcomes you expect, written as scenarios?
+  4. caveat-lang explain PROGRAM.cav EVENTS.jsonl
+     after those events, what does each decision rest on?
+
+Before writing Caveat, read the card: caveat-lang guide card
+
+Topics (caveat-lang guide TOPIC prints one):
+${GUIDE_TOPICS.map(([name, , about]) => `  ${name.padEnd(width)}  ${about}`).join('\n')}
+
+The documents are in ${path.dirname(guideFile('docs/README.md'))}.
+caveat-lang help lists every command and option.`);
+    return 0;
+  }
+  const entry = GUIDE_TOPICS.find(([name]) => name === topic);
+  if (!entry) {
+    console.error(`no guide topic ${topic}${nearest(topic, GUIDE_TOPICS.map(([name]) => name))}\nRun caveat-lang guide for the topics.`);
+    return 2;
+  }
+  const file = guideFile(entry[1]);
+  let text;
+  try { text = await readFile(file, 'utf8'); } catch (error) {
+    console.error(`cannot read the ${topic} guide: ${error.message}`);
+    return 2;
+  }
+  console.log(`File: ${file} (its links are relative to it)\n`);
+  process.stdout.write(text.endsWith('\n') ? text : `${text}\n`);
+  return 0;
+}
+
 async function main() {
   const options = parseArguments(process.argv.slice(2));
   if (options.command === 'help') { console.log(USAGE); return 0; }
@@ -1688,7 +1771,7 @@ async function main() {
   if (options.error) { console.error(`${options.error}\nRun caveat-lang help for every command and option.`); return 2; }
   const run = {
     test: testScenarios, explain: explainProgram, dependents: dependentsOf, review: reviewOf, find: findIn, 'undo-list': undoListOf,
-    validate: validateProgram, check: checkProgram, types: typesOf, replay: replayProgram, serve: serveProgram, run: runProgram, 'verify-try': verifyTryProgram, init, doctor: diagnose, demo: demonstrate,
+    validate: validateProgram, check: checkProgram, types: typesOf, replay: replayProgram, serve: serveProgram, run: runProgram, 'verify-try': verifyTryProgram, init, guide, doctor: diagnose, demo: demonstrate,
     mcp: options => serveMcp({ runtimeDirectory: options.runtime ?? defaultRuntimeDirectory() }),
   }[options.command];
   return run(options);

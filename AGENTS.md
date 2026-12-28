@@ -19,6 +19,9 @@ says what the proofs and tests cover and where they stop.
   (stdio or `--http`), `caveat types` and MCP.
 - Use the [agent quickstart](kit/docs/AGENT_START.md) for an installed package,
   without Rust; it links to the full getting-started and authoring guides.
+  From 2.1.0, `caveat-lang guide` prints a first page and the topics it can
+  show from the installed package, offline (`node kit/bin/caveat.mjs guide`
+  in a checkout).
 - For an agent or tool integration, start with the
   [Python `caveat serve` example](kit/examples/agent-evidence/README.md).
   A handled request, an accepted event and a current assessment permitting the

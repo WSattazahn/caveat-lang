@@ -47,6 +47,11 @@ again. Both revisions remain inspectable and the original grounds stay frozen.
 These are illustrative scores. The demo writes no files;
 [CLI names](NAMES.md) explains command naming and PATH collisions.
 
+From 2.1.0, `npx --no-install caveat-lang guide` prints a short first page and
+the topics it can show, and `caveat-lang guide card` prints the authoring card.
+Each topic is one of this package's own documents, so it needs no network. On
+an earlier version, read the same files under `node_modules/caveat-lang/docs/`.
+
 ## Build one small, testable integration
 
 1. Start with the [authoring card](AUTHORING_CARD.md): one tested program
