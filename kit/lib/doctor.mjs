@@ -117,21 +117,21 @@ export async function inspectExecutables({ env = process.env, cwd = process.cwd(
 function smokeSession(runtime) {
   let session;
   let resumed;
-  const require = (condition, message) => { if (!condition) throw new Error(message); };
+  const ensure = (condition, message) => { if (!condition) throw new Error(message); };
   try {
-    require(runtime.check(SOURCE)?.schema === 'caveat-check/0.1', 'check returned an incompatible report');
+    ensure(runtime.check(SOURCE)?.schema === 'caveat-check/0.1', 'check returned an incompatible report');
     session = runtime.open(SOURCE);
-    require(session.view().bindings.report.value === 0, 'initial view differs from the synthetic program');
-    require(session.dispatch('observe').outcome === 'accepted', 'synthetic observation was not accepted');
+    ensure(session.view().bindings.report.value === 0, 'initial view differs from the synthetic program');
+    ensure(session.dispatch('observe').outcome === 'accepted', 'synthetic observation was not accepted');
     const before = session.snapshot();
-    require(session.view().bindings.report.value === 7, 'accepted observation did not update the view');
-    require(isDeepStrictEqual(before.commitment_grounds['choice@1'], { evidence: ['probe'], caveats: [] }), 'decision grounds differ from the synthetic observation');
+    ensure(session.view().bindings.report.value === 7, 'accepted observation did not update the view');
+    ensure(isDeepStrictEqual(before.commitment_grounds['choice@1'], { evidence: ['probe'], caveats: [] }), 'decision grounds differ from the synthetic observation');
     const saved = session.save();
     const rejected = session.dispatch('refuse');
-    require(rejected.outcome === 'rejected' && rejected.origin === 'policy' && rejected.code === 'reject', 'synthetic policy refusal did not return policy/reject');
-    require(session.save() === saved && isDeepStrictEqual(session.snapshot(), before), 'rejected event changed the session');
+    ensure(rejected.outcome === 'rejected' && rejected.origin === 'policy' && rejected.code === 'reject', 'synthetic policy refusal did not return policy/reject');
+    ensure(session.save() === saved && isDeepStrictEqual(session.snapshot(), before), 'rejected event changed the session');
     resumed = runtime.restore(SOURCE, saved);
-    require(isDeepStrictEqual(resumed.snapshot(), before), 'restored snapshot differs from the saved session');
+    ensure(isDeepStrictEqual(resumed.snapshot(), before), 'restored snapshot differs from the saved session');
     return { accepted: true, rejectedWithoutChange: true, exactGrounds: true, restored: true };
   } finally { resumed?.close(); session?.close(); }
 }
