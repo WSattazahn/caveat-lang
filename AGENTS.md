@@ -37,8 +37,10 @@ The [verified publication record](docs/releases/v2.0.0.md) identifies its exact
 tested artifacts. Do not infer publication from a checkout's version.
 In a checkout with doctor support, after building, `node kit/bin/caveat.mjs doctor --json`
 checks the runtime and `node kit/bin/caveat.mjs demo agent` demonstrates the
-starter's observation, correction and assessment lifecycle. The demo uses
-illustrative inputs and changes no project files.
+starter's observation, correction and assessment lifecycle. From 2.1.0,
+`demo ripple` shows one wrong fact reopening every decision that rests on it,
+several steps away included, while the rest stand. The demos use
+illustrative inputs and change no project files.
 
 The Caveat runtime records the evidence supplied to it; it does not
 authenticate that evidence, act on its own, or authorize external actions. The

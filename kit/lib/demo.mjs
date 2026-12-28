@@ -2,7 +2,9 @@
 // APIs. Inputs are illustrative, fixed values; no model or tool is scored.
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { explain } from './explain.mjs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { dependents, explain } from './explain.mjs';
 import { same } from './scenarios.mjs';
 
 export const DEMO_SCHEMA = 'caveat-demo/0.1';
@@ -118,5 +120,136 @@ export function formatAgentDemo(report) {
     .find(item => item.name === 'assessment').revisions.find(item => item.id === preservation.commitment);
   lines.push('', `${original.id} is ${original.status}; original grounds ${preservation.unchanged ? 'preserved' : 'CHANGED'}: ${names(preservation.finalGrounds.evidence)}.`);
   lines.push('Caveat records supplied evidence and authored policy; it does not establish that either is true.');
+  return lines.join('\n');
+}
+
+// The ripple demo: a coding agent's six decisions build on three facts, one
+// fact turns out wrong, and Caveat reopens every decision whose grounds hold
+// it. Which decisions reopen comes from the runtime (rests_on_withdrawn and
+// the dependents report), never from a list in this file.
+const RIPPLE_FILE = 'examples/ripple/plan.cav';
+const RIPPLE_EVENTS = [['plan', {}], ['docs_wrong', {}]];
+const RIPPLE_FACT = 'docs_say';
+
+// What the program builds each decision on, read from its own commit rules:
+// `on plan commit D because enough using … latest(X) …`. Shown so a reader
+// can count the steps; the runtime decides what reopens.
+function builtOn(source) {
+  const plan = {};
+  for (const [, decision, expression] of source.matchAll(/^on plan commit (\w+) because enough using ([^;]+);/gm)) {
+    plan[decision] = [...expression.matchAll(/latest\((\w+)\)/g)].map(match => match[1]);
+  }
+  return plan;
+}
+
+function stepsFrom(fact, plan) {
+  const steps = {};
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [decision, inputs] of Object.entries(plan)) {
+      const near = inputs.map(input => (input === fact ? 0 : steps[input])).filter(step => step !== undefined);
+      const step = near.length ? Math.min(...near) + 1 : undefined;
+      if (step !== undefined && steps[decision] !== step) { steps[decision] = step; changed = true; }
+    }
+  }
+  return steps;
+}
+
+/** Runs the ripple demo in a fresh, disposable session; writes no files. */
+export async function runRippleDemo(runtime) {
+  const source = await readFile(new URL(`../${RIPPLE_FILE}`, import.meta.url), 'utf8');
+  const session = runtime.open(source);
+  const events = [];
+  let snapshot = null;
+  try {
+    for (const [event, payload] of RIPPLE_EVENTS) {
+      const result = session.dispatch(event, payload);
+      if (result.outcome !== 'accepted') {
+        throw new Error(`Ripple demo ${event} was refused (${result.origin}/${result.code}): ${result.message}`);
+      }
+      const { snapshot: after, ...outcome } = result;
+      events.push({ event, payload, outcome });
+      snapshot = after;
+    }
+  } finally {
+    session.close();
+  }
+  const explanation = explain(snapshot, [...events]);
+  const report = dependents(snapshot, RIPPLE_FACT);
+  const text = name => snapshot.symbols.find(symbol => symbol.name === name)?.source ?? null;
+  const [withdrawal] = snapshot.withdrawals;
+  requireInvariant(snapshot.withdrawals.length === 1 && withdrawal.evidence === `${RIPPLE_FACT}@1`, 'exactly the wrong fact must be withdrawn');
+  const plan = builtOn(source);
+  const steps = stepsFrom(RIPPLE_FACT, plan);
+  const reached = new Set(report.decisions.map(item => item.id));
+  const redo = [];
+  const stands = [];
+  for (const series of explanation.decisions) {
+    const revision = series.revisions.find(item => item.id === series.current);
+    requireInvariant(revision, `${series.name} must have a decision`);
+    const reopened = revision.history.find(entry => entry.change === 'reopened');
+    const item = { decision: series.name, revision: revision.id, status: revision.status, grounds: revision.grounds.evidence, built_on: plan[series.name] ?? [] };
+    if (revision.status === 'reopened') {
+      requireInvariant(reached.has(revision.id), `${revision.id} reopened but the dependents report does not reach it`);
+      redo.push({ ...item, steps: steps[series.name] ?? null, because: reopened?.because ?? [] });
+    } else {
+      requireInvariant(revision.status === 'in force' && !reached.has(revision.id), `${revision.id} must stand and rest on nothing withdrawn`);
+      stands.push(item);
+    }
+  }
+  requireInvariant(redo.length === reached.size, 'every decision resting on the wrong fact must reopen');
+  return {
+    schema: DEMO_SCHEMA,
+    demo: 'ripple',
+    inputs: 'illustrative',
+    runtime: { ...runtime.identity },
+    source: { file: RIPPLE_FILE, events: 'examples/ripple/plan.events.jsonl', directory: fileURLToPath(new URL('../examples/ripple', import.meta.url)), sha256: createHash('sha256').update(source).digest('hex') },
+    events,
+    wrong: { evidence: withdrawal.evidence, says: text(withdrawal.evidence), because: withdrawal.because, correction: text(withdrawal.because) },
+    order: Object.keys(plan),
+    redo: redo.sort((a, b) => (a.steps ?? Infinity) - (b.steps ?? Infinity)),
+    stands,
+    dependents: report,
+  };
+}
+
+/** Text is derived from the report that --json returns. */
+export function formatRippleDemo(report) {
+  const quote = file => (/^[\w./:\\-]+$/.test(file) ? file : `"${file}"`);
+  const directory = report.source.directory;
+  const width = Math.max(...[...report.redo, ...report.stands].map(item => item.decision.length));
+  const pad = name => name.padEnd(width);
+  const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+  const fact = report.wrong.evidence.replace(/@\d+$/, '');
+  const lines = [
+    'CAVEAT Language: ripple demo',
+    'A coding agent upgrading a library made six decisions, each recorded with',
+    'what it rests on. Then one fact turns out wrong. Illustrative inputs.',
+    `Program: ${report.source.file}`,
+    '',
+    'The plan (what the program builds each decision on):',
+    ...report.order.map(name => [...report.redo, ...report.stands].find(item => item.decision === name))
+      .filter(Boolean).map(item => `  ${pad(item.decision)}  <- ${item.built_on.join(', ')}`),
+    '',
+    `Wrong fact: ${report.wrong.evidence} "${report.wrong.says}"`,
+    `  withdrawn because ${report.wrong.because}:`,
+    `  "${report.wrong.correction}"`,
+    '',
+    `Redo (${report.redo.length}): Caveat reopened these; their grounds hold ${report.wrong.evidence}`,
+    ...report.redo.map(item => `  ${pad(item.decision)}  ${item.steps === null ? '' : `${plural(item.steps, 'step')} away; `}grounds ${names(item.grounds)}`),
+    `Still stands (${report.stands.length}): nothing they rest on is withdrawn`,
+    ...report.stands.map(item => `  ${pad(item.decision)}  grounds ${names(item.grounds)}`),
+  ];
+  const far = [...report.redo].sort((a, b) => (b.steps ?? 0) - (a.steps ?? 0))[0];
+  if (far?.steps > 1) lines.push('', `${far.decision} never read ${fact}; it is ${plural(far.steps, 'step')} away, and its grounds still carry it.`);
+  lines.push('',
+    'The same, from the shipped files:',
+    `  caveat-lang dependents ${quote(path.join(directory, 'plan.cav'))} ${fact} ${quote(path.join(directory, 'plan.events.jsonl'))}`,
+    `  caveat-lang explain ${quote(path.join(directory, 'plan.cav'))} ${quote(path.join(directory, 'plan.events.jsonl'))}`,
+    'For your own work: record each fact as evidence, build each decision on what',
+    'it read, and write a rule that reopens what rests_on_withdrawn finds.',
+    'caveat-lang guide card shows how; caveat-lang init writes a starting program.',
+    'Caveat records supplied evidence and authored policy; it does not establish that either is true.');
   return lines.join('\n');
 }

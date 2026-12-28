@@ -72,6 +72,8 @@ const EXAMPLE_FILES = ['README.md', 'QUALIFICATION.md', 'BRANCHING.md', 'test_br
 // its scenarios.
 const SMALL_EXAMPLES = [['reviewer-decision', 'rely'], ['boss-stance', 'boss']]
   .flatMap(([folder, program]) => ['cav', 'events.jsonl', 'scenarios.json'].map(extension => `examples/${folder}/${program}.${extension}`));
+// The plan `demo ripple` runs (2.1.0): its program, events, scenarios and README.
+const RIPPLE = ['plan.cav', 'plan.events.jsonl', 'plan.scenarios.json', 'README.md'].map(file => `examples/ripple/${file}`);
 // The engineering-readiness pilot (rc.17): a program, its scenarios and a
 // starter host that runs it.
 const READINESS = ['README.md', 'readiness.cav', 'readiness.scenarios.json', 'run.mjs'].map(file => `examples/readiness/${file}`);
@@ -175,7 +177,7 @@ try {
     ...LIBRARY.flatMap(name => [`lib/${name}.mjs`, `lib/${name}.d.mts`]),
     'templates/events.jsonl', 'templates/umbrella.cav', 'templates/umbrella.scenarios.json',
     'runtime/build-info.json', ...RUNTIME_FILES.map(file => `runtime/${file}`),
-    ...KIT_DOCS, ...EXAMPLE_FILES, ...SMALL_EXAMPLES, ...READINESS, ...PROCEDURE_HANDLES, ...HANDOFF, ...INTEL, ...RETRACTIONS, ...TASK_RUNNER, ...STAGED_DOCS.map(([, target]) => target),
+    ...KIT_DOCS, ...EXAMPLE_FILES, ...SMALL_EXAMPLES, ...RIPPLE, ...READINESS, ...PROCEDURE_HANDLES, ...HANDOFF, ...INTEL, ...RETRACTIONS, ...TASK_RUNNER, ...STAGED_DOCS.map(([, target]) => target),
   ].sort(), 'the tarball holds exactly the library and its types, command, runtime, documentation, examples, license and notices');
   const packed = JSON.parse(npm(['pack', '--json', '--pack-destination', run], kit))[0];
   assert.equal(packed.filename, `${manifest.name}-${manifest.version}.tgz`);
@@ -250,6 +252,21 @@ for (const name of ['caveat', 'caveat-lang']) {
 }
 assert.deepEqual(commandReports.caveat, commandReports['caveat-lang']);
 report.checks.adoptionCommands = { aliases: Object.keys(commandReports), doctor: true, demo: true };
+// The ripple demo runs from the installed package, and the dependents command
+// it prints gives the same reopened decisions from the shipped files.
+const ripple = installedCommand(consumer, 'caveat-lang', ['demo', 'ripple', '--json']);
+assert.equal(ripple.status, 0, ripple.stdout + ripple.stderr);
+const rippled = JSON.parse(ripple.stdout);
+assert.deepEqual(rippled.redo.map(item => item.decision), ['upgrade_to_v3', 'keep_connect_calls', 'write_changelog', 'merge_pr']);
+assert.deepEqual(rippled.stands.map(item => item.decision), ['drop_node18', 'use_builtin_fetch']);
+const rippleText = installedCommand(consumer, 'caveat-lang', ['demo', 'ripple']);
+assert.equal(rippleText.status, 0, rippleText.stdout + rippleText.stderr);
+const printedDependents = /^  caveat-lang (dependents .*)$/m.exec(rippleText.stdout)?.[1].split(' ');
+assert.ok(printedDependents, 'the ripple demo prints its dependents command');
+const rippleDependents = installedCommand(consumer, 'caveat-lang', [...printedDependents, '--json']);
+assert.equal(rippleDependents.status, 0, rippleDependents.stdout + rippleDependents.stderr);
+assert.deepEqual(JSON.parse(rippleDependents.stdout).decisions.map(item => item.id).sort(), rippled.redo.map(item => item.revision).sort());
+report.checks.rippleDemo = { redo: rippled.redo.length, stands: rippled.stands.length, printedCommandMatches: true };
 // guide reads only the installed package's own documents: the kit's under
 // docs/, and the copies of repository files under docs/reference/.
 const guidePage = installedCommand(consumer, 'caveat-lang', ['guide']);

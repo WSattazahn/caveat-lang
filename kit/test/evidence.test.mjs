@@ -117,7 +117,7 @@ test('every examples/*.scenarios.json passes', async () => {
 // fatal outcome.
 test('the kit examples check clean, pass their scenarios and replay their events', async () => {
   const kitExamples = fileURLToPath(new URL('../examples/', import.meta.url));
-  for (const [directory, program] of [['reviewer-decision', 'rely'], ['boss-stance', 'boss']]) {
+  for (const [directory, program] of [['reviewer-decision', 'rely'], ['boss-stance', 'boss'], ['ripple', 'plan']]) {
     const folder = path.join(kitExamples, directory);
     const source = await readFile(path.join(folder, `${program}.cav`), 'utf8');
     assert.deepEqual(real.check(source).diagnostics, [], `${program}.cav checks clean`);

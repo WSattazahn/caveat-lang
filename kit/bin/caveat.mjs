@@ -34,7 +34,7 @@ import { fileStore } from '../lib/starter-node.mjs';
 import { CHECK_SCHEMA, formatCheck } from '../lib/check.mjs';
 import { declarations, pythonDeclarations } from '../lib/types.mjs';
 import { doctor, formatDoctor } from '../lib/doctor.mjs';
-import { runAgentDemo, formatAgentDemo } from '../lib/demo.mjs';
+import { runAgentDemo, formatAgentDemo, runRippleDemo, formatRippleDemo } from '../lib/demo.mjs';
 import { serveMcp } from '../lib/mcp.mjs';
 import { describeValidation, hasBindingMarker } from '../lib/authoring.mjs';
 
@@ -76,6 +76,7 @@ Usage:
   caveat-lang guide [<topic>]
   caveat-lang doctor [--runtime <dir>] [--json]
   caveat-lang demo agent [--runtime <dir>] [--json]
+  caveat-lang demo ripple [--runtime <dir>] [--json]
   caveat-lang mcp [--runtime <dir>]
   caveat-lang --version
 
@@ -233,6 +234,12 @@ Its illustrative inputs are supplied, not independently verified. Output shows
 actual decision grounds and preserved history. It writes no files.
   Exit status: 0 demonstrated, 1 demonstration failed, 2 runtime unavailable.
 
+demo ripple runs a coding agent's six linked decisions in memory, withdraws
+one fact they rest on, and shows which decisions Caveat reopened (even several
+steps away), which still stand and why, with the commands that do the same on
+the shipped files. Illustrative inputs; it writes no files. Exit status as for
+demo agent.
+
 mcp serves seven authoring tools over stdio using MCP 2026-07-28 or 2025-11-25.
 It takes inline source, runs each call in a fresh subprocess, and exposes no
 persistent session or file access. stdout contains protocol messages only.
@@ -335,7 +342,7 @@ const COMMANDS = {
   guide: [0, 1, 'name at most one topic; caveat-lang guide lists them'],
   doctor: [0, 0, 'doctor takes no positional arguments'],
   mcp: [0, 0, 'mcp takes no positional arguments'],
-  demo: [1, 1, 'name the demonstration: agent'],
+  demo: [1, 1, 'name the demonstration: agent or ripple'],
 };
 
 // The commands that open sessions of a program a host names and send them
@@ -1671,16 +1678,19 @@ async function diagnose(options) {
 }
 
 async function demonstrate(options) {
-  if (options.files[0] !== 'agent') { console.error('unknown demonstration; use demo agent'); return 2; }
+  const demos = { agent: [runAgentDemo, formatAgentDemo], ripple: [runRippleDemo, formatRippleDemo] };
+  const name = options.files[0];
+  if (!Object.hasOwn(demos, name)) { console.error('unknown demonstration; use demo agent or demo ripple'); return 2; }
+  const [runDemo, formatDemo] = demos[name];
   const runtime = await loadRuntime(options);
   if (!runtime) return 2;
   try {
-    const result = await runAgentDemo(runtime);
-    console.log(options.json ? JSON.stringify(result, null, 2) : formatAgentDemo(result));
+    const result = await runDemo(runtime);
+    console.log(options.json ? JSON.stringify(result, null, 2) : formatDemo(result));
     return 0;
   } catch (error) {
-    if (options.json) console.log(JSON.stringify({ schema: 'caveat-demo/0.1', demo: 'agent', error: error.message }));
-    else console.error(`agent demonstration failed: ${error.message}`);
+    if (options.json) console.log(JSON.stringify({ schema: 'caveat-demo/0.1', demo: name, error: error.message }));
+    else console.error(`${name} demonstration failed: ${error.message}`);
     return 1;
   }
 }
@@ -1734,6 +1744,9 @@ The loop for writing a program:
      does it give the outcomes you expect, written as scenarios?
   4. caveat-lang explain PROGRAM.cav EVENTS.jsonl
      after those events, what does each decision rest on?
+
+See it work first: caveat-lang demo ripple
+(one wrong fact, the decisions to redo however far away, and what still stands)
 
 Before writing Caveat, read the card: caveat-lang guide card
 
