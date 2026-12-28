@@ -59,6 +59,12 @@ export const reviewedSaveChanges = new Set([
   'kit/examples/agent-evidence/grounded_assessment.cav',
   'kit/examples/agent-evidence/qualification.cav',
   'kit/examples/reviewer-decision/rely.cav',
+  // D026: the ripple demo's plan (#637) withdraws a fact and reopens each
+  // decision through `rests_on_withdrawn`, and its `status` binds read
+  // `reopened`, so their lineage gains `withdrawn`. The first sweep gave rc.15
+  // and current the same 1,200 saves, 1,168 refusals and no fatal outcome;
+  // only the digest differed.
+  'kit/examples/ripple/plan.cav',
   'kit/test/fixtures/saves/programs/frost.cav',
   'python/tests/fixtures/assessment.cav',
   'runtime/tests/fixtures/f268-rc11-wide-grounds.cav',
