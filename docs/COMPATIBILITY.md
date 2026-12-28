@@ -165,6 +165,9 @@ something, that promise stands.
 - **Members the declarations do not name.** The TypeScript declarations in
   `kit/lib/*.d.mts` are the library's shape. A property or method a returned
   object happens to have, and the declarations do not name, may change or go.
+- **Guide text.** What `caveat-lang guide` prints, its first page and the
+  documents its topics show, is text for people and agents and changes with
+  the documents. Its topic names stay, and a minor may add topics.
 - **Starting material.** What `caveat-lang init` writes, and the files under
   the package's `templates/` and `examples/`, are material to copy.
   A release may change them; a project keeps the copy it made.

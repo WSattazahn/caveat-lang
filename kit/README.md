@@ -189,6 +189,22 @@ and reopens its assessment, and the replacement assessment uses the new reading.
 The earlier grounds remain recorded. The demo writes no files and does not
 measure a model's confidence or authorize an external action.
 
+## Learn Caveat from the command line
+
+From 2.1.0, with this package installed:
+
+```sh
+npx --no-install caveat-lang guide
+npx --no-install caveat-lang guide card
+```
+
+`guide` prints a short first page: what Caveat is, the loop of `init`,
+`check`, `test` and `explain`, and the topics it can show. `guide TOPIC`
+prints that topic's document unchanged, after a line naming the file, so an
+agent can follow its relative links. Every topic is a document this package
+already ships; `guide` loads no runtime and uses no network. An unknown topic
+exits 2 and suggests the nearest one.
+
 ## Use authoring tools from an MCP host
 
 This package can run `caveat-lang mcp` for the seven authoring
