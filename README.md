@@ -12,9 +12,9 @@ If you know these fields: Caveat addresses a problem shared by truth maintenance
 
 [Limits](docs/LIMITS.md) states up front what Caveat does **not** do (verify that evidence is true, sign saves, or authenticate who sent an event) and what it costs.
 
-> **Published release `caveat-lang@2.0.0`** · [Compatibility commitment](docs/COMPATIBILITY.md)
-> Caveat 2.0 changes four defaults, all announced in 1.10.0. Coming from 1.x, run `caveat check --caveat-2` on your programs and read [Upgrading to 2.0](docs/UPGRADING_TO_2.0.md). Sessions you saved under 1.x restore and go on as they did.
-> [2.0.0 release record](docs/releases/v2.0.0.md) · [npm receipt](docs/releases/v2.0.0-npm-publication.json) · [PyPI receipt](docs/releases/v2.0.0-pypi-publication.json) · [What Caveat is for (one page)](https://wsattazahn.github.io/caveat-lang/about.html)
+> **Published release `caveat-lang@2.1.0`** · [Compatibility commitment](docs/COMPATIBILITY.md)
+> `caveat-lang guide` teaches Caveat from the installed package, offline, and `caveat-lang demo ripple` shows one wrong fact reopening every decision that rests on it. Coming from 1.x, run `caveat check --caveat-2` on your programs and read [Upgrading to 2.0](docs/UPGRADING_TO_2.0.md).
+> [2.1.0 release record](docs/releases/v2.1.0.md) · [npm receipt](docs/releases/v2.1.0-npm-publication.json) · [PyPI receipt](docs/releases/v2.1.0-pypi-publication.json) · [What Caveat is for (one page)](https://wsattazahn.github.io/caveat-lang/about.html)
 
 ## When Caveat is useful
 
@@ -36,7 +36,7 @@ In an empty directory with Node 20 or later (no Rust installation needed):
 
 ```sh
 npm init -y
-npm install caveat-lang@2.0.0
+npm install caveat-lang@2.1.0
 ```
 
 From Python 3.9 or later, `pip install caveat-lang` installs the same runtime at the same version ([Python guide](python/README.md)).
@@ -205,13 +205,13 @@ The package includes a local MCP server, `caveat-lang mcp`, that gives an agent 
   "mcpServers": {
     "caveat-language": {
       "command": "npx",
-      "args": ["-y", "caveat-lang@2.0.0", "mcp"]
+      "args": ["-y", "caveat-lang@2.1.0", "mcp"]
     }
   }
 }
 ```
 
-The [distribution record](docs/releases/v2.0.0-distribution.json) tracks the MCP Registry listing separately from the npm package. To use the hosted service, connect to `https://caveat-mcp.waltersattazahn.workers.dev/mcp`. The [2.0.0 hosted check](docs/releases/v2.0.0-mcp-hosted.json) confirmed the live version, its seven tools and a `caveat_check` with `caveat2`. The fuller [1.9.0 check](docs/releases/v1.9.0-mcp-hosted.json) called all seven tools, including reinstatement and full history recovery from a brief response. See the [hosted limits and privacy terms](hosted-mcp/README.md). The Worker deploys independently of npm. Check the server version during initialization if your program requires a particular runtime.
+The [distribution record](docs/releases/v2.1.0-distribution.json) tracks the MCP Registry listing separately from the npm package. To use the hosted service, connect to `https://caveat-mcp.waltersattazahn.workers.dev/mcp`. The [2.0.0 hosted check](docs/releases/v2.0.0-mcp-hosted.json) confirmed the live version, its seven tools and a `caveat_check` with `caveat2`. The fuller [1.9.0 check](docs/releases/v1.9.0-mcp-hosted.json) called all seven tools, including reinstatement and full history recovery from a brief response. See the [hosted limits and privacy terms](hosted-mcp/README.md). The Worker deploys independently of npm. Check the server version during initialization if your program requires a particular runtime.
 
 | Tool | Inputs | Result |
 | --- | --- | --- |
@@ -310,6 +310,7 @@ and a place where help is welcome.
 
 All releases from 1.0.0 honor the [compatibility commitment](docs/COMPATIBILITY.md): within 1.x and within 2.x a minor only adds, and every 2.x release restores the saves of 1.x and earlier 2.x releases. 1.10 gets security fixes until June 30, 2027. Full verification receipts and checksums live in [`docs/releases/`](docs/releases/).
 
+- **2.1.0** ([release record](docs/releases/v2.1.0.md)) adds `caveat-lang guide`, which prints a first page and the package's own documents by topic, offline, and `caveat-lang demo ripple`, which shows one wrong fact reopening the decisions built on it, several steps away included. [SECURITY.md](SECURITY.md#what-caveat-can-access-and-why) says what the package can access, and why. The runtime is 2.0.0's.
 - **2.0.0** ([release record](docs/releases/v2.0.0.md)) makes the four defaults 1.10.0 announced what a program and a host get where they do not say otherwise: a rule passed over by its route costs no work, an irreversible commit checks everything it read, `min` and `max` rest on the value they return, and the JavaScript kit's `dispatchView` returns the reused, read-only view. Saves from 1.x keep the 1.x reading, and `defaults: 1` asks for it. See [Upgrading to 2.0](docs/UPGRADING_TO_2.0.md).
 - **2.0.0-rc.1** ([release record](docs/releases/v2.0.0-rc.1.md)) was the release candidate for 2.0.0, with the same runtime and libraries.
 - **1.10.0** ([release record](docs/releases/v1.10.0.md)) announces the four defaults [Caveat 2.0 changes](docs/UPGRADING_TO_2.0.md) and adds the ways to prepare (`caveat check --caveat-2`, `--defaults 1`), `caveat explain --trusted`, the undo list through MCP, `caveat serve` and `caveat run`, and `min`, `clamp` and program functions in a `resolve` value.

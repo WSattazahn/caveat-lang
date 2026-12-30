@@ -118,12 +118,12 @@ sampling is a reason to review usage and limits.
 
 The free plan allows 3 MB compressed script and 10 ms CPU per request.
 
-- Bundle: 5,561 KiB, 1,460 KiB gzip (`npm run check` dry run on `caveat-lang@2.0.0`).
-- Local timings (`npm run measure`, 2.0.0 on Node 22.23.5, Linux):
+- Bundle: 5,561 KiB, 1,460 KiB gzip (`npm run check` dry run on `caveat-lang@2.1.0`).
+- Local timings (`npm run measure`, 2.1.0 on Node 22.24.0, Linux):
   warm median times for validate, check, explain and dependents were under
   1 ms each for the starter program. For its two scenarios (12 steps),
-  `caveat_test` took 3.93 ms at the median and 5.41 ms at the 95th percentile.
-  The first calls to `caveat_check` and `caveat_test` took 12.3 ms and 60.3 ms
+  `caveat_test` took 2.55 ms at the median and 3.35 ms at the 95th percentile.
+  The first calls to `caveat_check` and `caveat_test` took 6.0 ms and 33.3 ms
   respectively. These elapsed times vary by machine. Check the Cloudflare
   dashboard for actual Worker CPU usage, especially for cold starts and
   larger scenario files.
