@@ -51,13 +51,13 @@
   never rewrites a decision's original grounds. It complements your platform's
   identity, permission and logging controls; see <a href="#limitations">what it
   does not do</a>.</p>
-  <p class="status"><strong>Available now: CAVEAT 2.0.0.</strong>
+  <p class="status"><strong>Available now: CAVEAT 2.1.0.</strong>
   Run CAVEAT in Node.js, the browser, Python, or over MCP.
   <a href="#run">Get started</a> ·
   <a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/tutorials/agent-undo-list/README.md">15-min tutorial</a> ·
   <a href="agents.html">Three agents, one record</a> ·
   <a href="break.html">Try to break this</a> ·
-  <a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v2.0.0.md">Release notes and installation</a>.</p>
+  <a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v2.1.0.md">Release notes and installation</a>.</p>
 </header>
 
 <main>
@@ -100,7 +100,7 @@ maintain yourself. In Caveat it is the runtime's job:</p>
 code, or your agent's harness, sends a Caveat program events through the Node
 or browser library, as JSON lines with <code>caveat serve</code> from any
 language, or through the seven-tool MCP server (locally via
-<code>npx -y caveat-lang@2.0.0 mcp</code> or hosted at
+<code>npx -y caveat-lang@2.1.0 mcp</code> or hosted at
 <code>https://caveat-mcp.waltersattazahn.workers.dev/mcp</code>), and acts on
 what the program decides.</p>
 
@@ -129,7 +129,7 @@ issues and include the exact version, a small reproduction, and expected versus
 actual behavior.</p>
 
 <h2 id="example">One example: covering seedlings</h2>
-<p>The <a href="https://github.com/WSattazahn/caveat-lang/blob/v2.0.0/kit/docs/WORKED_EXAMPLE.md">worked
+<p>The <a href="https://github.com/WSattazahn/caveat-lang/blob/v2.1.0/kit/docs/WORKED_EXAMPLE.md">worked
 example</a> is one program of about 60 lines. Two instruments read the soil
 temperature: a probe, and a survey drone whose readings carry the caveat
 <code>uncalibrated</code>. When the probe reads 2&nbsp;°C or colder and the
@@ -163,8 +163,8 @@ change nothing.</p>
 <h2 id="run">Run it</h2>
 <p>You need Node 20 or later. In an empty directory:</p>
 <pre><code>npm init -y
-npm install caveat-lang@2.0.0</code></pre>
-<p>Save the three files shown in the <a href="https://github.com/WSattazahn/caveat-lang/blob/v2.0.0/kit/docs/WORKED_EXAMPLE.md">worked
+npm install caveat-lang@2.1.0</code></pre>
+<p>Save the three files shown in the <a href="https://github.com/WSattazahn/caveat-lang/blob/v2.1.0/kit/docs/WORKED_EXAMPLE.md">worked
 example</a> as <code>frost.cav</code>, <code>frost.scenarios.json</code> and
 <code>events.jsonl</code>. Then:</p>
 <pre><code>npx --no-install caveat test frost.scenarios.json
@@ -179,11 +179,11 @@ guide</a> shows how to use it.</p>
 
 <h2 id="limitations">Limitations</h2>
 <ul>
-  <li>2.0.0 is stable under the
+  <li>2.1.0 is stable under the
   <a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/COMPATIBILITY.md">compatibility
   promise</a>, which says what every 2.x release keeps and what is not covered,
   such as the games, message wording and timing. Check the
-  <a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v2.0.0-distribution.json">distribution record</a>
+  <a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v2.1.0-distribution.json">distribution record</a>
   for the npm tags, PyPI and MCP Registry. The hosted MCP service deploys independently.</li>
   <li>Caveat records what a decision rests on. It does not authenticate
   evidence, inspect a model's internal reasoning, or authorize actions outside
@@ -221,6 +221,13 @@ WebAssembly conformance with mutation controls, runtime tests and the
 boundaries nothing proves.</p>
 
 <h2 id="releases">Recent releases</h2>
+<p>2.1.0 adds two commands for an agent meeting Caveat for the first time.
+<code>caveat-lang guide</code> teaches the language from the installed package,
+offline, and <code>caveat-lang demo ripple</code> shows one wrong fact reopening
+every decision that rests on it, several steps away included, while the rest
+stand. The
+<a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v2.1.0.md">2.1.0 release notes</a>
+have the details.</p>
 <p>2.0.0 is Caveat 2.0. It changes four defaults, the ones 1.10.0 announced,
 and keeps everything else that 1.x promises. Sessions saved under 1.x restore
 and go on as they did. <code>caveat check --caveat-2</code> points at the lines
@@ -295,11 +302,11 @@ and reused-view patching, while removing restore's 16 MiB save-size cap.
 Earlier 1.x releases (1.0.0 through 1.4.1) are recorded in each
 <a href="https://github.com/WSattazahn/caveat-lang/tree/main/docs/releases">release
 record</a>, and the
-<a href="https://github.com/WSattazahn/caveat-lang/blob/v2.0.0/kit/docs/HISTORY.md">history
+<a href="https://github.com/WSattazahn/caveat-lang/blob/v2.1.0/kit/docs/HISTORY.md">history
 integration guide</a> covers windows, departure and archives.</p>
 <p>Existing Lean proofs cover their documented model, not the entire Rust
 runtime. No npm runtime dependency is added. The
-<a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v2.0.0.md">2.0.0
+<a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v2.1.0.md">2.1.0
 verified release record</a> identifies the exact tested Linux tarball and PyPI
 distributions. Publication used the repository's workflows with npm provenance
 and PyPI PEP 740 attestations; registry bytes, provenance, signatures and fresh
@@ -308,14 +315,14 @@ exact-version installations were verified.</p>
 <h2 id="links">Links</h2>
 <ul>
   <li>All seven MCP tools passed verification
-  <a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v2.0.0-mcp-install.json">locally on 2.0.0</a>. The
+  <a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v2.1.0-mcp-install.json">locally on 2.1.0</a>. The
   <a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v2.0.0-mcp-hosted.json">hosted service runs 2.0.0</a>.
   Both support reinstatement and brief explanations. A save from a brief
   response still lets you recover the full decision history.</li>
-  <li><a href="https://www.npmjs.com/package/caveat-lang/v/2.0.0">caveat-lang on npm</a>,
-  version 2.0.0.</li>
-  <li><a href="https://pypi.org/project/caveat-lang/2.0.0/">caveat-lang on PyPI</a>,
-  the Python package, version 2.0.0.</li>
+  <li><a href="https://www.npmjs.com/package/caveat-lang/v/2.1.0">caveat-lang on npm</a>,
+  version 2.1.0.</li>
+  <li><a href="https://pypi.org/project/caveat-lang/2.1.0/">caveat-lang on PyPI</a>,
+  the Python package, version 2.1.0.</li>
   <li><a href="https://github.com/WSattazahn/caveat-lang/blob/main/docs/tutorials/agent-undo-list/README.md">An
   agent with an undo list</a>: 15-minute hands-on tutorial.</li>
   <li><a href="pr-impact.html">What if a CI check was wrong?</a> Explore 311 real pull requests

@@ -1,0 +1,70 @@
+{
+  "schema": "caveat-release-lineage/0.1",
+  "version": "2.1.0",
+  "state": "npm-pypi-and-mcp-distribution-verified",
+  "published": true,
+  "releaseTag": "v2.1.0",
+  "tagObject": "033449caf7fe6ac8065020b4312b9bd7c67fa596",
+  "preserveCommitAncestry": true,
+  "integrationReview": "https://github.com/WSattazahn/caveat-lang/pull/638",
+  "integrationBranch": "claude/project-thread-h22dt4",
+  "maintenanceBranch": null,
+  "previousTag": "v2.0.0",
+  "previousRevision": "e537c53bcb4caddd717ea4e91a559fd4bba0b200",
+  "mergedPullRequests": [
+    628,
+    629,
+    630,
+    631,
+    632,
+    633,
+    635,
+    636,
+    637,
+    638
+  ],
+  "integratedRevision": "016cc52788196cc8ec5a5ae3c3f8c80aeaf4c4a2",
+  "scope": "Package publication, distribution checks and local MCP verification. Hosted deployment and GitHub Release are separate operations.",
+  "publicationGate": "../CONSOLIDATION_PLAN.md#npm-publication-from-rc11-on",
+  "publicationRecord": "v2.1.0-npm-publication.json",
+  "pypiPublicationRecord": "v2.1.0-pypi-publication.json",
+  "distribution": {
+    "record": "v2.1.0-distribution.json",
+    "channels": [
+      "npm-latest",
+      "npm-next",
+      "registry",
+      "pypi"
+    ],
+    "version": "2.1.0",
+    "installPathRecord": "v2.1.0-mcp-install.json"
+  },
+  "publicationVerifiedAt": "2026-12-30T00:51:32.583Z",
+  "publicationRun": "https://github.com/WSattazahn/caveat-lang/actions/runs/52648313102",
+  "publicationAttempt": 1,
+  "publicationArtifact": {
+    "id": 18197613553,
+    "name": "npm-publication-verification",
+    "digest": "sha256:9522cb3f19ed23667ac75e622025d1f3657889932d9d4c4d46fa13b88b6102cb"
+  },
+  "pypiPublicationVerifiedAt": "2026-12-30T00:59:55.504Z",
+  "pypiPublicationRun": "https://github.com/WSattazahn/caveat-lang/actions/runs/52650038367",
+  "pypiPublicationAttempt": 1,
+  "pypiPublicationArtifact": {
+    "id": 18197908905,
+    "name": "pypi-publication-verification",
+    "digest": "sha256:7f0b486db4cc96856e17942ffbfcdebc280d5b6a3cc37ac91e2c4b3711ca4f5f"
+  },
+  "testedArtifact": {
+    "runtimeRun": "https://github.com/WSattazahn/caveat-lang/actions/runs/52643541740",
+    "runtimeRunEvent": "push",
+    "runtimeRunBranch": "main",
+    "artifact": "kit-package-candidate",
+    "artifactId": 18196602136,
+    "digest": "sha256:a89a1b261fee5ab10e57ec544569f66c309ecfde7bf2c9c23a7eefbe000e40c6",
+    "sha256": "c794603de52d062c07a623fff71e3671981a64d13101a717038800a3d2dba3ac",
+    "bytes": 2227612,
+    "workflowChecksumCheck": true,
+    "runtimeRunAttempt": 1
+  }
+}
