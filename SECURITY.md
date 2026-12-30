@@ -16,6 +16,39 @@ server and WebAssembly runtime built from `kit/` and `runtime/`) and the hosted
 MCP server in `hosted-mcp/`. The browser games and the site are demonstrations;
 report problems in them the same way, but they hold no user data.
 
+## What Caveat can access, and why
+
+A Caveat program cannot touch files, start processes, read the environment or
+reach the network: the language has no way to say so, and the runtime runs it
+in WebAssembly with nothing of the sort given to it. The package around the
+runtime does use some of these, each for a feature you start yourself.
+Supply-chain scanners such as Socket report them as alerts; here is what each
+one is for.
+
+- **Files.** The command line reads the programs, events and scenarios you
+  name and writes saves, `init` files and the starter's store in a folder you
+  choose. `caveat doctor` checks that its own runtime files are in place, and
+  `caveat-lang guide` and `caveat-lang demo` read files from the installed
+  package. A boxed task reads only the folders its grant names.
+- **Processes.** The MCP server runs each tool call in a separate worker
+  process with a time limit, so a hostile program cannot hold the server.
+  Nothing else in the package starts a process; two examples start the
+  installed command to show it working from another program.
+- **Environment.** `caveat doctor` reads `PATH` to report which `caveat`
+  commands your shell would find.
+- **Network.** Nothing is sent anywhere unless you ask. `caveat serve --http`
+  and `caveat run --http` listen on `127.0.0.1` only, behind a secret token.
+  A store opened with its event log holds a lock as a listener on
+  `127.0.0.1` that reads nothing. A boxed task may call only the HTTPS
+  addresses its grant lists, and private and cloud-metadata addresses are
+  refused. The WebAssembly loader can fetch the runtime file in a browser.
+  The package sends no telemetry and runs no install script.
+
+The [declared capabilities table](docs/PACKAGE_SECURITY.md#declared-capabilities)
+names every published file that does one of these. Every release candidate is
+scanned against it, so a new use fails the release until it is reviewed and
+listed. The [threat model](docs/THREAT_MODEL.md) covers each boundary.
+
 ## Reporting a vulnerability
 
 Please report suspected vulnerabilities privately through GitHub's private
