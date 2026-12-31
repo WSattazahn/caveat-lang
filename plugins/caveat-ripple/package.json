@@ -1,0 +1,10 @@
+{
+  "name": "caveat-ripple",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Claude Code plugin: where each change an agent makes came from, as a Caveat record.",
+  "engines": { "node": ">=20" },
+  "dependencies": { "caveat-lang": "2.1.0" },
+  "scripts": { "test": "node --test test/plugin.test.mjs test/ripple.test.mjs" }
+}

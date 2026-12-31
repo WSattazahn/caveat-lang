@@ -4,7 +4,7 @@ caveat-lang's decisions about caveat-lang, kept in Caveat. `project.cav` is
 the program, `events.jsonl` the record of what happened in the order it
 happened, `project.scenarios.json` the tests of what the ledger must say,
 and `replay-check.mjs` the check that the record still replays.
-The 2.1.0 runtime replayed all 833 events through the 2.1.0 release.
+The 2.1.0 runtime replayed all 835 events through the 2.1.0 release.
 Run `npm run test:ledger` to check the current record on your build.
 
 This exists because the language's claim is that a decision should carry

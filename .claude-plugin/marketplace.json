@@ -7,6 +7,11 @@
       "name": "caveat",
       "source": "./plugins/caveat",
       "description": "The Caveatist practice as a skill: grounds, markers, caveats retained in decisions, withdrawal without erasure. Optional; changes nothing the runtime does."
+    },
+    {
+      "name": "caveat-ripple",
+      "source": "./plugins/caveat-ripple",
+      "description": "Claude Code hooks that link each change Claude makes to what it took content from, as a Caveat record on this machine. When a source turns out wrong, one command lists every line, commit and message that carries it, and Claude Code asks before sending it out again. Optional."
     }
   ]
 }

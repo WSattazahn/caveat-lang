@@ -50,6 +50,10 @@ Use Caveat when decisions get revisited — agent undo lists after bad tool outp
 - [The Archive as a program](https://github.com/WSattazahn/caveat-lang/tree/main/caveatism/canon): the canon, with its events and scenarios.
 - [Night Wood](https://wsattazahn.github.io/caveat-lang/): three small games whose rules are Caveat programs; they test and show the language.
 
+## Tools
+
+- [Caveat ripple](https://github.com/WSattazahn/caveat-lang/blob/main/plugins/caveat-ripple/README.md): optional Claude Code plugin (`claude plugin install caveat-ripple@caveat-lang` after adding the `WSattazahn/caveat-lang` marketplace) that links each change an agent makes to what it took content from, as a Caveat record; when a source turns out wrong, one command lists every line, commit and message that carries it.
+
 ## Deep dives
 
 - [Glowcap benchmark results](https://github.com/WSattazahn/caveat-lang/blob/main/experiments/glowcap/RESULTS.md): every round of a pre-registered benchmark, with its change costs and verdicts.
