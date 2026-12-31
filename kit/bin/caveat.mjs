@@ -1794,15 +1794,16 @@ caveat-lang help lists every command and option.`);
   return 0;
 }
 
-// Offline reference lookup: parses the shipped docs/REFERENCE.md tables directly
-// so symbol/effect/code entries stay in sync with the language reference and run
-// without loading the WebAssembly runtime.
+// Offline reference lookup: parses the shipped docs/REFERENCE.md tables and
+// spec/caveat-check-0.1.md warning catalog directly so entries stay in sync
+// with the package docs and run without loading the WebAssembly runtime.
 const LOOKUP_CATEGORIES = [
   ['commands', 'CLI commands'],
   ['declarations', 'program declarations (claim, evidence, caveat, decisions, ...)'],
   ['effects', 'rule effects inside on / proc (commit, reopen, withdraw, ...)'],
   ['expressions', 'operators, built-in functions and predicates (alias: functions)'],
   ['codes', 'dispatch rejection origins and codes (alias: refusals)'],
+  ['warnings', 'caveat check warning codes (C001-C016)'],
   ['mistakes', 'common authoring mistakes'],
 ];
 
@@ -1815,6 +1816,7 @@ const LOOKUP_CATEGORY_ALIAS = new Map([
   ['builtin', 'expressions'], ['builtins', 'expressions'], ['predicate', 'expressions'], ['predicates', 'expressions'],
   ['code', 'codes'], ['codes', 'codes'], ['outcome', 'codes'], ['outcomes', 'codes'],
   ['refusal', 'codes'], ['refusals', 'codes'], ['error', 'codes'], ['errors', 'codes'],
+  ['warn', 'warnings'], ['warning', 'warnings'], ['warnings', 'warnings'], ['check', 'warnings'],
   ['mistake', 'mistakes'], ['mistakes', 'mistakes'], ['gotcha', 'mistakes'], ['gotchas', 'mistakes'],
 ]);
 
@@ -1986,6 +1988,33 @@ function parseReferenceEntries(markdown) {
   return entries;
 }
 
+function parseCheckWarnings(markdown) {
+  const entries = [];
+  const lines = markdown.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const heading = /^### (C\d{3}) `([a-z0-9-]+)`\s*$/.exec(lines[i].trim());
+    if (!heading) continue;
+    const [, code, name] = heading;
+    const summaryLines = [];
+    for (let j = i + 1; j < lines.length; j++) {
+      const trimmed = lines[j].trim();
+      if (!trimmed) {
+        if (summaryLines.length) break;
+        continue;
+      }
+      if (trimmed.startsWith('#')) break;
+      summaryLines.push(trimmed);
+    }
+    entries.push({
+      section: 'warnings',
+      form: `${code} ${name}`,
+      summary: stripMarkdownLinks(summaryLines.join(' ')),
+      keys: [code.toLowerCase(), name.toLowerCase(), `${code.toLowerCase()} ${name.toLowerCase()}`],
+    });
+  }
+  return entries;
+}
+
 async function lookupReference(options) {
   const file = guideFile('docs/REFERENCE.md');
   let markdown;
@@ -1994,6 +2023,10 @@ async function lookupReference(options) {
     return 2;
   }
   const entries = parseReferenceEntries(markdown);
+  try {
+    const checkSpec = await readFile(guideFile('reference:spec/caveat-check-0.1.md'), 'utf8');
+    entries.push(...parseCheckWarnings(checkSpec));
+  } catch { /* optional if check spec is absent */ }
   const query = options.files.join(' ').trim();
   if (!query) {
     const counts = Object.fromEntries(LOOKUP_CATEGORIES.map(([name]) => [name, entries.filter(e => e.section === name).length]));
@@ -2016,6 +2049,7 @@ async function lookupReference(options) {
       '  caveat-lang lookup commit',
       '  caveat-lang lookup history_count',
       '  caveat-lang lookup decision_in_force',
+      '  caveat-lang lookup C002',
       '  caveat-lang lookup functions',
     ].join('\n'));
     return 0;
@@ -2026,7 +2060,12 @@ async function lookupReference(options) {
   let matches;
   let resolvedAlias = null;
   if (category) {
-    matches = entries.filter(entry => entry.section === category);
+    const inCategory = entries.filter(entry => entry.section === category);
+    // If a singular alias also names an exact symbol/code (such as `expression`
+    // naming `evaluation/expression`, or `check` naming the `check` command),
+    // include those exact hits alongside the category entries.
+    const exactOther = entries.filter(entry => entry.section !== category && entry.keys.includes(lower));
+    matches = [...exactOther, ...inCategory];
   } else {
     const terms = lower.split(/\s+/).filter(Boolean);
     const expanded = terms.length === 1 && LOOKUP_SYMBOL_ALIAS.has(terms[0])
@@ -2097,15 +2136,35 @@ async function lookupReference(options) {
 // program and executes scenario files (explicit or sibling NAME.scenarios.json)
 // inside one WebAssembly runtime instance.
 async function verifyInputs(options) {
+  const failVerify = message => {
+    if (options.json) {
+      console.log(JSON.stringify({
+        schema: 'caveat-verify/0.1',
+        ok: false,
+        strict: options.strict,
+        error: message,
+        programs: [],
+        scenarios: { files: [], passed: 0, failed: 0 },
+      }, null, 2));
+    } else {
+      console.error(message);
+    }
+    return 2;
+  };
+
   const programPaths = [];
   const programSeen = new Set();
   const scenarioPaths = [];
   const scenarioSeen = new Set();
-  const addProgram = file => {
+  const displayPath = file => {
+    const rel = path.relative(process.cwd(), path.resolve(file));
+    return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : file;
+  };
+  const addProgram = (file, normalize = false) => {
     const resolved = path.resolve(file);
     if (programSeen.has(resolved)) return;
     programSeen.add(resolved);
-    programPaths.push({ file, resolved });
+    programPaths.push({ file: normalize ? displayPath(resolved) : file, resolved });
   };
   const addScenario = file => {
     const resolved = path.resolve(file);
@@ -2122,25 +2181,27 @@ async function verifyInputs(options) {
       const sibling = `${file.slice(0, -4)}.scenarios.json`;
       if (existsSync(sibling)) addScenario(sibling);
     } else {
-      console.error(`verify expects .cav programs or .scenarios.json files, not ${file}`);
-      return 2;
+      return failVerify(`verify expects .cav programs or .scenarios.json files, not ${file}`);
     }
   }
 
   const parsedScenarios = [];
-  let invalid = false;
+  const invalidMessages = [];
   for (const entry of scenarioPaths) {
     try {
       const doc = parseScenarioFile(await readFile(entry.file, 'utf8'));
       parsedScenarios.push({ ...entry, doc });
       const referenced = new Set([doc.source, ...doc.scenarios.map(scenario => scenario.source).filter(Boolean)]);
-      for (const rel of referenced) addProgram(path.resolve(path.dirname(entry.file), rel));
+      for (const rel of referenced) addProgram(path.resolve(path.dirname(entry.file), rel), true);
     } catch (error) {
-      invalid = true;
-      console.error(`INVALID ${entry.file}: ${error.message}`);
+      invalidMessages.push(`INVALID ${entry.file}: ${error.message}`);
     }
   }
-  if (invalid) return 2;
+  if (invalidMessages.length) {
+    if (options.json) return failVerify(invalidMessages.join('; '));
+    for (const message of invalidMessages) console.error(message);
+    return 2;
+  }
 
   const directory = options.runtime ?? defaultRuntimeDirectory();
   let runtime = await loadRuntime(options);
@@ -2243,8 +2304,13 @@ async function verifyInputs(options) {
       programs: programReports,
       scenarios: { files: summary.files, passed: summary.passed, failed: summary.failed },
     }, null, 2));
-  } else if (parsedScenarios.length === 0) {
-    console.log(`verified ${programReports.length} program${programReports.length === 1 ? '' : 's'} (no sibling scenarios file found).`);
+  } else {
+    if (parsedScenarios.length === 0) {
+      console.log(`verified ${programReports.length} program${programReports.length === 1 ? '' : 's'} (no sibling scenarios file found).`);
+    }
+    if (strictFailed) {
+      console.error(`strict check failed: ${totalWarnings} warning${totalWarnings === 1 ? '' : 's'}.`);
+    }
   }
   return ok ? 0 : 1;
 }

@@ -83,6 +83,22 @@ fn malformed_declarations_and_effects_show_their_written_form() {
     let typo_verb = refusal("claim c;\ndecisions d limit 4;\nevent go;\non go reopn d;\n");
     assert!(typo_verb.contains("did you mean reopen?"));
 
+    let guarded_typo_verb = refusal(
+        "claim c;\ndecisions d limit 4;\nstate x = 1;\nevent go;\non go when x > 0 reopn d;\n",
+    );
+    assert!(guarded_typo_verb.contains("did you mean reopen?"));
+
+    // Guard variables near effect verb names must not trigger false verb suggestions.
+    let guard_sets = refusal("claim c;\nstate sets = 1;\nevent go;\non go when sets > 0 foo;\n");
+    assert!(!guard_sets.contains("did you mean set?"), "{guard_sets}");
+    assert!(
+        guard_sets.contains("caveat-lang lookup effects"),
+        "{guard_sets}"
+    );
+
+    let guard_calls = refusal("claim c;\nstate calls = 1;\nevent go;\non go when calls > 0;\n");
+    assert!(!guard_calls.contains("did you mean call?"), "{guard_calls}");
+
     let bad_verb = refusal("claim c;\ndecisions d limit 4;\nevent go;\non go xyzzy d;\n");
     assert!(bad_verb.contains("caveat-lang lookup effects"));
 
@@ -122,4 +138,29 @@ fn unknown_functions_suggest_builtin_aliases_typos_and_lookup() {
     let bad_arity_builtin = refusal("claim c;\nevidence e from \"e\";\ndecisions d limit 4;\nstate n = 0;\nevent go;\non go set n = grounds_of();\n");
     assert!(bad_arity_builtin.starts_with("unknown source function grounds_of"));
     assert!(bad_arity_builtin.contains("grounds_of is a built-in"));
+
+    // Unknown function calls must suggest declared `fn` functions, never keywords or claims.
+    let fn_typo =
+        refusal("claim c;\nstate n = 0;\nfn foo(a) = a + 1;\nevent go;\non go set n = fop(1);\n");
+    assert!(fn_typo.contains("did you mean foo?"), "{fn_typo}");
+
+    let claim_collision = refusal("claim foo;\nstate n = 0;\nevent go;\non go set n = fop(1);\n");
+    assert!(
+        !claim_collision.contains("did you mean foo?"),
+        "{claim_collision}"
+    );
+    assert!(
+        claim_collision.contains("caveat-lang lookup functions"),
+        "{claim_collision}"
+    );
+
+    let keyword_collision = refusal("claim c;\nstate n = 0;\nevent go;\non go set n = sat(1);\n");
+    assert!(
+        !keyword_collision.contains("did you mean set?"),
+        "{keyword_collision}"
+    );
+    assert!(
+        keyword_collision.contains("caveat-lang lookup functions"),
+        "{keyword_collision}"
+    );
 }

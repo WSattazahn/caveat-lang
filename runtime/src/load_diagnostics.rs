@@ -117,18 +117,37 @@ const BUILTIN_ALIASES: &[(&str, &str)] = &[
     ("sum_of", "sum"),
 ];
 
-fn unknown_function_hint(name: &str, words: &[(&str, usize, usize)]) -> String {
+/// Names of user-defined `fn NAME(...)` functions declared in `source`
+/// (outside comments and strings). Used so `unknown source/expression function`
+/// suggests real functions, never keywords, claims, or state names.
+fn declared_functions(source: &str) -> Vec<&str> {
+    let words = identifiers(source);
+    let mut names = Vec::new();
+    for pair in words.windows(2) {
+        if pair[0].0 == "fn" {
+            names.push(pair[1].0);
+        }
+    }
+    names
+}
+
+fn unknown_function_hint(name: &str, source: &str) -> String {
     if let Some((_, target)) = BUILTIN_ALIASES.iter().find(|(alias, _)| *alias == name) {
         return format!("; did you mean {target}?");
     }
     if BUILTINS.contains(&name) {
+        if name == "examined" {
+            return "; examined is a built-in predicate (takes a declared caveat name)".into();
+        }
         return format!(
             "; {name} is a built-in — check its arguments with `caveat-lang lookup {name}`"
         );
     }
     let mut candidates: Vec<(&str, usize, usize)> =
         BUILTINS.iter().map(|&builtin| (builtin, 0, 0)).collect();
-    candidates.extend_from_slice(words);
+    for fn_name in declared_functions(source) {
+        candidates.push((fn_name, 0, 0));
+    }
     if let Some(close) = closest(name, &candidates) {
         return format!("; did you mean {close}?");
     }
@@ -150,7 +169,7 @@ pub(crate) fn locate(source: &str, message: String) -> String {
     let words = identifiers(source);
     let Some(&(_, line, column)) = words.iter().find(|(word, _, _)| *word == name) else {
         if is_unknown_function {
-            return format!("{message}{}", unknown_function_hint(name, &words));
+            return format!("{message}{}", unknown_function_hint(name, source));
         }
         // A name made by a `for` block's expansion appears nowhere in the
         // source as written; the name it was near may still be there.
@@ -161,7 +180,7 @@ pub(crate) fn locate(source: &str, message: String) -> String {
     };
     let mut located = format!("{message} (line {line}, column {column})");
     if is_unknown_function {
-        located.push_str(&unknown_function_hint(name, &words));
+        located.push_str(&unknown_function_hint(name, source));
     } else if let Some(close) = closest(name, &words) {
         located.push_str(&format!("; did you mean {close}?"));
     }
@@ -263,11 +282,7 @@ pub(crate) fn unparsed(line: &str) -> String {
         );
     }
     let mut message = format!("cannot parse statement: {line}");
-    if first == "state" && line.contains('"') {
-        message.push_str(
-            "; state holds numbers only (use `bind` for text, or `id` parameters with `noting` for identifiers); its form is `state NAME = EXPRESSION [min A max B];`",
-        );
-    } else if let Some((_, form)) = FORMS.iter().find(|(keyword, _)| *keyword == first) {
+    if let Some((_, form)) = FORMS.iter().find(|(keyword, _)| *keyword == first) {
         message.push_str(&format!("; its form is {form}"));
     } else if !KEYWORDS.contains(&first) {
         let near = KEYWORDS
@@ -304,15 +319,17 @@ pub(crate) fn invalid_effect(effect: &str) -> String {
 
 /// The message for a rule (`on EVENT ...`) or procedure step whose words name
 /// no recognized effect verb. Suggests the nearest effect verb if one looks
-/// misspelled, or points to `caveat-lang lookup effects`.
+/// misspelled at an effect-verb position (ignoring variables in `when` guards),
+/// or points to `caveat-lang lookup effects`.
 pub(crate) fn missing_effect(words: &[&str]) -> String {
     let base = "rule requires an effect (set, sample, reveal, commit, reopen, withdraw, reinstate, qualify, unqualify, hold, release, resolve, renew, call or reject)";
-    let candidates = if words.first() == Some(&"when") {
-        &words[1..]
-    } else {
-        words
+    let is_expr_op = |token: &str| {
+        matches!(
+            token,
+            "==" | "!=" | "<" | "<=" | ">" | ">=" | "+" | "-" | "*" | "/" | "and" | "or" | ","
+        )
     };
-    let near = candidates.iter().find_map(|word| {
+    let near_verb = |word: &str| -> Option<&'static str> {
         if word.len() < 3 || !word.chars().all(|c| c.is_ascii_alphabetic() || c == '_') {
             return None;
         }
@@ -322,7 +339,26 @@ pub(crate) fn missing_effect(words: &[&str]) -> String {
             .map(|(verb, _)| *verb)
             .filter(|verb| edits(word, verb) <= limit)
             .min_by_key(|verb| edits(word, verb))
-    });
+    };
+    let near = if words.first() != Some(&"when") {
+        words.first().and_then(|word| near_verb(word))
+    } else {
+        // Inside `when CONDITION EFFECT`, skip words immediately adjacent to
+        // expression operators (such as `when calls > 0` or `when sets == 1`)
+        // so guard variables are not mistaken for misspelled effect verbs.
+        (1..words.len()).find_map(|index| {
+            let word = words[index];
+            let prev = words.get(index.wrapping_sub(1)).copied();
+            let next = words.get(index + 1).copied();
+            if index == 1 && next.is_none_or(is_expr_op) {
+                return None;
+            }
+            if prev.is_some_and(|p| is_expr_op(p) || p == "not") || next.is_some_and(is_expr_op) {
+                return None;
+            }
+            near_verb(word)
+        })
+    };
     match near {
         Some(verb) => format!("{base}; did you mean {verb}?"),
         None => format!("{base}; run `caveat-lang lookup effects`"),

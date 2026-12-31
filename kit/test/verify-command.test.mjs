@@ -74,6 +74,18 @@ test('verify enforces --strict warnings, reports scenario failures with exit 1, 
     assert.equal(strictParsed.ok, false);
     assert.ok(strictParsed.programs[0].diagnostics.length >= 1);
 
+    const strictText = caveat(['verify', '--strict', warnProgram]);
+    assert.equal(strictText.status, 1);
+    assert.match(strictText.stderr, /strict check failed: \d+ warning/);
+
+    // Invalid input under --json still prints structured caveat-verify/0.1 JSON.
+    const badExtJson = caveat(['verify', '--json', path.join(dir, 'notes.txt')]);
+    assert.equal(badExtJson.status, 2);
+    const badExtParsed = JSON.parse(badExtJson.stdout);
+    assert.equal(badExtParsed.schema, 'caveat-verify/0.1');
+    assert.equal(badExtParsed.ok, false);
+    assert.match(badExtParsed.error, /expects \.cav programs or \.scenarios\.json/);
+
     // Broken source returns exit 2 with the fix-suggesting load error.
     const badProgram = path.join(dir, 'bad.cav');
     await writeFile(badProgram, 'claim ok;\ndecisions d limit 4;\nevent go;\non go commit d using 1;\n');
@@ -81,7 +93,7 @@ test('verify enforces --strict warnings, reports scenario failures with exit 1, 
     assert.equal(broken.status, 2);
     assert.match(broken.stderr, /invalid reactive effect: commit d using 1; its form is/);
 
-    // Failing scenario returns exit 1.
+    // Failing scenario returns exit 1; --defaults 1 also works with verify.
     const scenFile = path.join(dir, 'warn.scenarios.json');
     await writeFile(scenFile, JSON.stringify({
       schema: 'caveat-scenarios/0.1',
@@ -91,6 +103,18 @@ test('verify enforces --strict warnings, reports scenario failures with exit 1, 
     const failScen = caveat(['verify', scenFile]);
     assert.equal(failScen.status, 1);
     assert.match(failScen.stdout, /FAIL S1/);
+
+    const passScen = path.join(dir, 'pass.scenarios.json');
+    await writeFile(passScen, JSON.stringify({
+      schema: 'caveat-scenarios/0.1',
+      source: 'warn.cav',
+      scenarios: [{ id: 'S2', title: 'ok seq', steps: [{ send: 'go' }, { expect: { '/sequence': 1 } }] }],
+    }));
+    const def1 = caveat(['verify', '--defaults', '1', '--json', passScen], { cwd: dir });
+    assert.equal(def1.status, 0, def1.stdout + def1.stderr);
+    const def1Parsed = JSON.parse(def1.stdout);
+    assert.equal(def1Parsed.programs[0].program, 'warn.cav');
+    assert.equal(def1Parsed.scenarios.passed, 1);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

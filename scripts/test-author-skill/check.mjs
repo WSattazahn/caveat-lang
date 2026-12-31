@@ -114,11 +114,17 @@ assert.ok(skill.includes('`could also have been influenced by`') && skill.includ
 assert.match(run('verify', 'water.cav'), /water\.cav: no warnings\.[\s\S]*3 passed, 0 failed/);
 assert.match(run('lookup', 'count'), /history_count/);
 
-// The packaged Claude Code plugin copy stays byte-identical to skills/caveat-author/.
+// The packaged Claude Code plugin copy stays byte-identical to skills/caveat-author/,
+// and its manifest matches the marketplace entry and author object schema.
 for (const rel of ['SKILL.md', 'references/messages.md']) {
   const canonical = readFileSync(path.join(root, 'skills/caveat-author', rel));
   const pluginCopy = readFileSync(path.join(root, 'plugins/caveat-author/skills/caveat-author', rel));
   assert.ok(canonical.equals(pluginCopy), `plugins/caveat-author/skills/caveat-author/${rel} drifted from skills/caveat-author/${rel}`);
 }
+const pluginManifest = JSON.parse(readFileSync(path.join(root, 'plugins/caveat-author/.claude-plugin/plugin.json'), 'utf8'));
+assert.equal(pluginManifest.name, 'caveat-author');
+assert.equal(typeof pluginManifest.author?.name, 'string');
+const market = JSON.parse(readFileSync(path.join(root, '.claude-plugin/marketplace.json'), 'utf8'));
+assert.equal(market.plugins.find(p => p.name === 'caveat-author')?.source, './plugins/caveat-author');
 
 console.log('caveat-author skill: messages and examples match the CLI');

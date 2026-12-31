@@ -28,14 +28,14 @@ test('lookup with no query lists categories offline from any directory and write
     const plain = caveat(['lookup'], { cwd: directory });
     assert.equal(plain.status, 0, plain.stderr);
     assert.equal(plain.stderr, '');
-    for (const cat of ['commands', 'declarations', 'effects', 'expressions', 'codes', 'mistakes']) {
+    for (const cat of ['commands', 'declarations', 'effects', 'expressions', 'codes', 'warnings', 'mistakes']) {
       assert.match(plain.stdout, new RegExp(`^ {2}${cat}\\b`, 'm'));
     }
     const json = caveat(['lookup', '--json'], { cwd: directory });
     assert.equal(json.status, 0, json.stderr);
     const parsed = JSON.parse(json.stdout);
     assert.equal(parsed.schema, 'caveat-lookup/0.1');
-    assert.equal(parsed.categories.length, 6);
+    assert.equal(parsed.categories.length, 7);
     assert.ok(parsed.categories.every(c => c.count > 0));
     assert.deepEqual(await readdir(directory), []);
   } finally {
@@ -68,6 +68,25 @@ test('lookup finds categories, symbols, aliases and rejection codes concisely', 
   const fnData = JSON.parse(functions.stdout);
   assert.ok(fnData.matches.length >= 6);
   assert.ok(fnData.matches.every(m => m.section === 'expressions'));
+
+  // Singular category alias `expression` still surfaces `evaluation/expression`.
+  const expr = JSON.parse(caveat(['lookup', 'expression', '--json']).stdout);
+  assert.ok(expr.matches.some(m => m.section === 'codes' && m.form === 'evaluation/expression'));
+  assert.ok(expr.matches.some(m => m.section === 'expressions'));
+
+  // Check warning codes, agent declaration, and 1.3 outcome codes are indexed.
+  const warn = JSON.parse(caveat(['lookup', 'C002', '--json']).stdout);
+  assert.equal(warn.matches.length, 1);
+  assert.equal(warn.matches[0].section, 'warnings');
+  assert.equal(warn.matches[0].form, 'C002 no-reopening-path');
+
+  const agent = JSON.parse(caveat(['lookup', 'agent', '--json']).stdout);
+  assert.ok(agent.matches.some(m => m.section === 'declarations' && m.form.startsWith('agent NAME')));
+
+  for (const codeName of ['already_resolved', 'not_retained']) {
+    const res = JSON.parse(caveat(['lookup', codeName, '--json']).stdout);
+    assert.ok(res.matches.some(m => m.section === 'codes' && m.form === `evaluation/${codeName}`), codeName);
+  }
 });
 
 test('lookup suggests nearby entries on a miss and rejects runtime/unknown options with exit 2', () => {
