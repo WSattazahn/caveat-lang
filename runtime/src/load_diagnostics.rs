@@ -118,14 +118,71 @@ const BUILTIN_ALIASES: &[(&str, &str)] = &[
 ];
 
 /// Names of user-defined `fn NAME(...)` functions declared in `source`
-/// (outside comments and strings). Used so `unknown source/expression function`
-/// suggests real functions, never keywords, claims, or state names.
+/// (outside comments and strings). Requires `fn` at a statement boundary
+/// (start of source or after `;`, `{`, or `}`) and `NAME` followed by `(`,
+/// so `evidence fn from "x"` or `fn + foo` never produces false candidates.
 fn declared_functions(source: &str) -> Vec<&str> {
-    let words = identifiers(source);
+    let bytes = source.as_bytes();
     let mut names = Vec::new();
-    for pair in words.windows(2) {
-        if pair[0].0 == "fn" && pair[1].1 == pair[0].1 {
-            names.push(pair[1].0);
+    let mut i = 0;
+    let mut at_stmt_start = true;
+    while i < bytes.len() {
+        let ch = bytes[i];
+        if ch == b'"' {
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i += 2;
+                } else if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            at_stmt_start = false;
+        } else if ch == b'#' || (ch == b'/' && bytes.get(i + 1) == Some(&b'/')) {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+        } else if ch.is_ascii_whitespace() {
+            i += 1;
+        } else if matches!(ch, b';' | b'{' | b'}') {
+            at_stmt_start = true;
+            i += 1;
+        } else if ch.is_ascii_alphabetic() || ch == b'_' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let word = &source[start..i];
+            if at_stmt_start && word == "fn" {
+                let mut j = i;
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j < bytes.len() && (bytes[j].is_ascii_alphabetic() || bytes[j] == b'_') {
+                    let name_start = j;
+                    j += 1;
+                    while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_')
+                    {
+                        j += 1;
+                    }
+                    let name = &source[name_start..j];
+                    let mut k = j;
+                    while k < bytes.len() && matches!(bytes[k], b' ' | b'\t') {
+                        k += 1;
+                    }
+                    if bytes.get(k) == Some(&b'(') {
+                        names.push(name);
+                    }
+                }
+            }
+            at_stmt_start = false;
+        } else {
+            at_stmt_start = false;
+            i += 1;
         }
     }
     names
@@ -143,15 +200,95 @@ fn unknown_function_hint(name: &str, source: &str) -> String {
             "; {name} is a built-in — check its arguments with `caveat-lang lookup {name}`"
         );
     }
-    let mut candidates: Vec<(&str, usize, usize)> =
-        BUILTINS.iter().map(|&builtin| (builtin, 0, 0)).collect();
-    for fn_name in declared_functions(source) {
-        candidates.push((fn_name, 0, 0));
-    }
-    if let Some(close) = closest(name, &candidates) {
-        return format!("; did you mean {close}?");
+    if name.chars().count() >= 3 {
+        let mut candidates: Vec<(&str, usize, usize)> =
+            BUILTINS.iter().map(|&builtin| (builtin, 0, 0)).collect();
+        for fn_name in declared_functions(source) {
+            candidates.push((fn_name, 0, 0));
+        }
+        if let Some(close) = closest(name, &candidates) {
+            return format!("; did you mean {close}?");
+        }
     }
     "; run `caveat-lang lookup functions` to list built-ins".into()
+}
+
+/// Structural keywords that should not be suggested as declared identifier
+/// corrections by `locate` (e.g. `sat` -> `set`, `evnt` -> `event`).
+const NON_IDENT_KEYWORDS: &[&str] = &[
+    "after",
+    "agent",
+    "and",
+    "as",
+    "at",
+    "because",
+    "bind",
+    "by",
+    "call",
+    "caveat",
+    "citing",
+    "claim",
+    "clock",
+    "commit",
+    "consequence",
+    "decisions",
+    "define",
+    "emit",
+    "entity",
+    "event",
+    "every",
+    "evidence",
+    "examine",
+    "false",
+    "fn",
+    "for",
+    "forecloses",
+    "from",
+    "identifiers",
+    "in",
+    "irreversible",
+    "journal",
+    "kind",
+    "materialized",
+    "not",
+    "noting",
+    "on",
+    "opposes",
+    "or",
+    "permitted",
+    "place",
+    "proc",
+    "qualify",
+    "readings",
+    "reject",
+    "reinstate",
+    "renew",
+    "renewable",
+    "reopen",
+    "reopened",
+    "retaining",
+    "reveal",
+    "routed",
+    "sample",
+    "sends",
+    "set",
+    "state",
+    "supports",
+    "threshold",
+    "true",
+    "unqualify",
+    "using",
+    "when",
+    "with",
+    "withdraw",
+];
+
+fn identifier_candidates<'a>(words: &[(&'a str, usize, usize)]) -> Vec<(&'a str, usize, usize)> {
+    words
+        .iter()
+        .copied()
+        .filter(|(word, _, _)| !NON_IDENT_KEYWORDS.contains(word))
+        .collect()
 }
 
 /// The message with ` (line L, column C)` and, when one is close, `; did you
@@ -167,13 +304,14 @@ pub(crate) fn locate(source: &str, message: String) -> String {
     let is_unknown_function = message.starts_with("unknown source function ")
         || message.starts_with("unknown expression function ");
     let words = identifiers(source);
+    let candidates = identifier_candidates(&words);
     let Some(&(_, line, column)) = words.iter().find(|(word, _, _)| *word == name) else {
         if is_unknown_function {
             return format!("{message}{}", unknown_function_hint(name, source));
         }
         // A name made by a `for` block's expansion appears nowhere in the
         // source as written; the name it was near may still be there.
-        return match closest(name, &words) {
+        return match closest(name, &candidates) {
             Some(close) => format!("{message}; did you mean {close}?"),
             None => message,
         };
@@ -181,7 +319,7 @@ pub(crate) fn locate(source: &str, message: String) -> String {
     let mut located = format!("{message} (line {line}, column {column})");
     if is_unknown_function {
         located.push_str(&unknown_function_hint(name, source));
-    } else if let Some(close) = closest(name, &words) {
+    } else if let Some(close) = closest(name, &candidates) {
         located.push_str(&format!("; did you mean {close}?"));
     }
     located
@@ -270,6 +408,7 @@ const EFFECT_FORMS: &[(&str, &str)] = &[
     ("reject", "`reject \"MESSAGE\"`"),
     ("call", "`call PROCEDURE(ARGUMENT, ...)`"),
     ("examine", "`examine CAVEAT cost N`"),
+    ("emit", "`emit CUE`"),
 ];
 
 /// The message for a line no statement form matches: `--` is the most common
@@ -285,7 +424,7 @@ pub(crate) fn unparsed(line: &str) -> String {
     let mut message = format!("cannot parse statement: {line}");
     if let Some((_, form)) = FORMS.iter().find(|(keyword, _)| *keyword == first) {
         message.push_str(&format!("; its form is {form}"));
-    } else if !KEYWORDS.contains(&first) {
+    } else if first.len() >= 2 && !KEYWORDS.contains(&first) {
         let near = KEYWORDS
             .iter()
             .filter(|keyword| edits(first, keyword) <= if first.len() >= 6 { 2 } else { 1 })
@@ -325,35 +464,20 @@ pub(crate) fn invalid_effect(effect: &str) -> String {
 /// outside `when` guard expressions/parentheses, or points to
 /// `caveat-lang lookup effects`.
 pub(crate) fn missing_effect(words: &[&str]) -> String {
-    let base = "rule requires an effect (set, unset, sample, reveal, commit, reopen, withdraw, reinstate, qualify, unqualify, hold, release, resolve, renew, call or reject)";
+    let base = "rule requires an effect (set, unset, sample, reveal, commit, reopen, withdraw, reinstate, qualify, unqualify, hold, release, resolve, renew, examine, emit, call or reject)";
     let is_expr_op = |token: &str| {
         matches!(
             token,
             "==" | "!=" | "<" | "<=" | ">" | ">=" | "+" | "-" | "*" | "/" | "and" | "or" | ","
         )
     };
-    let paren_delta = |token: &str| -> isize {
-        let mut delta = 0isize;
-        let mut quoted = false;
-        let mut escaped = false;
-        for ch in token.chars() {
-            if quoted {
-                if escaped {
-                    escaped = false;
-                } else if ch == '\\' {
-                    escaped = true;
-                } else if ch == '"' {
-                    quoted = false;
-                }
-            } else if ch == '"' {
-                quoted = true;
-            } else if ch == '(' {
-                delta += 1;
-            } else if ch == ')' {
-                delta -= 1;
-            }
-        }
-        delta
+    let is_ident = |token: &str| {
+        !token.is_empty()
+            && token
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && token.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     };
     let exact_form = |word: &str| -> Option<&'static str> {
         EFFECT_FORMS
@@ -391,15 +515,38 @@ pub(crate) fn missing_effect(words: &[&str]) -> String {
         return format!("{base}; run `caveat-lang lookup effects`");
     }
 
-    // Inside `when CONDITION EFFECT`, index 1 always starts CONDITION, so an
-    // effect can only start at index >= 2 and outside parentheses/expressions.
+    // Inside `when CONDITION EFFECT`, index 1 always starts CONDITION, so the
+    // effect begins at the first top-level, unquoted identifier at index >= 2
+    // that is not part of a guard expression. Stop at that first verb-position
+    // token so arguments after a bad verb are never mistaken for verbs.
     let mut depth = 0isize;
-    let mut first_exact: Option<(usize, &'static str)> = None;
-    let mut first_near: Option<&'static str> = None;
+    let mut in_quotes = false;
     for (index, &word) in words.iter().enumerate() {
-        let at_top = depth == 0;
-        depth = (depth + paren_delta(word)).max(0);
-        if index < 2 || !at_top {
+        let started_quoted = in_quotes;
+        let at_top = depth == 0 && !started_quoted;
+        let mut had_quote = false;
+        let mut escaped = false;
+        for ch in word.chars() {
+            if in_quotes {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    in_quotes = false;
+                    had_quote = true;
+                }
+            } else if ch == '"' {
+                in_quotes = true;
+                had_quote = true;
+            } else if ch == '(' {
+                depth += 1;
+            } else if ch == ')' {
+                depth = (depth - 1).max(0);
+            }
+        }
+        if index < 2 || !at_top || had_quote || !is_ident(word) || is_expr_op(word) || word == "not"
+        {
             continue;
         }
         let prev = words.get(index - 1).copied();
@@ -409,27 +556,18 @@ pub(crate) fn missing_effect(words: &[&str]) -> String {
         {
             continue;
         }
-        if first_exact.is_none() {
-            if let Some(form) = exact_form(word) {
-                first_exact = Some((index, form));
-            }
+        if let Some(form) = exact_form(word) {
+            return format!(
+                "invalid reactive effect: {}; its form is {form}",
+                words[index..].join(" ")
+            );
         }
-        if first_near.is_none() {
-            if let Some(verb) = near_verb(word) {
-                first_near = Some(verb);
-            }
-        }
+        return match near_verb(word) {
+            Some(verb) => format!("{base}; did you mean {verb}?"),
+            None => format!("{base}; run `caveat-lang lookup effects`"),
+        };
     }
-    if let Some((index, form)) = first_exact {
-        return format!(
-            "invalid reactive effect: {}; its form is {form}",
-            words[index..].join(" ")
-        );
-    }
-    match first_near {
-        Some(verb) => format!("{base}; did you mean {verb}?"),
-        None => format!("{base}; run `caveat-lang lookup effects`"),
-    }
+    format!("{base}; run `caveat-lang lookup effects`")
 }
 
 fn ident(text: &str) -> Option<&str> {

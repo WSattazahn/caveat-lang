@@ -217,8 +217,9 @@ npx --no-install caveat-lang lookup decision_in_force
 
 From 2.2.0, `npx --no-install caveat-lang verify PROGRAM.cav` runs
 `check --unused --names` and a program's sibling scenarios in a single runtime
-load (pass `--strict` to fail on any unsuppressed check warning, or `--json`
-for machine output).
+load, flagging any listed program with zero scenarios executed against it (pass
+`--strict` to also fail on any unsuppressed check warning or missing scenarios
+file, or `--json` for machine output).
 
 ## See one wrong fact reach several decisions
 

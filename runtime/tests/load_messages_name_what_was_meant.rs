@@ -175,6 +175,46 @@ fn malformed_declarations_and_effects_show_their_written_form() {
         "{guard_bare_var}"
     );
 
+    // Arguments after a misspelled or unknown verb must never steal the suggestion.
+    let arg_hold_after_reopn = refusal(
+        "claim c;\ndecisions hold limit 4;\nstate x = 1;\nevent go;\non go when x > 0 reopn hold;\n",
+    );
+    assert!(
+        arg_hold_after_reopn.contains("did you mean reopen?"),
+        "{arg_hold_after_reopn}"
+    );
+    assert!(
+        !arg_hold_after_reopn.contains("invalid reactive effect: hold"),
+        "{arg_hold_after_reopn}"
+    );
+
+    let arg_calls_after_bad_verb = refusal(
+        "claim c;\nstate x = 1;\nstate calls = 0;\nevent go;\non go when x > 0 xyzzy calls;\n",
+    );
+    assert!(
+        !arg_calls_after_bad_verb.contains("did you mean call?"),
+        "{arg_calls_after_bad_verb}"
+    );
+    assert!(
+        arg_calls_after_bad_verb.contains("caveat-lang lookup effects"),
+        "{arg_calls_after_bad_verb}"
+    );
+
+    // `emit` is a recognized effect verb for typos and malformed forms.
+    let emit_typo = refusal("claim c;\nevent go;\non go emt cue1;\n");
+    assert!(emit_typo.contains("did you mean emit?"), "{emit_typo}");
+
+    // Structural keywords must not be suggested as unknown identifier corrections.
+    for (bad, forbidden) in [("sat", "set"), ("evnt", "event"), ("stat", "state")] {
+        let err = refusal(&format!(
+            "claim ok;\nstate val = 0;\nevent go;\non go set val = {bad};\n"
+        ));
+        assert!(
+            !err.contains(&format!("did you mean {forbidden}?")),
+            "{bad} -> {err}"
+        );
+    }
+
     let bad_verb = refusal("claim c;\ndecisions d limit 4;\nevent go;\non go xyzzy d;\n");
     assert!(bad_verb.contains("caveat-lang lookup effects"));
 
@@ -238,5 +278,35 @@ fn unknown_functions_suggest_builtin_aliases_typos_and_lookup() {
     assert!(
         keyword_collision.contains("caveat-lang lookup functions"),
         "{keyword_collision}"
+    );
+
+    // Non-declaration uses of `fn` (such as `evidence fn from "x"` or `fn + foo`)
+    // must never populate declared_functions or suggest keywords as functions.
+    let fn_evidence_from = refusal(
+        "claim c;\nevidence fn from \"x\";\nstate n = 0;\nevent go;\non go set n = frm(1);\n",
+    );
+    assert!(
+        !fn_evidence_from.contains("did you mean from?"),
+        "{fn_evidence_from}"
+    );
+    assert!(
+        fn_evidence_from.contains("caveat-lang lookup functions"),
+        "{fn_evidence_from}"
+    );
+
+    let fn_state_expr = refusal(
+        "claim c;\nstate fn = 0;\nstate foo = 0;\nevent go;\non go set foo = fn + foo;\non go set foo = fop(1);\n",
+    );
+    assert!(
+        !fn_state_expr.contains("did you mean foo?"),
+        "{fn_state_expr}"
+    );
+
+    // Short 2-letter unknown function names must not fuzzy-match `if` or `all`.
+    let short_of = refusal("claim c;\nstate n = 0;\nevent go;\non go set n = of(1);\n");
+    assert!(!short_of.contains("did you mean if?"), "{short_of}");
+    assert!(
+        short_of.contains("caveat-lang lookup functions"),
+        "{short_of}"
     );
 }

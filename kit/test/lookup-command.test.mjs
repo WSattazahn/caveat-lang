@@ -74,13 +74,13 @@ test('lookup finds categories, symbols, aliases and rejection codes concisely', 
   assert.ok(expr.matches.some(m => m.section === 'codes' && m.form === 'evaluation/expression'));
   assert.ok(expr.matches.some(m => m.section === 'expressions'));
 
-  // Every check warning code in spec/caveat-check-0.1.md (including grouped headings)
+  // Every check warning code in the runtime (all 15: C001-C004, C006-C016)
   // is indexed with a real per-code summary and opt-in flag when applicable.
   const allWarnings = JSON.parse(caveat(['lookup', 'warnings', '--json']).stdout);
   const warningCodes = allWarnings.matches.map(m => m.form.split(' ')[0]);
   assert.deepEqual(warningCodes, [
     'C001', 'C002', 'C003', 'C004', 'C006', 'C007', 'C008',
-    'C009', 'C010', 'C011', 'C012', 'C014', 'C015', 'C016',
+    'C009', 'C010', 'C011', 'C012', 'C013', 'C014', 'C015', 'C016',
   ]);
   for (const w of allWarnings.matches) {
     assert.ok(w.summary.length > 20, `${w.form}: summary too short`);
@@ -93,12 +93,29 @@ test('lookup finds categories, symbols, aliases and rejection codes concisely', 
   assert.match(c009.summary, /^\(with --records --save\) C009 restores/);
   const c012 = JSON.parse(caveat(['lookup', 'C012', '--json']).stdout).matches[0];
   assert.match(c012.summary, /^\(with --names\) .*commit NAME/);
+  const c013 = JSON.parse(caveat(['lookup', 'C013', '--json']).stdout).matches[0];
+  assert.equal(c013.form, 'C013 unset-read-unguarded');
+  assert.match(c013.summary, /unset/);
   const c014 = JSON.parse(caveat(['lookup', 'C014', '--json']).stdout).matches[0];
   assert.equal(c014.form, 'C014 caveat-2-routed-work');
   assert.match(c014.summary, /^\(with --caveat-2\) .*work skips other routes/);
   const c016 = JSON.parse(caveat(['lookup', 'C016', '--json']).stdout).matches[0];
   assert.equal(c016.form, 'C016 caveat-2-min-max');
   assert.match(c016.summary, /^\(with --caveat-2\) .*min.*max/);
+
+  // `lookup all` returns the `for`-aggregation docs, never `call` via substring match.
+  const allLookup = JSON.parse(caveat(['lookup', 'all', '--json']).stdout);
+  assert.ok(allLookup.matches.some(m => m.summary.includes('all(')));
+  assert.ok(!allLookup.matches.some(m => m.form.startsWith('call ')));
+
+  // `lookup effects` covers every valid effect verb, including `unset`, `examine`, and `emit`.
+  const effects = JSON.parse(caveat(['lookup', 'effects', '--json']).stdout);
+  const effectText = effects.matches.map(m => m.form).join('\n');
+  for (const verb of ['set', 'unset', 'sample', 'reveal', 'commit', 'reopen', 'hold', 'release', 'resolve', 'withdraw', 'reinstate', 'qualify', 'unqualify', 'renew', 'reject', 'examine', 'emit', 'call']) {
+    assert.match(effectText, new RegExp(`\\b${verb}\\b`), `missing effect ${verb}`);
+  }
+  const examined = JSON.parse(caveat(['lookup', 'examined', '--json']).stdout);
+  assert.ok(examined.matches.some(m => m.form.startsWith('examine ')));
 
   const agent = JSON.parse(caveat(['lookup', 'agent', '--json']).stdout);
   assert.ok(agent.matches.some(m => m.section === 'declarations' && m.form.startsWith('agent NAME')));

@@ -1,7 +1,7 @@
 // caveat-lang verify: single-load check (--unused --names) + scenario run.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -197,6 +197,52 @@ test('verify checks --names by default, forwards --withdrawals and --caveat-2, a
     assert.equal(bundleErrParsed.ok, false);
     assert.equal(bundleErrParsed.programs[0].bundle, true);
     assert.equal(bundleErrParsed.programs[0].loads, false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('verify flags missing scenario coverage when scenarios test another copy or none exist under --strict', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'caveat-verify-coverage-'));
+  try {
+    const init = caveat(['init', dir]);
+    assert.equal(init.status, 0, init.stderr);
+
+    // Copy working umbrella.cav to umbrella_old.cav, point umbrella.scenarios.json at the old copy,
+    // and break umbrella.cav so it would fail if actually tested.
+    const original = await readFile(path.join(dir, 'umbrella.cav'), 'utf8');
+    await copyFile(path.join(dir, 'umbrella.cav'), path.join(dir, 'umbrella_old.cav'));
+    await writeFile(path.join(dir, 'umbrella.cav'), original.replace('>= 50', '>= 99'));
+    const scenPath = path.join(dir, 'umbrella.scenarios.json');
+    const scen = JSON.parse(await readFile(scenPath, 'utf8'));
+    scen.source = 'umbrella_old.cav';
+    await writeFile(scenPath, JSON.stringify(scen, null, 2));
+
+    // Both plain verify and verify --strict must flag umbrella.cav as uncovered and exit 1.
+    for (const extra of [[], ['--strict']]) {
+      const text = caveat(['verify', ...extra, 'umbrella.cav'], { cwd: dir });
+      assert.equal(text.status, 1, `${extra.join(' ')}: ${text.stdout}${text.stderr}`);
+      assert.match(text.stderr, /missing scenario coverage: umbrella\.cav had 0 scenarios run against it/);
+
+      const json = caveat(['verify', ...extra, '--json', 'umbrella.cav'], { cwd: dir });
+      assert.equal(json.status, 1, `${extra.join(' ')} --json: ${json.stdout}${json.stderr}`);
+      const parsed = JSON.parse(json.stdout);
+      assert.equal(parsed.ok, false);
+      assert.deepEqual(parsed.uncovered, ['umbrella.cav']);
+      assert.equal(parsed.programs.find(p => p.program === 'umbrella.cav')?.scenarios, 0);
+      assert.equal(parsed.programs.find(p => p.program === 'umbrella_old.cav')?.scenarios, 2);
+    }
+
+    // Standalone clean .cav with no sibling scenarios: plain verify passes, --strict fails on missing coverage.
+    const clean = path.join(dir, 'standalone.cav');
+    await writeFile(clean, 'claim ok;\nevidence e from "e";\nevent go;\non go reveal e supports ok;\n');
+    const standaloneSoft = caveat(['verify', clean]);
+    assert.equal(standaloneSoft.status, 0, standaloneSoft.stdout + standaloneSoft.stderr);
+    const standaloneStrict = caveat(['verify', '--strict', '--json', clean]);
+    assert.equal(standaloneStrict.status, 1, standaloneStrict.stdout + standaloneStrict.stderr);
+    const standaloneParsed = JSON.parse(standaloneStrict.stdout);
+    assert.equal(standaloneParsed.ok, false);
+    assert.deepEqual(standaloneParsed.uncovered, [clean]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

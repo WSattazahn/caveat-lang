@@ -266,9 +266,12 @@ such as functions or codes, or any symbol/term such as commit or history_count.
 
 verify runs check (--unused --names) and scenario tests in one runtime load.
 Pass .cav files (auto-running a sibling NAME.scenarios.json when present) and/or
-.scenarios.json files. With --strict, any unsuppressed check warning fails.
-  Exit status: 0 clean and all scenarios passed, 1 a scenario failed (or a
-  warning under --strict), 2 load failure or invalid file.
+.scenarios.json files. Fails if any listed program has no scenario coverage when
+scenarios run, or under --strict when there is any unsuppressed check warning or
+uncovered program.
+  Exit status: 0 clean and all scenarios passed, 1 a scenario failed, a program
+  lacked scenario coverage, or a warning failed under --strict, 2 load failure
+  or invalid file.
 
   --runtime <dir>  directory holding caveat_runtime.js and caveat_runtime_bg.wasm
   --defaults <1|2> (test, verify, explain, dependents, review, find, undo-list,
@@ -1854,6 +1857,19 @@ function splitMarkdownRow(line) {
   return cells;
 }
 
+function extractFunctionCallKeys(text) {
+  const keys = new Set();
+  for (const match of text.matchAll(/`([^`]+)`/g)) {
+    for (const fn of match[1].matchAll(/\b([a-z][a-z0-9_]*)\s*\(/gi)) keys.add(fn[1].toLowerCase());
+  }
+  return [...keys];
+}
+
+function hasWord(text, term) {
+  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[^a-z0-9_])${escaped}(?:$|[^a-z0-9_])`).test(text);
+}
+
 function extractBacktickKeys(text) {
   const keys = new Set();
   for (const match of text.matchAll(/`([^`]+)`/g)) {
@@ -1977,11 +1993,15 @@ function parseReferenceEntries(markdown) {
     const keys = section === 'expressions'
       ? [...new Set([left.toLowerCase(), ...extractBacktickKeys(cells[1])])]
       : extractBacktickKeys(cells[0]);
+    const bodyKeys = section === 'expressions'
+      ? []
+      : extractFunctionCallKeys(cells[1]).filter(k => !keys.includes(k));
     entries.push({
       section,
       form: left.replace(/^`|`$/g, ''),
       summary: right,
       keys,
+      bodyKeys,
     });
   }
   flushMistake();
@@ -2059,8 +2079,34 @@ function parseCheckWarnings(markdown) {
         form: `${code} ${name}`,
         summary,
         keys: [code.toLowerCase(), name.toLowerCase(), `${code.toLowerCase()} ${name.toLowerCase()}`],
+        bodyKeys: [],
       });
     }
+  }
+  return entries;
+}
+
+function parseProfileCheckWarnings(markdown) {
+  const entries = [];
+  const lines = markdown.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const match = /^(C\d{3}) `([a-z0-9-]+)`\s*(?:\(([^)]+)\))?:\s*(.+)$/.exec(lines[i].trim());
+    if (!match) continue;
+    const [, code, name, qualifier, first] = match;
+    const parts = [first.trim()];
+    for (let j = i + 1; j < lines.length; j++) {
+      const trimmed = lines[j].trim();
+      if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('```')) break;
+      parts.push(trimmed);
+    }
+    const prefix = qualifier ? `(${qualifier}) ` : '';
+    entries.push({
+      section: 'warnings',
+      form: `${code} ${name}`,
+      summary: `${prefix}${stripMarkdownLinks(parts.join(' '))}`,
+      keys: [code.toLowerCase(), name.toLowerCase(), `${code.toLowerCase()} ${name.toLowerCase()}`],
+      bodyKeys: [],
+    });
   }
   return entries;
 }
@@ -2073,10 +2119,19 @@ async function lookupReference(options) {
     return 2;
   }
   const entries = parseReferenceEntries(markdown);
+  const warnings = [];
   try {
     const checkSpec = await readFile(guideFile('reference:spec/caveat-check-0.1.md'), 'utf8');
-    entries.push(...parseCheckWarnings(checkSpec));
+    warnings.push(...parseCheckWarnings(checkSpec));
   } catch { /* optional if check spec is absent */ }
+  try {
+    const unsetSpec = await readFile(guideFile('reference:spec/caveat-unset-states-0.1.md'), 'utf8');
+    for (const item of parseProfileCheckWarnings(unsetSpec)) {
+      if (!warnings.some(existing => existing.form === item.form)) warnings.push(item);
+    }
+  } catch { /* optional if unset states spec is absent */ }
+  warnings.sort((a, b) => a.form.localeCompare(b.form));
+  entries.push(...warnings);
   const query = options.files.join(' ').trim();
   if (!query) {
     const counts = Object.fromEntries(LOOKUP_CATEGORIES.map(([name]) => [name, entries.filter(e => e.section === name).length]));
@@ -2127,12 +2182,19 @@ async function lookupReference(options) {
     const exact = single
       ? entries.filter(entry => entry.keys.includes(single))
       : [];
+    const bodyExact = single
+      ? entries.filter(entry => !exact.includes(entry) && (entry.bodyKeys ?? []).includes(single))
+      : [];
     const prefix = single
-      ? entries.filter(entry => !exact.includes(entry) && entry.keys.some(key => key.startsWith(single) && key !== single))
+      ? entries.filter(entry => !exact.includes(entry) && !bodyExact.includes(entry) && entry.keys.some(key => key.startsWith(single) && key !== single))
       : [];
     const inForm = entries.filter(entry => {
       const form = entry.form.toLowerCase();
-      return targetTerms.every(term => form.includes(term));
+      return targetTerms.every(term => hasWord(form, term));
+    });
+    const inAnyWord = entries.filter(entry => {
+      const text = `${entry.form} ${entry.summary}`.toLowerCase();
+      return targetTerms.every(term => hasWord(text, term));
     });
     const inAny = entries.filter(entry => {
       const text = `${entry.form} ${entry.summary}`.toLowerCase();
@@ -2140,8 +2202,12 @@ async function lookupReference(options) {
     });
     if (exact.length) {
       matches = [...exact, ...prefix];
+    } else if (bodyExact.length) {
+      matches = [...bodyExact, ...prefix];
     } else if (prefix.length || inForm.length) {
       matches = [...new Set([...prefix, ...inForm])];
+    } else if (inAnyWord.length) {
+      matches = inAnyWord;
     } else {
       matches = inAny;
     }
@@ -2194,6 +2260,7 @@ async function verifyInputs(options) {
         strict: options.strict,
         error: message,
         programs: [],
+        uncovered: [],
         scenarios: { files: [], passed: 0, failed: 0 },
       }, null, 2));
     } else {
@@ -2316,11 +2383,24 @@ async function verifyInputs(options) {
         strict: options.strict,
         runtime: runtime.identity,
         programs: programReports,
+        uncovered: [],
         scenarios: { files: [], passed: 0, failed: 0 },
       }, null, 2));
     }
     return 2;
   }
+
+  const scenariosByProgram = new Map();
+  for (const { file, doc } of parsedScenarios) {
+    for (const scenario of doc.scenarios) {
+      const target = path.resolve(path.dirname(file), scenario.source ?? doc.source);
+      scenariosByProgram.set(target, (scenariosByProgram.get(target) ?? 0) + 1);
+    }
+  }
+  for (let i = 0; i < programReports.length; i++) {
+    programReports[i].scenarios = scenariosByProgram.get(programPaths[i].resolved) ?? 0;
+  }
+  const uncovered = programReports.filter(p => p.scenarios === 0).map(p => p.program);
 
   const scenarioReports = [];
   for (const { file, doc } of parsedScenarios) {
@@ -2348,7 +2428,8 @@ async function verifyInputs(options) {
 
   const summary = report(scenarioReports, runtime.identity);
   const strictFailed = options.strict && totalWarnings > 0;
-  const ok = summary.failed === 0 && !strictFailed;
+  const coverageFailed = uncovered.length > 0 && (parsedScenarios.length > 0 || options.strict);
+  const ok = summary.failed === 0 && !strictFailed && !coverageFailed;
   if (options.json) {
     console.log(JSON.stringify({
       schema: 'caveat-verify/0.1',
@@ -2356,6 +2437,7 @@ async function verifyInputs(options) {
       strict: options.strict,
       runtime: runtime.identity,
       programs: programReports,
+      uncovered,
       scenarios: { files: summary.files, passed: summary.passed, failed: summary.failed },
     }, null, 2));
   } else {
@@ -2364,6 +2446,11 @@ async function verifyInputs(options) {
     }
     if (strictFailed) {
       console.error(`strict check failed: ${totalWarnings} warning${totalWarnings === 1 ? '' : 's'}.`);
+    }
+    if (coverageFailed) {
+      const tested = programReports.filter(p => p.scenarios > 0).map(p => p.program);
+      const testedNote = tested.length ? ` (scenarios ran only against ${tested.join(', ')})` : '';
+      console.error(`missing scenario coverage: ${uncovered.join(', ')} had 0 scenarios run against it${testedNote}.`);
     }
   }
   return ok ? 0 : 1;

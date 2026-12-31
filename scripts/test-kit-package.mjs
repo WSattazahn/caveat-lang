@@ -288,14 +288,17 @@ const lookupIndex = installedCommand(consumer, 'caveat-lang', ['lookup', '--json
 assert.equal(lookupIndex.status, 0, lookupIndex.stdout + lookupIndex.stderr);
 const lookupIndexData = JSON.parse(lookupIndex.stdout);
 assert.equal(lookupIndexData.schema, 'caveat-lookup/0.1');
-assert.equal(lookupIndexData.categories.find(c => c.name === 'warnings')?.count, 14);
+assert.equal(lookupIndexData.categories.find(c => c.name === 'warnings')?.count, 15);
 const lookupCommit = installedCommand(consumer, 'caveat-lang', ['lookup', 'commit', '--json']);
 assert.equal(lookupCommit.status, 0, lookupCommit.stdout + lookupCommit.stderr);
 assert.ok(JSON.parse(lookupCommit.stdout).matches.some(m => m.section === 'effects' && m.form.startsWith('commit SERIES')));
+const lookupC013 = installedCommand(consumer, 'caveat-lang', ['lookup', 'C013', '--json']);
+assert.equal(lookupC013.status, 0, lookupC013.stdout + lookupC013.stderr);
+assert.equal(JSON.parse(lookupC013.stdout).matches[0]?.form, 'C013 unset-read-unguarded');
 const lookupC014 = installedCommand(consumer, 'caveat-lang', ['lookup', 'C014', '--json']);
 assert.equal(lookupC014.status, 0, lookupC014.stdout + lookupC014.stderr);
 assert.equal(JSON.parse(lookupC014.stdout).matches[0]?.form, 'C014 caveat-2-routed-work');
-report.checks.lookup = { categories: lookupIndexData.categories.length, warnings: 14 };
+report.checks.lookup = { categories: lookupIndexData.categories.length, warnings: 15 };
 
 report.checks.cliCollision = await checkCliCollision({
   tarball, directory: path.join(run, 'cli-collision'), manifest, ...aliasOutputs.caveat,
