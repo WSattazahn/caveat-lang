@@ -1,0 +1,11 @@
+{
+  "name": "caveat-ripple",
+  "displayName": "Caveat ripple",
+  "version": "0.1.0",
+  "description": "Links each change Claude makes to what it took content from (files, command output, web pages, helper agents, earlier sessions), as a Caveat record kept on this machine. When something relied on turns out wrong, one command lists every line, commit and message that carries it, and Claude Code asks before a commit, push or message that would send it out again.",
+  "author": { "name": "Walt Sattazahn" },
+  "homepage": "https://github.com/WSattazahn/caveat-lang/tree/main/plugins/caveat-ripple",
+  "repository": "https://github.com/WSattazahn/caveat-lang",
+  "license": "MIT",
+  "keywords": ["caveat", "provenance", "lineage", "hooks", "review", "agents"]
+}

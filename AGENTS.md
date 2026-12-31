@@ -56,6 +56,17 @@ practice around the language, and [the caveatist skill](caveatism/skills/caveati
 carries it as a loadable skill. This is a practice an agent may adopt; it is not a requirement for using the language and changes nothing the runtime does.
 Install it with `npx skills add WSattazahn/caveat-lang`, or `claude plugin marketplace add WSattazahn/caveat-lang` then `claude plugin install caveat@caveat-lang`. It is listed as `caveat` in Anthropic's plugin directory; the same plugin folder carries a manifest for OpenAI's plugin directory (ChatGPT and Codex), where `1.1.1` is published.
 
+## Find what a wrong source reached (optional Claude Code plugin)
+
+[`caveat-ripple`](plugins/caveat-ripple/README.md) is a Claude Code plugin
+whose hooks link each change you make to the outputs it took content from,
+as a Caveat record on the user's machine. When a page, file or command
+output you relied on turns out wrong, its `whatif` command lists every line,
+commit and message that carries it, and Claude Code asks before a commit,
+push or message would send it out again. You write nothing for it. Installing
+it is the user's choice: `claude plugin marketplace add WSattazahn/caveat-lang`
+then `claude plugin install caveat-ripple@caveat-lang`.
+
 ## Report a capability missing from a real integration
 
 If a real integration needs a capability Caveat cannot currently express or

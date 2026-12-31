@@ -335,7 +335,7 @@ All releases from 1.0.0 honor the [compatibility commitment](docs/COMPATIBILITY.
 - `spec/` — versioned language, runtime, save, view, CLI, and kit specifications
 - `docs/` — guides (`AI_AUTHORING.md`, `WHY_CAVEAT.md`, `LIMITS.md`, `COMPATIBILITY.md`, `VERIFICATION.md`, tutorials, release records)
 - `hosted-mcp/` — Cloudflare Worker hosting the published `caveat-lang` MCP server over Streamable HTTP
-- `plugins/` & `skills/` — Anthropic (Claude Code/Cowork/apps) and OpenAI (ChatGPT/Codex) Caveatist plugin & skill packaging
+- `plugins/` & `skills/` — Anthropic (Claude Code/Cowork/apps) and OpenAI (ChatGPT/Codex) Caveatist plugin & skill packaging, and [`caveat-ripple`](plugins/caveat-ripple/README.md), an optional Claude Code plugin that links each change an agent makes to what it took content from
 - `python/` — native PyO3 Python bindings (`caveat_lang`) matching the npm kit byte-for-byte
 - `actions/pr-ledger/` — GitHub Action tracking what merged PRs rested on in Caveat
 - `editors/vscode/` — VS Code TextMate syntax-highlighting extension for `.cav` files
