@@ -74,11 +74,31 @@ test('lookup finds categories, symbols, aliases and rejection codes concisely', 
   assert.ok(expr.matches.some(m => m.section === 'codes' && m.form === 'evaluation/expression'));
   assert.ok(expr.matches.some(m => m.section === 'expressions'));
 
-  // Check warning codes, agent declaration, and 1.3 outcome codes are indexed.
-  const warn = JSON.parse(caveat(['lookup', 'C002', '--json']).stdout);
-  assert.equal(warn.matches.length, 1);
-  assert.equal(warn.matches[0].section, 'warnings');
-  assert.equal(warn.matches[0].form, 'C002 no-reopening-path');
+  // Every check warning code in spec/caveat-check-0.1.md (including grouped headings)
+  // is indexed with a real per-code summary and opt-in flag when applicable.
+  const allWarnings = JSON.parse(caveat(['lookup', 'warnings', '--json']).stdout);
+  const warningCodes = allWarnings.matches.map(m => m.form.split(' ')[0]);
+  assert.deepEqual(warningCodes, [
+    'C001', 'C002', 'C003', 'C004', 'C006', 'C007', 'C008',
+    'C009', 'C010', 'C011', 'C012', 'C014', 'C015', 'C016',
+  ]);
+  for (const w of allWarnings.matches) {
+    assert.ok(w.summary.length > 20, `${w.form}: summary too short`);
+    assert.doesNotMatch(w.summary, /^\*\*Status:\*\*/, `${w.form}: status line leaked into summary`);
+    assert.doesNotMatch(w.summary, /^Reported only with/, `${w.form}: opt-in boilerplate replaced summary`);
+  }
+  const c007 = JSON.parse(caveat(['lookup', 'C007', '--json']).stdout).matches[0];
+  assert.match(c007.summary, /^\(with --unused\) .*claim/);
+  const c009 = JSON.parse(caveat(['lookup', 'C009', '--json']).stdout).matches[0];
+  assert.match(c009.summary, /^\(with --records --save\) C009 restores/);
+  const c012 = JSON.parse(caveat(['lookup', 'C012', '--json']).stdout).matches[0];
+  assert.match(c012.summary, /^\(with --names\) .*commit NAME/);
+  const c014 = JSON.parse(caveat(['lookup', 'C014', '--json']).stdout).matches[0];
+  assert.equal(c014.form, 'C014 caveat-2-routed-work');
+  assert.match(c014.summary, /^\(with --caveat-2\) .*work skips other routes/);
+  const c016 = JSON.parse(caveat(['lookup', 'C016', '--json']).stdout).matches[0];
+  assert.equal(c016.form, 'C016 caveat-2-min-max');
+  assert.match(c016.summary, /^\(with --caveat-2\) .*min.*max/);
 
   const agent = JSON.parse(caveat(['lookup', 'agent', '--json']).stdout);
   assert.ok(agent.matches.some(m => m.section === 'declarations' && m.form.startsWith('agent NAME')));

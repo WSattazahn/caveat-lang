@@ -80,6 +80,47 @@ fn malformed_declarations_and_effects_show_their_written_form() {
     let resolve_err = refusal("claim c;\ndecisions d limit 4;\nevent go;\non go resolve d = 1;\n");
     assert!(resolve_err.contains("invalid reactive effect: resolve d = 1; its form is `resolve SERIES = VALUE because EVIDENCE|latest(STREAM) [materialized CAVEAT, ...]`"));
 
+    // Positionally gated verbs (`hold`, `release`, `reinstate`, `resolve`, `unset`)
+    // show their written form rather than suggesting themselves as typos.
+    let hold_err = refusal("claim c;\ndecisions d limit 4;\nevent go;\non go hold d;\n");
+    assert!(
+        hold_err.contains("invalid reactive effect: hold d; its form is `hold SERIES because"),
+        "{hold_err}"
+    );
+    assert!(!hold_err.contains("did you mean hold?"), "{hold_err}");
+
+    let guarded_hold_err = refusal(
+        "claim c;\ndecisions d limit 4;\nstate x = 1;\nevent go;\non go when x > 0 hold d;\n",
+    );
+    assert!(
+        guarded_hold_err
+            .contains("invalid reactive effect: hold d; its form is `hold SERIES because"),
+        "{guarded_hold_err}"
+    );
+
+    let reinstate_err =
+        refusal("claim c;\nevidence e from \"e\";\nevent go;\non go reinstate e;\n");
+    assert!(
+        reinstate_err.contains(
+            "invalid reactive effect: reinstate e; its form is `reinstate EVIDENCE because EVIDENCE`"
+        ),
+        "{reinstate_err}"
+    );
+
+    let release_err = refusal("claim c;\ndecisions d limit 4;\nevent go;\non go release d;\n");
+    assert!(
+        release_err
+            .contains("invalid reactive effect: release d; its form is `release SERIES because"),
+        "{release_err}"
+    );
+
+    let bare_resolve_err = refusal("claim c;\ndecisions d limit 4;\nevent go;\non go resolve d;\n");
+    assert!(
+        bare_resolve_err
+            .contains("invalid reactive effect: resolve d; its form is `resolve SERIES = VALUE"),
+        "{bare_resolve_err}"
+    );
+
     let typo_verb = refusal("claim c;\ndecisions d limit 4;\nevent go;\non go reopn d;\n");
     assert!(typo_verb.contains("did you mean reopen?"));
 
@@ -88,7 +129,8 @@ fn malformed_declarations_and_effects_show_their_written_form() {
     );
     assert!(guarded_typo_verb.contains("did you mean reopen?"));
 
-    // Guard variables near effect verb names must not trigger false verb suggestions.
+    // Guard variables, predicates and parenthesized expressions near effect verb
+    // names must not trigger false verb suggestions.
     let guard_sets = refusal("claim c;\nstate sets = 1;\nevent go;\non go when sets > 0 foo;\n");
     assert!(!guard_sets.contains("did you mean set?"), "{guard_sets}");
     assert!(
@@ -98,6 +140,40 @@ fn malformed_declarations_and_effects_show_their_written_form() {
 
     let guard_calls = refusal("claim c;\nstate calls = 1;\nevent go;\non go when calls > 0;\n");
     assert!(!guard_calls.contains("did you mean call?"), "{guard_calls}");
+
+    let guard_reopened_spaced =
+        refusal("claim c;\ndecisions d limit 4;\nevent go;\non go when reopened (d) xyzzy;\n");
+    assert!(
+        !guard_reopened_spaced.contains("did you mean reopen?"),
+        "{guard_reopened_spaced}"
+    );
+    assert!(
+        guard_reopened_spaced.contains("caveat-lang lookup effects"),
+        "{guard_reopened_spaced}"
+    );
+
+    let guard_compound_pred = refusal(
+        "claim c;\ndecisions d limit 4;\nstate a = 1;\nevent go;\non go when a and resolved (d) reopn d;\n",
+    );
+    assert!(
+        guard_compound_pred.contains("did you mean reopen?"),
+        "{guard_compound_pred}"
+    );
+
+    let guard_parens =
+        refusal("claim c;\nstate calls = 1;\nevent go;\non go when ( calls ) xyzzy;\n");
+    assert!(
+        !guard_parens.contains("did you mean call?"),
+        "{guard_parens}"
+    );
+
+    let guard_bare_var = refusal(
+        "claim c;\ndecisions d limit 4;\nstate calls = 1;\nevent go;\non go when calls reopn d;\n",
+    );
+    assert!(
+        guard_bare_var.contains("did you mean reopen?"),
+        "{guard_bare_var}"
+    );
 
     let bad_verb = refusal("claim c;\ndecisions d limit 4;\nevent go;\non go xyzzy d;\n");
     assert!(bad_verb.contains("caveat-lang lookup effects"));

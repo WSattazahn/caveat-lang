@@ -205,8 +205,9 @@ agent can follow its relative links. Every topic is a document this package
 already ships; `guide` loads no runtime and uses no network. An unknown topic
 exits 2 and suggests the nearest one.
 
-To look up a single declaration, effect, built-in function or refusal code
-offline without printing the whole reference, run `caveat-lang lookup`:
+From 2.2.0, `caveat-lang lookup` searches a single declaration, effect,
+built-in function, refusal code or check warning offline without printing the
+whole reference:
 
 ```sh
 npx --no-install caveat-lang lookup commit
@@ -214,10 +215,10 @@ npx --no-install caveat-lang lookup functions
 npx --no-install caveat-lang lookup decision_in_force
 ```
 
-To run `check --unused --names` and a program's sibling scenarios in a single
-runtime load, run `npx --no-install caveat-lang verify PROGRAM.cav` (pass
-`--strict` to fail on any unsuppressed check warning, or `--json` for machine
-output).
+From 2.2.0, `npx --no-install caveat-lang verify PROGRAM.cav` runs
+`check --unused --names` and a program's sibling scenarios in a single runtime
+load (pass `--strict` to fail on any unsuppressed check warning, or `--json`
+for machine output).
 
 ## See one wrong fact reach several decisions
 

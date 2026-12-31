@@ -9,13 +9,13 @@ reference leave open.
 
 ## The loop
 
-1. Write the program and its scenarios (below). Look up any syntax, built-in
-   function or refusal code offline with
-   `npx --no-install caveat-lang lookup <term>`.
-2. `npx --no-install caveat-lang verify PROGRAM.cav`: in one runtime load,
-   runs `check --unused --names` and executes the sibling
-   `PROGRAM.scenarios.json` scenarios (or run `check --unused --names PROGRAM`
-   and `test SCENARIOS` separately).
+1. Write the program and its scenarios (below). From 2.2.0, look up any
+   syntax, built-in function, refusal code or warning offline with
+   `npx --no-install caveat-lang lookup <term>` (or search `REFERENCE.md`).
+2. `npx --no-install caveat-lang verify PROGRAM.cav` (from 2.2.0): in one
+   runtime load, runs `check --unused --names` and executes the sibling
+   `PROGRAM.scenarios.json` scenarios. On 2.1.0 and earlier, run
+   `check --unused --names PROGRAM` and `test SCENARIOS` separately.
 3. `npx --no-install caveat-lang explain PROGRAM EVENTS` when a test fails: what
    each decision rests on, and which event observed it.
 

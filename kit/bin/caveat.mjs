@@ -1991,26 +1991,76 @@ function parseReferenceEntries(markdown) {
 function parseCheckWarnings(markdown) {
   const entries = [];
   const lines = markdown.split(/\r?\n/);
+  const headingIndices = [];
   for (let i = 0; i < lines.length; i++) {
-    const heading = /^### (C\d{3}) `([a-z0-9-]+)`\s*$/.exec(lines[i].trim());
-    if (!heading) continue;
-    const [, code, name] = heading;
-    const summaryLines = [];
-    for (let j = i + 1; j < lines.length; j++) {
-      const trimmed = lines[j].trim();
-      if (!trimmed) {
-        if (summaryLines.length) break;
+    if (/^#{2,3}\s+/.test(lines[i])) headingIndices.push(i);
+  }
+  for (let h = 0; h < headingIndices.length; h++) {
+    const start = headingIndices[h];
+    const line = lines[start].trim();
+    if (!line.startsWith('### ')) continue;
+    const codes = [...line.matchAll(/(C\d{3}) `([a-z0-9-]+)`/g)];
+    if (!codes.length) continue;
+    const end = headingIndices[h + 1] ?? lines.length;
+    const sectionLines = lines.slice(start + 1, end);
+
+    // Collect paragraphs and markdown table rows inside this warning section.
+    const paragraphs = [];
+    const tableRows = new Map();
+    let current = [];
+    let inFence = false;
+    const flush = () => {
+      if (current.length) {
+        paragraphs.push(current.join(' ').trim());
+        current = [];
+      }
+    };
+    for (const raw of sectionLines) {
+      const trimmed = raw.trim();
+      if (trimmed.startsWith('```')) {
+        flush();
+        inFence = !inFence;
         continue;
       }
-      if (trimmed.startsWith('#')) break;
-      summaryLines.push(trimmed);
+      if (inFence) continue;
+      if (trimmed.startsWith('|')) {
+        flush();
+        const cells = splitMarkdownRow(trimmed);
+        if (cells.length >= 2 && /^C\d{3}$/.test(cells[0])) {
+          tableRows.set(cells[0], stripMarkdownLinks(cells[1]));
+        }
+        continue;
+      }
+      if (!trimmed) {
+        flush();
+        continue;
+      }
+      current.push(trimmed);
     }
-    entries.push({
-      section: 'warnings',
-      form: `${code} ${name}`,
-      summary: stripMarkdownLinks(summaryLines.join(' ')),
-      keys: [code.toLowerCase(), name.toLowerCase(), `${code.toLowerCase()} ${name.toLowerCase()}`],
-    });
+    flush();
+
+    const optInParagraph = paragraphs.find(p => p.startsWith('Reported only with '));
+    const baseFlag = optInParagraph ? /`(--[a-z0-9-]+)`/.exec(optInParagraph)?.[1] ?? null : null;
+    const fallback = paragraphs.find(p => !p.startsWith('**Status:**') && !p.startsWith('Reported only with ')) ?? '';
+
+    for (const [, code, name] of codes) {
+      let flag = baseFlag;
+      if (optInParagraph && new RegExp(`\\b${code}\\b[^.;]*--save`).test(optInParagraph)) {
+        flag = baseFlag ? `${baseFlag} --save` : '--save';
+      }
+      let summary = tableRows.get(code);
+      if (!summary) {
+        const direct = paragraphs.find(p => p.startsWith(`**${code}** `) || p.startsWith(`${code} `));
+        summary = stripMarkdownLinks((direct ?? fallback).replace(/\*\*(C\d{3})\*\*/g, '$1'));
+      }
+      if (flag) summary = `(with ${flag}) ${summary}`;
+      entries.push({
+        section: 'warnings',
+        form: `${code} ${name}`,
+        summary,
+        keys: [code.toLowerCase(), name.toLowerCase(), `${code.toLowerCase()} ${name.toLowerCase()}`],
+      });
+    }
   }
   return entries;
 }
@@ -2156,15 +2206,15 @@ async function verifyInputs(options) {
   const programSeen = new Set();
   const scenarioPaths = [];
   const scenarioSeen = new Set();
-  const displayPath = file => {
-    const rel = path.relative(process.cwd(), path.resolve(file));
-    return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : file;
+  const displayPath = (resolved, fallback) => {
+    const rel = path.relative(process.cwd(), resolved);
+    return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : fallback;
   };
-  const addProgram = (file, normalize = false) => {
+  const addProgram = (file, normalize = false, fallback = file) => {
     const resolved = path.resolve(file);
     if (programSeen.has(resolved)) return;
     programSeen.add(resolved);
-    programPaths.push({ file: normalize ? displayPath(resolved) : file, resolved });
+    programPaths.push({ file: normalize ? displayPath(resolved, fallback) : file, resolved });
   };
   const addScenario = file => {
     const resolved = path.resolve(file);
@@ -2192,7 +2242,11 @@ async function verifyInputs(options) {
       const doc = parseScenarioFile(await readFile(entry.file, 'utf8'));
       parsedScenarios.push({ ...entry, doc });
       const referenced = new Set([doc.source, ...doc.scenarios.map(scenario => scenario.source).filter(Boolean)]);
-      for (const rel of referenced) addProgram(path.resolve(path.dirname(entry.file), rel), true);
+      for (const rel of referenced) {
+        const resolved = path.resolve(path.dirname(entry.file), rel);
+        const fallback = path.isAbsolute(entry.file) ? resolved : path.join(path.dirname(entry.file), rel);
+        addProgram(resolved, true, fallback);
+      }
     } catch (error) {
       invalidMessages.push(`INVALID ${entry.file}: ${error.message}`);
     }

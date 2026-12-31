@@ -15,12 +15,13 @@ with the installed package:
 - `node_modules/caveat-lang/docs/AUTHORING_CARD.md` is one whole program, its
   tests and the mistakes that cost the most. Read it once, first (about 3,500
   tokens), or run `npx --no-install caveat-lang guide card`.
-- `npx --no-install caveat-lang lookup <term>` searches declarations, effects,
-  built-in functions, refusal codes and common mistakes offline without loading
-  the runtime (for example `caveat-lang lookup commit`, `caveat-lang lookup
-  functions`, or `caveat-lang lookup decision_in_force`). Prefer it over
-  reading `node_modules/caveat-lang/docs/REFERENCE.md` whole (about 7,000
-  tokens).
+- From 2.2.0, `npx --no-install caveat-lang lookup <term>` searches
+  declarations, effects, built-in functions, refusal codes, check warnings and
+  common mistakes offline without loading the runtime (for example
+  `caveat-lang lookup commit`, `caveat-lang lookup functions`, or
+  `caveat-lang lookup decision_in_force`). Prefer it over reading
+  `node_modules/caveat-lang/docs/REFERENCE.md` whole (about 7,000 tokens); on
+  2.1.0, search `docs/REFERENCE.md` directly or run `caveat-lang guide language`.
 
 Leave the specifications and the long authoring guide alone unless those two
 pages leave a question open, and then search them for the one section you
@@ -40,16 +41,18 @@ may install a command of that name.
 ## The loop
 
 1. Copy the card's program and change it, rather than writing syntax from
-   memory. Look up any syntax, built-in function or refusal code with
-   `npx --no-install caveat-lang lookup <term>`. Write the scenario file
-   (`NAME.scenarios.json`) at the same time, with one scenario for each thing
-   the task says must happen, and one for each thing it says must be refused.
-2. `npx --no-install caveat-lang verify PROGRAM.cav` (or
-   `PROGRAM.scenarios.json`). In one runtime load it runs
+   memory. Look up any syntax, built-in function, refusal code or check warning
+   with `npx --no-install caveat-lang lookup <term>` (from 2.2.0; on 2.1.0
+   search `node_modules/caveat-lang/docs/REFERENCE.md`). Write the scenario
+   file (`NAME.scenarios.json`) at the same time, with one scenario for each
+   thing the task says must happen, and one for each thing it says must be
+   refused.
+2. From 2.2.0, run `npx --no-install caveat-lang verify PROGRAM.cav` (or
+   `PROGRAM.scenarios.json`): in one runtime load it runs
    `check --unused --names` (loads, unused declarations, misspelled series
-   names) and runs the sibling `PROGRAM.scenarios.json` scenarios. You can
-   also run `check --unused --names PROGRAM.cav` and
-   `test NAME.scenarios.json` separately.
+   names) and runs the sibling `PROGRAM.scenarios.json` scenarios. On 2.1.0
+   and earlier, run `npx --no-install caveat-lang check --unused --names
+   PROGRAM.cav` and `npx --no-install caveat-lang test NAME.scenarios.json`.
 3. When something fails, read the load error's form/suggestion or find the
    message in [references/messages.md](references/messages.md). For a decision
    that came out wrong, run

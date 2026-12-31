@@ -2,8 +2,9 @@
 
 The `caveat-author` skill packaged for Claude Code: write, check and fix `.cav`
 programs, scenario tests (`*.scenarios.json`) and event records using
-`caveat-lang guide`, `caveat-lang lookup`, `caveat-lang verify` and
-`caveat-lang explain`.
+`caveat-lang guide`, `caveat-lang check`, `caveat-lang test`,
+`caveat-lang explain` and (from 2.2.0) `caveat-lang lookup` and
+`caveat-lang verify`.
 
 It is optional and separate from [`caveat`](../caveat/README.md) (the Caveatist
 practice) and [`caveat-ripple`](../caveat-ripple/README.md) (the change-tracking

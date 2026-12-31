@@ -124,7 +124,7 @@ fn declared_functions(source: &str) -> Vec<&str> {
     let words = identifiers(source);
     let mut names = Vec::new();
     for pair in words.windows(2) {
-        if pair[0].0 == "fn" {
+        if pair[0].0 == "fn" && pair[1].1 == pair[0].1 {
             names.push(pair[1].0);
         }
     }
@@ -254,6 +254,7 @@ const FORMS: &[(&str, &str)] = &[
 /// or `proc` does not parse.
 const EFFECT_FORMS: &[(&str, &str)] = &[
     ("set", "`set STATE = EXPRESSION [because CITATION, ...]`"),
+    ("unset", "`unset STATE`"),
     ("sample", "`sample STREAM = EXPRESSION [supports|opposes CLAIM] [noting ID] [with CAVEAT, ... [when CONDITION]]`"),
     ("reveal", "`reveal EVIDENCE [supports|opposes CLAIM]`"),
     ("commit", "`commit SERIES because enough|budget|deadline [using EXPR | citing EXPR, ...] [permitted by GRANT [for EXPR]] [retaining CAVEAT [because [once] E], ...]`"),
@@ -318,16 +319,47 @@ pub(crate) fn invalid_effect(effect: &str) -> String {
 }
 
 /// The message for a rule (`on EVENT ...`) or procedure step whose words name
-/// no recognized effect verb. Suggests the nearest effect verb if one looks
-/// misspelled at an effect-verb position (ignoring variables in `when` guards),
-/// or points to `caveat-lang lookup effects`.
+/// no recognized effect verb. Shows the written form if a positionally gated
+/// verb (such as `hold`, `release`, `reinstate`, `resolve` or `unset`) appears
+/// in effect position, suggests the nearest effect verb if one looks misspelled
+/// outside `when` guard expressions/parentheses, or points to
+/// `caveat-lang lookup effects`.
 pub(crate) fn missing_effect(words: &[&str]) -> String {
-    let base = "rule requires an effect (set, sample, reveal, commit, reopen, withdraw, reinstate, qualify, unqualify, hold, release, resolve, renew, call or reject)";
+    let base = "rule requires an effect (set, unset, sample, reveal, commit, reopen, withdraw, reinstate, qualify, unqualify, hold, release, resolve, renew, call or reject)";
     let is_expr_op = |token: &str| {
         matches!(
             token,
             "==" | "!=" | "<" | "<=" | ">" | ">=" | "+" | "-" | "*" | "/" | "and" | "or" | ","
         )
+    };
+    let paren_delta = |token: &str| -> isize {
+        let mut delta = 0isize;
+        let mut quoted = false;
+        let mut escaped = false;
+        for ch in token.chars() {
+            if quoted {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    quoted = false;
+                }
+            } else if ch == '"' {
+                quoted = true;
+            } else if ch == '(' {
+                delta += 1;
+            } else if ch == ')' {
+                delta -= 1;
+            }
+        }
+        delta
+    };
+    let exact_form = |word: &str| -> Option<&'static str> {
+        EFFECT_FORMS
+            .iter()
+            .find(|(verb, _)| *verb == word)
+            .map(|(_, form)| *form)
     };
     let near_verb = |word: &str| -> Option<&'static str> {
         if word.len() < 3 || !word.chars().all(|c| c.is_ascii_alphabetic() || c == '_') {
@@ -337,29 +369,64 @@ pub(crate) fn missing_effect(words: &[&str]) -> String {
         EFFECT_FORMS
             .iter()
             .map(|(verb, _)| *verb)
-            .filter(|verb| edits(word, verb) <= limit)
+            .filter(|verb| {
+                let d = edits(word, verb);
+                d > 0 && d <= limit
+            })
             .min_by_key(|verb| edits(word, verb))
     };
-    let near = if words.first() != Some(&"when") {
-        words.first().and_then(|word| near_verb(word))
-    } else {
-        // Inside `when CONDITION EFFECT`, skip words immediately adjacent to
-        // expression operators (such as `when calls > 0` or `when sets == 1`)
-        // so guard variables are not mistaken for misspelled effect verbs.
-        (1..words.len()).find_map(|index| {
-            let word = words[index];
-            let prev = words.get(index.wrapping_sub(1)).copied();
-            let next = words.get(index + 1).copied();
-            if index == 1 && next.is_none_or(is_expr_op) {
-                return None;
+
+    if words.first() != Some(&"when") {
+        if let Some(&first) = words.first() {
+            if let Some(form) = exact_form(first) {
+                return format!(
+                    "invalid reactive effect: {}; its form is {form}",
+                    words.join(" ")
+                );
             }
-            if prev.is_some_and(|p| is_expr_op(p) || p == "not") || next.is_some_and(is_expr_op) {
-                return None;
+            if let Some(verb) = near_verb(first) {
+                return format!("{base}; did you mean {verb}?");
             }
-            near_verb(word)
-        })
-    };
-    match near {
+        }
+        return format!("{base}; run `caveat-lang lookup effects`");
+    }
+
+    // Inside `when CONDITION EFFECT`, index 1 always starts CONDITION, so an
+    // effect can only start at index >= 2 and outside parentheses/expressions.
+    let mut depth = 0isize;
+    let mut first_exact: Option<(usize, &'static str)> = None;
+    let mut first_near: Option<&'static str> = None;
+    for (index, &word) in words.iter().enumerate() {
+        let at_top = depth == 0;
+        depth = (depth + paren_delta(word)).max(0);
+        if index < 2 || !at_top {
+            continue;
+        }
+        let prev = words.get(index - 1).copied();
+        let next = words.get(index + 1).copied();
+        if prev.is_some_and(|p| is_expr_op(p) || p == "not")
+            || next.is_some_and(|n| is_expr_op(n) || n.starts_with('('))
+        {
+            continue;
+        }
+        if first_exact.is_none() {
+            if let Some(form) = exact_form(word) {
+                first_exact = Some((index, form));
+            }
+        }
+        if first_near.is_none() {
+            if let Some(verb) = near_verb(word) {
+                first_near = Some(verb);
+            }
+        }
+    }
+    if let Some((index, form)) = first_exact {
+        return format!(
+            "invalid reactive effect: {}; its form is {form}",
+            words[index..].join(" ")
+        );
+    }
+    match first_near {
         Some(verb) => format!("{base}; did you mean {verb}?"),
         None => format!("{base}; run `caveat-lang lookup effects`"),
     }

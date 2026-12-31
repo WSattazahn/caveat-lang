@@ -168,6 +168,9 @@ something, that promise stands.
 - **Guide text.** What `caveat-lang guide` prints, its first page and the
   documents its topics show, is text for people and agents and changes with
   the documents. Its topic names stay, and a minor may add topics.
+- **Lookup text.** What `caveat-lang lookup` prints is read from the package's
+  reference and check documents, so its prose changes with them. Its category
+  names stay, and a minor may add categories or entries.
 - **Starting material.** What `caveat-lang init` writes, and the files under
   the package's `templates/` and `examples/`, are material to copy.
   A release may change them; a project keeps the copy it made.
