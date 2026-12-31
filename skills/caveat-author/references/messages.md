@@ -13,6 +13,9 @@ checked against the current release by `npm run test:author-skill`. The most com
 | `NAME must name a declared caveat …; did you mean …?` | A misspelled name. | Copy the name from its declaration. |
 | ``no event `NAME` is declared in this part, so the block cannot tell whether it names a …`` | An `on` rule names an event that isn't declared, often a typo. | Copy the name from the `event` line. |
 | `unknown commit reason citing` | `commit` needs its reason kind before `using` or `citing`. | `commit D because enough citing …` (or `budget`, `deadline`) |
+| `invalid reactive effect: …; its form is …` | An effect inside `on` or `proc` is missing a keyword (such as `because` or `with`). | Follow the form printed in the error, or run `caveat-lang lookup <effect>`. |
+| `unknown source function NAME …; did you mean …?` | A misspelled or guessed built-in (such as `count` instead of `history_count`). | Use the suggested built-in, or run `caveat-lang lookup functions`. |
+| `state NAME initializer must be numeric; state holds numbers only` | A `state` was initialized with text. | State holds numbers only; use `bind` for text or `id` parameters with `noting`. |
 | `commit citing NAME: NAME is declared evidence, which is not an expression` | `citing` takes expressions, and evidence is not one. | `citing qualified(1, NAME)` |
 | `decisions D reopened by: NAME must name a declared reading stream` | `reopened by` lists reading streams (`readings S from E …`), not evidence. | List the stream, or reopen with a rule: `on EVENT reopen D because NAME;` |
 | `event parameter must be NAME min NUMBER max NUMBER, NAME kind KIND, NAME in NAME..., or NAME id` | Every event parameter needs a type. | `event go x min 0 max 10;` |

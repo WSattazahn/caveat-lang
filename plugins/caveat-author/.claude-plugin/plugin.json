@@ -1,0 +1,11 @@
+{
+  "name": "caveat-author",
+  "displayName": "Caveat Author",
+  "version": "1.0.0",
+  "description": "Write, check and fix Caveat programs (.cav files), scenario tests and event records using caveat-lang lookup, verify and explain. Optional; runs no hooks and makes no network requests.",
+  "author": "Walt Sattazahn",
+  "homepage": "https://github.com/WSattazahn/caveat-lang/tree/main/skills/caveat-author",
+  "repository": "https://github.com/WSattazahn/caveat-lang",
+  "license": "MIT",
+  "keywords": ["caveat", "authoring", "rules", "scenarios", "agents", "skill"]
+}

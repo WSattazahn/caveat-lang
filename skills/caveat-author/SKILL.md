@@ -14,10 +14,13 @@ with the installed package:
 
 - `node_modules/caveat-lang/docs/AUTHORING_CARD.md` is one whole program, its
   tests and the mistakes that cost the most. Read it once, first (about 3,500
+  tokens), or run `npx --no-install caveat-lang guide card`.
+- `npx --no-install caveat-lang lookup <term>` searches declarations, effects,
+  built-in functions, refusal codes and common mistakes offline without loading
+  the runtime (for example `caveat-lang lookup commit`, `caveat-lang lookup
+  functions`, or `caveat-lang lookup decision_in_force`). Prefer it over
+  reading `node_modules/caveat-lang/docs/REFERENCE.md` whole (about 7,000
   tokens).
-- `node_modules/caveat-lang/docs/REFERENCE.md` is the language on one page
-  (about 7,000 tokens). Look things up in it by heading or with `grep`; don't
-  read it whole.
 
 Leave the specifications and the long authoring guide alone unless those two
 pages leave a question open, and then search them for the one section you
@@ -37,21 +40,25 @@ may install a command of that name.
 ## The loop
 
 1. Copy the card's program and change it, rather than writing syntax from
-   memory. Write the scenario file (`NAME.scenarios.json`) at the same time,
-   with one scenario for each thing the task says must happen, and one for
-   each thing it says must be refused.
-2. `npx --no-install caveat-lang check --unused --names PROGRAM.cav`. It says
-   whether the program loads, what is declared but never used, and which
-   `commit` names a series that does not exist.
-3. `npx --no-install caveat-lang test NAME.scenarios.json`.
-4. When something fails, find the message in
-   [references/messages.md](references/messages.md). For a decision that came
-   out wrong, run `npx --no-install caveat-lang explain PROGRAM.cav EVENTS.jsonl`:
-   it says what each decision rests on and which event observed it. Prefer it
-   to `replay`, which prints the whole state after every event.
-5. You are done when `check` prints `no warnings` (or you can say why each
-   warning is fine), every scenario passes, and breaking the program on
-   purpose makes a scenario fail (below).
+   memory. Look up any syntax, built-in function or refusal code with
+   `npx --no-install caveat-lang lookup <term>`. Write the scenario file
+   (`NAME.scenarios.json`) at the same time, with one scenario for each thing
+   the task says must happen, and one for each thing it says must be refused.
+2. `npx --no-install caveat-lang verify PROGRAM.cav` (or
+   `PROGRAM.scenarios.json`). In one runtime load it runs
+   `check --unused --names` (loads, unused declarations, misspelled series
+   names) and runs the sibling `PROGRAM.scenarios.json` scenarios. You can
+   also run `check --unused --names PROGRAM.cav` and
+   `test NAME.scenarios.json` separately.
+3. When something fails, read the load error's form/suggestion or find the
+   message in [references/messages.md](references/messages.md). For a decision
+   that came out wrong, run
+   `npx --no-install caveat-lang explain PROGRAM.cav EVENTS.jsonl`: it says
+   what each decision rests on and which event observed it. Prefer it to
+   `replay`, which prints the whole state after every event.
+4. You are done when `verify` (or `check`) prints `no warnings` (or you can
+   say why each warning is fine), every scenario passes, and breaking the
+   program on purpose makes a scenario fail (below).
 
 An event record is one JSON object per line:
 

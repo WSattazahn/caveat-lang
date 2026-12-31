@@ -3989,7 +3989,9 @@ impl ReactiveSession {
                         _ => Err("state initializers cannot query live graph predicates".into()),
                     })? != ValueType::Number
                     {
-                        return Err(format!("state {name} initializer must be numeric"));
+                        return Err(format!(
+                            "state {name} initializer must be numeric; state holds numbers only (use `bind` for text, or `id` parameters with `noting` for identifiers)"
+                        ));
                     }
                     let value = initial.evaluate_tracked_with_histories(
                         &|name| {
@@ -12719,9 +12721,7 @@ fn parse_guarded_effect(words: &[&str]) -> Result<GuardedEffect, String> {
         .copied()
         .find(|index| parse_effect(&words[*index..]).is_ok())
         .or_else(|| candidates.last().copied())
-        .ok_or(
-            "rule requires set, reveal, examine, commit, reopen, emit, sample, call, or reject effect",
-        )?;
+        .ok_or_else(|| crate::load_diagnostics::missing_effect(words))?;
     let condition = if effect_index == 0 {
         reactive_expr::parse("true")?
     } else if words.first() == Some(&"when") {
@@ -13220,7 +13220,8 @@ fn parse_selector(selector: &str) -> Result<EvidenceSelector, String> {
 /// `resolve TARGET = VALUE because SELECTOR [materialized C, …]`, with the
 /// words after `resolve`. See spec/caveat-outcomes-0.1.md.
 fn parse_resolution(words: &[&str]) -> Result<Effect, String> {
-    let invalid = || format!("invalid reactive effect: resolve {}", words.join(" "));
+    let invalid =
+        || crate::load_diagnostics::invalid_effect(&format!("resolve {}", words.join(" ")));
     let equals = words
         .iter()
         .position(|word| *word == "=")
@@ -13281,7 +13282,7 @@ fn parse_resolution(words: &[&str]) -> Result<Effect, String> {
 }
 
 fn parse_effect(words: &[&str]) -> Result<Effect, String> {
-    let invalid = || format!("invalid reactive effect: {}", words.join(" "));
+    let invalid = || crate::load_diagnostics::invalid_effect(&words.join(" "));
     match words {
         [verb @ ("qualify" | "unqualify"), rest @ ..]
             if ["occurrence", "reading"].iter().any(|selector| {
@@ -13567,7 +13568,11 @@ fn parse_effect(words: &[&str]) -> Result<Effect, String> {
                 "enough" => StopReason::Enough,
                 "budget" => StopReason::BudgetExhausted,
                 "deadline" => StopReason::Deadline,
-                _ => return Err(format!("unknown commit reason {reason}")),
+                _ => {
+                    return Err(format!(
+                        "unknown commit reason {reason}; expected enough, budget or deadline"
+                    ))
+                }
             };
             // `CAVEAT [because EVIDENCE], …`. See
             // spec/caveat-retention-reasons-0.1.md.

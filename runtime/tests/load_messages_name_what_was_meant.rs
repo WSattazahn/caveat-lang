@@ -52,3 +52,74 @@ fn a_misspelled_name_inside_a_for_block_gets_a_suggestion() {
         "mislabeledd must name a declared caveat; did you mean mislabeled?"
     );
 }
+
+#[test]
+fn malformed_declarations_and_effects_show_their_written_form() {
+    assert!(refusal("decisions ship;\n").contains("decisions expects NAME limit CAPACITY"));
+    assert!(refusal("readings tests from ci;\n")
+        .contains("readings expects NAME from EVIDENCE limit CAPACITY"));
+    assert!(refusal("state x;\n").contains("state declaration requires NAME = EXPRESSION"));
+    assert!(refusal("define x;\n").contains("define expects NAME = EXPRESSION"));
+    assert!(refusal("threshold t;\n").contains("threshold expects NAME = NUMBER"));
+    assert!(refusal("clock tick;\n").contains("clock expects EVENT every STEP"));
+    assert!(refusal("state label = \"ok\";\n").contains("state holds numbers only"));
+
+    let commit_err =
+        refusal("claim c;\ndecisions d limit 4;\nevent go;\non go commit d using 1;\n");
+    assert!(commit_err.contains("invalid reactive effect: commit d using 1; its form is `commit SERIES because enough|budget|deadline"));
+
+    let reopen_err = refusal("claim c;\ndecisions d limit 4;\nevent go;\non go reopen d;\n");
+    assert!(reopen_err.contains("invalid reactive effect: reopen d; its form is `reopen SERIES because EVIDENCE|latest(STREAM)|caveated(STATE, CAVEAT)`"));
+
+    let withdraw_err = refusal("claim c;\nevidence e from \"e\";\nevent go;\non go withdraw e;\n");
+    assert!(withdraw_err.contains("invalid reactive effect: withdraw e; its form is `withdraw EVIDENCE|latest(STREAM)|reading(STREAM, N)|every NAME because EVIDENCE`"));
+
+    let qualify_err = refusal("claim c;\nevidence e from \"e\";\ncaveat old consequence material;\nevent go;\non go qualify e old;\n");
+    assert!(qualify_err.contains("invalid reactive effect: qualify e old; its form is `qualify EVIDENCE|latest(STREAM)|reading(STREAM, N)|occurrence(E, N) with CAVEAT [after SECONDS]`"));
+
+    let resolve_err = refusal("claim c;\ndecisions d limit 4;\nevent go;\non go resolve d = 1;\n");
+    assert!(resolve_err.contains("invalid reactive effect: resolve d = 1; its form is `resolve SERIES = VALUE because EVIDENCE|latest(STREAM) [materialized CAVEAT, ...]`"));
+
+    let typo_verb = refusal("claim c;\ndecisions d limit 4;\nevent go;\non go reopn d;\n");
+    assert!(typo_verb.contains("did you mean reopen?"));
+
+    let bad_verb = refusal("claim c;\ndecisions d limit 4;\nevent go;\non go xyzzy d;\n");
+    assert!(bad_verb.contains("caveat-lang lookup effects"));
+
+    let reason_err = refusal("claim c;\nevidence e from \"e\";\ndecisions d limit 4;\nevent go;\non go commit d because citing qualified(1, e);\n");
+    assert!(
+        reason_err.contains("unknown commit reason citing; expected enough, budget or deadline")
+    );
+}
+
+#[test]
+fn unknown_functions_suggest_builtin_aliases_typos_and_lookup() {
+    let alias_err = refusal("claim c;\nevidence e from \"e\";\nreadings r from e limit 4;\nstate n = 0;\nevent go;\non go set n = count(r);\n");
+    assert_eq!(
+        alias_err,
+        "unknown source function count (line 6, column 15); did you mean history_count?"
+    );
+
+    let pred_alias = refusal("claim c;\ndecisions d limit 4;\nstate n = 0;\nevent go;\non go set n = if(is_committed(d), 1, 0);\n");
+    assert_eq!(
+        pred_alias,
+        "unknown source function is_committed (line 5, column 18); did you mean committed?"
+    );
+
+    let typo_builtin = refusal("claim c;\nevidence e from \"e\";\nreadings r from e limit 4;\nstate n = 0;\nevent go;\non go set n = history_cont(r);\n");
+    assert_eq!(
+        typo_builtin,
+        "unknown source function history_cont (line 6, column 15); did you mean history_count?"
+    );
+
+    let unknown_builtin =
+        refusal("claim c;\nstate n = 0;\nevent go;\non go set n = frobnicate(1);\n");
+    assert_eq!(
+        unknown_builtin,
+        "unknown source function frobnicate (line 4, column 15); run `caveat-lang lookup functions` to list built-ins"
+    );
+
+    let bad_arity_builtin = refusal("claim c;\nevidence e from \"e\";\ndecisions d limit 4;\nstate n = 0;\nevent go;\non go set n = grounds_of();\n");
+    assert!(bad_arity_builtin.starts_with("unknown source function grounds_of"));
+    assert!(bad_arity_builtin.contains("grounds_of is a built-in"));
+}
