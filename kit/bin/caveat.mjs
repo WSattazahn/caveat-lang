@@ -17,7 +17,7 @@
 // caveat init [<directory>]
 // caveat guide [<topic>]
 // caveat lookup [--json] [<topic-or-term>...]
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { mkdir, open, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -2214,15 +2214,18 @@ async function lookupReference(options) {
   }
 
   if (!matches.length) {
+    const isWarningCode = /^c\d{3}$/.test(lower);
     const allKeys = [...new Set([
       ...LOOKUP_CATEGORIES.map(([name]) => name),
       ...LOOKUP_CATEGORY_ALIAS.keys(),
       ...entries.flatMap(entry => entry.keys),
     ])];
-    const hint = nearest(lower, allKeys);
+    const hint = isWarningCode ? '' : nearest(lower, allKeys);
     if (options.json) {
       const suggestion = hint ? [hint.replace(/^; did you mean /, '').replace(/\?$/, '')] : [];
       console.log(JSON.stringify({ schema: 'caveat-lookup/0.1', query, matches: [], suggestions: suggestion }, null, 2));
+    } else if (isWarningCode) {
+      console.error(`no check warning ${query.toUpperCase()} exists\nRun caveat-lang lookup warnings to list every check warning code.`);
     } else {
       console.error(`no reference entry matches ${JSON.stringify(query)}${hint}\nRun caveat-lang lookup for categories, or caveat-lang guide language for the full reference.`);
     }
@@ -2273,18 +2276,24 @@ async function verifyInputs(options) {
   const programSeen = new Set();
   const scenarioPaths = [];
   const scenarioSeen = new Set();
+  const canonicalPath = file => {
+    const resolved = path.resolve(file);
+    try { return realpathSync.native(resolved); } catch {
+      return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    }
+  };
   const displayPath = (resolved, fallback) => {
     const rel = path.relative(process.cwd(), resolved);
     return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : fallback;
   };
   const addProgram = (file, normalize = false, fallback = file) => {
-    const resolved = path.resolve(file);
+    const resolved = canonicalPath(file);
     if (programSeen.has(resolved)) return;
     programSeen.add(resolved);
     programPaths.push({ file: normalize ? displayPath(resolved, fallback) : file, resolved });
   };
   const addScenario = file => {
-    const resolved = path.resolve(file);
+    const resolved = canonicalPath(file);
     if (scenarioSeen.has(resolved)) return;
     scenarioSeen.add(resolved);
     scenarioPaths.push({ file, resolved });
@@ -2393,7 +2402,7 @@ async function verifyInputs(options) {
   const scenariosByProgram = new Map();
   for (const { file, doc } of parsedScenarios) {
     for (const scenario of doc.scenarios) {
-      const target = path.resolve(path.dirname(file), scenario.source ?? doc.source);
+      const target = canonicalPath(path.resolve(path.dirname(file), scenario.source ?? doc.source));
       scenariosByProgram.set(target, (scenariosByProgram.get(target) ?? 0) + 1);
     }
   }
@@ -2408,7 +2417,7 @@ async function verifyInputs(options) {
     const checks = {};
     const referenced = new Set([doc.source, ...doc.scenarios.map(scenario => scenario.source).filter(Boolean)]);
     for (const rel of referenced) {
-      const resolved = path.resolve(path.dirname(file), rel);
+      const resolved = canonicalPath(path.resolve(path.dirname(file), rel));
       if (checksByResolved.has(resolved)) checks[rel] = checksByResolved.get(resolved);
     }
     const readSource = async relative => {

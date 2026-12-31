@@ -137,6 +137,17 @@ test('lookup suggests nearby entries on a miss and rejects runtime/unknown optio
   assert.deepEqual(parsed.matches, []);
   assert.deepEqual(parsed.suggestions, ['commit']);
 
+  // Non-existent check warning codes must not suggest unrelated Cxxx codes.
+  for (const missingCode of ['C005', 'C017']) {
+    const missText = caveat(['lookup', missingCode]);
+    assert.equal(missText.status, 2);
+    assert.match(missText.stderr, /lookup warnings/);
+    assert.doesNotMatch(missText.stderr, /did you mean c0/i);
+    const missJson = JSON.parse(caveat(['lookup', missingCode, '--json']).stdout);
+    assert.deepEqual(missJson.matches, []);
+    assert.deepEqual(missJson.suggestions, []);
+  }
+
   for (const args of [['lookup', '--runtime', kit], ['lookup', '--strict']]) {
     const refused = caveat(args);
     assert.equal(refused.status, 2, args.join(' '));

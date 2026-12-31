@@ -204,7 +204,8 @@ fn malformed_declarations_and_effects_show_their_written_form() {
     let emit_typo = refusal("claim c;\nevent go;\non go emt cue1;\n");
     assert!(emit_typo.contains("did you mean emit?"), "{emit_typo}");
 
-    // Structural keywords must not be suggested as unknown identifier corrections.
+    // Structural keywords must not be suggested as unknown identifier corrections,
+    // and typed identifier errors must not suggest symbols of the wrong kind.
     for (bad, forbidden) in [("sat", "set"), ("evnt", "event"), ("stat", "state")] {
         let err = refusal(&format!(
             "claim ok;\nstate val = 0;\nevent go;\non go set val = {bad};\n"
@@ -214,6 +215,44 @@ fn malformed_declarations_and_effects_show_their_written_form() {
             "{bad} -> {err}"
         );
     }
+
+    let claim_for_num =
+        refusal("claim rate;\nstate count = 0;\nevent go;\non go set count = rat;\n");
+    assert!(
+        !claim_for_num.contains("did you mean rate?"),
+        "{claim_for_num}"
+    );
+
+    let ev_for_caveat = refusal(
+        "claim ok;\nevidence flag from \"f\";\ncaveat stale consequence material;\nevent go;\non go reveal flag;\non go qualify flag with flg;\n",
+    );
+    assert!(
+        !ev_for_caveat.contains("did you mean flag?"),
+        "{ev_for_caveat}"
+    );
+
+    let event_for_state =
+        refusal("claim ok;\nstate count = 0;\nevent bump;\non bump set bum = 1;\n");
+    assert!(
+        !event_for_state.contains("did you mean bump?"),
+        "{event_for_state}"
+    );
+
+    // Valid user-declared state names that happen to match non-reserved words
+    // are still suggested when misspelled.
+    let state_named_from =
+        refusal("claim ok;\nstate from = 0;\nevent go;\non go set from = frm;\n");
+    assert!(
+        state_named_from.contains("did you mean from?"),
+        "{state_named_from}"
+    );
+
+    // Two-letter unrecognized statement words must not suggest `fn` or `on`.
+    let short_unparsed = refusal("in x;\n");
+    assert!(
+        !short_unparsed.contains("did you mean fn?"),
+        "{short_unparsed}"
+    );
 
     let bad_verb = refusal("claim c;\ndecisions d limit 4;\nevent go;\non go xyzzy d;\n");
     assert!(bad_verb.contains("caveat-lang lookup effects"));
@@ -300,6 +339,15 @@ fn unknown_functions_suggest_builtin_aliases_typos_and_lookup() {
     assert!(
         !fn_state_expr.contains("did you mean foo?"),
         "{fn_state_expr}"
+    );
+
+    // Multiline `fn NAME\n(x)` declarations are still recognized for function typo hints.
+    let fn_multiline = refusal(
+        "claim c;\nfn calc\n(x) = x + 1;\nstate n = 0;\nevent go;\non go set n = cal(1);\n",
+    );
+    assert!(
+        fn_multiline.contains("did you mean calc?"),
+        "{fn_multiline}"
     );
 
     // Short 2-letter unknown function names must not fuzzy-match `if` or `all`.

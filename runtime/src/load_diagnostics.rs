@@ -132,7 +132,7 @@ fn declared_functions(source: &str) -> Vec<&str> {
             i += 1;
             while i < bytes.len() {
                 if bytes[i] == b'\\' {
-                    i += 2;
+                    i = (i + 2).min(bytes.len());
                 } else if bytes[i] == b'"' {
                     i += 1;
                     break;
@@ -171,7 +171,7 @@ fn declared_functions(source: &str) -> Vec<&str> {
                     }
                     let name = &source[name_start..j];
                     let mut k = j;
-                    while k < bytes.len() && matches!(bytes[k], b' ' | b'\t') {
+                    while k < bytes.len() && bytes[k].is_ascii_whitespace() {
                         k += 1;
                     }
                     if bytes.get(k) == Some(&b'(') {
@@ -213,82 +213,186 @@ fn unknown_function_hint(name: &str, source: &str) -> String {
     "; run `caveat-lang lookup functions` to list built-ins".into()
 }
 
-/// Structural keywords that should not be suggested as declared identifier
-/// corrections by `locate` (e.g. `sat` -> `set`, `evnt` -> `event`).
-const NON_IDENT_KEYWORDS: &[&str] = &[
-    "after",
-    "agent",
-    "and",
-    "as",
-    "at",
-    "because",
-    "bind",
-    "by",
-    "call",
-    "caveat",
-    "citing",
-    "claim",
-    "clock",
-    "commit",
-    "consequence",
-    "decisions",
-    "define",
-    "emit",
-    "entity",
-    "event",
-    "every",
-    "evidence",
-    "examine",
-    "false",
-    "fn",
-    "for",
-    "forecloses",
-    "from",
-    "identifiers",
-    "in",
-    "irreversible",
-    "journal",
-    "kind",
-    "materialized",
-    "not",
-    "noting",
-    "on",
-    "opposes",
-    "or",
-    "permitted",
-    "place",
-    "proc",
-    "qualify",
-    "readings",
-    "reject",
-    "reinstate",
-    "renew",
-    "renewable",
-    "reopen",
-    "reopened",
-    "retaining",
-    "reveal",
-    "routed",
-    "sample",
-    "sends",
-    "set",
-    "state",
-    "supports",
-    "threshold",
-    "true",
-    "unqualify",
-    "using",
-    "when",
-    "with",
-    "withdraw",
-];
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SymbolKind {
+    State,
+    Numeric,
+    Claim,
+    Evidence,
+    Caveat,
+    ReadingStream,
+    Decision,
+    Event,
+    Procedure,
+    Cue,
+    Entity,
+}
 
-fn identifier_candidates<'a>(words: &[(&'a str, usize, usize)]) -> Vec<(&'a str, usize, usize)> {
-    words
-        .iter()
-        .copied()
-        .filter(|(word, _, _)| !NON_IDENT_KEYWORDS.contains(word))
-        .collect()
+/// Declared user symbol names and their declaration kinds extracted from
+/// top-level or `{ ... }`-nested statements (outside comments and strings).
+/// Lets `locate` suggest only names of the matching kind (and valid user
+/// states even if named like a keyword, without suggesting raw keywords).
+fn declared_symbols(source: &str) -> Vec<(&str, SymbolKind)> {
+    fn flush<'a>(tokens: &mut Vec<&'a str>, out: &mut Vec<(&'a str, SymbolKind)>) {
+        if tokens.len() >= 2 {
+            match tokens[0] {
+                "state" => out.push((tokens[1], SymbolKind::State)),
+                "define" | "threshold" => out.push((tokens[1], SymbolKind::Numeric)),
+                "claim" => out.push((tokens[1], SymbolKind::Claim)),
+                "evidence" => out.push((tokens[1], SymbolKind::Evidence)),
+                "caveat" => out.push((tokens[1], SymbolKind::Caveat)),
+                "readings" => out.push((tokens[1], SymbolKind::ReadingStream)),
+                "decisions" => out.push((tokens[1], SymbolKind::Decision)),
+                "proc" => {
+                    out.push((tokens[1], SymbolKind::Procedure));
+                    let mut idx = 2;
+                    while idx < tokens.len() {
+                        let kind = match tokens.get(idx + 1).copied() {
+                            Some("readings") => {
+                                idx += 1;
+                                SymbolKind::ReadingStream
+                            }
+                            Some("decisions") => {
+                                idx += 1;
+                                SymbolKind::Decision
+                            }
+                            Some("evidence") => {
+                                idx += 1;
+                                SymbolKind::Evidence
+                            }
+                            Some("claim") => {
+                                idx += 1;
+                                SymbolKind::Claim
+                            }
+                            Some("caveat") => {
+                                idx += 1;
+                                SymbolKind::Caveat
+                            }
+                            _ => SymbolKind::Numeric,
+                        };
+                        out.push((tokens[idx - usize::from(kind != SymbolKind::Numeric)], kind));
+                        idx += 1;
+                    }
+                }
+                "cue" => out.push((tokens[1], SymbolKind::Cue)),
+                "entity" => out.push((tokens[1], SymbolKind::Entity)),
+                "event" => {
+                    out.push((tokens[1], SymbolKind::Event));
+                    // Event parameters: `NAME min A max B`, `NAME in ...`, `NAME kind KIND`, `NAME id`.
+                    let mut idx = 2;
+                    while idx + 1 < tokens.len() {
+                        if matches!(tokens[idx + 1], "min" | "in" | "kind" | "id") {
+                            out.push((tokens[idx], SymbolKind::Numeric));
+                            idx += 2;
+                        } else {
+                            idx += 1;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        tokens.clear();
+    }
+
+    let mut symbols = Vec::new();
+    let bytes = source.as_bytes();
+    let mut i = 0;
+    let mut stmt_tokens: Vec<&str> = Vec::new();
+
+    while i < bytes.len() {
+        let ch = bytes[i];
+        if ch == b'"' {
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(bytes.len());
+                } else if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+        } else if ch == b'#' || (ch == b'/' && bytes.get(i + 1) == Some(&b'/')) {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+        } else if matches!(ch, b';' | b'{' | b'}') {
+            flush(&mut stmt_tokens, &mut symbols);
+            i += 1;
+        } else if ch.is_ascii_alphabetic() || ch == b'_' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            stmt_tokens.push(&source[start..i]);
+        } else {
+            i += 1;
+        }
+    }
+    flush(&mut stmt_tokens, &mut symbols);
+    symbols
+}
+
+fn suggest_for_message<'a>(message: &str, name: &str, source: &'a str) -> Option<&'a str> {
+    let symbols = declared_symbols(source);
+    let pick = |allowed: &[SymbolKind]| -> Option<&'a str> {
+        let list: Vec<(&'a str, usize, usize)> = symbols
+            .iter()
+            .filter(|(_, kind)| allowed.contains(kind))
+            .map(|&(sym, _)| (sym, 0, 0))
+            .collect();
+        closest(name, &list)
+    };
+    if message.contains("undeclared state ") || message.contains("unknown reactive state ") {
+        return pick(&[SymbolKind::State]);
+    }
+    if message.contains("must name a declared claim") {
+        return pick(&[SymbolKind::Claim]);
+    }
+    if message.contains("must name a declared caveat") || message.contains("unknown caveat ") {
+        return pick(&[SymbolKind::Caveat]);
+    }
+    if message.contains("must name a declared evidence")
+        || message.contains("names unknown evidence ")
+    {
+        return pick(&[SymbolKind::Evidence]);
+    }
+    if message.contains("must name a declared reading stream")
+        || message.contains("names unknown reading ")
+    {
+        return pick(&[SymbolKind::ReadingStream]);
+    }
+    if message.contains("must name a declared reading or decision history")
+        || message.contains("unknown history ")
+    {
+        return pick(&[SymbolKind::ReadingStream, SymbolKind::Decision]);
+    }
+    if message.contains("unknown reactive commitment ")
+        || message.contains("names unknown commitment ")
+    {
+        return pick(&[SymbolKind::Decision]);
+    }
+    if message.contains("unknown procedure ") {
+        return pick(&[SymbolKind::Procedure]);
+    }
+    if message.contains("unknown event ")
+        || message.contains("undeclared event ")
+        || message.contains("names unknown event ")
+    {
+        return pick(&[SymbolKind::Event]);
+    }
+    if message.contains("undeclared cue ") {
+        return pick(&[SymbolKind::Cue]);
+    }
+    if message.contains("unknown numeric identifier ") {
+        return pick(&[SymbolKind::State, SymbolKind::Numeric])
+            .or_else(|| pick(&[SymbolKind::Evidence]));
+    }
+    let all: Vec<(&'a str, usize, usize)> = symbols.iter().map(|&(sym, _)| (sym, 0, 0)).collect();
+    closest(name, &all)
 }
 
 /// The message with ` (line L, column C)` and, when one is close, `; did you
@@ -304,14 +408,13 @@ pub(crate) fn locate(source: &str, message: String) -> String {
     let is_unknown_function = message.starts_with("unknown source function ")
         || message.starts_with("unknown expression function ");
     let words = identifiers(source);
-    let candidates = identifier_candidates(&words);
     let Some(&(_, line, column)) = words.iter().find(|(word, _, _)| *word == name) else {
         if is_unknown_function {
             return format!("{message}{}", unknown_function_hint(name, source));
         }
         // A name made by a `for` block's expansion appears nowhere in the
         // source as written; the name it was near may still be there.
-        return match closest(name, &candidates) {
+        return match suggest_for_message(&message, name, source) {
             Some(close) => format!("{message}; did you mean {close}?"),
             None => message,
         };
@@ -319,7 +422,7 @@ pub(crate) fn locate(source: &str, message: String) -> String {
     let mut located = format!("{message} (line {line}, column {column})");
     if is_unknown_function {
         located.push_str(&unknown_function_hint(name, source));
-    } else if let Some(close) = closest(name, &candidates) {
+    } else if let Some(close) = suggest_for_message(&message, name, source) {
         located.push_str(&format!("; did you mean {close}?"));
     }
     located
@@ -424,7 +527,7 @@ pub(crate) fn unparsed(line: &str) -> String {
     let mut message = format!("cannot parse statement: {line}");
     if let Some((_, form)) = FORMS.iter().find(|(keyword, _)| *keyword == first) {
         message.push_str(&format!("; its form is {form}"));
-    } else if first.len() >= 2 && !KEYWORDS.contains(&first) {
+    } else if first.len() >= 3 && !KEYWORDS.contains(&first) {
         let near = KEYWORDS
             .iter()
             .filter(|keyword| edits(first, keyword) <= if first.len() >= 6 { 2 } else { 1 })

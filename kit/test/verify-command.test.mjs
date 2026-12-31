@@ -243,6 +243,23 @@ test('verify flags missing scenario coverage when scenarios test another copy or
     const standaloneParsed = JSON.parse(standaloneStrict.stdout);
     assert.equal(standaloneParsed.ok, false);
     assert.deepEqual(standaloneParsed.uncovered, [clean]);
+
+    // Case-insensitive filesystem path casing (Windows/macOS) must not trigger false missing coverage.
+    if (process.platform === 'win32' || process.platform === 'darwin') {
+      const caseDir = await mkdtemp(path.join(tmpdir(), 'caveat-verify-case-'));
+      try {
+        assert.equal(caveat(['init', caseDir]).status, 0);
+        const mixed = caveat(['verify', '--strict', '--json', 'Umbrella.cav'], { cwd: caseDir });
+        assert.equal(mixed.status, 0, mixed.stdout + mixed.stderr);
+        const mixedParsed = JSON.parse(mixed.stdout);
+        assert.equal(mixedParsed.ok, true);
+        assert.deepEqual(mixedParsed.uncovered, []);
+        assert.equal(mixedParsed.programs.length, 1);
+        assert.equal(mixedParsed.programs[0].scenarios, 2);
+      } finally {
+        await rm(caseDir, { recursive: true, force: true });
+      }
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
