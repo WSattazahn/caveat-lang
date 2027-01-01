@@ -1,0 +1,62 @@
+{
+  "schema": "caveat-npm-publication-record/0.1",
+  "status": "verified",
+  "verifiedAt": "2027-01-01T06:07:47.9293102Z",
+  "name": "caveat-lang",
+  "version": "2.2.0",
+  "revision": "fb8a6a1d3e31de86a52be8b12f5aeb6c8cb830df",
+  "tag": "v2.2.0",
+  "registry": "https://registry.npmjs.org",
+  "tarball": {
+    "url": "https://registry.npmjs.org/caveat-lang/-/caveat-lang-2.2.0.tgz",
+    "bytes": 2259940,
+    "sha256": "7c07c8ab7d76d90d1321e51977e3fc999f5eb40f6dde111ba0436d267c1942a6",
+    "sha512": "ccbc584ff263e35761b682e8ae892413d238df7fbaedd6b2c9f6cd9d525ecfb979622258e35c3eab85ba1c63a7c3b418cf7885deb4f9f0f87493e0b236022dff",
+    "integrity": "sha512-zLxYT/Jj41dhtoLorokkE9I433+67dayyfbNnVJez7l5YiJY41w+q4W6HGOnw7QYz3iF3rT58Ph0k+CyNgIt/w=="
+  },
+  "channelsAtVerification": {
+    "latest": "2.2.0"
+  },
+  "publication": {
+    "method": "workflow",
+    "workflow": ".github/workflows/publish-npm.yml",
+    "run": "https://github.com/WSattazahn/caveat-lang/actions/runs/53096682470",
+    "runAttempt": 1,
+    "provenance": true,
+    "testedArtifact": {
+      "runtimeRun": "https://github.com/WSattazahn/caveat-lang/actions/runs/53079182771",
+      "runtimeRunEvent": "push",
+      "runtimeRunBranch": "main",
+      "artifact": "kit-package-candidate",
+      "artifactId": 18377531731,
+      "digest": "sha256:46c492180b3a313abb5ada3f2bc85ceb6fbe720ca1e0a9c0dba719d724bc828e",
+      "sha256": "7c07c8ab7d76d90d1321e51977e3fc999f5eb40f6dde111ba0436d267c1942a6",
+      "bytes": 2259940
+    }
+  },
+  "verificationArtifact": {
+    "name": "npm-publication-verification",
+    "id": 18384178909,
+    "run": "https://github.com/WSattazahn/caveat-lang/actions/runs/53096682470",
+    "runAttempt": 1,
+    "digest": "sha256:fd57cf35e55c501ac0977b44431b02a488e68334cc27293d569dc090c2f42b6e",
+    "job": "https://github.com/WSattazahn/caveat-lang/actions/runs/53096682470/job/164424849655"
+  },
+  "checks": {
+    "registryBytesMatch": true,
+    "provenanceAttested": true,
+    "signaturesVerified": true,
+    "freshExactVersionInstall": true,
+    "freshCache": true,
+    "lockIntegrityAndOrigin": true,
+    "cliAliases": [
+      "caveat",
+      "caveat-lang"
+    ],
+    "doctor": true,
+    "demo": true,
+    "umbrellaScenarios": true,
+    "umbrellaExplanation": true
+  },
+  "note": "Worker pin evidence from the successful npm verification job. SHA-512 and integrity were computed from the retained CI tarball after checking its SHA-256 against the published bytes verified by that job."
+}
