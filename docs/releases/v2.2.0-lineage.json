@@ -1,7 +1,7 @@
 {
   "schema": "caveat-release-lineage/0.1",
   "version": "2.2.0",
-  "state": "npm-pypi-and-hosted-mcp-verified",
+  "state": "npm-pypi-and-mcp-distribution-verified",
   "published": true,
   "releaseTag": "v2.2.0",
   "tagObject": "dab1b40c55c79252b9628e319209d26e7a2eb276",
@@ -19,7 +19,7 @@
     644
   ],
   "integratedRevision": "fb8a6a1d3e31de86a52be8b12f5aeb6c8cb830df",
-  "scope": "The release tag identifies both packages. The Worker was deployed from the later integration of #646. The npm next tag, MCP Registry entry and GitHub Release have independent publication steps.",
+  "scope": "The release tag identifies the npm and PyPI packages. The Worker deployed from #646 uses the tagged runtime. The GitHub Release and the final distribution check followed #647.",
   "publicationGate": "../CONSOLIDATION_PLAN.md#npm-publication-from-rc11-on",
   "publicationRecord": "v2.2.0-npm-publication.json",
   "pypiPublicationRecord": "v2.2.0-pypi-publication.json",
@@ -68,6 +68,27 @@
       "number": 646,
       "commit": "9f8302a998658418bf0f1562b49263d21cf8a180",
       "mergedAt": "2027-01-01T07:12:50Z"
+    },
+    {
+      "number": 647,
+      "commit": "961394ccbdbcc22a6ffadd1f35d2619bf3a46dbd",
+      "mergedAt": "2027-01-01T16:32:48Z"
     }
-  ]
+  ],
+  "githubRelease": {
+    "url": "https://github.com/WSattazahn/caveat-lang/releases/tag/v2.2.0",
+    "publishedAt": "2027-01-01T16:35:47Z",
+    "notesRevision": "961394ccbdbcc22a6ffadd1f35d2619bf3a46dbd"
+  },
+  "distribution": {
+    "record": "v2.2.0-distribution.json",
+    "channels": [
+      "npm-latest",
+      "npm-next",
+      "registry"
+    ],
+    "version": "2.2.0",
+    "verifiedAt": "2027-01-01T17:00:42.045Z",
+    "installPathRecord": "v2.2.0-mcp-npx.json"
+  }
 }
