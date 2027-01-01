@@ -8,6 +8,7 @@
 // caveat undo-list [--runtime <dir>] [--defaults <1|2>] [--json] <program.cav> <events.jsonl>
 // caveat validate [--runtime <dir>] [--json] <program.cav>
 // caveat check [--runtime <dir>] [--json] [--strict] [--unused] [--names] [--records [--save <save.json>]] [--withdrawals] [--caveat-2] <program.cav>
+// caveat verify [--runtime <dir>] [--defaults <1|2>] [--json] [--strict] [--withdrawals] [--caveat-2] <program.cav | file.scenarios.json>...
 // caveat types [--runtime <dir>] [--json | --python] [--from <module>] <program.cav>
 // caveat replay [--runtime <dir>] [--defaults <1|2>] <program.cav> <events.jsonl>
 // caveat serve [--runtime <dir>] [--defaults <1|2>] [--state <file>] [--log <file>] [--http <port>] <program.cav>
@@ -15,7 +16,8 @@
 // caveat verify-try [--json] [--timeout <ms>] [--events <events.jsonl>] [--id <rev>] [--agent <name>] [--component <file.wasm> | --component <agent>=<file.wasm>]... [--store <dir> | <try-inputs.jsonl>]
 // caveat init [<directory>]
 // caveat guide [<topic>]
-import { existsSync, statSync } from 'node:fs';
+// caveat lookup [--json] [<topic-or-term>...]
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { mkdir, open, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -55,6 +57,9 @@ Usage:
   caveat-lang check [--runtime <dir>] [--json] [--strict] [--unused] [--names]
                     [--records [--save <save.json>]] [--withdrawals] [--caveat-2]
                     <program.cav>
+  caveat-lang verify [--runtime <dir>] [--defaults <1|2>] [--json] [--strict]
+                     [--withdrawals] [--caveat-2]
+                     <program.cav | file.scenarios.json>...
   caveat-lang types [--runtime <dir>] [--json | --python] [--from <module>] <program.cav>
   caveat-lang replay [--runtime <dir>] [--defaults <1|2>] <program.cav> <events.jsonl>
   caveat-lang serve [--runtime <dir>] [--defaults <1|2>] [--state <file>] [--log <file>]
@@ -74,6 +79,7 @@ Usage:
                          [--store <dir> | <try-inputs.jsonl>]
   caveat-lang init [<directory>]
   caveat-lang guide [<topic>]
+  caveat-lang lookup [--json] [<topic-or-term>...]
   caveat-lang doctor [--runtime <dir>] [--json]
   caveat-lang demo agent [--runtime <dir>] [--json]
   caveat-lang demo ripple [--runtime <dir>] [--json]
@@ -252,9 +258,24 @@ writing a program and the topics. guide <topic> prints that topic's document,
 read from this package's own files; it needs no runtime and no network.
   Exit status: 0 printed, 2 no such topic or its document could not be read.
 
+lookup searches the package's language reference (declarations, effects,
+expressions, built-in functions, refusal codes and common mistakes) offline
+without loading the runtime. Pass no arguments to list categories, a category
+such as functions or codes, or any symbol/term such as commit or history_count.
+  Exit status: 0 matched, 2 nothing matched or reference could not be read.
+
+verify runs check (--unused --names) and scenario tests in one runtime load.
+Pass .cav files (auto-running a sibling NAME.scenarios.json when present) and/or
+.scenarios.json files. Fails if any listed program has no scenario coverage when
+scenarios run, or under --strict when there is any unsuppressed check warning or
+uncovered program.
+  Exit status: 0 clean and all scenarios passed, 1 a scenario failed, a program
+  lacked scenario coverage, or a warning failed under --strict, 2 load failure
+  or invalid file.
+
   --runtime <dir>  directory holding caveat_runtime.js and caveat_runtime_bg.wasm
-  --defaults <1|2> (test, explain, dependents, review, find, undo-list, replay,
-                   serve, run) the defaults each session the command opens
+  --defaults <1|2> (test, verify, explain, dependents, review, find, undo-list,
+                   replay, serve, run) the defaults each session the command opens
                    reads its program under: 1 for Caveat 1's, as every 1.x
                    release reads it, or 2 for Caveat 2's
                    (spec/caveat-defaults-0.1.md). Name the ones a record of
@@ -294,18 +315,18 @@ read from this package's own files; it needs no runtime and no network.
   --store <dir>    (run, verify-try) directory for the log-backed store and runner state
   --agent <name>   (run, verify-try) override the runner's agent (run) or filter tries by agent (verify-try)
   --json           print the machine report instead of text
-  --strict         (check) exit 1 when there is a warning
-  --unused         (check) also report claims, evidence, caveats and states
-                   that nothing else in the program names
-  --names          (check) also report a commit that misspells a declared
-                   decision series
+  --strict         (check, verify) exit 1 when there is a warning
+  --unused         (check, verify) also report claims, evidence, caveats and states
+                   that nothing else in the program names (always on in verify)
+  --names          (check, verify) also report a commit that misspells a declared
+                   decision series (always on in verify)
   --records        (check) also report reads of a decision's record that a
                    later qualify reaches from 1.1
   --save <file>    (check, with --records) also report the values that save
                    holds without such a caveat
-  --withdrawals    (check) also report commits on sources the program can
+  --withdrawals    (check, verify) also report commits on sources the program can
                    withdraw that nothing guards or reopens
-  --caveat-2       (check) also report what the program leaves unsaid that
+  --caveat-2       (check, verify) also report what the program leaves unsaid that
                    Caveat 2.0 decides otherwise than 1.x
   --brief          (explain) emit compact caveat-explain-brief/0.1 JSON
                    (requires --json; drops repeated hashes, observed_by and
@@ -333,6 +354,7 @@ const COMMANDS = {
   'undo-list': [2, 2, 'name a program and an events file'],
   validate: [1, 1, 'name one program'],
   check: [1, 1, 'name one program'],
+  verify: [1, Infinity, 'name at least one program (.cav) or scenario file (.scenarios.json)'],
   types: [1, 1, 'name one program'],
   replay: [2, 2, 'name a program and an events file'],
   serve: [1, 1, 'name one program'],
@@ -340,6 +362,7 @@ const COMMANDS = {
   'verify-try': [0, 1, 'name at most one try-inputs.jsonl file'],
   init: [0, 1, 'name at most one directory'],
   guide: [0, 1, 'name at most one topic; caveat-lang guide lists them'],
+  lookup: [0, Infinity, 'pass a category or search term; caveat-lang lookup lists categories'],
   doctor: [0, 0, 'doctor takes no positional arguments'],
   mcp: [0, 0, 'mcp takes no positional arguments'],
   demo: [1, 1, 'name the demonstration: agent or ripple'],
@@ -347,7 +370,7 @@ const COMMANDS = {
 
 // The commands that open sessions of a program a host names and send them
 // events: --defaults chooses what those sessions read the program under.
-const OPENING = ['test', 'explain', 'dependents', 'review', 'find', 'undo-list', 'replay', 'serve', 'run'];
+const OPENING = ['test', 'verify', 'explain', 'dependents', 'review', 'find', 'undo-list', 'replay', 'serve', 'run'];
 
 // Which command takes each option, as parseArguments reads them.
 const OPTIONS = ['--json', '--python', '--all', '--summary', '--strict', '--unused', '--names', '--records', '--save', '--from', '--state', '--log', '--restore-module-bindings', '--http', '--allow-restore', '--allow-drain-archive', '--allow-close', '--tasks', '--component', '--grant-http', '--grant-dir', '--grant-clock', '--grant-random', '--allow-loopback-http', '--record-try-inputs', '--record-try-error-messages', '--events', '--id', '--timeout', '--store', '--agent', '--runtime', '--defaults', '--withdrawals', '--caveat-2', '--later-caveats', '--lineage-notes', '--trusted', '--brief', '--current'];
@@ -355,10 +378,10 @@ function optionFor(option, command) {
   return ({
     '--json': !['replay', 'serve', 'run', 'init', 'mcp', 'guide'].includes(command),
     '--python': command === 'types',
-    '--all': command === 'review', '--summary': command === 'review', '--strict': command === 'check', '--unused': command === 'check', '--names': command === 'check', '--records': command === 'check', '--save': command === 'check',
-    '--from': command === 'types', '--state': command === 'serve', '--log': command === 'serve', '--restore-module-bindings': command === 'serve', '--http': command === 'serve' || command === 'run', '--allow-restore': command === 'serve', '--allow-drain-archive': command === 'serve', '--allow-close': command === 'serve' || command === 'run', '--tasks': command === 'run', '--component': command === 'run' || command === 'verify-try', '--grant-http': command === 'run', '--grant-dir': command === 'run', '--grant-clock': command === 'run', '--grant-random': command === 'run', '--allow-loopback-http': command === 'run', '--record-try-inputs': command === 'run', '--record-try-error-messages': command === 'run', '--events': command === 'verify-try', '--id': command === 'verify-try', '--timeout': command === 'verify-try', '--store': command === 'run' || command === 'verify-try', '--agent': command === 'run' || command === 'verify-try', '--runtime': !['init', 'verify-try', 'guide'].includes(command),
+    '--all': command === 'review', '--summary': command === 'review', '--strict': command === 'check' || command === 'verify', '--unused': command === 'check' || command === 'verify', '--names': command === 'check' || command === 'verify', '--records': command === 'check', '--save': command === 'check',
+    '--from': command === 'types', '--state': command === 'serve', '--log': command === 'serve', '--restore-module-bindings': command === 'serve', '--http': command === 'serve' || command === 'run', '--allow-restore': command === 'serve', '--allow-drain-archive': command === 'serve', '--allow-close': command === 'serve' || command === 'run', '--tasks': command === 'run', '--component': command === 'run' || command === 'verify-try', '--grant-http': command === 'run', '--grant-dir': command === 'run', '--grant-clock': command === 'run', '--grant-random': command === 'run', '--allow-loopback-http': command === 'run', '--record-try-inputs': command === 'run', '--record-try-error-messages': command === 'run', '--events': command === 'verify-try', '--id': command === 'verify-try', '--timeout': command === 'verify-try', '--store': command === 'run' || command === 'verify-try', '--agent': command === 'run' || command === 'verify-try', '--runtime': !['init', 'verify-try', 'guide', 'lookup'].includes(command),
     '--defaults': OPENING.includes(command),
-    '--withdrawals': command === 'check', '--caveat-2': command === 'check', '--later-caveats': command === 'explain', '--lineage-notes': command === 'explain', '--trusted': command === 'explain',
+    '--withdrawals': command === 'check' || command === 'verify', '--caveat-2': command === 'check' || command === 'verify', '--later-caveats': command === 'explain', '--lineage-notes': command === 'explain', '--trusted': command === 'explain',
     '--brief': command === 'explain', '--current': command === 'explain',
   })[option];
 }
@@ -392,12 +415,12 @@ function parseArguments(argv) {
     else if (argument === '--python' && command === 'types') options.python = true;
     else if (argument === '--all' && command === 'review') options.all = true;
     else if (argument === '--summary' && command === 'review') options.summary = true;
-    else if (argument === '--strict' && command === 'check') options.strict = true;
-    else if (argument === '--unused' && command === 'check') options.unused = true;
-    else if (argument === '--names' && command === 'check') options.names = true;
+    else if (argument === '--strict' && (command === 'check' || command === 'verify')) options.strict = true;
+    else if (argument === '--unused' && (command === 'check' || command === 'verify')) options.unused = true;
+    else if (argument === '--names' && (command === 'check' || command === 'verify')) options.names = true;
     else if (argument === '--records' && command === 'check') options.records = true;
-    else if (argument === '--withdrawals' && command === 'check') options.withdrawals = true;
-    else if (argument === '--caveat-2' && command === 'check') options.caveat2 = true;
+    else if (argument === '--withdrawals' && (command === 'check' || command === 'verify')) options.withdrawals = true;
+    else if (argument === '--caveat-2' && (command === 'check' || command === 'verify')) options.caveat2 = true;
     else if (argument === '--later-caveats' && command === 'explain') options.laterCaveats = true;
     else if (argument === '--lineage-notes' && command === 'explain') options.lineageNotes = true;
     else if (argument === '--trusted' && command === 'explain') options.trusted = true;
@@ -500,7 +523,7 @@ function parseArguments(argv) {
       options.agent = rest[++index];
       if (!options.agent) return { error: '--agent needs an agent name' };
     }
-    else if (argument === '--runtime' && !['init', 'verify-try', 'guide'].includes(command)) {
+    else if (argument === '--runtime' && !['init', 'verify-try', 'guide', 'lookup'].includes(command)) {
       options.runtime = rest[++index];
       if (!options.runtime) return { error: '--runtime needs a directory' };
     }
@@ -1749,6 +1772,7 @@ See it work first: caveat-lang demo ripple
 (one wrong fact, the decisions to redo however far away, and what still stands)
 
 Before writing Caveat, read the card: caveat-lang guide card
+Look up one symbol, effect or code: caveat-lang lookup <term>
 
 Topics (caveat-lang guide TOPIC prints one):
 ${GUIDE_TOPICS.map(([name, , about]) => `  ${name.padEnd(width)}  ${about}`).join('\n')}
@@ -1773,6 +1797,674 @@ caveat-lang help lists every command and option.`);
   return 0;
 }
 
+// Offline reference lookup: parses the shipped docs/REFERENCE.md tables and
+// spec/caveat-check-0.1.md warning catalog directly so entries stay in sync
+// with the package docs and run without loading the WebAssembly runtime.
+const LOOKUP_CATEGORIES = [
+  ['commands', 'CLI commands'],
+  ['declarations', 'program declarations (claim, evidence, caveat, decisions, ...)'],
+  ['effects', 'rule effects inside on / proc (commit, reopen, withdraw, ...)'],
+  ['expressions', 'operators, built-in functions and predicates (alias: functions)'],
+  ['codes', 'dispatch rejection origins and codes (alias: refusals)'],
+  ['warnings', 'caveat check warning codes (C001-C016)'],
+  ['mistakes', 'common authoring mistakes'],
+];
+
+const LOOKUP_CATEGORY_ALIAS = new Map([
+  ['command', 'commands'], ['commands', 'commands'],
+  ['decl', 'declarations'], ['declaration', 'declarations'], ['declarations', 'declarations'],
+  ['effect', 'effects'], ['effects', 'effects'], ['rule', 'effects'], ['rules', 'effects'],
+  ['expr', 'expressions'], ['expression', 'expressions'], ['expressions', 'expressions'],
+  ['fn', 'expressions'], ['func', 'expressions'], ['function', 'expressions'], ['functions', 'expressions'],
+  ['builtin', 'expressions'], ['builtins', 'expressions'], ['predicate', 'expressions'], ['predicates', 'expressions'],
+  ['code', 'codes'], ['codes', 'codes'], ['outcome', 'codes'], ['outcomes', 'codes'],
+  ['refusal', 'codes'], ['refusals', 'codes'], ['error', 'codes'], ['errors', 'codes'],
+  ['warn', 'warnings'], ['warning', 'warnings'], ['warnings', 'warnings'], ['check', 'warnings'],
+  ['mistake', 'mistakes'], ['mistakes', 'mistakes'], ['gotcha', 'mistakes'], ['gotchas', 'mistakes'],
+]);
+
+const LOOKUP_SYMBOL_ALIAS = new Map([
+  ['count', 'history_count'], ['len', 'history_count'], ['length', 'history_count'], ['size', 'history_count'],
+  ['has_reading', 'has_sample'], ['latest_reading', 'latest'], ['latest_sample', 'latest'],
+  ['is_committed', 'committed'], ['is_reopened', 'reopened'], ['is_resolved', 'resolved'],
+  ['is_withdrawn', 'withdrawn'], ['is_observed', 'observed'], ['is_reinstated', 'reinstated'],
+  ['is_on_hold', 'on_hold'], ['caveat_of', 'has_caveat'], ['has_any_caveat', 'carries_any'], ['sum_of', 'sum'],
+]);
+
+function stripMarkdownLinks(text) {
+  return text.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\\\|/g, '|').trim();
+}
+
+function splitMarkdownRow(line) {
+  const cells = [];
+  let current = '';
+  let escaped = false;
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  for (const ch of trimmed) {
+    if (escaped) {
+      current += ch;
+      escaped = false;
+    } else if (ch === '\\') {
+      escaped = true;
+    } else if (ch === '|') {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function extractFunctionCallKeys(text) {
+  const keys = new Set();
+  for (const match of text.matchAll(/`([^`]+)`/g)) {
+    for (const fn of match[1].matchAll(/\b([a-z][a-z0-9_]*)\s*\(/gi)) keys.add(fn[1].toLowerCase());
+  }
+  return [...keys];
+}
+
+function hasWord(text, term) {
+  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[^a-z0-9_])${escaped}(?:$|[^a-z0-9_])`).test(text);
+}
+
+function extractBacktickKeys(text) {
+  const keys = new Set();
+  for (const match of text.matchAll(/`([^`]+)`/g)) {
+    const inside = match[1].trim();
+    const firstWord = /^[a-z][a-z0-9_-]*/i.exec(inside);
+    if (firstWord) keys.add(firstWord[0].toLowerCase());
+    for (const fn of inside.matchAll(/\b([a-z][a-z0-9_]*)\s*\(/gi)) keys.add(fn[1].toLowerCase());
+    if (/^[a-z0-9_ ]+$/.test(inside)) {
+      for (const word of inside.split(/\s+/)) if (word.length >= 2) keys.add(word.toLowerCase());
+    }
+  }
+  return [...keys];
+}
+
+function parseOutcomeCodes(origin, cell) {
+  const entries = [];
+  let i = 0;
+  while (i < cell.length) {
+    const start = cell.indexOf('`', i);
+    if (start < 0) break;
+    const end = cell.indexOf('`', start + 1);
+    if (end < 0) break;
+    const code = cell.slice(start + 1, end).trim();
+    i = end + 1;
+    if (!/^[a-z][a-z0-9_]*$/.test(code)) continue;
+    let rest = cell.slice(i);
+    const ws = /^\s*/.exec(rest)[0].length;
+    i += ws;
+    let detail = '';
+    if (cell[i] === '(') {
+      let depth = 0;
+      let inCode = false;
+      const dStart = i + 1;
+      while (i < cell.length) {
+        const ch = cell[i];
+        if (ch === '`') inCode = !inCode;
+        else if (!inCode && ch === '(') depth += 1;
+        else if (!inCode && ch === ')') {
+          depth -= 1;
+          if (depth === 0) {
+            detail = stripMarkdownLinks(cell.slice(dStart, i));
+            i += 1;
+            break;
+          }
+        }
+        i += 1;
+      }
+    }
+    const form = `${origin}/${code}`;
+    entries.push({
+      section: 'codes',
+      form,
+      summary: detail || `${origin} refusal`,
+      keys: [code.toLowerCase(), form.toLowerCase(), origin.toLowerCase()],
+    });
+  }
+  return entries;
+}
+
+function parseReferenceEntries(markdown) {
+  const sectionMap = new Map([
+    ['## Commands', 'commands'],
+    ['### Declarations', 'declarations'],
+    ['### Rules', 'effects'],
+    ['### Expressions', 'expressions'],
+    ['## Outcomes', 'codes'],
+    ['## Common mistakes', 'mistakes'],
+  ]);
+  const entries = [];
+  let section = null;
+  let tableHeaderSeen = false;
+  let currentMistake = null;
+  const flushMistake = () => {
+    if (!currentMistake) return;
+    const clean = stripMarkdownLinks(currentMistake.replace(/\s+/g, ' ').trim());
+    const dot = clean.indexOf('. ');
+    const form = dot > 0 && dot <= 72 ? clean.slice(0, dot + 1) : clean.slice(0, 72);
+    entries.push({
+      section: 'mistakes',
+      form,
+      summary: clean,
+      keys: extractBacktickKeys(clean),
+    });
+    currentMistake = null;
+  };
+  for (const rawLine of markdown.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (/^#{2,3}\s+/.test(line)) {
+      flushMistake();
+      section = sectionMap.get(line) ?? null;
+      tableHeaderSeen = false;
+      continue;
+    }
+    if (!section) continue;
+    if (section === 'mistakes') {
+      if (line.startsWith('- ')) {
+        flushMistake();
+        currentMistake = line.slice(2);
+      } else if (currentMistake && line) {
+        currentMistake += ` ${line}`;
+      } else if (!line) {
+        flushMistake();
+      }
+      continue;
+    }
+    if (!line.startsWith('|')) continue;
+    const cells = splitMarkdownRow(line);
+    if (cells.length < 2) continue;
+    if (cells.every(cell => /^-+$/.test(cell.replace(/\s+/g, '')))) {
+      tableHeaderSeen = true;
+      continue;
+    }
+    if (!tableHeaderSeen) continue;
+    const left = stripMarkdownLinks(cells[0]);
+    const right = stripMarkdownLinks(cells[1]);
+    if (section === 'codes') {
+      const origin = left.replace(/`/g, '').trim();
+      entries.push(...parseOutcomeCodes(origin, cells[1]));
+      continue;
+    }
+    const keys = section === 'expressions'
+      ? [...new Set([left.toLowerCase(), ...extractBacktickKeys(cells[1])])]
+      : extractBacktickKeys(cells[0]);
+    const bodyKeys = section === 'expressions'
+      ? []
+      : extractFunctionCallKeys(cells[1]).filter(k => !keys.includes(k));
+    entries.push({
+      section,
+      form: left.replace(/^`|`$/g, ''),
+      summary: right,
+      keys,
+      bodyKeys,
+    });
+  }
+  flushMistake();
+  return entries;
+}
+
+function parseCheckWarnings(markdown) {
+  const entries = [];
+  const lines = markdown.split(/\r?\n/);
+  const headingIndices = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (/^#{2,3}\s+/.test(lines[i])) headingIndices.push(i);
+  }
+  for (let h = 0; h < headingIndices.length; h++) {
+    const start = headingIndices[h];
+    const line = lines[start].trim();
+    if (!line.startsWith('### ')) continue;
+    const codes = [...line.matchAll(/(C\d{3}) `([a-z0-9-]+)`/g)];
+    if (!codes.length) continue;
+    const end = headingIndices[h + 1] ?? lines.length;
+    const sectionLines = lines.slice(start + 1, end);
+
+    // Collect paragraphs and markdown table rows inside this warning section.
+    const paragraphs = [];
+    const tableRows = new Map();
+    let current = [];
+    let inFence = false;
+    const flush = () => {
+      if (current.length) {
+        paragraphs.push(current.join(' ').trim());
+        current = [];
+      }
+    };
+    for (const raw of sectionLines) {
+      const trimmed = raw.trim();
+      if (trimmed.startsWith('```')) {
+        flush();
+        inFence = !inFence;
+        continue;
+      }
+      if (inFence) continue;
+      if (trimmed.startsWith('|')) {
+        flush();
+        const cells = splitMarkdownRow(trimmed);
+        if (cells.length >= 2 && /^C\d{3}$/.test(cells[0])) {
+          tableRows.set(cells[0], stripMarkdownLinks(cells[1]));
+        }
+        continue;
+      }
+      if (!trimmed) {
+        flush();
+        continue;
+      }
+      current.push(trimmed);
+    }
+    flush();
+
+    const optInParagraph = paragraphs.find(p => p.startsWith('Reported only with '));
+    const baseFlag = optInParagraph ? /`(--[a-z0-9-]+)`/.exec(optInParagraph)?.[1] ?? null : null;
+    const fallback = paragraphs.find(p => !p.startsWith('**Status:**') && !p.startsWith('Reported only with ')) ?? '';
+
+    for (const [, code, name] of codes) {
+      let flag = baseFlag;
+      if (optInParagraph && new RegExp(`\\b${code}\\b[^.;]*--save`).test(optInParagraph)) {
+        flag = baseFlag ? `${baseFlag} --save` : '--save';
+      }
+      let summary = tableRows.get(code);
+      if (!summary) {
+        const direct = paragraphs.find(p => p.startsWith(`**${code}** `) || p.startsWith(`${code} `));
+        summary = stripMarkdownLinks((direct ?? fallback).replace(/\*\*(C\d{3})\*\*/g, '$1'));
+      }
+      if (flag) summary = `(with ${flag}) ${summary}`;
+      entries.push({
+        section: 'warnings',
+        form: `${code} ${name}`,
+        summary,
+        keys: [code.toLowerCase(), name.toLowerCase(), `${code.toLowerCase()} ${name.toLowerCase()}`],
+        bodyKeys: [],
+      });
+    }
+  }
+  return entries;
+}
+
+function parseProfileCheckWarnings(markdown) {
+  const entries = [];
+  const lines = markdown.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const match = /^(C\d{3}) `([a-z0-9-]+)`\s*(?:\(([^)]+)\))?:\s*(.+)$/.exec(lines[i].trim());
+    if (!match) continue;
+    const [, code, name, qualifier, first] = match;
+    const parts = [first.trim()];
+    for (let j = i + 1; j < lines.length; j++) {
+      const trimmed = lines[j].trim();
+      if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('```')) break;
+      parts.push(trimmed);
+    }
+    const prefix = qualifier ? `(${qualifier}) ` : '';
+    entries.push({
+      section: 'warnings',
+      form: `${code} ${name}`,
+      summary: `${prefix}${stripMarkdownLinks(parts.join(' '))}`,
+      keys: [code.toLowerCase(), name.toLowerCase(), `${code.toLowerCase()} ${name.toLowerCase()}`],
+      bodyKeys: [],
+    });
+  }
+  return entries;
+}
+
+async function lookupReference(options) {
+  const file = guideFile('docs/REFERENCE.md');
+  let markdown;
+  try { markdown = await readFile(file, 'utf8'); } catch (error) {
+    console.error(`cannot read the language reference: ${error.message}`);
+    return 2;
+  }
+  const entries = parseReferenceEntries(markdown);
+  const warnings = [];
+  try {
+    const checkSpec = await readFile(guideFile('reference:spec/caveat-check-0.1.md'), 'utf8');
+    warnings.push(...parseCheckWarnings(checkSpec));
+  } catch { /* optional if check spec is absent */ }
+  try {
+    const unsetSpec = await readFile(guideFile('reference:spec/caveat-unset-states-0.1.md'), 'utf8');
+    for (const item of parseProfileCheckWarnings(unsetSpec)) {
+      if (!warnings.some(existing => existing.form === item.form)) warnings.push(item);
+    }
+  } catch { /* optional if unset states spec is absent */ }
+  warnings.sort((a, b) => a.form.localeCompare(b.form));
+  entries.push(...warnings);
+  const query = options.files.join(' ').trim();
+  if (!query) {
+    const counts = Object.fromEntries(LOOKUP_CATEGORIES.map(([name]) => [name, entries.filter(e => e.section === name).length]));
+    if (options.json) {
+      console.log(JSON.stringify({
+        schema: 'caveat-lookup/0.1',
+        query: '',
+        categories: LOOKUP_CATEGORIES.map(([name, about]) => ({ name, count: counts[name], about })),
+      }, null, 2));
+      return 0;
+    }
+    const width = Math.max(...LOOKUP_CATEGORIES.map(([name]) => name.length));
+    console.log([
+      'CAVEAT Language reference lookup (offline, from docs/REFERENCE.md).',
+      '',
+      'Categories (caveat-lang lookup CATEGORY):',
+      ...LOOKUP_CATEGORIES.map(([name, about]) => `  ${name.padEnd(width)}  (${String(counts[name]).padStart(2)}) ${about}`),
+      '',
+      'Examples:',
+      '  caveat-lang lookup commit',
+      '  caveat-lang lookup history_count',
+      '  caveat-lang lookup decision_in_force',
+      '  caveat-lang lookup C002',
+      '  caveat-lang lookup functions',
+    ].join('\n'));
+    return 0;
+  }
+
+  const lower = query.toLowerCase();
+  const category = LOOKUP_CATEGORY_ALIAS.get(lower);
+  let matches;
+  let resolvedAlias = null;
+  if (category) {
+    const inCategory = entries.filter(entry => entry.section === category);
+    // If a singular alias also names an exact symbol/code (such as `expression`
+    // naming `evaluation/expression`, or `check` naming the `check` command),
+    // include those exact hits alongside the category entries.
+    const exactOther = entries.filter(entry => entry.section !== category && entry.keys.includes(lower));
+    matches = [...exactOther, ...inCategory];
+  } else {
+    const terms = lower.split(/\s+/).filter(Boolean);
+    const expanded = terms.length === 1 && LOOKUP_SYMBOL_ALIAS.has(terms[0])
+      ? LOOKUP_SYMBOL_ALIAS.get(terms[0])
+      : null;
+    if (expanded) resolvedAlias = expanded;
+    const targetTerms = expanded ? [expanded] : terms;
+    const single = targetTerms.length === 1 ? targetTerms[0] : null;
+    const exact = single
+      ? entries.filter(entry => entry.keys.includes(single))
+      : [];
+    const bodyExact = single
+      ? entries.filter(entry => !exact.includes(entry) && (entry.bodyKeys ?? []).includes(single))
+      : [];
+    const prefix = single
+      ? entries.filter(entry => !exact.includes(entry) && !bodyExact.includes(entry) && entry.keys.some(key => key.startsWith(single) && key !== single))
+      : [];
+    const inForm = entries.filter(entry => {
+      const form = entry.form.toLowerCase();
+      return targetTerms.every(term => hasWord(form, term));
+    });
+    const inAnyWord = entries.filter(entry => {
+      const text = `${entry.form} ${entry.summary}`.toLowerCase();
+      return targetTerms.every(term => hasWord(text, term));
+    });
+    const inAny = entries.filter(entry => {
+      const text = `${entry.form} ${entry.summary}`.toLowerCase();
+      return targetTerms.every(term => text.includes(term));
+    });
+    if (exact.length) {
+      matches = [...exact, ...prefix];
+    } else if (bodyExact.length) {
+      matches = [...bodyExact, ...prefix];
+    } else if (prefix.length || inForm.length) {
+      matches = [...new Set([...prefix, ...inForm])];
+    } else if (inAnyWord.length) {
+      matches = inAnyWord;
+    } else {
+      matches = inAny;
+    }
+  }
+
+  if (!matches.length) {
+    const isWarningCode = /^c\d{3}$/.test(lower);
+    const allKeys = [...new Set([
+      ...LOOKUP_CATEGORIES.map(([name]) => name),
+      ...LOOKUP_CATEGORY_ALIAS.keys(),
+      ...entries.flatMap(entry => entry.keys),
+    ])];
+    const hint = isWarningCode ? '' : nearest(lower, allKeys);
+    if (options.json) {
+      const suggestion = hint ? [hint.replace(/^; did you mean /, '').replace(/\?$/, '')] : [];
+      console.log(JSON.stringify({ schema: 'caveat-lookup/0.1', query, matches: [], suggestions: suggestion }, null, 2));
+    } else if (isWarningCode) {
+      console.error(`no check warning ${query.toUpperCase()} exists\nRun caveat-lang lookup warnings to list every check warning code.`);
+    } else {
+      console.error(`no reference entry matches ${JSON.stringify(query)}${hint}\nRun caveat-lang lookup for categories, or caveat-lang guide language for the full reference.`);
+    }
+    return 2;
+  }
+
+  if (options.json) {
+    console.log(JSON.stringify({
+      schema: 'caveat-lookup/0.1',
+      query,
+      ...(resolvedAlias ? { alias_for: resolvedAlias } : {}),
+      matches: matches.map(({ section, form, summary }) => ({ section, form, summary })),
+    }, null, 2));
+    return 0;
+  }
+  const lines = [];
+  if (resolvedAlias) lines.push(`(${query} -> ${resolvedAlias})`);
+  for (const entry of matches) {
+    if (entry.section === 'mistakes') lines.push(`[mistakes] ${entry.summary}`);
+    else lines.push(`[${entry.section}] ${entry.form}\n  ${entry.summary}`);
+  }
+  console.log(lines.join('\n\n'));
+  return 0;
+}
+
+// Single-load edit-check-test loop: runs check (--unused --names) on each
+// program and executes scenario files (explicit or sibling NAME.scenarios.json)
+// inside one WebAssembly runtime instance.
+async function verifyInputs(options) {
+  const failVerify = message => {
+    if (options.json) {
+      console.log(JSON.stringify({
+        schema: 'caveat-verify/0.1',
+        ok: false,
+        strict: options.strict,
+        error: message,
+        programs: [],
+        uncovered: [],
+        scenarios: { files: [], passed: 0, failed: 0 },
+      }, null, 2));
+    } else {
+      console.error(message);
+    }
+    return 2;
+  };
+
+  const programPaths = [];
+  const programSeen = new Set();
+  const scenarioPaths = [];
+  const scenarioSeen = new Set();
+  const canonicalPath = file => {
+    const resolved = path.resolve(file);
+    try { return realpathSync.native(resolved); } catch {
+      return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    }
+  };
+  const displayPath = (resolved, fallback) => {
+    const rel = path.relative(process.cwd(), resolved);
+    return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : fallback;
+  };
+  const addProgram = (file, normalize = false, fallback = file) => {
+    const resolved = canonicalPath(file);
+    if (programSeen.has(resolved)) return;
+    programSeen.add(resolved);
+    programPaths.push({ file: normalize ? displayPath(resolved, fallback) : file, resolved });
+  };
+  const addScenario = file => {
+    const resolved = canonicalPath(file);
+    if (scenarioSeen.has(resolved)) return;
+    scenarioSeen.add(resolved);
+    scenarioPaths.push({ file, resolved });
+  };
+
+  for (const file of options.files) {
+    if (file.endsWith('.scenarios.json') || file.endsWith('.json')) {
+      addScenario(file);
+    } else if (file.endsWith('.cav')) {
+      addProgram(file);
+      const sibling = `${file.slice(0, -4)}.scenarios.json`;
+      if (existsSync(sibling)) addScenario(sibling);
+    } else {
+      return failVerify(`verify expects .cav programs or .scenarios.json files, not ${file}`);
+    }
+  }
+
+  const parsedScenarios = [];
+  const invalidMessages = [];
+  for (const entry of scenarioPaths) {
+    try {
+      const doc = parseScenarioFile(await readFile(entry.file, 'utf8'));
+      parsedScenarios.push({ ...entry, doc });
+      const referenced = new Set([doc.source, ...doc.scenarios.map(scenario => scenario.source).filter(Boolean)]);
+      for (const rel of referenced) {
+        const resolved = path.resolve(path.dirname(entry.file), rel);
+        const fallback = path.isAbsolute(entry.file) ? resolved : path.join(path.dirname(entry.file), rel);
+        addProgram(resolved, true, fallback);
+      }
+    } catch (error) {
+      invalidMessages.push(`INVALID ${entry.file}: ${error.message}`);
+    }
+  }
+  if (invalidMessages.length) {
+    if (options.json) return failVerify(invalidMessages.join('; '));
+    for (const message of invalidMessages) console.error(message);
+    return 2;
+  }
+
+  const directory = options.runtime ?? defaultRuntimeDirectory();
+  let runtime = await loadRuntime(options);
+  if (!runtime) return 2;
+
+  const checkOptions = {
+    unused: true,
+    names: true,
+    ...(options.withdrawals ? { withdrawals: true } : {}),
+    ...(options.caveat2 ? { caveat2: true } : {}),
+  };
+  const programReports = [];
+  const checksByResolved = new Map();
+  let loadFailed = false;
+  let totalWarnings = 0;
+
+  for (const entry of programPaths) {
+    let source;
+    try { source = await readFile(entry.file, 'utf8'); } catch (error) {
+      loadFailed = true;
+      programReports.push({ program: entry.file, loads: false, error: `cannot read ${entry.file}: ${error.message}` });
+      if (!options.json) console.error(`cannot read ${entry.file}: ${error.message}`);
+      continue;
+    }
+    if (source.startsWith('#caveat-bundle')) {
+      try {
+        const session = runtime.open(source);
+        session.close();
+        programReports.push({ program: entry.file, loads: true, bundle: true, diagnostics: [], suppressed: [] });
+        if (!options.json) console.log(`${path.basename(entry.file)}: bundle loads (check skipped).`);
+      } catch (error) {
+        loadFailed = true;
+        programReports.push({ program: entry.file, loads: false, bundle: true, error: error.message });
+        if (!options.json) console.error(`${entry.file} does not load: ${error.message}`);
+      }
+      continue;
+    }
+    try {
+      const checked = runtime.check(source, checkOptions);
+      const { diagnostics, suppressed } = checked;
+      checksByResolved.set(entry.resolved, { diagnostics, suppressed });
+      totalWarnings += diagnostics.length;
+      programReports.push({ program: entry.file, loads: true, bundle: false, diagnostics, suppressed });
+      if (!options.json) console.log(formatCheck(checked, path.basename(entry.file)));
+      if (diagnostics.some(diagnostic => diagnostic.severity === 'error')) loadFailed = true;
+    } catch (error) {
+      loadFailed = true;
+      programReports.push({ program: entry.file, loads: false, bundle: false, error: error.message });
+      if (!options.json) console.error(`${entry.file} does not load: ${error.message}`);
+    }
+  }
+
+  if (loadFailed) {
+    if (options.json) {
+      console.log(JSON.stringify({
+        schema: 'caveat-verify/0.1',
+        ok: false,
+        strict: options.strict,
+        runtime: runtime.identity,
+        programs: programReports,
+        uncovered: [],
+        scenarios: { files: [], passed: 0, failed: 0 },
+      }, null, 2));
+    }
+    return 2;
+  }
+
+  const scenariosByProgram = new Map();
+  for (const { file, doc } of parsedScenarios) {
+    for (const scenario of doc.scenarios) {
+      const target = canonicalPath(path.resolve(path.dirname(file), scenario.source ?? doc.source));
+      scenariosByProgram.set(target, (scenariosByProgram.get(target) ?? 0) + 1);
+    }
+  }
+  for (let i = 0; i < programReports.length; i++) {
+    programReports[i].scenarios = scenariosByProgram.get(programPaths[i].resolved) ?? 0;
+  }
+  const uncovered = programReports.filter(p => p.scenarios === 0).map(p => p.program);
+
+  const scenarioReports = [];
+  for (const { file, doc } of parsedScenarios) {
+    const hashes = {};
+    const checks = {};
+    const referenced = new Set([doc.source, ...doc.scenarios.map(scenario => scenario.source).filter(Boolean)]);
+    for (const rel of referenced) {
+      const resolved = canonicalPath(path.resolve(path.dirname(file), rel));
+      if (checksByResolved.has(resolved)) checks[rel] = checksByResolved.get(resolved);
+    }
+    const readSource = async relative => {
+      const text = await readFile(path.resolve(path.dirname(file), relative), 'utf8');
+      hashes[relative] = createHash('sha256').update(text).digest('hex');
+      return text;
+    };
+    const result = await runScenarioFile(doc, {
+      runtime, file, readSource,
+      reload: async () => { runtime = asked(await loadRuntimeFromDirectory(directory), options); return runtime; },
+    });
+    result.sources = hashes;
+    result.check = checks;
+    scenarioReports.push(result);
+    if (!options.json) console.log(formatFileReport(result));
+  }
+
+  const summary = report(scenarioReports, runtime.identity);
+  const strictFailed = options.strict && totalWarnings > 0;
+  const coverageFailed = uncovered.length > 0 && (parsedScenarios.length > 0 || options.strict);
+  const ok = summary.failed === 0 && !strictFailed && !coverageFailed;
+  if (options.json) {
+    console.log(JSON.stringify({
+      schema: 'caveat-verify/0.1',
+      ok,
+      strict: options.strict,
+      runtime: runtime.identity,
+      programs: programReports,
+      uncovered,
+      scenarios: { files: summary.files, passed: summary.passed, failed: summary.failed },
+    }, null, 2));
+  } else {
+    if (parsedScenarios.length === 0) {
+      console.log(`verified ${programReports.length} program${programReports.length === 1 ? '' : 's'} (no sibling scenarios file found).`);
+    }
+    if (strictFailed) {
+      console.error(`strict check failed: ${totalWarnings} warning${totalWarnings === 1 ? '' : 's'}.`);
+    }
+    if (coverageFailed) {
+      const tested = programReports.filter(p => p.scenarios > 0).map(p => p.program);
+      const testedNote = tested.length ? ` (scenarios ran only against ${tested.join(', ')})` : '';
+      console.error(`missing scenario coverage: ${uncovered.join(', ')} had 0 scenarios run against it${testedNote}.`);
+    }
+  }
+  return ok ? 0 : 1;
+}
+
 async function main() {
   const options = parseArguments(process.argv.slice(2));
   if (options.command === 'help') { console.log(USAGE); return 0; }
@@ -1784,7 +2476,7 @@ async function main() {
   if (options.error) { console.error(`${options.error}\nRun caveat-lang help for every command and option.`); return 2; }
   const run = {
     test: testScenarios, explain: explainProgram, dependents: dependentsOf, review: reviewOf, find: findIn, 'undo-list': undoListOf,
-    validate: validateProgram, check: checkProgram, types: typesOf, replay: replayProgram, serve: serveProgram, run: runProgram, 'verify-try': verifyTryProgram, init, guide, doctor: diagnose, demo: demonstrate,
+    validate: validateProgram, check: checkProgram, verify: verifyInputs, types: typesOf, replay: replayProgram, serve: serveProgram, run: runProgram, 'verify-try': verifyTryProgram, init, guide, lookup: lookupReference, doctor: diagnose, demo: demonstrate,
     mcp: options => serveMcp({ runtimeDirectory: options.runtime ?? defaultRuntimeDirectory() }),
   }[options.command];
   return run(options);

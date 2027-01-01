@@ -205,6 +205,22 @@ agent can follow its relative links. Every topic is a document this package
 already ships; `guide` loads no runtime and uses no network. An unknown topic
 exits 2 and suggests the nearest one.
 
+From 2.2.0, `caveat-lang lookup` searches a single declaration, effect,
+built-in function, refusal code or check warning offline without printing the
+whole reference:
+
+```sh
+npx --no-install caveat-lang lookup commit
+npx --no-install caveat-lang lookup functions
+npx --no-install caveat-lang lookup decision_in_force
+```
+
+From 2.2.0, `npx --no-install caveat-lang verify PROGRAM.cav` runs
+`check --unused --names` and a program's sibling scenarios in a single runtime
+load, flagging any listed program with zero scenarios executed against it (pass
+`--strict` to also fail on any unsuppressed check warning or missing scenarios
+file, or `--json` for machine output).
+
 ## See one wrong fact reach several decisions
 
 From 2.1.0, with this package installed:

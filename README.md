@@ -115,19 +115,20 @@ npx --no-install caveat-lang explain umbrella.cav events.jsonl
 Give a coding agent this prompt in an empty directory:
 
 ```text
-Install the caveat-lang npm package (Node 20 or later) in this empty directory
-and run `npx --no-install caveat-lang init`. Read
-node_modules/caveat-lang/docs/REFERENCE.md before writing any Caveat source.
+Install the caveat-lang npm package (Node 20 or later) in this empty directory,
+run `npx --no-install caveat-lang demo ripple` to see how a withdrawn fact
+reopens dependent decisions, then run `npx --no-install caveat-lang init`.
+Read `npx --no-install caveat-lang guide card` before writing Caveat source.
 In umbrella.cav, raise the rain chance needed to commit the umbrella decision
 from 50 to 60. Add a scenario to umbrella.scenarios.json showing that a 55%
 forecast leaves the advice at "No decision yet". Run
-`npx --no-install caveat-lang check umbrella.cav` and
+`npx --no-install caveat-lang check --unused --names umbrella.cav` and
 `npx --no-install caveat-lang test umbrella.scenarios.json`, then run
 `npx --no-install caveat-lang explain umbrella.cav events.jsonl` and tell me
 what umbrella@1 rests on and why it was reopened. Change no other files.
 ```
 
-The three scenarios pass, and `explain` shows `umbrella@1` still resting on `rain_chance@1` and its `forecast_is_old` caveat after `sky` reopened it.
+The three scenarios pass, and `explain` shows `umbrella@1` still resting on `rain_chance@1` and its `forecast_is_old` caveat after `sky` reopened it. From 2.2.0 (or in a checkout via `node kit/bin/caveat.mjs`), `caveat-lang lookup <term>` searches the reference offline and `caveat-lang verify umbrella.cav` runs `check --unused --names` and sibling scenarios in one load. For Claude Code, install the authoring skill (`claude plugin install caveat-author@caveat-lang`) or the zero-writing change tracker ([`caveat-ripple`](plugins/caveat-ripple/README.md): `claude plugin install caveat-ripple@caveat-lang`) after `claude plugin marketplace add WSattazahn/caveat-lang`.
 
 ## Principles and capabilities
 

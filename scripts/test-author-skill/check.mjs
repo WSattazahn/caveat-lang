@@ -40,6 +40,9 @@ const loadCases = [
   ['; did you mean', 'claim ok;\nevidence memo from "m";\ncaveat stale consequence material;\nevent note;\non note reveal memo;\non note qualify memo with stal;\n'],
   ['is declared in this part, so the block cannot tell whether it names a', water.replace('on decide commit', 'on decid commit')],
   ['unknown commit reason citing', `${small}on decide commit d because citing memo;\n`],
+  ['invalid reactive effect:', `${small}on decide commit d using 1;\n`],
+  ['unknown source function', `${small}readings r from memo limit 4;\nstate n = 0;\non decide set n = count(r);\n`],
+  ['initializer must be numeric; state holds numbers only', 'claim ok;\nstate label = "ok";\nevent go;\n'],
   ['is declared evidence, which is not an expression', `${small}on decide commit d because enough citing memo;\n`],
   ['; its form is', 'claim ok;\ncaveat stale;\n'],
   ['did you mean', water.replace('latest($s_$a), $d) reject "Already flagged."', 'latest($s_$a), $dd) reject "Already flagged."')],
@@ -106,5 +109,22 @@ const lineage = run('explain', 'lineage.cav', 'lineage.jsonl');
 assert.match(lineage, /based on r@2\n/);
 assert.match(lineage, /could also have been influenced by recall/);
 assert.ok(skill.includes('`could also have been influenced by`') && skill.includes('`based on`'));
+
+// The skill's single-load verify and offline lookup commands work on the card example.
+assert.match(run('verify', 'water.cav'), /water\.cav: no warnings\.[\s\S]*3 passed, 0 failed/);
+assert.match(run('lookup', 'count'), /history_count/);
+
+// The packaged Claude Code plugin copy stays byte-identical to skills/caveat-author/,
+// and its manifest matches the marketplace entry and author object schema.
+for (const rel of ['SKILL.md', 'references/messages.md']) {
+  const canonical = readFileSync(path.join(root, 'skills/caveat-author', rel));
+  const pluginCopy = readFileSync(path.join(root, 'plugins/caveat-author/skills/caveat-author', rel));
+  assert.ok(canonical.equals(pluginCopy), `plugins/caveat-author/skills/caveat-author/${rel} drifted from skills/caveat-author/${rel}`);
+}
+const pluginManifest = JSON.parse(readFileSync(path.join(root, 'plugins/caveat-author/.claude-plugin/plugin.json'), 'utf8'));
+assert.equal(pluginManifest.name, 'caveat-author');
+assert.equal(typeof pluginManifest.author?.name, 'string');
+const market = JSON.parse(readFileSync(path.join(root, '.claude-plugin/marketplace.json'), 'utf8'));
+assert.equal(market.plugins.find(p => p.name === 'caveat-author')?.source, './plugins/caveat-author');
 
 console.log('caveat-author skill: messages and examples match the CLI');

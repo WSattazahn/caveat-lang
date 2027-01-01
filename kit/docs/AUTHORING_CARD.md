@@ -9,12 +9,14 @@ reference leave open.
 
 ## The loop
 
-1. Write the program and its scenarios (below).
-2. `npx --no-install caveat check --unused --names PROGRAM`: does it load, is
-   anything declared that nothing uses, and does a `commit` misspell a
-   decision series?
-3. `npx --no-install caveat test SCENARIOS`: does it do what the task says?
-4. `npx --no-install caveat explain PROGRAM EVENTS` when a test fails: what
+1. Write the program and its scenarios (below). From 2.2.0, look up any
+   syntax, built-in function, refusal code or warning offline with
+   `npx --no-install caveat-lang lookup <term>` (or search `REFERENCE.md`).
+2. `npx --no-install caveat-lang verify PROGRAM.cav` (from 2.2.0): in one
+   runtime load, runs `check --unused --names` and executes the sibling
+   `PROGRAM.scenarios.json` scenarios. On 2.1.0 and earlier, run
+   `check --unused --names PROGRAM` and `test SCENARIOS` separately.
+3. `npx --no-install caveat-lang explain PROGRAM EVENTS` when a test fails: what
    each decision rests on, and which event observed it.
 
 ## One program with the usual parts
