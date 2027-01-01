@@ -223,7 +223,7 @@ The 2.2.0 npm package includes a local MCP server, `caveat-lang mcp`, with seven
 }
 ```
 
-The [distribution record](docs/releases/v2.1.0-distribution.json) tracks the MCP Registry listing separately from the npm package. To use the hosted service, connect to `https://caveat-mcp.waltersattazahn.workers.dev/mcp`. The [2.1.0 hosted check](docs/releases/v2.1.0-mcp-hosted.json) confirmed the live version, its seven tools and a `caveat_check` with `caveat2`. The fuller [1.9.0 check](docs/releases/v1.9.0-mcp-hosted.json) called all seven tools, including reinstatement and full history recovery from a brief response. See the [hosted limits and privacy terms](hosted-mcp/README.md). The Worker deploys independently of npm. Check the server version during initialization if your program requires a particular runtime.
+For hosted access, connect to `https://caveat-mcp.waltersattazahn.workers.dev/mcp` over Streamable HTTP. The [2.2.0 hosted check](docs/releases/v2.2.0-mcp-hosted.json) exercised all ten tools on both MCP profiles. The [local check](docs/releases/v2.2.0-mcp-install.json) exercised the same tools over stdio. The Worker deploys independently, so check its version and `tools/list` when you connect. See the [hosted limits and privacy terms](hosted-mcp/README.md).
 
 | Tool | Inputs | Result |
 | --- | --- | --- |
@@ -234,10 +234,13 @@ The [distribution record](docs/releases/v2.1.0-distribution.json) tracks the MCP
 | `caveat_dependents` | source, subject, optional events, defaults | What depends on the named evidence, stream, or caveat |
 | `caveat_dispatch` (from 1.5.0) | source, optional save, moduleBindings, events, brief, currentOnly, undoList, defaults | The explanation after the events and the compact save to pass back next time |
 | `caveat_find` (from 1.5.0) | source, records, query, optional defaults | Past decisions matching every word, with their grounds and whether they still stand |
+| `caveat_record` | JSON entries, a ledger, or both | A ledger to keep and the current status of each decision |
+| `caveat_what_if` | ledger, fact | A preview of which decisions would reopen, with the original ledger unchanged |
+| `caveat_reconsider` | ledger, fact, reason | An updated ledger with the withdrawal recorded and affected decisions reopened |
 
 From 1.9.0, `brief: true` requests a shorter explanation. Add `currentOnly: true` to focus on current revisions and the evidence they use. From 1.10.0, `undoList: true` adds the decisions that went out on evidence withdrawn later, and `caveat2: true` flags the lines Caveat 2.0 reads differently.
 
-The seven tools above use inline source and supplied data. The local 2.2.0 server also accepts JSON facts and decisions through `caveat_record`, `caveat_what_if` and `caveat_reconsider`. Check `tools/list` before relying on them. The server has no file, network, or persistent-session tools, and runs each call in a fresh subprocess with a 10-second limit. It speaks MCP `2026-07-28` and `2025-11-25`. [MCP setup and limits](kit/docs/MCP.md) covers the protocol, result format, limits, and host configs. A tool's report does not authorize an external action or authenticate its evidence.
+The first seven tools take inline Caveat source. The last three take JSON facts and decisions directly. Keep `report.ledger` between calls. The local server runs each call in a fresh subprocess with a 10-second limit. It speaks MCP `2026-07-28` and `2025-11-25`. [MCP setup and limits](kit/docs/MCP.md) covers the protocol, result format, limits, and host configs. A tool's report does not authorize an external action or authenticate its evidence.
 
 ## Interactive demos and games
 

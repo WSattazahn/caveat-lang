@@ -1,6 +1,6 @@
 # Caveat
 
-> A decision ledger for agents: an embeddable rules language and WebAssembly runtime for decisions that may need taking back. Every value keeps the evidence and caveats it was computed from, every committed decision freezes its exact grounds, and when evidence is withdrawn a rule you write can reopen the affected decisions while their original grounds stay on record. On npm as `caveat-lang@2.1.0` (Node 20+, browser, MCP; no npm dependencies, no Rust needed to install) and on PyPI as `caveat-lang` 2.1.0 (`pip install caveat-lang`, Python 3.9+).
+> A decision ledger for agents: an embeddable rules language and WebAssembly runtime for decisions that may need taking back. Every value keeps the evidence and caveats it was computed from, every committed decision freezes its exact grounds, and when evidence is withdrawn a rule you write can reopen the affected decisions while their original grounds stay on record. On npm as `caveat-lang@2.2.0` (Node 20+, browser, MCP; no npm dependencies, no Rust needed to install) and on PyPI as `caveat-lang` 2.2.0 (`pip install caveat-lang`, Python 3.9+).
 
 If you know these fields: Caveat addresses a problem shared by truth maintenance, belief revision, and decision provenance (decision lineage): what should be reconsidered when evidence is corrected? It records committed decisions separately from current evidence and uses authored policies to reopen them; it is not a general-purpose truth-maintenance or inference engine. [Related work](https://github.com/WSattazahn/caveat-lang/blob/main/docs/RELATED_WORK.md) describes the distinctions.
 
@@ -18,7 +18,7 @@ Use Caveat when decisions get revisited — agent undo lists after bad tool outp
 
 ## For agents
 
-- [2.2.0 candidate, local only](https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v2.2.0.md) adds `caveat_record`, `caveat_what_if` and `caveat_reconsider` for JSON handoffs. Check `tools/list` before using them. After `npm run build` in the checkout, run `node kit/bin/caveat.mjs completion demo` to see how passing tests can cover the wrong file.
+- [What changed in 2.2.0](https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v2.2.0.md) covers JSON decisions and corrections on both MCP servers. Run `npx --yes caveat-lang@2.2.0 completion demo` to see how passing tests can cover the wrong file.
 - [What changed in 2.1.0](https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v2.1.0.md): `caveat-lang guide` prints a first page and the package's own documents by topic, offline, and `caveat-lang demo ripple` shows one wrong fact reopening the decisions built on it.
 - [What changed in 2.0.0](https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v2.0.0.md): the four defaults that differ from 1.x. [Upgrading to 2.0](https://github.com/WSattazahn/caveat-lang/blob/main/docs/UPGRADING_TO_2.0.md) shows how to find the lines 2.0 reads differently (`caveat check --caveat-2`) and how to keep the 1.x reading (`defaults: 1`). Saves from 1.x restore unchanged. The hosted service deploys separately, so check the server version at connection time.
 
@@ -27,8 +27,8 @@ Use Caveat when decisions get revisited — agent undo lists after bad tool outp
 - [The language in brief](https://github.com/WSattazahn/caveat-lang/blob/main/kit/docs/REFERENCE.md): the syntax and outcomes on one page; read before writing `.cav` source (`#` or `//` comments, not `--`).
 - [Authoring guide](https://github.com/WSattazahn/caveat-lang/blob/main/docs/AI_AUTHORING.md): writing Caveat source, scenarios, time, aging evidence, holds, outcomes, and save growth.
 - [Use Caveat from your program](https://github.com/WSattazahn/caveat-lang/blob/main/docs/USE_FROM_YOUR_PROGRAM.md): choosing between the JS/Python session library, persisting host, `caveat serve` (stdio or `--http`), `caveat types`, and MCP by language and trust boundary.
-- [Published agent quickstart](https://github.com/WSattazahn/caveat-lang/blob/v2.1.0/kit/docs/AGENT_START.md): install `caveat-lang@2.1.0`, run `doctor` and `demo agent`, embed in JS/TS or Python, or step a ledger over MCP.
-- [MCP setup and limits](https://github.com/WSattazahn/caveat-lang/blob/main/kit/docs/MCP.md): `npx -y caveat-lang@2.1.0 mcp` (stdio) and the [hosted Streamable HTTP worker](https://github.com/WSattazahn/caveat-lang/blob/main/hosted-mcp/README.md) (`https://caveat-mcp.waltersattazahn.workers.dev/mcp`) expose seven tools (`caveat_validate`, `caveat_check`, `caveat_test`, `caveat_explain`, `caveat_dependents`, `caveat_dispatch`, `caveat_find`) speaking MCP 2026-07-28 and 2025-11-25.
+- [Published agent quickstart](https://github.com/WSattazahn/caveat-lang/blob/v2.2.0/kit/docs/AGENT_START.md): install `caveat-lang@2.2.0`, run `doctor` and `demo agent`, embed in JS/TS or Python, or step a ledger over MCP.
+- [MCP setup and limits](https://github.com/WSattazahn/caveat-lang/blob/main/kit/docs/MCP.md) covers `npx -y caveat-lang@2.2.0 mcp` (stdio) and [hosted Streamable HTTP](https://github.com/WSattazahn/caveat-lang/blob/main/hosted-mcp/README.md) at `https://caveat-mcp.waltersattazahn.workers.dev/mcp`. Both support MCP 2026-07-28 and 2025-11-25. The [hosted verification](https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v2.2.0-mcp-hosted.json) exercised all ten tools (`caveat_validate`, `caveat_check`, `caveat_test`, `caveat_explain`, `caveat_dependents`, `caveat_dispatch`, `caveat_find`, `caveat_record`, `caveat_what_if`, `caveat_reconsider`).
 - [Python `caveat serve` example](https://github.com/WSattazahn/caveat-lang/blob/main/kit/examples/agent-evidence/README.md): keeping request handling, accepted events, and current assessments separate.
 
 ## The language & guarantees
@@ -40,7 +40,7 @@ Use Caveat when decisions get revisited — agent undo lists after bad tool outp
 - [What is checked, and how](https://github.com/WSattazahn/caveat-lang/blob/main/docs/VERIFICATION.md): Lean model theorems, sampled conformance, mutation controls, runtime tests, and unproved boundaries.
 - [Invariants](https://github.com/WSattazahn/caveat-lang/blob/main/docs/CAVEAT_ESSENCE.md): what must remain true.
 - [Specifications](https://github.com/WSattazahn/caveat-lang/tree/main/spec): contracts, one file per profile, each with a Changes section.
-- [Release records](https://github.com/WSattazahn/caveat-lang/tree/main/docs/releases): verified npm and PyPI publications with provenance and checksums (latest: [v2.1.0](https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v2.1.0.md)).
+- [Release records](https://github.com/WSattazahn/caveat-lang/tree/main/docs/releases): verified npm and PyPI publications with provenance and checksums (latest: [v2.2.0](https://github.com/WSattazahn/caveat-lang/blob/main/docs/releases/v2.2.0.md)).
 
 ## Culture (optional)
 

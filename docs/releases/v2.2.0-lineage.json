@@ -1,0 +1,73 @@
+{
+  "schema": "caveat-release-lineage/0.1",
+  "version": "2.2.0",
+  "state": "npm-pypi-and-hosted-mcp-verified",
+  "published": true,
+  "releaseTag": "v2.2.0",
+  "tagObject": "dab1b40c55c79252b9628e319209d26e7a2eb276",
+  "preserveCommitAncestry": true,
+  "integrationReview": "https://github.com/WSattazahn/caveat-lang/pull/644",
+  "integrationBranch": "codex/ripple-agent-tools",
+  "maintenanceBranch": null,
+  "previousTag": "v2.1.0",
+  "previousRevision": "016cc52788196cc8ec5a5ae3c3f8c80aeaf4c4a2",
+  "mergedPullRequests": [
+    639,
+    640,
+    641,
+    642,
+    644
+  ],
+  "integratedRevision": "fb8a6a1d3e31de86a52be8b12f5aeb6c8cb830df",
+  "scope": "The release tag identifies both packages. The Worker was deployed from the later integration of #646. The npm next tag, MCP Registry entry and GitHub Release have independent publication steps.",
+  "publicationGate": "../CONSOLIDATION_PLAN.md#npm-publication-from-rc11-on",
+  "publicationRecord": "v2.2.0-npm-publication.json",
+  "pypiPublicationRecord": "v2.2.0-pypi-publication.json",
+  "publicationVerifiedAt": "2027-01-01T06:07:47.9293102Z",
+  "publicationRun": "https://github.com/WSattazahn/caveat-lang/actions/runs/53096682470",
+  "publicationAttempt": 1,
+  "publicationArtifact": {
+    "name": "npm-publication-verification",
+    "id": 18384178909,
+    "digest": "sha256:fd57cf35e55c501ac0977b44431b02a488e68334cc27293d569dc090c2f42b6e"
+  },
+  "pypiPublicationVerifiedAt": "2027-01-01T06:05:36Z",
+  "pypiPublicationRun": "https://github.com/WSattazahn/caveat-lang/actions/runs/53096686560",
+  "pypiPublicationAttempt": 1,
+  "pypiPublicationArtifact": {
+    "name": "pypi-publication-verification",
+    "id": 18383909419,
+    "digest": "sha256:1d83ac9f109509283c8a80718632f5f54e8a80cfc1a4167ae74078a9d979563d"
+  },
+  "testedArtifact": {
+    "runtimeRun": "https://github.com/WSattazahn/caveat-lang/actions/runs/53079182771",
+    "runtimeRunEvent": "push",
+    "runtimeRunBranch": "main",
+    "artifact": "kit-package-candidate",
+    "artifactId": 18377531731,
+    "digest": "sha256:46c492180b3a313abb5ada3f2bc85ceb6fbe720ca1e0a9c0dba719d724bc828e",
+    "sha256": "7c07c8ab7d76d90d1321e51977e3fc999f5eb40f6dde111ba0436d267c1942a6",
+    "bytes": 2259940
+  },
+  "installPathRecord": "v2.2.0-mcp-install.json",
+  "hosted": {
+    "record": "v2.2.0-mcp-hosted.json",
+    "deployedFrom": "9f8302a998658418bf0f1562b49263d21cf8a180",
+    "runtimeRevision": "fb8a6a1d3e31de86a52be8b12f5aeb6c8cb830df",
+    "workerVersionId": "67427cb7-e4de-4962-8964-bd105b0e0f18",
+    "trafficPercent": 100,
+    "verifiedAt": "2027-01-01T15:46:39.521Z"
+  },
+  "postReleaseMerges": [
+    {
+      "number": 645,
+      "commit": "ecddd68643c4eb4d11a6ff98053d262627abea56",
+      "mergedAt": "2027-01-01T06:24:13Z"
+    },
+    {
+      "number": 646,
+      "commit": "9f8302a998658418bf0f1562b49263d21cf8a180",
+      "mergedAt": "2027-01-01T07:12:50Z"
+    }
+  ]
+}
