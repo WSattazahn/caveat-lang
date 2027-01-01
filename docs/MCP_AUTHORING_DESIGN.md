@@ -1,8 +1,7 @@
 # Authoring bridge interface review
 
-This review describes the original five tools. For today's seven tools,
-optional event agents and the `brief` and `currentOnly` options added in
-1.9.0, see the [MCP guide](../kit/docs/MCP.md).
+This review describes the original five tools. See the [MCP guide](../kit/docs/MCP.md)
+for the ten tools available in 2.2.0, including JSON decisions and corrections.
 
 Reviewed October 1, 2026 before implementation. The owner authorized this as the
 third adoption follow-up, after doctor/demo and onboarding. A separate reviewer

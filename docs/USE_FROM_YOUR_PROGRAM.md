@@ -247,18 +247,20 @@ Regenerate the file whenever the `.cav` program changes.
 Use MCP when an AI agent or IDE tool host needs Caveat without custom host
 glue ([MCP setup and limits](../kit/docs/MCP.md)):
 
-- **Local stdio:** `npx -y caveat-lang@2.1.0 mcp` (or
+- **Local stdio:** `npx -y caveat-lang@2.2.0 mcp` (or
   `node /path/to/node_modules/caveat-lang/bin/caveat.mjs mcp`), speaking MCP
   `2026-07-28` and `2025-11-25`.
 - **Hosted Streamable HTTP:** `https://caveat-mcp.waltersattazahn.workers.dev/mcp`
-  ([source and limits](../hosted-mcp/README.md), [2.1.0 live check](releases/v2.1.0-mcp-hosted.json)).
+  ([source and limits](../hosted-mcp/README.md), [2.2.0 live check](releases/v2.2.0-mcp-hosted.json)).
 
-The seven tools are:
+Both servers expose ten tools in 2.2.0.
 
 - **Authoring:** `caveat_validate`, `caveat_check`, `caveat_test`
 - **Inspection & search:** `caveat_explain`, `caveat_dependents`, `caveat_find`
 - **Ledger stepping:** `caveat_dispatch` (accepts and returns a compact `save`
   so an agent can continue one ledger across stateless tool calls)
+- **JSON decisions and corrections** use `caveat_record`, `caveat_what_if`
+  and `caveat_reconsider`. Keep `report.ledger` for the next call.
 
 Every event-taking tool (`caveat_explain`, `caveat_dependents`,
 `caveat_dispatch`, `caveat_find`) accepts an optional `agent` field on each
@@ -279,7 +281,7 @@ cap and no file or network access. It never stores your ledger on disk.
 | Python library / host (`caveat_lang`) | Native Rust extension in-process | Ends the Python process (use `caveat serve` if you need Wasm isolation) | Host owns directory; `log=True` holds loopback `store.lock`; saves are unsigned |
 | `caveat serve` (stdio) | WebAssembly in child Node process | Ends the child process (`status 1` / `2`); parent stays alive | Child stdin/stdout + optional `--state FILE` |
 | `caveat serve --http` | WebAssembly in child Node process | Ends the child process; parent stays alive | Loopback `127.0.0.1` + bearer token (bearer is the host); sensitive ops off by default |
-| `caveat mcp` | WebAssembly in fresh subprocess per call | Contained to one call (10s cap) | Stateless; inline source and events only; no file or network tools |
+| `caveat mcp` | WebAssembly in fresh subprocess per call | Contained to one call (10s cap) | Stateless with inline programs or JSON facts and decisions. No file or network tools. |
 
 For every surface: bound the size of any save you did not write before
 restoring it, keep saves and `events.jsonl` where only your host writes them
@@ -292,7 +294,7 @@ for an external side effect ([Threat model](THREAT_MODEL.md)).
 Check which version you have installed (`caveat-lang --version` or
 `python -c "from importlib.metadata import version; print(version('caveat-lang'))"`)
 against the [compatibility commitment](COMPATIBILITY.md) and the latest
-release record ([2.1.0](releases/v2.1.0.md)):
+release record ([2.2.0](releases/v2.2.0.md)):
 
 - **1.5.1** ships the npm CLI, JS/TS session and starter libraries, `caveat
   serve` (stdio and `--state`), `caveat types` (TypeScript), all seven MCP
@@ -321,6 +323,8 @@ release record ([2.1.0](releases/v2.1.0.md)):
   `dispatchView` returns passes `{ reuse: false }`.
 - **2.1.0** adds `caveat-lang guide` and `caveat-lang demo ripple` to the
   npm CLI. The runtime and the Python package are 2.0.0's.
+- **2.2.0** adds `lookup`, `verify`, Ripple and completion checks to the CLI.
+  The local and hosted MCP servers support JSON decisions and corrections.
 
 ## Further reading
 

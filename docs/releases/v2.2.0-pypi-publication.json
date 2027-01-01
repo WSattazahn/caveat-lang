@@ -1,0 +1,109 @@
+{
+  "schema": "caveat-pypi-publication-record/0.1",
+  "status": "verified",
+  "verifiedAt": "2027-01-01T06:05:36Z",
+  "project": "caveat-lang",
+  "version": "2.2.0",
+  "index": "https://pypi.org",
+  "page": "https://pypi.org/project/caveat-lang/2.2.0/",
+  "tag": "v2.2.0",
+  "tagObject": "dab1b40c55c79252b9628e319209d26e7a2eb276",
+  "revision": "fb8a6a1d3e31de86a52be8b12f5aeb6c8cb830df",
+  "branch": "main",
+  "releaseTag": "v2.2.0",
+  "releaseRevision": "fb8a6a1d3e31de86a52be8b12f5aeb6c8cb830df",
+  "files": [
+    {
+      "file": "caveat_lang-2.2.0-cp39-abi3-manylinux_2_28_x86_64.whl",
+      "platform": "Linux x86_64",
+      "bytes": 2674579,
+      "sha256": "09773cc95f5747f82ad0b9adb48fb6dd6b061220b9d20c9ce69e07af93b1f078"
+    },
+    {
+      "file": "caveat_lang-2.2.0-cp39-abi3-manylinux_2_28_aarch64.whl",
+      "platform": "Linux aarch64",
+      "bytes": 2404950,
+      "sha256": "ccfcfafa5ca49c13651d0d6c3931024db0859689a30311b1550e7defb66bee30"
+    },
+    {
+      "file": "caveat_lang-2.2.0-cp39-abi3-macosx_10_12_x86_64.macosx_11_0_arm64.macosx_10_12_universal2.whl",
+      "platform": "macOS",
+      "bytes": 4815569,
+      "sha256": "6eaefdee8326cbb19860d1f8f8701c2e8dff1d34bc194790b0d3eeb6e9e16574"
+    },
+    {
+      "file": "caveat_lang-2.2.0-cp39-abi3-win_amd64.whl",
+      "platform": "Windows x86_64",
+      "bytes": 2756975,
+      "sha256": "0f89e12cd6cf5b8e2e115a6e0d11049babc06afa095b17f55b3cf7e1632ddf54"
+    },
+    {
+      "file": "caveat_lang-2.2.0.tar.gz",
+      "platform": "source",
+      "bytes": 1597306,
+      "sha256": "370481ab6ff991cd15cb66c8f36fd268ef4e2f2e1adff1141bdf0b9504b197c3"
+    }
+  ],
+  "build": {
+    "run": "https://github.com/WSattazahn/caveat-lang/actions/runs/53079182778",
+    "runAttempt": 1,
+    "artifacts": [
+      {
+        "name": "wheel-macOS",
+        "id": 18377721769,
+        "digest": "sha256:1d4b45dad61bb25756feb348b0932b03e86a592e05909a2a45656347baf1fd77"
+      },
+      {
+        "name": "wheel-linux-x86_64",
+        "id": 18377522124,
+        "digest": "sha256:3a58aaa0d6d135f821dd1936ec885c253fa04bc9179ed1715f0b5fb8b9772483"
+      },
+      {
+        "name": "wheel-linux-aarch64",
+        "id": 18377491296,
+        "digest": "sha256:9c4099fbfa91d33c0ddfe0db6c16a341612e52ca5a743e759795a6030d31fd01"
+      },
+      {
+        "name": "wheel-Windows",
+        "id": 18377491266,
+        "digest": "sha256:0e8f3bad99c9fbed4b347ac741087a6a18670b88c77aab6c253428715969a0e0"
+      },
+      {
+        "name": "sdist",
+        "id": 18377024413,
+        "digest": "sha256:40bbdab25eccb63b16c386e05939f3872260d6c04812e1f0f32b4a318c3260b0"
+      }
+    ]
+  },
+  "publication": {
+    "method": "workflow",
+    "workflow": ".github/workflows/publish-pypi.yml",
+    "run": "https://github.com/WSattazahn/caveat-lang/actions/runs/53096686560",
+    "runAttempt": 1,
+    "provenance": true
+  },
+  "verificationArtifact": {
+    "name": "pypi-publication-verification",
+    "id": 18383909419,
+    "digest": "sha256:1d83ac9f109509283c8a80718632f5f54e8a80cfc1a4167ae74078a9d979563d",
+    "run": "https://github.com/WSattazahn/caveat-lang/actions/runs/53096686560",
+    "runAttempt": 1,
+    "job": "https://github.com/WSattazahn/caveat-lang/actions/runs/53096686560/job/164425028724"
+  },
+  "checks": {
+    "pypiListsExactlyTheApprovedFiles": true,
+    "servedBytesMatch": true,
+    "attestationsNameThePublisher": true,
+    "freshInstall": {
+      "from": "https://pypi.org/simple",
+      "onlyBinary": true,
+      "wheel": "caveat_lang-2.2.0-cp39-abi3-manylinux_2_28_x86_64.whl",
+      "version": "2.2.0",
+      "sessionTests": 47,
+      "passed": 46,
+      "skipped": 1,
+      "failed": 0
+    }
+  },
+  "note": "The file hashes and sizes come from the candidate verification job. The publish job reported the same hashes. The final job verified the served files, attestations and fresh wheel installation. verifiedAt is that job's completion time."
+}

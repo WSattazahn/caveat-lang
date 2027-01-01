@@ -1,0 +1,688 @@
+{
+  "status": "verified",
+  "version": "2.2.0",
+  "transport": "streamable-http",
+  "target": "https://caveat-mcp.waltersattazahn.workers.dev/mcp",
+  "deployedFrom": "9f8302a998658418bf0f1562b49263d21cf8a180",
+  "startedAt": "2027-01-01T15:46:36.636Z",
+  "finishedAt": "2027-01-01T15:46:38.625Z",
+  "requests": 46,
+  "toolCalls": 42,
+  "toolsCalled": [
+    "caveat_validate",
+    "caveat_check",
+    "caveat_explain",
+    "caveat_dependents",
+    "caveat_dispatch",
+    "caveat_find",
+    "caveat_test",
+    "caveat_record",
+    "caveat_what_if",
+    "caveat_reconsider"
+  ],
+  "passed": true,
+  "ripple": {
+    "previewUnchanged": true,
+    "reopened": [
+      "accept",
+      "release"
+    ],
+    "standing": [
+      "print"
+    ],
+    "confirmed": true,
+    "replayed": true,
+    "originalUnaffected": true
+  },
+  "runtimeRevision": "fb8a6a1d3e31de86a52be8b12f5aeb6c8cb830df",
+  "reactiveWasmSha256": "42e99949bb5070591be715c32ed87123a7f7ebf651365cf9a38a5bc4179ef417",
+  "protocols": [
+    "2025-11-25",
+    "2026-07-28"
+  ],
+  "tools": [
+    "caveat_validate",
+    "caveat_check",
+    "caveat_test",
+    "caveat_explain",
+    "caveat_dependents",
+    "caveat_dispatch",
+    "caveat_find",
+    "caveat_record",
+    "caveat_what_if",
+    "caveat_reconsider"
+  ],
+  "scenariosPassed": 2,
+  "museum": {
+    "loan": "reopened",
+    "cleaning": "in force",
+    "saveRestored": true
+  },
+  "evidenceTrigger": {
+    "display": "reopened once",
+    "grounds": "original",
+    "catalog": "in force"
+  },
+  "reinstatement": {
+    "original": "inspection",
+    "reinstatedAs": "inspection@2",
+    "because": "audit",
+    "current": "display@2",
+    "grounds": [
+      "audit",
+      "inspection@2"
+    ],
+    "caveats": [
+      "low_light"
+    ],
+    "brief": true,
+    "currentOnly": true,
+    "fullHistoryRestored": true
+  },
+  "calls": [
+    {
+      "id": 1,
+      "at": "2027-01-01T15:46:36.637Z",
+      "protocol": "2025-11-25",
+      "method": "initialize",
+      "label": "initialize",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 2,
+      "at": "2027-01-01T15:46:36.754Z",
+      "protocol": "2026-07-28",
+      "method": "server/discover",
+      "label": "server/discover",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 3,
+      "at": "2027-01-01T15:46:36.788Z",
+      "protocol": "2025-11-25",
+      "method": "tools/list",
+      "label": "tools/list",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 4,
+      "at": "2027-01-01T15:46:36.842Z",
+      "protocol": "2026-07-28",
+      "method": "tools/list",
+      "label": "tools/list",
+      "scenario": "stateless",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 5,
+      "at": "2027-01-01T15:46:36.903Z",
+      "protocol": "2025-11-25",
+      "method": "tools/call",
+      "label": "caveat_validate",
+      "scenario": "museum",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 6,
+      "at": "2027-01-01T15:46:36.982Z",
+      "protocol": "2025-11-25",
+      "method": "tools/call",
+      "label": "caveat_check",
+      "scenario": "museum",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 7,
+      "at": "2027-01-01T15:46:37.019Z",
+      "protocol": "2025-11-25",
+      "method": "tools/call",
+      "label": "caveat_explain",
+      "scenario": "museum-before",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 8,
+      "at": "2027-01-01T15:46:37.060Z",
+      "protocol": "2025-11-25",
+      "method": "tools/call",
+      "label": "caveat_explain",
+      "scenario": "museum-after",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 9,
+      "at": "2027-01-01T15:46:37.094Z",
+      "protocol": "2025-11-25",
+      "method": "tools/call",
+      "label": "caveat_dependents",
+      "scenario": "museum",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 10,
+      "at": "2027-01-01T15:46:37.117Z",
+      "protocol": "2025-11-25",
+      "method": "tools/call",
+      "label": "caveat_dispatch",
+      "scenario": "museum-save",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 11,
+      "at": "2027-01-01T15:46:37.201Z",
+      "protocol": "2025-11-25",
+      "method": "tools/call",
+      "label": "caveat_dispatch",
+      "scenario": "museum-resume",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 12,
+      "at": "2027-01-01T15:46:37.293Z",
+      "protocol": "2025-11-25",
+      "method": "tools/call",
+      "label": "caveat_find",
+      "scenario": "museum",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 13,
+      "at": "2027-01-01T15:46:37.376Z",
+      "protocol": "2025-11-25",
+      "method": "tools/call",
+      "label": "caveat_explain",
+      "scenario": "selective-reopening",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 14,
+      "at": "2027-01-01T15:46:37.460Z",
+      "protocol": "2025-11-25",
+      "method": "tools/call",
+      "label": "caveat_explain",
+      "scenario": "reinstatement",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 15,
+      "at": "2027-01-01T15:46:37.520Z",
+      "protocol": "2025-11-25",
+      "method": "tools/call",
+      "label": "caveat_explain",
+      "scenario": "brief",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 16,
+      "at": "2027-01-01T15:46:37.578Z",
+      "protocol": "2025-11-25",
+      "method": "tools/call",
+      "label": "caveat_explain",
+      "scenario": "current-only",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 17,
+      "at": "2027-01-01T15:46:37.606Z",
+      "protocol": "2025-11-25",
+      "method": "tools/call",
+      "label": "caveat_dispatch",
+      "scenario": "brief-save",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 18,
+      "at": "2027-01-01T15:46:37.636Z",
+      "protocol": "2025-11-25",
+      "method": "tools/call",
+      "label": "caveat_dispatch",
+      "scenario": "current-only-resume",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 19,
+      "at": "2027-01-01T15:46:37.689Z",
+      "protocol": "2025-11-25",
+      "method": "tools/call",
+      "label": "caveat_dispatch",
+      "scenario": "full-history-restore",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 20,
+      "at": "2027-01-01T15:46:37.719Z",
+      "protocol": "2025-11-25",
+      "method": "tools/call",
+      "label": "caveat_test",
+      "scenario": "umbrella",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 21,
+      "at": "2027-01-01T15:46:37.826Z",
+      "protocol": "2025-11-25",
+      "method": "tools/call",
+      "label": "caveat_record",
+      "scenario": "ripple-record",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 22,
+      "at": "2027-01-01T15:46:37.860Z",
+      "protocol": "2025-11-25",
+      "method": "tools/call",
+      "label": "caveat_what_if",
+      "scenario": "ripple-preview",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 23,
+      "at": "2027-01-01T15:46:37.890Z",
+      "protocol": "2025-11-25",
+      "method": "tools/call",
+      "label": "caveat_reconsider",
+      "scenario": "ripple-withdraw",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 24,
+      "at": "2027-01-01T15:46:37.916Z",
+      "protocol": "2025-11-25",
+      "method": "tools/call",
+      "label": "caveat_record",
+      "scenario": "ripple-replay",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 25,
+      "at": "2027-01-01T15:46:37.943Z",
+      "protocol": "2025-11-25",
+      "method": "tools/call",
+      "label": "caveat_record",
+      "scenario": "ripple-original",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 26,
+      "at": "2027-01-01T15:46:37.972Z",
+      "protocol": "2026-07-28",
+      "method": "tools/call",
+      "label": "caveat_validate",
+      "scenario": "museum",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 27,
+      "at": "2027-01-01T15:46:38.002Z",
+      "protocol": "2026-07-28",
+      "method": "tools/call",
+      "label": "caveat_check",
+      "scenario": "museum",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 28,
+      "at": "2027-01-01T15:46:38.034Z",
+      "protocol": "2026-07-28",
+      "method": "tools/call",
+      "label": "caveat_explain",
+      "scenario": "museum-before",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 29,
+      "at": "2027-01-01T15:46:38.060Z",
+      "protocol": "2026-07-28",
+      "method": "tools/call",
+      "label": "caveat_explain",
+      "scenario": "museum-after",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 30,
+      "at": "2027-01-01T15:46:38.094Z",
+      "protocol": "2026-07-28",
+      "method": "tools/call",
+      "label": "caveat_dependents",
+      "scenario": "museum",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 31,
+      "at": "2027-01-01T15:46:38.120Z",
+      "protocol": "2026-07-28",
+      "method": "tools/call",
+      "label": "caveat_dispatch",
+      "scenario": "museum-save",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 32,
+      "at": "2027-01-01T15:46:38.150Z",
+      "protocol": "2026-07-28",
+      "method": "tools/call",
+      "label": "caveat_dispatch",
+      "scenario": "museum-resume",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 33,
+      "at": "2027-01-01T15:46:38.183Z",
+      "protocol": "2026-07-28",
+      "method": "tools/call",
+      "label": "caveat_find",
+      "scenario": "museum",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 34,
+      "at": "2027-01-01T15:46:38.210Z",
+      "protocol": "2026-07-28",
+      "method": "tools/call",
+      "label": "caveat_explain",
+      "scenario": "selective-reopening",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 35,
+      "at": "2027-01-01T15:46:38.238Z",
+      "protocol": "2026-07-28",
+      "method": "tools/call",
+      "label": "caveat_explain",
+      "scenario": "reinstatement",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 36,
+      "at": "2027-01-01T15:46:38.266Z",
+      "protocol": "2026-07-28",
+      "method": "tools/call",
+      "label": "caveat_explain",
+      "scenario": "brief",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 37,
+      "at": "2027-01-01T15:46:38.296Z",
+      "protocol": "2026-07-28",
+      "method": "tools/call",
+      "label": "caveat_explain",
+      "scenario": "current-only",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 38,
+      "at": "2027-01-01T15:46:38.322Z",
+      "protocol": "2026-07-28",
+      "method": "tools/call",
+      "label": "caveat_dispatch",
+      "scenario": "brief-save",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 39,
+      "at": "2027-01-01T15:46:38.350Z",
+      "protocol": "2026-07-28",
+      "method": "tools/call",
+      "label": "caveat_dispatch",
+      "scenario": "current-only-resume",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 40,
+      "at": "2027-01-01T15:46:38.376Z",
+      "protocol": "2026-07-28",
+      "method": "tools/call",
+      "label": "caveat_dispatch",
+      "scenario": "full-history-restore",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 41,
+      "at": "2027-01-01T15:46:38.406Z",
+      "protocol": "2026-07-28",
+      "method": "tools/call",
+      "label": "caveat_test",
+      "scenario": "umbrella",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 42,
+      "at": "2027-01-01T15:46:38.444Z",
+      "protocol": "2026-07-28",
+      "method": "tools/call",
+      "label": "caveat_record",
+      "scenario": "ripple-record",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 43,
+      "at": "2027-01-01T15:46:38.476Z",
+      "protocol": "2026-07-28",
+      "method": "tools/call",
+      "label": "caveat_what_if",
+      "scenario": "ripple-preview",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 44,
+      "at": "2027-01-01T15:46:38.510Z",
+      "protocol": "2026-07-28",
+      "method": "tools/call",
+      "label": "caveat_reconsider",
+      "scenario": "ripple-withdraw",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 45,
+      "at": "2027-01-01T15:46:38.543Z",
+      "protocol": "2026-07-28",
+      "method": "tools/call",
+      "label": "caveat_record",
+      "scenario": "ripple-replay",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": 46,
+      "at": "2027-01-01T15:46:38.598Z",
+      "protocol": "2026-07-28",
+      "method": "tools/call",
+      "label": "caveat_record",
+      "scenario": "ripple-original",
+      "http": 200,
+      "ok": true
+    }
+  ],
+  "note": "Deliberate release checks using public examples. Exclude these requests from adoption counts. deployedFrom is supplied by the operator. The server reported the version, runtime revision and WebAssembly digest.",
+  "deployment": {
+    "workerVersionId": "67427cb7-e4de-4962-8964-bd105b0e0f18",
+    "confirmedAt": "2027-01-01T15:46:39.521Z",
+    "trafficPercent": 100,
+    "domainRouteUnchanged": true,
+    "homeVerified": true,
+    "versionChecks": [
+      {
+        "at": "2027-01-01T15:46:23.013Z",
+        "method": "initialize",
+        "http": 200,
+        "version": "2.1.0"
+      },
+      {
+        "at": "2027-01-01T15:46:36.199Z",
+        "method": "initialize",
+        "http": 200,
+        "version": "2.2.0"
+      }
+    ]
+  },
+  "connectorCheck": {
+    "purpose": "Independent post-deployment checks through the hosted MCP connector. Exclude these tool calls from adoption counts.",
+    "version": "2.2.0",
+    "workerVersionId": "67427cb7-e4de-4962-8964-bd105b0e0f18",
+    "runtime": {
+      "revision": "fb8a6a1d3e31de86a52be8b12f5aeb6c8cb830df",
+      "reactiveWasmSha256": "42e99949bb5070591be715c32ed87123a7f7ebf651365cf9a38a5bc4179ef417"
+    },
+    "startedAt": "2027-01-01T15:50:02.156Z",
+    "finishedAt": "2027-01-01T15:50:14.541Z",
+    "toolCalls": 13,
+    "uniqueTools": 10,
+    "allResponsesMatchInstalledPackage": true,
+    "calls": [
+      {
+        "at": "2027-01-01T15:50:02.156Z",
+        "finishedAt": "2027-01-01T15:50:02.438Z",
+        "tool": "caveat_validate",
+        "case": "validate",
+        "exitCode": 0,
+        "exactMatch": true
+      },
+      {
+        "at": "2027-01-01T15:50:02.157Z",
+        "finishedAt": "2027-01-01T15:50:02.376Z",
+        "tool": "caveat_check",
+        "case": "check",
+        "exitCode": 0,
+        "exactMatch": true
+      },
+      {
+        "at": "2027-01-01T15:50:02.157Z",
+        "finishedAt": "2027-01-01T15:50:02.346Z",
+        "tool": "caveat_test",
+        "case": "test",
+        "exitCode": 0,
+        "exactMatch": true
+      },
+      {
+        "at": "2027-01-01T15:50:02.157Z",
+        "finishedAt": "2027-01-01T15:50:02.550Z",
+        "tool": "caveat_explain",
+        "case": "explain",
+        "exitCode": 0,
+        "exactMatch": true
+      },
+      {
+        "at": "2027-01-01T15:50:02.157Z",
+        "finishedAt": "2027-01-01T15:50:02.462Z",
+        "tool": "caveat_dependents",
+        "case": "dependents",
+        "exitCode": 0,
+        "exactMatch": true
+      },
+      {
+        "at": "2027-01-01T15:50:02.157Z",
+        "finishedAt": "2027-01-01T15:50:02.476Z",
+        "tool": "caveat_dispatch",
+        "case": "dispatch",
+        "exitCode": 0,
+        "exactMatch": true
+      },
+      {
+        "at": "2027-01-01T15:50:02.157Z",
+        "finishedAt": "2027-01-01T15:50:02.550Z",
+        "tool": "caveat_find",
+        "case": "find",
+        "exitCode": 0,
+        "exactMatch": true
+      },
+      {
+        "at": "2027-01-01T15:50:02.157Z",
+        "finishedAt": "2027-01-01T15:50:02.376Z",
+        "tool": "caveat_record",
+        "case": "record",
+        "exitCode": 0,
+        "exactMatch": true
+      },
+      {
+        "at": "2027-01-01T15:50:08.776Z",
+        "finishedAt": "2027-01-01T15:50:08.910Z",
+        "tool": "caveat_what_if",
+        "case": "what_if",
+        "exitCode": 0,
+        "exactMatch": true
+      },
+      {
+        "at": "2027-01-01T15:50:08.910Z",
+        "finishedAt": "2027-01-01T15:50:08.987Z",
+        "tool": "caveat_reconsider",
+        "case": "reconsider",
+        "exitCode": 0,
+        "exactMatch": true
+      },
+      {
+        "at": "2027-01-01T15:50:08.987Z",
+        "finishedAt": "2027-01-01T15:50:09.057Z",
+        "tool": "caveat_record",
+        "case": "replay",
+        "exitCode": 0,
+        "exactMatch": true
+      },
+      {
+        "at": "2027-01-01T15:50:09.057Z",
+        "finishedAt": "2027-01-01T15:50:09.135Z",
+        "tool": "caveat_record",
+        "case": "original",
+        "exitCode": 0,
+        "exactMatch": true
+      },
+      {
+        "at": "2027-01-01T15:50:14.414Z",
+        "finishedAt": "2027-01-01T15:50:14.541Z",
+        "tool": "caveat_dispatch",
+        "case": "restored",
+        "exitCode": 0,
+        "exactMatch": true
+      }
+    ]
+  },
+  "verification": {
+    "toolCalls": 55,
+    "distinctTools": 10,
+    "scope": "The top-level requests, toolCalls and calls describe only the two-protocol HTTP check. The deployment checks and the independent connector comparison are separate. Exclude all three windows from usage counts."
+  }
+}
