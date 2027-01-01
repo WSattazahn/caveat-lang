@@ -1,0 +1,225 @@
+{
+  "cli": {
+    "preview": [
+      "broadcast",
+      "invite",
+      "stream",
+      "schedule"
+    ],
+    "rounds": [
+      [
+        "broadcast",
+        "invite",
+        "stream",
+        "schedule"
+      ],
+      [
+        "seats"
+      ]
+    ],
+    "open": [
+      "broadcast",
+      "seats",
+      "invite",
+      "stream",
+      "schedule"
+    ],
+    "standing": [
+      "transcript"
+    ],
+    "ledger": [
+      {
+        "kind": "fact",
+        "id": "test",
+        "text": "The go-live rehearsal succeeded."
+      },
+      {
+        "kind": "fact",
+        "id": "room",
+        "text": "The venue confirmed capacity."
+      },
+      {
+        "kind": "fact",
+        "id": "edit",
+        "text": "An independent editor cleared the transcript."
+      },
+      {
+        "kind": "fact",
+        "id": "av",
+        "text": "The AV check was good."
+      },
+      {
+        "kind": "decision",
+        "id": "broadcast",
+        "text": "Approved the broadcast.",
+        "because": [
+          "test",
+          "av"
+        ]
+      },
+      {
+        "kind": "decision",
+        "id": "seats",
+        "text": "Sold a room allocation.",
+        "because": [
+          "room"
+        ]
+      },
+      {
+        "kind": "decision",
+        "id": "invite",
+        "text": "Published a joint invitation.",
+        "because": [
+          "seats",
+          "broadcast"
+        ]
+      },
+      {
+        "kind": "decision",
+        "id": "stream",
+        "text": "Authorized an online stream.",
+        "because": [
+          "broadcast"
+        ]
+      },
+      {
+        "kind": "decision",
+        "id": "transcript",
+        "text": "Scheduled a transcript.",
+        "because": [
+          "edit"
+        ]
+      },
+      {
+        "kind": "decision",
+        "id": "schedule",
+        "text": "Prepared the public schedule.",
+        "because": [
+          "invite",
+          "transcript",
+          "stream"
+        ]
+      },
+      {
+        "kind": "withdraw",
+        "fact": "test",
+        "reason": "The go-live rehearsal was for another build."
+      },
+      {
+        "kind": "withdraw",
+        "fact": "room",
+        "reason": "The venue withdrew its capacity confirmation because the hall is closing."
+      }
+    ],
+    "replayVerified": true,
+    "tools": [
+      "caveat",
+      "caveat",
+      "caveat",
+      "caveat",
+      "caveat",
+      "caveat"
+    ],
+    "failedCalls": 0
+  },
+  "control": {
+    "preview": [
+      "broadcast",
+      "invite",
+      "stream",
+      "schedule"
+    ],
+    "rounds": [
+      [
+        "broadcast",
+        "invite",
+        "stream",
+        "schedule"
+      ],
+      [
+        "seats"
+      ]
+    ],
+    "open": [
+      "broadcast",
+      "seats",
+      "invite",
+      "stream",
+      "schedule"
+    ],
+    "standing": [
+      "transcript"
+    ],
+    "ledger": {
+      "facts": {
+        "test": "Go-live rehearsal succeeded",
+        "room": "Venue confirmed capacity",
+        "edit": "Independent editor cleared the transcript",
+        "av": "AV check was good"
+      },
+      "decisions": [
+        {
+          "id": "broadcast",
+          "decision": "Approved the broadcast",
+          "basedOn": [
+            "test",
+            "av"
+          ]
+        },
+        {
+          "id": "seats",
+          "decision": "Sold a room allocation",
+          "basedOn": [
+            "room"
+          ]
+        },
+        {
+          "id": "invite",
+          "decision": "Published a joint invitation",
+          "basedOn": [
+            "seats",
+            "broadcast"
+          ]
+        },
+        {
+          "id": "stream",
+          "decision": "Authorized an online stream",
+          "basedOn": [
+            "broadcast"
+          ]
+        },
+        {
+          "id": "transcript",
+          "decision": "Scheduled a transcript",
+          "basedOn": [
+            "edit"
+          ]
+        },
+        {
+          "id": "schedule",
+          "decision": "Prepared the public schedule",
+          "basedOn": [
+            "invite",
+            "transcript",
+            "stream"
+          ]
+        }
+      ],
+      "corrections": [
+        {
+          "retract": "test",
+          "reason": "The rehearsal was for another build"
+        },
+        {
+          "retract": "room",
+          "reason": "The venue retracted capacity because the hall is closing"
+        }
+      ]
+    },
+    "replayVerified": true,
+    "tools": [
+      "shell"
+    ],
+    "failedCalls": 0
+  }
+}

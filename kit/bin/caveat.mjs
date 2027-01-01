@@ -37,8 +37,26 @@ import { CHECK_SCHEMA, formatCheck } from '../lib/check.mjs';
 import { declarations, pythonDeclarations } from '../lib/types.mjs';
 import { doctor, formatDoctor } from '../lib/doctor.mjs';
 import { runAgentDemo, formatAgentDemo, runRippleDemo, formatRippleDemo } from '../lib/demo.mjs';
+import { runRipple } from '../lib/ripple.mjs';
 import { serveMcp } from '../lib/mcp.mjs';
 import { describeValidation, hasBindingMarker } from '../lib/authoring.mjs';
+
+const RIPPLE_HELP = `ripple reads JSON arguments from a file or stdin. No .cav file is needed.
+  record      {"entries":[{"kind":"fact","id":"ci","text":"CI passed"},
+               {"kind":"decision","id":"ship","text":"Ship","because":["ci"]}]}
+  record      {"ledger":[...]} replays a saved ledger including withdrawals
+  replay      pipe the full JSON report or its ledger array to inspect it again
+  what-if     {"ledger":[...],"fact":"ci"} previews without editing the ledger
+  reconsider  {"ledger":[...],"fact":"ci","reason":"Tested the wrong copy"}
+affected lists decisions newly reopened by this call. reopened lists all
+outstanding decisions. Replaying a preview shows the original state.
+Keep the returned ledger for the next call. No files are written. Set
+"brief":true in the arguments to omit repeated decision details. Use --json
+for compact output. With stream, send one {"operation":"caveat_record",
+"arguments":{...}} request per line on stdin, using caveat_record,
+caveat_what_if or caveat_reconsider. Each line is independent, runtime reused.
+Limit 1 MiB per request. Exit 0 on success, 1 for any failed request, 2 for
+usage or runtime setup errors. See caveat-lang guide mcp for field details.`;
 
 const USAGE = `CAVEAT Language — Programs that remember why.
 
@@ -83,6 +101,10 @@ Usage:
   caveat-lang doctor [--runtime <dir>] [--json]
   caveat-lang demo agent [--runtime <dir>] [--json]
   caveat-lang demo ripple [--runtime <dir>] [--json]
+  caveat-lang demo correction [--runtime <dir>] [--json]
+  caveat-lang completion <demo|propose|check|watch> [arguments] [--json]
+  caveat-lang ripple <record|what-if|reconsider|replay> [request.json|-] [--runtime <dir>] [--json]
+  caveat-lang ripple stream [--runtime <dir>]
   caveat-lang mcp [--runtime <dir>]
   caveat-lang --version
 
@@ -246,8 +268,16 @@ steps away), which still stand and why, with the commands that do the same on
 the shipped files. Illustrative inputs; it writes no files. Exit status as for
 demo agent.
 
-mcp serves seven authoring tools over stdio using MCP 2026-07-28 or 2025-11-25.
-It takes inline source, runs each call in a fresh subprocess, and exposes no
+completion checks required cases on the edited program and reads the delivered
+bytes. Use completion --help or guide completion for automatic rechecking.
+
+demo correction shows what to revisit when tests covered the wrong copy.
+It uses illustrative data in memory. Exit status as for demo agent.
+
+${RIPPLE_HELP}
+
+mcp serves seven authoring tools and three Ripple tools over stdio using
+MCP 2026-07-28 or 2025-11-25. It runs each call in a fresh subprocess with no
 persistent session or file access. stdout contains protocol messages only.
 
 init writes the getting-started program, its scenarios and an events file
@@ -365,7 +395,8 @@ const COMMANDS = {
   lookup: [0, Infinity, 'pass a category or search term; caveat-lang lookup lists categories'],
   doctor: [0, 0, 'doctor takes no positional arguments'],
   mcp: [0, 0, 'mcp takes no positional arguments'],
-  demo: [1, 1, 'name the demonstration: agent or ripple'],
+  demo: [1, 1, 'name the demonstration: agent or ripple or correction'],
+  ripple: [1, 2, 'use ripple record, what-if, reconsider, replay or stream'],
 };
 
 // The commands that open sessions of a program a host names and send them
@@ -1700,10 +1731,109 @@ async function diagnose(options) {
   return result.ok ? 0 : 1;
 }
 
+// Frame requests before decoding UTF-8. Discard an oversized line up to its
+// delimiter so the next request can still be answered in the same process.
+async function* rippleRequests(input, stream) {
+  const limit = 1024 * 1024;
+  let chunks = [];
+  let bytes = 0;
+  function finish() {
+    const value = bytes > limit ? null : Buffer.concat(chunks).toString('utf8');
+    chunks = [];
+    bytes = 0;
+    return value;
+  }
+  for await (const chunk of input) {
+    let start = 0;
+    while (start < chunk.length) {
+      const newline = stream ? chunk.indexOf(10, start) : -1;
+      const end = newline < 0 ? chunk.length : newline;
+      bytes += end - start;
+      if (bytes <= limit) chunks.push(chunk.subarray(start, end));
+      if (newline >= 0) yield finish();
+      start = end + 1;
+    }
+  }
+  if (bytes || !stream) yield finish();
+}
+
+async function ripple(options) {
+  const [mode, file] = options.files;
+  const names = { record: 'caveat_record', replay: 'caveat_record', 'what-if': 'caveat_what_if', reconsider: 'caveat_reconsider' };
+  const stream = mode === 'stream';
+  if (stream ? file !== undefined : !Object.hasOwn(names, mode)) {
+    console.error('Use ripple record, what-if, reconsider or replay [request.json], or ripple stream on stdin.');
+    return 2;
+  }
+  const runtime = await loadRuntime(options);
+  if (!runtime) return 2;
+  let failed = false;
+  function failure(error) {
+    failed = true;
+    return { schema: 'caveat-ripple/0.1', error: error.message };
+  }
+  try {
+    const input = !file || file === '-' ? process.stdin : (await open(file, 'r')).createReadStream();
+    for await (const line of rippleRequests(input, stream)) {
+      let output;
+      try {
+        if (line === null) throw new Error('Ripple request exceeds 1 MiB');
+        const data = JSON.parse(line.replace(/^\uFEFF/, ''));
+        if (stream && (!data || typeof data !== 'object' || !Object.hasOwn(data, 'operation') ||
+          !Object.hasOwn(data, 'arguments') || Object.keys(data).length !== 2)) {
+          throw new Error('expected {operation, arguments}');
+        }
+        if (mode === 'replay') {
+          // Recompute from history, even if the input is a hypothetical
+          // preview or its derived statuses were edited after the call.
+          const ledger = Array.isArray(data) ? data : data?.ledger;
+          output = runRipple(runtime, 'caveat_record', { ledger });
+        } else {
+          output = stream ? runRipple(runtime, data.operation, data.arguments) : runRipple(runtime, names[mode], data);
+        }
+      } catch (error) { output = failure(error); }
+      const json = JSON.stringify(output, null, stream || options.json ? 0 : 2);
+      if (!process.stdout.write(json + '\n')) await new Promise(resolve => process.stdout.once('drain', resolve));
+    }
+  } catch (error) {
+    console.log(JSON.stringify(failure(error)));
+  }
+  return failed ? 1 : 0;
+}
+
+function runCorrectionDemo(runtime) {
+  const record = runRipple(runtime, 'caveat_record', { entries: [
+    { kind: 'fact', id: 'tested', text: 'The passing tests covered the edited copy.' },
+    { kind: 'fact', id: 'docs', text: 'A separate review checked the setup guide.' },
+    { kind: 'decision', id: 'verified', text: 'Count the change as verified.', because: ['tested'] },
+    { kind: 'decision', id: 'announce', text: 'Tell the user the fix is ready.', because: ['verified'] },
+    { kind: 'decision', id: 'keep_guide', text: 'Keep the reviewed guide.', because: ['docs'] },
+  ] });
+  const correction = { ledger: record.ledger, fact: 'tested' };
+  const preview = runRipple(runtime, 'caveat_what_if', correction);
+  const reason = 'The test runner loaded the installed copy instead of the edited checkout.';
+  const result = runRipple(runtime, 'caveat_reconsider', { ...correction, reason });
+  return { schema: 'caveat-demo/0.1', demo: 'correction', reason, before: record.standing,
+    preview: preview.affected, unchanged: preview.ledger.length === record.ledger.length, result };
+}
+
+function formatCorrectionDemo({ reason, before, preview, result }) {
+  return [
+    'The tests passed. Can we tell the user the fix is ready? (Illustrative data)',
+    'Before: ' + before.join(', '),
+    reason,
+    'Preview only: ' + preview.join(' -> ') + ' would reopen. No record changed.',
+    'Correction recorded in memory:',
+    ...result.decisions.map(row => `  ${row.status.padEnd(9)} ${row.text} (based on ${row.because.join(', ')})`),
+    'Next: test the edited checkout and correct the earlier report.',
+    'Try your own data with caveat-lang ripple record or caveat-lang guide mcp.',
+  ].join('\n');
+}
+
 async function demonstrate(options) {
-  const demos = { agent: [runAgentDemo, formatAgentDemo], ripple: [runRippleDemo, formatRippleDemo] };
+  const demos = { agent: [runAgentDemo, formatAgentDemo], ripple: [runRippleDemo, formatRippleDemo], correction: [runCorrectionDemo, formatCorrectionDemo] };
   const name = options.files[0];
-  if (!Object.hasOwn(demos, name)) { console.error('unknown demonstration; use demo agent or demo ripple'); return 2; }
+  if (!Object.hasOwn(demos, name)) { console.error('unknown demonstration; use demo agent or demo ripple or demo correction'); return 2; }
   const [runDemo, formatDemo] = demos[name];
   const runtime = await loadRuntime(options);
   if (!runtime) return 2;
@@ -1732,6 +1862,7 @@ const GUIDE_TOPICS = [
   ['tutorial', 'docs/GETTING_STARTED.md', 'a first program, explained file by file'],
   ['starter', 'docs/STARTER.md', 'a host for one program that an app can call, save and restart'],
   ['mcp', 'docs/MCP.md', 'the MCP authoring tools and their limits'],
+  ['completion', 'docs/COMPLETION.md', 'verify a delivery and watch for changed evidence'],
   ['history', 'docs/HISTORY.md', 'history, departure and the host archive'],
   ['games', 'docs/GAMES.md', 'Caveat in a game'],
   ['upgrade', 'reference:docs/UPGRADING_TO_2.0.md', 'what changed in Caveat 2.0 and how to upgrade'],
@@ -1770,6 +1901,8 @@ The loop for writing a program:
 
 See it work first: caveat-lang demo ripple
 (one wrong fact, the decisions to redo however far away, and what still stands)
+Already have facts and decisions? Try caveat-lang demo correction, then
+caveat-lang ripple record with JSON. No Caveat source needed.
 
 Before writing Caveat, read the card: caveat-lang guide card
 Look up one symbol, effect or code: caveat-lang lookup <term>
@@ -2254,10 +2387,10 @@ async function lookupReference(options) {
 // Single-load edit-check-test loop: runs check (--unused --names) on each
 // program and executes scenario files (explicit or sibling NAME.scenarios.json)
 // inside one WebAssembly runtime instance.
-async function verifyInputs(options) {
+async function verifyInputs(options, suppliedRuntime, emit = value => console.log(JSON.stringify(value, null, 2))) {
   const failVerify = message => {
     if (options.json) {
-      console.log(JSON.stringify({
+      emit({
         schema: 'caveat-verify/0.1',
         ok: false,
         strict: options.strict,
@@ -2265,7 +2398,7 @@ async function verifyInputs(options) {
         programs: [],
         uncovered: [],
         scenarios: { files: [], passed: 0, failed: 0 },
-      }, null, 2));
+      });
     } else {
       console.error(message);
     }
@@ -2334,7 +2467,7 @@ async function verifyInputs(options) {
   }
 
   const directory = options.runtime ?? defaultRuntimeDirectory();
-  let runtime = await loadRuntime(options);
+  let runtime = suppliedRuntime ?? await loadRuntime(options);
   if (!runtime) return 2;
 
   const checkOptions = {
@@ -2386,7 +2519,7 @@ async function verifyInputs(options) {
 
   if (loadFailed) {
     if (options.json) {
-      console.log(JSON.stringify({
+      emit({
         schema: 'caveat-verify/0.1',
         ok: false,
         strict: options.strict,
@@ -2394,7 +2527,7 @@ async function verifyInputs(options) {
         programs: programReports,
         uncovered: [],
         scenarios: { files: [], passed: 0, failed: 0 },
-      }, null, 2));
+      });
     }
     return 2;
   }
@@ -2440,7 +2573,7 @@ async function verifyInputs(options) {
   const coverageFailed = uncovered.length > 0 && (parsedScenarios.length > 0 || options.strict);
   const ok = summary.failed === 0 && !strictFailed && !coverageFailed;
   if (options.json) {
-    console.log(JSON.stringify({
+    emit({
       schema: 'caveat-verify/0.1',
       ok,
       strict: options.strict,
@@ -2448,7 +2581,7 @@ async function verifyInputs(options) {
       programs: programReports,
       uncovered,
       scenarios: { files: summary.files, passed: summary.passed, failed: summary.failed },
-    }, null, 2));
+    });
   } else {
     if (parsedScenarios.length === 0) {
       console.log(`verified ${programReports.length} program${programReports.length === 1 ? '' : 's'} (no sibling scenarios file found).`);
@@ -2465,8 +2598,25 @@ async function verifyInputs(options) {
   return ok ? 0 : 1;
 }
 
+// Use the same checks and reports for the completion gate without starting
+// a second CLI or serializing the entire verification report to stdout.
+async function verifyForCompletion(program, runtime) {
+  let report;
+  const status = await verifyInputs({ files: [program], strict: true, json: true }, runtime, value => { report = value; });
+  return { status, report };
+}
+
 async function main() {
-  const options = parseArguments(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  if (argv[0] === 'completion') {
+    const { completion } = await import('./completion.mjs');
+    return completion(argv.slice(1), verifyForCompletion);
+  }
+  if (argv[0] === 'ripple' && argv.length === 2 && ['help', '--help', '-h'].includes(argv[1])) {
+    console.log(RIPPLE_HELP);
+    return 0;
+  }
+  const options = parseArguments(argv);
   if (options.command === 'help') { console.log(USAGE); return 0; }
   if (options.command === 'version') {
     const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
@@ -2476,7 +2626,7 @@ async function main() {
   if (options.error) { console.error(`${options.error}\nRun caveat-lang help for every command and option.`); return 2; }
   const run = {
     test: testScenarios, explain: explainProgram, dependents: dependentsOf, review: reviewOf, find: findIn, 'undo-list': undoListOf,
-    validate: validateProgram, check: checkProgram, verify: verifyInputs, types: typesOf, replay: replayProgram, serve: serveProgram, run: runProgram, 'verify-try': verifyTryProgram, init, guide, lookup: lookupReference, doctor: diagnose, demo: demonstrate,
+    validate: validateProgram, check: checkProgram, verify: verifyInputs, types: typesOf, replay: replayProgram, serve: serveProgram, run: runProgram, 'verify-try': verifyTryProgram, init, guide, lookup: lookupReference, doctor: diagnose, demo: demonstrate, ripple,
     mcp: options => serveMcp({ runtimeDirectory: options.runtime ?? defaultRuntimeDirectory() }),
   }[options.command];
   return run(options);

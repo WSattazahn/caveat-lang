@@ -59,9 +59,9 @@ const buildInfo = JSON.parse(await readFile(path.join(dist, 'build-info.json'), 
 const shipped = file => packDocs.reference.includes(file);
 const staged = (source, text) => source.endsWith('.md') ? rewriteLinks(text, { from: source, revision: buildInfo.revision, shipped }) : { text, rewritten: [] };
 // The kit's own documents, committed in kit/.
-const KIT_DOCS = ['README.md', 'docs/README.md', 'docs/GETTING_STARTED.md', 'docs/REFERENCE.md', 'docs/WORKED_EXAMPLE.md', 'docs/NAMES.md', 'docs/AGENT_START.md', 'docs/MCP.md', 'docs/HISTORY.md', 'docs/STARTER.md', 'docs/AUTHORING_CARD.md', 'docs/GAMES.md'];
+const KIT_DOCS = ['README.md', 'docs/README.md', 'docs/GETTING_STARTED.md', 'docs/REFERENCE.md', 'docs/WORKED_EXAMPLE.md', 'docs/NAMES.md', 'docs/AGENT_START.md', 'docs/MCP.md', 'docs/COMPLETION.md', 'docs/HISTORY.md', 'docs/STARTER.md', 'docs/AUTHORING_CARD.md', 'docs/GAMES.md'];
 // The library's modules, each with its TypeScript declarations.
-const LIBRARY = ['archive', 'authoring', 'authoring-worker', 'box', 'box-node', 'box-worker', 'mcp', 'demo', 'doctor', 'check', 'explain', 'node', 'review', 'ledgers', 'run', 'scenarios', 'serve', 'serve-http', 'session', 'starter', 'starter-node', 'try-redact', 'types', 'handoff', 'saves'];
+const LIBRARY = ['archive', 'authoring', 'authoring-worker', 'box', 'box-node', 'box-worker', 'mcp', 'demo', 'doctor', 'check', 'explain', 'node', 'review', 'ledgers', 'ripple', 'run', 'scenarios', 'serve', 'serve-http', 'session', 'starter', 'starter-node', 'try-redact', 'types', 'handoff', 'saves'];
 // The agent-evidence example, committed in kit/examples/. Nothing else, such
 // as Python's bytecode or test output, may be packed with it.
 const EXAMPLE = 'examples/agent-evidence';
@@ -173,7 +173,7 @@ try {
   const dry = JSON.parse(npm(['pack', '--dry-run', '--json'], kit))[0];
   const files = dry.files.map(file => file.path).sort();
   assert.deepEqual(files, [
-    'LICENSE', 'THIRD_PARTY_NOTICES.md', 'bin/caveat.mjs', 'package.json',
+    'LICENSE', 'THIRD_PARTY_NOTICES.md', 'bin/caveat.mjs', 'bin/completion.mjs', 'package.json',
     ...LIBRARY.flatMap(name => [`lib/${name}.mjs`, `lib/${name}.d.mts`]),
     'templates/events.jsonl', 'templates/umbrella.cav', 'templates/umbrella.scenarios.json',
     'runtime/build-info.json', ...RUNTIME_FILES.map(file => `runtime/${file}`),
@@ -267,6 +267,24 @@ const rippleDependents = installedCommand(consumer, 'caveat-lang', [...printedDe
 assert.equal(rippleDependents.status, 0, rippleDependents.stdout + rippleDependents.stderr);
 assert.deepEqual(JSON.parse(rippleDependents.stdout).decisions.map(item => item.id).sort(), rippled.redo.map(item => item.revision).sort());
 report.checks.rippleDemo = { redo: rippled.redo.length, stands: rippled.stands.length, printedCommandMatches: true };
+const correction = installedCommand(consumer, 'caveat-lang', ['demo', 'correction', '--json']);
+assert.equal(correction.status, 0, correction.stdout + correction.stderr);
+const { result: corrected } = JSON.parse(correction.stdout);
+assert.deepEqual(corrected.affected, ['verified', 'announce']);
+assert.deepEqual(corrected.standing, ['keep_guide']);
+await writeFile(path.join(consumer, 'handoff.json'), JSON.stringify({ ledger: corrected.ledger }));
+const replayedHandoff = installedCommand(consumer, 'caveat-lang', ['ripple', 'record', 'handoff.json', '--json']);
+assert.equal(replayedHandoff.status, 0, replayedHandoff.stdout + replayedHandoff.stderr);
+assert.deepEqual(JSON.parse(replayedHandoff.stdout).decisions, corrected.decisions);
+report.checks.rippleHandoff = { replayed: corrected.decisions.length };
+const completion = installedCommand(consumer, 'caveat-lang', ['completion', 'demo', '--json']);
+assert.equal(completion.status, 0, completion.stdout + completion.stderr);
+const delivery = JSON.parse(completion.stdout);
+assert.equal(delivery.before.status, 'ready');
+assert.equal(delivery.after.strict, true);
+assert.equal(delivery.after.status, 'reopened');
+assert.ok(delivery.after.problems.some(message => message.includes('U01 tested old.cav')));
+report.checks.completion = { verified: delivery.before.status, wrongCopy: delivery.after.status };
 // guide reads only the installed package's own documents: the kit's under
 // docs/, and the copies of repository files under docs/reference/.
 const guidePage = installedCommand(consumer, 'caveat-lang', ['guide']);

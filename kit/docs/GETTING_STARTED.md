@@ -1,7 +1,7 @@
 # Getting started with CAVEAT Language
 
 <!-- caveat-package:identity -->
-Package: **`caveat-lang@2.1.0`**.
+Package: **`caveat-lang@2.2.0`**.
 <!-- /caveat-package:identity -->
 
 This guide starts from an empty directory and ends with a program that makes a
@@ -19,12 +19,13 @@ describe the expected and actual behavior.
 ## 1. Install
 
 Make an empty directory, give it a `package.json`, and install the exact
-package version this guide accompanies:
+package version this guide accompanies. When testing a candidate, use the
+verified local tarball path in place of the package specifier.
 
 <!-- caveat-package:install -->
 ```sh
 npm init -y
-npm install caveat-lang@2.1.0
+npm install caveat-lang@2.2.0
 ```
 <!-- /caveat-package:install -->
 

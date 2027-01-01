@@ -1,0 +1,24 @@
+{
+  "release": {
+    "context": "The desktop release passed preflight (build). Staging accepted the migration (db). An independent editor signed off the manual (copy). The event host confirmed the color for staff badges (color). We accepted the binary (accept) on build, scheduled rollout (deploy) on accept and db, prepared the customer notice (notice) on deploy and copy, approved the manual (print) on copy, and scheduled the backup rehearsal (backup) on db.",
+    "changes": [
+      ["build", "Preflight actually ran against a previous build."],
+      ["db", "The migration log came from a different environment."],
+      ["color", "The badge color came from an outdated email."]
+    ],
+    "because": { "accept": ["build"], "deploy": ["accept", "db"], "notice": ["deploy", "copy"], "print": ["copy"], "backup": ["db"] },
+    "newly": [["accept", "deploy", "notice"], ["backup"], []],
+    "standing": ["print"]
+  },
+  "venue": {
+    "context": "The keynote speaker confirmed a train (rail), the venue verified room capacity (room), the recording crew confirmed availability (crew), and the sponsor sent a logo (logo). The in-person keynote (talk) depends on rail and room. Recording the keynote (film) depends on talk and crew. The replay announcement (replay) depends on film. Seating (seats) depends on room. The lighting rehearsal (lights) depends on crew. The visitor email (email) depends on seats and talk.",
+    "changes": [
+      ["rail", "The speaker read the timetable for yesterday."],
+      ["logo", "The sponsor supplied an obsolete logo."],
+      ["room", "The capacity report belongs to the other hall."]
+    ],
+    "because": { "talk": ["rail", "room"], "film": ["talk", "crew"], "replay": ["film"], "seats": ["room"], "lights": ["crew"], "email": ["seats", "talk"] },
+    "newly": [["talk", "film", "replay", "email"], [], ["seats"]],
+    "standing": ["lights"]
+  }
+}

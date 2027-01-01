@@ -47,6 +47,63 @@ folder, then `claude --plugin-dir /path/to/caveat-ripple`.
 
 The session-start line gives the commands with their full paths, so the agent can copy them.
 
+## Recheck before ending a turn
+
+The [Claude Code Stop hook](https://code.claude.com/docs/en/hooks#stop) is
+off by default. To review outstanding withdrawals, set `CAVEAT_RIPPLE_STOP=1`
+in the shell launching Claude Code. Ripple then rechecks live files and
+unresolved outgoing messages against the shared record at the end of each
+turn. A reminder includes counts and source IDs. No receipt is needed for
+this mode.
+
+For automatic delivery checks, use a trusted local Caveat CLI that supports
+`completion`. The plugin's pinned 2.1.0 dependency handles tracking only.
+Build this checkout with `npm run build`, then follow the
+[receipt example](../../scripts/completion/README.md) to propose a delivery
+and have a reviewer check its scope. Launch a dedicated session from the
+project containing the checked program. For example, in Git Bash:
+
+```sh
+CAVEAT_RIPPLE_CLI='C:/workspace/caveat-lang/kit/bin/caveat.mjs' \
+CAVEAT_RIPPLE_RECEIPT='C:/reviews/receipt.json' \
+CAVEAT_RIPPLE_APPROVED_SCOPE="$REVIEWED_SCOPE" \
+claude --plugin-dir 'C:/workspace/caveat-lang/plugins/caveat-ripple'
+```
+
+Replace the paths with absolute paths. Supply `REVIEWED_SCOPE` separately
+from the receipt after review. A missing or mismatched approval holds the
+claim. The CLI checks the required scenarios, program, suite, runtime and
+delivered bytes again. This mode also checks outstanding withdrawals.
+To name decisions to revisit, optionally set both `CAVEAT_RIPPLE_LEDGER`
+to the absolute path of a saved Ripple plan and `CAVEAT_RIPPLE_FACT` to
+the fact ID whose evidence is the completion check. The hook does not
+overwrite the ledger, receipt or approval.
+
+Use trusted launch settings. The hook runs the specified CLI as a Node
+script without a shell. Any settings that can change the environment can
+also change that path. Use a separate session for each project and receipt.
+The checked program must be under the starting project directory, even if
+other worktrees share the record.
+
+One receipt covers one program and its sibling suite. For a session launched
+with `CAVEAT_RIPPLE_RECEIPT`, Ripple also checks for other edited `.cav` files
+and sibling `.scenarios.json` files. It keeps initial content digests and
+paths for up to 96 inputs per session and worktree in the plugin data
+folder. An observed deletion counts. Returning a file to its original
+contents clears the notice. Stop reads up to 1 MiB per file and 4 MiB total.
+If those limits prevent confirming a reversion, the file still needs
+review. Too many edits also trigger a notice. These are changes seen by the
+hooks, subject to the shell tracking limits below. The notice cannot detect
+work from before tracking began or prove every change was tested.
+
+An outstanding issue or an unavailable check asks the agent to continue
+once, fix the issue or report it explicitly. On a retry with
+`stop_hook_active`, an unresolved issue produces only a visible warning.
+This avoids endless retries. Stop can run after text has appeared, and a
+host may end a turn despite a hook response. Keep `completion check` as
+the actual decision point for the reviewed files. Neither a silent hook
+nor a passing receipt grants permission to send, merge or publish.
+
 ## Where things are kept, and what is sent
 
 - The record: one per repository (its worktrees and subfolders share it), in the plugin's data folder
@@ -79,9 +136,25 @@ session, the rule decided before the runs, and the limits.
 
 ## Cost
 
-Each hook call is its own Node process, and nothing runs a model. In the measured sessions on Windows, the
-median hook call in a session took 100 to 290 ms. The record grows with each change and each call reads
-all of it, so calls get slower as it grows.
+Each hook call starts a Node process and makes no model calls. The Windows sessions above had median
+hook times of 100 to 290 ms before the changes below.
+
+Ripple now appends a read, prompt or helper message without replaying the session. Existing sessions
+need no migration. A read with line keys still scans the written lines, keeping only the matching
+entries. Writes and outgoing messages still use session history to trace sources. These costs and
+process startup can dominate the time an agent waits.
+
+Run `node test/bench-hooks.mjs` here to time a short `PostToolUse` Read with synthetic histories.
+It reports medians for 21 calls in one process and 11 calls through the launcher, each in a fresh
+process. It restores the fixture before each call, drops one warm-up per case, and checks the recorded
+origin. This isolates the read path. It does not measure full sessions, git commands, approval checks
+or replay of a large decision record.
+
+Two local runs on Windows with Node 24.11.1 alternated the old code (`0e38067f`) and the new code.
+With 800 prior reads and 16,000 indexed lines, the median in-process read fell from 113 to 22 ms
+in one run and from 109 to 29 ms in the other. Including Node startup, those pairs were 529 to
+359 ms and 896 to 595 ms. A concurrent build put the machine under load. Short histories showed
+mixed results, so use the benchmark on the machine running the plugin before setting a target.
 
 ## Limits
 
@@ -115,6 +188,7 @@ all of it, so calls get slower as it grows.
 
 ## Tests
 
-`npm test` in this folder, after `npm ci --ignore-scripts`, runs the launcher's tests (one record per
+`npm test` in this folder, after `npm ci --ignore-scripts` and the repository's `npm run build`,
+runs the launcher's tests (automatic completion checks, one record per
 repository, a session end to end, the memory index as a source, a missing runtime) and the tracker's
 tests. The repository's CI runs them on the `caveat-lang` version that `package-lock.json` pins.

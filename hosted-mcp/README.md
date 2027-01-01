@@ -54,8 +54,27 @@ Reopening requires an authored rule. See
 [`src/onboarding.mjs`](src/onboarding.mjs) for the exact example that the
 local Worker test loads and executes from the actual MCP responses.
 
-No additional tool, source fetch, dependency, telemetry dimension, or runtime
-change is introduced. The published stdio package is unchanged.
+## Local 2.2.0 candidate check
+
+The published 2.1.0 pin has seven tools. A package that supplies
+`caveat_record`, `caveat_what_if` and `caveat_reconsider` also advertises
+the JSON workflow in discovery. In that workflow the kit supplies the
+reopening rule. Check the server's tool list before use.
+
+From this directory, run the following against a trusted 2.2.0 tarball.
+
+```sh
+node scripts/check-ripple-candidate.mjs /path/to/caveat-lang-2.2.0.tgz
+```
+
+This installs the tarball offline in a temporary directory with install
+scripts disabled. It exercises the HTTP handler with both MCP protocol
+profiles, including a preview, a withdrawal and a replay of the original
+ledger. It also runs the handler's stdio comparisons and prints the tested
+tarball digest. The release pin and deployment remain unchanged. The
+bundled Worker runs the same Ripple probe under `npm test` against its
+actual pin. A local handler pass says nothing about a deployed version or
+its CPU budget.
 
 ## Usage measurement
 

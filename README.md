@@ -16,6 +16,23 @@ If you know these fields: Caveat addresses a problem shared by truth maintenance
 > `caveat-lang guide` teaches Caveat from the installed package, offline, and `caveat-lang demo ripple` shows one wrong fact reopening every decision that rests on it. Coming from 1.x, run `caveat check --caveat-2` on your programs and read [Upgrading to 2.0](docs/UPGRADING_TO_2.0.md).
 > [2.1.0 release record](docs/releases/v2.1.0.md) · [npm receipt](docs/releases/v2.1.0-npm-publication.json) · [PyPI receipt](docs/releases/v2.1.0-pypi-publication.json) · [What Caveat is for (one page)](https://wsattazahn.github.io/caveat-lang/about.html)
 
+**Try a correction in one command** with Node 20 or later.
+
+```sh
+npx --yes --package=caveat-lang@2.1.0 caveat-lang demo ripple
+```
+
+**[2.2.0 candidate](docs/releases/v2.2.0.md) · local only.** Run these commands from this checkout after `npm run build`. For a registry install, use the verified 2.1.0 release above.
+
+```sh
+node kit/bin/caveat.mjs demo correction
+node kit/bin/caveat.mjs completion demo
+```
+
+The first demo follows a test result into a claim that the fix is ready. The second actually changes a program, reruns the tests and shows how two passing scenarios can still cover the wrong copy. Use [completion checks](kit/docs/COMPLETION.md) to require the right scenario IDs and a separate approval for the delivery. Run `completion watch` while editing to hear when the evidence changes.
+
+For a decision you might need to revisit, send facts and reasons to [the local Ripple tools](kit/docs/MCP.md#record-a-decision-without-writing-a-program). Keep the returned ledger, preview a correction and apply it only when confirmed. There is no Caveat source to write. See [the handoff trial](experiments/ripple-handoff/README.md) for the first replay failure and how a fresh agent handled the correction.
+
 ## When Caveat is useful
 
 Use Caveat when decisions get revisited and someone — a user, a reviewer, or another agent — will later ask *"why was this done, and what changes now that this reading was wrong?"*
@@ -199,7 +216,7 @@ Read [Why Caveat](docs/WHY_CAVEAT.md) for side-by-side TypeScript and Caveat cod
 
 ## MCP server
 
-The package includes a local MCP server, `caveat-lang mcp`, that gives an agent Caveat's seven authoring and ledger operations as tools. It runs over stdio, needs Node 20 or later and no Rust, and is listed in the MCP Registry as `io.github.WSattazahn/caveat-lang` ([server.json](server.json)). Add it to an MCP client's configuration:
+The published 2.1.0 package includes a local MCP server, `caveat-lang mcp`, that gives an agent Caveat's seven authoring and ledger operations as tools. It runs over stdio, needs Node 20 or later and no Rust, and is listed in the MCP Registry as `io.github.WSattazahn/caveat-lang` ([2.1.0 descriptor](https://github.com/WSattazahn/caveat-lang/blob/v2.1.0/server.json)). Add it to an MCP client's configuration:
 
 ```json
 {
@@ -226,7 +243,7 @@ The [distribution record](docs/releases/v2.1.0-distribution.json) tracks the MCP
 
 From 1.9.0, `brief: true` requests a shorter explanation. Add `currentOnly: true` to focus on current revisions and the evidence they use. From 1.10.0, `undoList: true` adds the decisions that went out on evidence withdrawn later, and `caveat2: true` flags the lines Caveat 2.0 reads differently.
 
-Every tool works on inline source text and supplied events. The server has no file, network, or persistent-session tools, and runs each call in a fresh subprocess with a 10-second limit. It speaks MCP `2026-07-28` and `2025-11-25`. [MCP setup and limits](kit/docs/MCP.md) covers the protocol, result format, limits, and host configs. A tool's report does not authorize an external action or authenticate its evidence.
+The seven tools above use inline source and supplied data. The local 2.2.0 candidate also accepts JSON facts and decisions through `caveat_record`, `caveat_what_if` and `caveat_reconsider`. Check `tools/list` before relying on them. The server has no file, network, or persistent-session tools, and runs each call in a fresh subprocess with a 10-second limit. It speaks MCP `2026-07-28` and `2025-11-25`. [MCP setup and limits](kit/docs/MCP.md) covers the protocol, result format, limits, and host configs. A tool's report does not authorize an external action or authenticate its evidence.
 
 ## Interactive demos and games
 

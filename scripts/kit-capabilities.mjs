@@ -13,6 +13,7 @@ export const CAPABILITIES = ['filesystem', 'subprocess', 'environment', 'network
 export const DECLARED_CAPABILITIES = {
   filesystem: [
     'bin/caveat.mjs',
+    'bin/completion.mjs',
     'examples/agent-evidence/caller.py',
     'examples/agent-evidence/save-text.mjs',
     'examples/agent-evidence/test_branching.py',

@@ -1,11 +1,12 @@
 # MCP authoring tools
 
 <!-- caveat-package:identity -->
-Package: **`caveat-lang@2.1.0`**.
+Package: **`caveat-lang@2.2.0`**.
 <!-- /caveat-package:identity -->
 
-This package exposes existing Caveat authoring operations to a local MCP
-host. No MCP desktop host is installed by the release or development process.
+This package lets a local MCP host record decisions from supplied facts or
+work with a Caveat program. No MCP desktop host is installed by the release
+or development process.
 The command was introduced in rc.7; historical rc.6 does not include it.
 The bridge speaks MCP **2026-07-28** and, through that revision's deprecation
 window, the **2025-11-25** profile. A 2026-07-28 client may call
@@ -17,6 +18,10 @@ and `io.modelcontextprotocol/serverInfo`, and an unsupported version returns
 `UnsupportedProtocolVersionError` (-32022) listing both supported versions. A
 2025-11-25 client initializes, sends `notifications/initialized`, then lists
 and calls tools exactly as in earlier releases (rc.12 added 2026-07-28).
+
+The three Ripple tools require 2.2.0 or later. In a checkout, run `npm run build` and use
+`["/absolute/checkout/kit/bin/caveat.mjs", "mcp"]` for `args` in the configuration
+below. The 2.1.0 installation has the seven original tools.
 
 Configure your host to run Node with the absolute path to your installed CLI:
 
@@ -56,6 +61,9 @@ The process writes protocol messages on stdout and no startup banner.
 
 | Tool | Inputs | Result |
 | --- | --- | --- |
+| caveat_record | entries and/or ledger | Record new entries or replay a ledger, returning the ledger to keep |
+| caveat_what_if | ledger, fact | Preview which decisions would reopen, leaving the ledger unchanged |
+| caveat_reconsider | ledger, fact, reason | Append a withdrawal to the returned ledger and report which decisions reopen |
 | caveat_validate | source | Whether the program loads and what it declares |
 | caveat_check | source, optional strict, optional caveat2 | Existing diagnostics and suppressed warnings (`caveat2` from 1.10.0) |
 | caveat_test | source, scenarios, optional defaults | Existing scenario results and invariant checks, with the program's check warnings under `check` (rc.15; `defaults` from 1.10.0) |
@@ -63,6 +71,83 @@ The process writes protocol messages on stdout and no startup banner.
 | caveat_dependents | source, subject, optional events, optional defaults | What depends on the named evidence, stream or caveat (`defaults` from 1.10.0) |
 | caveat_dispatch | source, optional save, optional moduleBindings, optional events, optional brief, optional currentOnly, optional undoList, optional defaults | One step of a running ledger: the explanation after the events, and the save to pass back (from 1.5.0; `brief` / `currentOnly` from 1.9.0; `undoList` and `defaults` from 1.10.0) |
 | caveat_find | source, records, query, optional defaults | Past decisions in the records whose names, evidence, sources, claims or caveats hold every word, with their standing (from 1.5.0, [Find 0.1](https://github.com/WSattazahn/caveat-lang/blob/main/spec/caveat-find-0.1.md); `defaults` from 1.10.0) |
+
+## Record a decision without writing a program
+
+Check the server's `tools/list` for `caveat_record` first. Hosted servers
+can run a different version. The tools accept only the data you pass in. Keep the returned `report.ledger`
+and send it back unchanged as `ledger` to continue. The server remembers
+nothing between calls.
+
+For example, send this tool name and arguments in a `tools/call` request.
+For 2026-07-28 also send the required `_meta` as above.
+
+```json
+{
+  "name": "caveat_record",
+  "arguments": {
+    "entries": [
+      { "kind": "fact", "id": "room", "text": "The hall is available." },
+      { "kind": "decision", "id": "book", "text": "Book the hall.", "because": ["room"] },
+      { "kind": "decision", "id": "invite", "text": "Send hall directions.", "because": ["book"] },
+      { "kind": "fact", "id": "speaker", "text": "The speaker confirmed." },
+      { "kind": "decision", "id": "agenda", "text": "Keep the talk.", "because": ["speaker"] }
+    ]
+  }
+}
+```
+
+With `ledger` set to the returned array, use these arguments in order.
+
+1. Call `caveat_what_if` with `{ ledger, fact: "room" }`. The preview
+   reopens `book` and `invite` and leaves `agenda` standing. Its ledger
+   still contains the original five entries.
+2. If the hall really is unavailable, call `caveat_reconsider` with
+   `{ ledger, fact: "room", reason: "Double booking." }`. The returned
+   ledger now ends with
+   `{"kind":"withdraw","fact":"room","reason":"Double booking."}`.
+   Keep this six-entry ledger for the next call.
+3. A teammate can pass just `{"ledger":[...]}` to `caveat_record` to
+   reproduce the corrected status. `affected` is empty on replay. It
+   counts only decisions newly reopened by this call.
+
+For a shorter response, add `"brief":true` to any of the three requests.
+It omits `decisions`, keeping the complete ledger and all three ID lists.
+
+Previews and corrections include the requested `fact` ID.
+The `caveat-ripple/0.1` report lists decision IDs in `standing`,
+`reopened` and `affected`. Each item in `decisions` shows the direct
+references in `because`, the underlying fact IDs in `grounds` and a
+`status`. Here `invite` depends on `book` and ultimately rests on
+`room`. Reopening a decision never cancels a booking or recalls an
+invitation. The host decides what to do.
+
+Use unique IDs matching `^[a-z][a-z0-9_]{0,47}$`. Each decision names
+1 to 16 distinct earlier facts or decisions in `because`. A new decision
+cannot cite a withdrawn fact or a reopened decision. Supply nonblank
+text and reasons of at most 1,024 UTF-16 code units. Start with at least one
+fact in `entries` and use `caveat_reconsider` for withdrawals.
+The ledger can hold up to 96 entries including additions and withdrawals.
+A preview also needs room for the hypothetical withdrawal.
+These tools accept no `source`, paths, permission flags or session saves.
+
+## The same workflow from the command line
+
+Use `caveat-lang ripple record request.json --json` with the arguments
+object above. Use `ripple what-if` and `ripple reconsider` with their
+respective arguments. `ripple replay` reads a previous CLI report or the
+ledger array, recomputes statuses and ignores any supplied conclusion.
+Replaying a preview shows the unchanged record. All four commands also
+read stdin. `caveat-lang ripple --help` shows the request shapes.
+
+For repeated calls, start `caveat-lang ripple stream` once and send one
+JSON object per line. Use `{"operation":"caveat_record","arguments":{...}}`
+and the same three tool names. Each reply occupies one line. The process
+reuses its runtime but opens a fresh session for each request. It keeps
+no ledgers. An invalid line receives an error and the next line can run.
+This is local JSON over pipes, separate from the isolated MCP server.
+
+## Work with a Caveat program
 
 Choose `caveat_validate` for a load/declaration check, `caveat_check` for static
 authoring diagnostics, and `caveat_test` to assert behavior after events. A
@@ -192,7 +277,10 @@ later calls omit `moduleBindings`; a choice that differs from a save's own is
 refused.
 
 Every completed operation returns `caveat-authoring/0.1` with operation,
-sourceSha256, runtime identity, exitCode and the existing report. Both the JSON
+runtime identity, exitCode, report and a digest. Program tools include
+`sourceSha256` of the exact source. The three tools without source include
+`inputSha256` of the UTF-8 bytes of `JSON.stringify(arguments)` in received
+key order. Both the JSON
 text and structuredContent carry that same object. Read exitCode: a completed
 operation may report invalid source (2), failing scenarios or strict warnings
 (1), or success (0). An authored event rejection is still an event outcome,
@@ -268,12 +356,14 @@ that reading through each save it is passed back.
 ## Limits and lifecycle
 
 Each call starts a fresh subprocess and runtime and retains no session handle,
-under either protocol. `tools/list` returns the same seven tools in a fixed
+under either protocol. `tools/list` returns the same ten tools in a fixed
 order; 2026-07-28 results mark it cacheable for an hour (`ttlMs: 3600000`,
 `cacheScope: "public"`), since the list changes only with the installed package.
 Only one call runs at once; concurrent calls receive a busy error. A tool gets
 10 seconds including startup. Source and serialized event/scenario data are
-limited to 1 MiB each, and protocol input/output to 4 MiB. Additional limits are
+limited to 1 MiB each. For the three tools without source the complete
+serialized arguments are limited to 1 MiB. Protocol input/output is limited
+to 4 MiB. Additional limits are
 1,000 events, 32 scenarios, 2,000 scenario steps, 1,000 expanded sends, nesting
 64, and 4,096 request IDs per connection (reconnect afterward). Reports that
 exceed the limit fail explicitly rather than being truncated.
@@ -283,7 +373,7 @@ worker. A failed call cannot poison a later call's WASM instance. This is
 subprocess containment, not an OS sandbox or a bound on total process memory.
 The host owns authorization and the server process. A trusted runtime override
 is available at startup with `--runtime DIRECTORY`, never as a tool argument.
-There are no persistent-session, file-writing, network, or whatif tools.
+There are no persistent-session, file-writing or network tools.
 
 ## Worker environment
 
