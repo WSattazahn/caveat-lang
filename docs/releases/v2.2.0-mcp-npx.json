@@ -1,0 +1,159 @@
+{
+  "schema": "caveat-mcp-install-verification/0.1",
+  "status": "verified",
+  "startedAt": "2027-01-01T16:20:05.979Z",
+  "verifiedAt": "2027-01-01T16:20:14.559Z",
+  "name": "caveat-lang",
+  "version": "2.2.0",
+  "tag": "v2.2.0",
+  "revision": "fb8a6a1d3e31de86a52be8b12f5aeb6c8cb830df",
+  "command": "npx -y caveat-lang@2.2.0 mcp",
+  "launch": {
+    "transport": "stdio",
+    "client": "Node.js JSON-RPC over child process pipes",
+    "platform": "win32",
+    "architecture": "x64",
+    "node": "v24.11.1",
+    "cwd": "isolated consumer directory, one process per protocol"
+  },
+  "package": {
+    "resolved": "https://registry.npmjs.org/caveat-lang/-/caveat-lang-2.2.0.tgz",
+    "integrity": "sha512-zLxYT/Jj41dhtoLorokkE9I433+67dayyfbNnVJez7l5YiJY41w+q4W6HGOnw7QYz3iF3rT58Ph0k+CyNgIt/w==",
+    "sha256": "7c07c8ab7d76d90d1321e51977e3fc999f5eb40f6dde111ba0436d267c1942a6",
+    "buildRevision": "fb8a6a1d3e31de86a52be8b12f5aeb6c8cb830df",
+    "reactiveWasmSha256": "42e99949bb5070591be715c32ed87123a7f7ebf651365cf9a38a5bc4179ef417",
+    "filesMatchedAgainstTarball": 217,
+    "freshInstallFromRegistry": false
+  },
+  "profiles": [
+    {
+      "protocolVersion": "2025-11-25",
+      "handshake": "initialize",
+      "server": {
+        "name": "caveat-lang",
+        "version": "2.2.0",
+        "title": "CAVEAT Language"
+      },
+      "catalog": {
+        "count": 10,
+        "sha256": "ae8a8ee737d9b4a11e2c32d4a17cb821c8d5630960f1c444e8d19e7410d96a6e"
+      },
+      "toolCalls": 13,
+      "stderr": 0
+    },
+    {
+      "protocolVersion": "2026-07-28",
+      "handshake": "server/discover",
+      "server": {
+        "name": "caveat-lang",
+        "version": "2.2.0",
+        "title": "CAVEAT Language"
+      },
+      "catalog": {
+        "count": 10,
+        "sha256": "ae8a8ee737d9b4a11e2c32d4a17cb821c8d5630960f1c444e8d19e7410d96a6e"
+      },
+      "toolCalls": 13,
+      "stderr": 0
+    }
+  ],
+  "toolsCalled": [
+    "caveat_validate",
+    "caveat_check",
+    "caveat_test",
+    "caveat_explain",
+    "caveat_dependents",
+    "caveat_dispatch",
+    "caveat_find",
+    "caveat_record",
+    "caveat_what_if",
+    "caveat_reconsider"
+  ],
+  "toolCalls": 26,
+  "callsPerProfile": [
+    {
+      "name": "caveat_validate",
+      "schema": "caveat-validate/0.1",
+      "exitCode": 0
+    },
+    {
+      "name": "caveat_check",
+      "schema": "caveat-check/0.1",
+      "exitCode": 0
+    },
+    {
+      "name": "caveat_test",
+      "schema": "caveat-scenario-report/0.1",
+      "exitCode": 0
+    },
+    {
+      "name": "caveat_explain",
+      "schema": "caveat-explain/0.1",
+      "exitCode": 0
+    },
+    {
+      "name": "caveat_dependents",
+      "schema": "caveat-dependents/0.1",
+      "exitCode": 0
+    },
+    {
+      "name": "caveat_dispatch",
+      "schema": "caveat-dispatch-step/0.1",
+      "exitCode": 0
+    },
+    {
+      "name": "caveat_dispatch",
+      "schema": "caveat-dispatch-step/0.1",
+      "exitCode": 0
+    },
+    {
+      "name": "caveat_find",
+      "schema": "caveat-find/0.1",
+      "exitCode": 0
+    },
+    {
+      "name": "caveat_record",
+      "schema": "caveat-ripple/0.1",
+      "exitCode": 0
+    },
+    {
+      "name": "caveat_what_if",
+      "schema": "caveat-ripple/0.1",
+      "exitCode": 0
+    },
+    {
+      "name": "caveat_reconsider",
+      "schema": "caveat-ripple/0.1",
+      "exitCode": 0
+    },
+    {
+      "name": "caveat_record",
+      "schema": "caveat-ripple/0.1",
+      "exitCode": 0
+    },
+    {
+      "name": "caveat_record",
+      "schema": "caveat-ripple/0.1",
+      "exitCode": 0
+    }
+  ],
+  "checks": {
+    "textMatchesStructuredResult": true,
+    "runtimeIdentityOnEveryCall": true,
+    "strictCheck": true,
+    "umbrellaScenariosPassed": 2,
+    "restoredDecisionHistory": true,
+    "previewUnchanged": true,
+    "correctedDecisionsReopened": [
+      "accept",
+      "release"
+    ],
+    "independentDecisionStanding": "print",
+    "correctedLedgerReplayed": true,
+    "originalLedgerPreserved": true
+  },
+  "limits": [
+    "npx used an isolated offline cache containing the public npm metadata and the approved registry tarball. This is an offline launch test.",
+    "The npx command tested local stdio. Hosted verification is recorded separately in v2.2.0-mcp-hosted.json."
+  ]
+}
