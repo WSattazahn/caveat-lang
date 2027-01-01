@@ -8,6 +8,16 @@ says what the proofs and tests cover and where they stop.
 
 ## Start with the existing tools
 
+- When a correction could change several decisions, try
+  `node kit/bin/caveat.mjs demo correction` after building. Use
+  [the local Ripple tools](kit/docs/MCP.md#record-a-decision-without-writing-a-program)
+  to preview the impact. Keep the returned ledger with the handoff.
+- To check a specific delivery against required scenario IDs, see
+  [the completion check](kit/docs/COMPLETION.md). When a delivery has a
+  receipt, run `node kit/bin/caveat.mjs completion check RECEIPT.json --approved SCOPE`
+  with the reviewer's independently supplied scope just before reporting
+  completion. A passing suite alone may cover a different copy of the program.
+
 - To write or fix a Caveat program, load [the caveat-author skill](skills/caveat-author/SKILL.md):
   the loop, the rules for not weakening tests, and
   [the messages you may see, with what to write](skills/caveat-author/references/messages.md).

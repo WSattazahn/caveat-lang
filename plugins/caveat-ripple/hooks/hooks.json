@@ -46,6 +46,17 @@
         ]
       }
     ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.mjs\"",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
     "PostToolUseFailure": [
       {
         "matcher": "*",

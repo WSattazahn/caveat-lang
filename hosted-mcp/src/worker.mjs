@@ -8,7 +8,7 @@ import { usageWriter } from './telemetry.mjs';
 const serverInfo = { name: 'caveat-lang', version: manifest.version, title: 'CAVEAT Language' };
 const home = `CAVEAT Language ${manifest.version} MCP server (Streamable HTTP).
 POST JSON-RPC to /mcp. Tools: ${MCP_TOOLS.map(item => item.name).join(', ')}.
-Inline source only; submitted content is not stored. Content-free usage metrics. Terms: https://wsattazahn.github.io/caveat-lang/plugin-terms.html
+Inline inputs only; submitted content is not stored. Content-free usage metrics. Terms: https://wsattazahn.github.io/caveat-lang/plugin-terms.html
 Privacy: https://wsattazahn.github.io/caveat-lang/plugin-privacy.html
 Source: https://github.com/WSattazahn/caveat-lang/tree/main/hosted-mcp
 `;

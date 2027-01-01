@@ -2,6 +2,7 @@
 // they do not claim naturally occurring WASM traps or operating-system sandboxing.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { PassThrough } from 'node:stream';
@@ -104,7 +105,7 @@ test('MCP negotiates its explicit profile, initializes before tools, and lists o
     assert.deepEqual(initialized.result.capabilities, { tools: {} });
     client.send(request(3, 'tools/list'));
     assert.deepEqual((await client.wait(3)).result.tools, MCP_TOOLS);
-    assert.deepEqual(MCP_TOOLS.map(item => item.name), ['caveat_validate', 'caveat_check', 'caveat_test', 'caveat_explain', 'caveat_dependents', 'caveat_dispatch', 'caveat_find']);
+    assert.deepEqual(MCP_TOOLS.map(item => item.name), ['caveat_validate', 'caveat_check', 'caveat_test', 'caveat_explain', 'caveat_dependents', 'caveat_dispatch', 'caveat_find', 'caveat_record', 'caveat_what_if', 'caveat_reconsider']);
     for (const tool of MCP_TOOLS) {
       assert.equal(tool.inputSchema.additionalProperties, false);
       assert.equal(tool.annotations.readOnlyHint, true);
@@ -237,7 +238,7 @@ test('MCP 2026-07-28 calls keep single-flight, cancellation, launch failure and 
   } finally { assert.equal(await bounded.close(), 0); }
 });
 
-test('all seven tools execute fresh real workers and retain completed CLI-style outcomes', async () => {
+test('program tools execute fresh real workers and retain completed CLI-style outcomes', async () => {
   const client = connection();
   try {
     await client.initialize();
@@ -247,6 +248,7 @@ test('all seven tools execute fresh real workers and retain completed CLI-style 
       ['caveat_test', { source: SOURCE, scenarios: { schema: 'caveat-scenarios/0.1', source: 'inline.cav', scenarios: [{ id: 'S1', title: 'neutral', steps: [{ send: 'consult' }] }] } }],
       ['caveat_explain', { source: SOURCE, events: [{ event: 'consult' }] }],
       ['caveat_dependents', { source: SOURCE, subject: 'memory', events: [{ event: 'consult' }] }],
+      ['caveat_dispatch', { source: SOURCE, events: [{ event: 'consult' }] }],
       ['caveat_find', { source: SOURCE, records: [{ name: 'first', events: [{ event: 'consult' }] }], query: 'memory' }],
     ];
     for (const [index, [name, args]] of cases.entries()) {
@@ -270,19 +272,129 @@ test('all seven tools execute fresh real workers and retain completed CLI-style 
   } finally { assert.equal(await client.close(), 0); }
 });
 
+test('Ripple tools use only the ledger passed to each fresh worker under both protocols', async () => {
+  const entries = [
+    { kind: 'fact', id: 'room', text: 'The hall is available.' },
+    { kind: 'decision', id: 'book', text: 'Book the hall.', because: ['room'] },
+    { kind: 'decision', id: 'invite', text: 'Send hall directions.', because: ['book'] },
+    { kind: 'fact', id: 'speaker', text: 'The speaker confirmed.' },
+    { kind: 'decision', id: 'agenda', text: 'Keep the talk.', because: ['speaker'] },
+  ];
+  for (const makeCall of [call, statelessCall]) {
+    const client = connection();
+    const ask = async (id, name, args) => {
+      client.send(makeCall(id, name, args));
+      const { result } = await client.wait(id);
+      if (makeCall === statelessCall) assertStateless(result);
+      assert.equal(result.isError, false, JSON.stringify(result));
+      const value = result.structuredContent;
+      assert.deepEqual(JSON.parse(result.content[0].text), value);
+      assert.equal(value.schema, 'caveat-authoring/0.1');
+      assert.equal(value.operation, name.slice(7));
+      assert.equal(value.exitCode, 0);
+      assert.match(value.runtime.reactiveWasmSha256, /^[a-f0-9]{64}$/);
+      assert.equal(value.inputSha256, createHash('sha256').update(JSON.stringify(args)).digest('hex'));
+      assert.equal(Object.hasOwn(value, 'sourceSha256'), false);
+      assert.equal(value.report.schema, 'caveat-ripple/0.1');
+      assert.equal(value.report.operation, name);
+      return value.report;
+    };
+    try {
+      if (makeCall === call) await client.initialize();
+      const first = await ask(1, 'caveat_record', { entries });
+      assert.deepEqual(first.ledger, entries);
+      assert.deepEqual(first.standing, ['book', 'invite', 'agenda']);
+      const preview = await ask(2, 'caveat_what_if', { ledger: first.ledger, fact: 'room' });
+      assert.deepEqual(preview.ledger, entries);
+      assert.deepEqual(preview.affected, ['book', 'invite']);
+      assert.deepEqual(preview.reopened, ['book', 'invite']);
+      assert.deepEqual(preview.standing, ['agenda']);
+      assert.deepEqual(preview.decisions.find(d => d.id === 'invite').grounds, ['room']);
+      const change = { fact: 'room', reason: 'Double booking.' };
+      const updated = await ask(3, 'caveat_reconsider', { ledger: preview.ledger, ...change });
+      assert.deepEqual(updated.ledger, [...entries, { kind: 'withdraw', ...change }]);
+      assert.deepEqual(updated.decisions, preview.decisions);
+      const extra = [{ kind: 'fact', id: 'remote', text: 'Video is available.' }];
+      const replayed = await ask(6, 'caveat_record', { ledger: updated.ledger });
+      assert.deepEqual(replayed.decisions, updated.decisions);
+      assert.deepEqual(replayed.affected, []);
+      const compact = await ask(7, 'caveat_record', { ledger: updated.ledger, brief: true });
+      assert.equal('decisions' in compact, false);
+      assert.deepEqual(compact.ledger, updated.ledger);
+      assert.deepEqual(compact.reopened, updated.reopened);
+      const resumed = await ask(4, 'caveat_record', { ledger: updated.ledger, entries: extra });
+      assert.deepEqual(resumed.reopened, updated.reopened);
+      assert.deepEqual(resumed.ledger, [...updated.ledger, ...extra]);
+      const fresh = await ask(5, 'caveat_record', { entries: extra });
+      assert.deepEqual(fresh.ledger, extra);
+      assert.deepEqual(fresh.decisions, []);
+    } finally { assert.equal(await client.close(), 0); }
+  }
+});
+
+test('a Ripple response must match the digest of the supplied arguments', async () => {
+  const fixture = injected(`process.stdin.resume(); process.stdin.on('end', () => {
+    process.stdout.write(JSON.stringify({schema:'caveat-authoring/0.1',operation:'record',
+      inputSha256:'0'.repeat(64),runtime:{},exitCode:0,report:{}}));
+  });`);
+  const client = connection({ spawnWorker: fixture.spawnWorker });
+  try {
+    await client.initialize();
+    client.send(call(1, 'caveat_record', { entries: [{ kind: 'fact', id: 'room', text: 'Free.' }] }));
+    const { result } = await client.wait(1);
+    assert.equal(result.isError, true);
+    assert.equal(result.structuredContent.error.kind, 'worker_output');
+  } finally { assert.equal(await client.close(), 0); }
+});
+
+test('Ripple arguments are rejected before spawning a worker, even for nested extra fields', async () => {
+  let spawns = 0;
+  const client = connection({ spawnWorker() { spawns++; throw new Error('must not spawn'); } });
+  const ledger = [{ kind: 'fact', id: 'room', text: 'Free.' }];
+  try {
+    await client.initialize();
+    for (const [id, name, args] of [
+      [1, 'caveat_record', { entries: ledger, source: SOURCE }],
+      [2, 'caveat_record', { entries: [{ ...ledger[0], path: 'x.cav' }] }],
+      [3, 'caveat_record', { ledger, entries: [{ kind: 'withdraw', fact: 'room', reason: 'Busy.' }] }],
+      [4, 'caveat_what_if', { fact: 'room' }],
+      [5, 'caveat_what_if', { ledger, fact: 'unknown' }],
+      [6, 'caveat_reconsider', { ledger, fact: 'room', reason: ' ' }],
+      [7, 'caveat_reconsider', { ledger, fact: 'room', reason: 'Busy.', save: '{}' }],
+    ]) {
+      client.send(call(id, name, args));
+      const { result } = await client.wait(id);
+      assert.equal(result.isError, true, name);
+      assert.equal(result.structuredContent.error.kind, 'input', name);
+    }
+    assert.equal(spawns, 0);
+  } finally { assert.equal(await client.close(), 0); }
+});
+
 // Every advertised argument is one the bridge takes, and the bridge refuses
 // one no tool advertises; caveat_dispatch advertises the module binding
 // reading a release's save can need, which clients that check arguments
 // against the schema would otherwise refuse (D094).
 test('each tool advertises the arguments the bridge takes, caveat_dispatch its module binding reading', () => {
   for (const tool of MCP_TOOLS) {
+    const base = tool.inputSchema.required.includes('source') ? { source: SOURCE } : {};
     for (const key of Object.keys(tool.inputSchema.properties)) {
-      try { validateAuthoringArguments(tool.name, { source: SOURCE, [key]: null }); } catch (error) {
+      try { validateAuthoringArguments(tool.name, { ...base, [key]: null }); } catch (error) {
         assert.doesNotMatch(error.message, /has no field/, `${tool.name} ${key}`);
       }
     }
-    assert.throws(() => validateAuthoringArguments(tool.name, { source: SOURCE, moduleBinding: 'scoped' }), /has no field moduleBinding/);
+    assert.throws(() => validateAuthoringArguments(tool.name, { ...base, moduleBinding: 'scoped' }), /has no field moduleBinding/);
   }
+  const [record, whatIf, reconsider] = MCP_TOOLS.slice(-3).map(t => t.inputSchema);
+  assert.deepEqual(record.required, []);
+  assert.equal(record.properties.ledger.maxItems, 96);
+  assert.deepEqual(whatIf.required, ['ledger', 'fact']);
+  assert.deepEqual(reconsider.required, ['ledger', 'fact', 'reason']);
+  for (const schema of [record, whatIf, reconsider]) {
+    assert.equal(Object.hasOwn(schema.properties, 'source'), false);
+    assert.deepEqual(schema.properties.ledger.items.oneOf.map(s => s.properties.kind.const), ['fact', 'decision', 'withdraw']);
+  }
+  assert.deepEqual(record.properties.entries.items.oneOf.map(s => s.properties.kind.const), ['fact', 'decision']);
   const dispatch = MCP_TOOLS.find(tool => tool.name === 'caveat_dispatch').inputSchema;
   assert.deepEqual(Object.keys(dispatch.properties), ['source', 'save', 'moduleBindings', 'events', 'brief', 'currentOnly', 'undoList', 'defaults']);
   const explainTool = MCP_TOOLS.find(tool => tool.name === 'caveat_explain').inputSchema;

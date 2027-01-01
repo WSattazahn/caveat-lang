@@ -1,13 +1,26 @@
 # Start an agent integration
 
 <!-- caveat-package:identity -->
-Package: **`caveat-lang@2.1.0`**.
+Package: **`caveat-lang@2.2.0`**.
 <!-- /caveat-package:identity -->
 
 Use Caveat when your application needs to keep a decision's evidence, carry its
 caveats, and reconsider it while retaining the original grounds. Supplied inputs
 and authored policies remain your responsibility; a Caveat result grants no
 permission to act outside the host's authorization.
+
+**If a fact could change and you need a handoff**, check the local MCP
+tool list for `caveat_record`. Use it to link decisions to facts and keep
+`report.ledger`. Use `caveat_what_if` for a preview and `caveat_reconsider`
+when the correction is confirmed. See [the JSON example](MCP.md#record-a-decision-without-writing-a-program).
+These tools and `caveat-lang demo correction` are available from 2.2.0.
+With 2.1.0, try `caveat-lang demo ripple`.
+
+**Before reporting success**, run `caveat-lang verify --strict PROGRAM.cav`
+from 2.2.0. If specific scenarios must cover that exact program and a
+delivered file must still match its review, use the
+[completion check](COMPLETION.md) and keep the reviewer's approval
+separate from the request for review.
 
 ## Choose commands for the installed version
 
@@ -18,7 +31,7 @@ place of the npm package specifier.
 <!-- caveat-package:starter -->
 ```sh
 npm init -y
-npm install caveat-lang@2.1.0
+npm install caveat-lang@2.2.0
 npx --no-install caveat-lang --version
 npx --no-install caveat-lang doctor
 npx --no-install caveat-lang demo agent

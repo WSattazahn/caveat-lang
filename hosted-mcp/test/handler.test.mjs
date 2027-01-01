@@ -10,6 +10,7 @@ import { loadRuntimeFromDirectory } from '../node_modules/caveat-lang/lib/node.m
 import { createMcpHandler } from '../src/handler.mjs';
 import { onboarding } from '../src/onboarding.mjs';
 import { runtimeIdentity } from '../src/identity.mjs';
+import { checkRipple } from './ripple-probe.mjs';
 
 const pkg = new URL('../node_modules/caveat-lang/', import.meta.url);
 const manifest = JSON.parse(await readFile(new URL('package.json', pkg), 'utf8'));
@@ -116,6 +117,18 @@ test('2026-07-28 requests carry their version in _meta, as over stdio', async ()
   assert.equal(old.error.code, -32022);
   const called = await (await post(fetch, { ...call(4, 'caveat_validate', { source: SOURCE }), params: { name: 'caveat_validate', arguments: { source: SOURCE }, _meta: statelessMeta } })).json();
   assert.equal(called.result.structuredContent.report.loads, true);
+});
+
+test('offered Ripple operations work through both HTTP profiles with the installed runtime', async () => {
+  const fetch = handler({ testSteps: 16 });
+  let id = 0;
+  await checkRipple(async (method, params) => {
+    const response = await post(fetch, { jsonrpc: '2.0', method, id: ++id, params });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.ok(!body.error, JSON.stringify(body.error));
+    return body.result;
+  });
 });
 
 test('bridge failures are tool errors and protocol failures are JSON-RPC errors', async () => {

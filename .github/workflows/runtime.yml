@@ -217,6 +217,8 @@ jobs:
           --lib ES2022,ESNext.Disposable,DOM kit/type-tests/program-types.mts
       - name: Developer kit session library and scenario runner
         run: npm run test:kit
+      - name: Local completion receipts bind required scenarios and the delivered file
+        run: npm run test:completion
       - name: The project's own decision ledger replays and its scenarios pass
         run: npm run test:ledger
       - name: The pull request done check decides in Caveat

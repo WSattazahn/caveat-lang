@@ -1,9 +1,10 @@
-// Internal operation layer for the bounded, inline-source authoring bridge.
+// Internal operation layer for the bounded, inline authoring bridge.
 // No runtime is loaded until arguments and bridge limits have been checked.
 import { createHash } from 'node:crypto';
 import { loadRuntimeFromDirectory } from './node.mjs';
 import { BRIEF_EXPLAIN_SCHEMA, dependents, explain, EXPLAIN_SCHEMA, undoList } from './explain.mjs';
 import { findDecisions, queryWords } from './ledgers.mjs';
+import { runRipple, validateRipple } from './ripple.mjs';
 import { validateScenarioFile, runScenarioFile, report as scenarioReport, ScenarioFileError } from './scenarios.mjs';
 import { withDefaults } from './session.mjs';
 
@@ -26,6 +27,8 @@ const fields = {
   caveat_explain: ['source', 'events', 'brief', 'currentOnly', 'undoList', 'defaults'], caveat_dependents: ['source', 'subject', 'events', 'defaults'],
   caveat_dispatch: ['source', 'save', 'moduleBindings', 'events', 'brief', 'currentOnly', 'undoList', 'defaults'],
   caveat_find: ['source', 'records', 'query', 'defaults'],
+  caveat_record: ['ledger', 'entries', 'brief'], caveat_what_if: ['ledger', 'fact', 'brief'],
+  caveat_reconsider: ['ledger', 'fact', 'reason', 'brief'],
 };
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
   && [Object.prototype, null].includes(Object.getPrototypeOf(value));
@@ -56,6 +59,12 @@ export function validateAuthoringArguments(toolName, args) {
   if (!Object.hasOwn(fields, toolName)) fail(`unknown authoring tool ${toolName}`);
   inspectJson(args);
   knownFields(args, fields[toolName], 'arguments');
+  if (!fields[toolName].includes('source')) {
+    limit(Buffer.byteLength(JSON.stringify(args), 'utf8') <= AUTHORING_LIMITS.dataBytes, 'ledger arguments exceed 1 MiB serialized UTF-8');
+    try { validateRipple(toolName, args); }
+    catch (error) { fail(error.message); }
+    return args;
+  }
   if (typeof args.source !== 'string') fail('source must be inline Caveat text');
   limit(Buffer.byteLength(args.source, 'utf8') <= AUTHORING_LIMITS.sourceBytes, 'source exceeds 1 MiB UTF-8');
   if ('strict' in args && typeof args.strict !== 'boolean') fail('strict must be a boolean');
@@ -199,20 +208,29 @@ function asked(runtime, args) {
   return withDefaults(runtime, args.defaults);
 }
 
+// Both sides of the worker boundary hash the same validated inline input.
+export function authoringDigest(args) {
+  const sha = value => createHash('sha256').update(value).digest('hex');
+  return Object.hasOwn(args, 'source') ? { sourceSha256: sha(args.source) } : { inputSha256: sha(JSON.stringify(args)) };
+}
+
 export async function runAuthoringOperation(toolName, args, { runtimeDirectory } = {}) {
   validateAuthoringArguments(toolName, args);
   const operation = toolName.slice('caveat_'.length);
   let runtime;
   try { runtime = await loadRuntimeFromDirectory(runtimeDirectory); }
   catch (error) { throw new AuthoringError('runtime', error.message); }
+  const wrap = (exitCode, report) => ({
+    schema: AUTHORING_SCHEMA, operation, ...authoringDigest(args),
+    runtime: { ...runtime.identity }, exitCode, report,
+  });
+  if (!fields[toolName].includes('source')) {
+    try { return wrap(0, runRipple(runtime, toolName, args)); }
+    catch (error) { throw new AuthoringError('runtime', error.message); }
+  }
   // What opens this call's fresh sessions; the runtime itself where the
   // call names no defaults.
   const opening = asked(runtime, args);
-  const wrap = (exitCode, report) => ({
-    schema: AUTHORING_SCHEMA, operation,
-    sourceSha256: createHash('sha256').update(args.source).digest('hex'),
-    runtime: { ...runtime.identity }, exitCode, report,
-  });
   const program = 'inline.cav';
   if (operation === 'validate') {
     let session;

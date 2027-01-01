@@ -11,10 +11,13 @@ import { MCP_TOOLS } from '../kit/lib/mcp.mjs';
 
 const fixture = fileURLToPath(new URL('./fixtures/mcp-client/', import.meta.url));
 const manifest = JSON.parse(await readFile(new URL('../kit/package.json', import.meta.url), 'utf8'));
+const names = ['caveat_validate', 'caveat_check', 'caveat_test', 'caveat_explain', 'caveat_dependents', 'caveat_dispatch', 'caveat_find',
+  'caveat_record', 'caveat_what_if', 'caveat_reconsider'];
 function checkCatalog(tools, server) {
   assert.equal(server.name, manifest.name);
   assert.equal(server.version, manifest.version, 'installed MCP server advertises the candidate version');
   assert.deepEqual(tools, MCP_TOOLS, 'packed MCP catalog preserves current descriptions, schemas and annotations');
+  assert.deepEqual(tools.map(tool => tool.name), names);
   return { count: tools.length, sha256: createHash('sha256').update(JSON.stringify(tools)).digest('hex') };
 }
 export async function checkMcpClient({ installed, directory }) {
@@ -36,12 +39,14 @@ export async function checkMcpClient({ installed, directory }) {
   const scenarios = JSON.parse(await readFile(path.join(installed, 'templates', 'umbrella.scenarios.json'), 'utf8'));
   scenarios.source = 'inline.cav';
   const events = (await readFile(path.join(installed, 'templates', 'events.jsonl'), 'utf8')).trim().split(/\r?\n/).map(line => JSON.parse(line));
-  const names = ['caveat_validate', 'caveat_check', 'caveat_test', 'caveat_explain', 'caveat_dependents', 'caveat_dispatch', 'caveat_find'];
+  const ledger = [
+    { kind: 'fact', id: 'rain', text: 'Rain is likely.' },
+    { kind: 'decision', id: 'umbrella', text: 'Pack an umbrella.', because: ['rain'] },
+  ];
   const calls = [];
   try {
     await client.connect(transport, { timeout: 15000 });
     const listed = await client.listTools();
-    assert.deepEqual(listed.tools.map(tool => tool.name).sort(), [...names].sort());
     const catalog = checkCatalog(listed.tools, client.getServerVersion());
     assert.deepEqual(client.getServerCapabilities(), { tools: {} });
     for (const [name, args] of [
@@ -50,6 +55,9 @@ export async function checkMcpClient({ installed, directory }) {
       ['caveat_dependents', { source, subject: 'rain_chance', events }],
       ['caveat_dispatch', { source, events }],
       ['caveat_find', { source, records: [{ name: 'morning', events }], query: 'umbrella forecast' }],
+      ['caveat_record', { entries: ledger }],
+      ['caveat_what_if', { ledger, fact: 'rain' }],
+      ['caveat_reconsider', { ledger, fact: 'rain', reason: 'Forecast corrected.' }],
     ]) {
       const result = await client.callTool({ name, arguments: args }, undefined, { timeout: 15000 });
       assert.notEqual(result.isError, true, JSON.stringify(result));
@@ -57,6 +65,13 @@ export async function checkMcpClient({ installed, directory }) {
       assert.equal(value.schema, 'caveat-authoring/0.1');
       assert.equal(value.exitCode, 0, JSON.stringify(value));
       assert.deepEqual(JSON.parse(result.content[0].text), value);
+      if (!Object.hasOwn(args, 'source')) {
+        assert.equal(value.report.schema, 'caveat-ripple/0.1');
+        assert.equal(value.report.operation, name);
+        assert.deepEqual(value.report.reopened, name === 'caveat_record' ? [] : ['umbrella']);
+        assert.deepEqual(value.report.ledger, name === 'caveat_reconsider'
+          ? [...ledger, { kind: 'withdraw', fact: args.fact, reason: args.reason }] : ledger);
+      }
       if (name === 'caveat_test') assert.equal(value.report.failed, 0);
       if (name === 'caveat_find') assert.deepEqual(value.report.found.map(item => [item.revision, item.status]), [['umbrella@1', 'reopened']]);
       if (name === 'caveat_explain') {
@@ -124,7 +139,6 @@ export async function checkMcpStatelessProbe({ installed, directory }) {
     const listed = (await rpc(2, 'tools/list', meta)).result;
     assert.deepEqual(serverInfo(listed), server);
     const catalog = checkCatalog(listed.tools, server);
-    assert.deepEqual(listed.tools.map(tool => tool.name), ['caveat_validate', 'caveat_check', 'caveat_test', 'caveat_explain', 'caveat_dependents', 'caveat_dispatch', 'caveat_find']);
     assert.ok(Number.isInteger(listed.ttlMs) && listed.ttlMs >= 0 && ['public', 'private'].includes(listed.cacheScope));
     const source = await readFile(path.join(installed, 'templates', 'umbrella.cav'), 'utf8');
     const called = (await rpc(3, 'tools/call', { name: 'caveat_validate', arguments: { source }, ...meta })).result;

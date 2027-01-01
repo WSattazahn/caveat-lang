@@ -1,7 +1,7 @@
 # CAVEAT Language (`caveat-lang`)
 
 <!-- caveat-package:identity -->
-Package: **`caveat-lang@2.1.0`**.
+Package: **`caveat-lang@2.2.0`**.
 <!-- /caveat-package:identity -->
 
 ![Mr. Caveat holding a fortune ticket whose fine print runs off the card](https://raw.githubusercontent.com/WSattazahn/caveat-lang/main/caveatism/character/mr-caveat-hero.png)
@@ -15,18 +15,22 @@ what each decision rested on.
 
 If you know these fields: Caveat addresses a problem shared by truth maintenance, belief revision, and decision provenance (decision lineage): what should be reconsidered when evidence is corrected? It records committed decisions separately from current evidence and uses authored policies to reopen them; it is not a general-purpose truth-maintenance or inference engine. [Related work](https://github.com/WSattazahn/caveat-lang/blob/main/docs/RELATED_WORK.md) describes the distinctions.
 
-This package holds the runtime (a prebuilt 3.6 MB WebAssembly file), a
+This package holds the runtime (a prebuilt WebAssembly file), a
 Node and browser library and the CLI. It has no npm dependencies and needs
 Node 20 or later; no Rust installation is needed.
 
 ## Hello, world
 
-In an empty directory with Node 20 or later, install the package:
+In an empty directory with Node 20 or later, install the package.
+For a candidate build, replace the package specifier below and in the
+starter commands with the path to the verified tarball. See the
+[release records](https://github.com/WSattazahn/caveat-lang/releases)
+for versions available from the registry.
 
 <!-- caveat-package:install -->
 ```sh
 npm init -y
-npm install caveat-lang@2.1.0
+npm install caveat-lang@2.2.0
 ```
 <!-- /caveat-package:install -->
 
@@ -111,7 +115,7 @@ installation check, agent demo and starter:
 <!-- caveat-package:starter -->
 ```sh
 npm init -y
-npm install caveat-lang@2.1.0
+npm install caveat-lang@2.2.0
 npx --no-install caveat-lang --version
 npx --no-install caveat-lang doctor
 npx --no-install caveat-lang demo agent
@@ -240,11 +244,26 @@ decision's grounds. Which decisions reopen comes from the runtime's
 `rests_on_withdrawn`, not from a list in the demo. Illustrative inputs; it
 writes no files.
 
+## Check a delivery before reporting success
+
+From 2.2.0, try `caveat-lang completion demo`. Both scenarios can pass
+even though the critical scenario ran on an old copy of the program.
+`completion propose` checks each required scenario against the intended
+program and records the delivered file's digest. Use `completion check`
+with the separately approved scope before making the claim. Run
+`completion watch` for changes as you work. See
+[completion checks](https://github.com/WSattazahn/caveat-lang/blob/main/kit/docs/COMPLETION.md)
+for the commands, exit statuses and approval limits.
+
 ## Use authoring tools from an MCP host
 
-This package can run `caveat-lang mcp` for the seven authoring
-operations. It takes inline source and uses a fresh subprocess for
-each call. See [MCP setup and limits](https://github.com/WSattazahn/caveat-lang/blob/main/kit/docs/MCP.md): it speaks MCP 2026-07-28
+Run `caveat-lang demo correction` to see a passing test traced back to
+the wrong copy. From 2.2.0, `caveat-lang mcp` offers three tools
+for plain JSON alongside the seven authoring operations in 2.1.0.
+Use `caveat_record` to link facts and decisions, `caveat_what_if` to
+preview a correction and `caveat_reconsider` to apply it. Keep the returned
+ledger and pass it alone to `caveat_record` to inspect a handoff.
+The local server uses a fresh subprocess for each call. See [MCP setup and limits](https://github.com/WSattazahn/caveat-lang/blob/main/kit/docs/MCP.md): it speaks MCP 2026-07-28
 and the 2025-11-25 profile. From 1.10.0 `caveat_check` takes `caveat2`, and
 the tools that replay events take `defaults`, as `caveat check --caveat-2`
 and `--defaults` do on the command line

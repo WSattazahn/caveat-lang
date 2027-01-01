@@ -35,7 +35,7 @@ test('guide prints a first page with the loop and the topics, from any directory
     for (const command of ['init', 'check', 'test', 'explain']) assert.match(page.stdout, new RegExp(`caveat-lang ${command}\\b`));
     assert.match(page.stdout, /caveat-lang guide card/);
     assert.deepEqual(topicsOf(page.stdout), ['start', 'card', 'language', 'example', 'authoring', 'host', 'tutorial',
-      'starter', 'mcp', 'history', 'games', 'upgrade', 'names', 'docs']);
+      'starter', 'mcp', 'completion', 'history', 'games', 'upgrade', 'names', 'docs']);
     assert.match(page.stdout, new RegExp(`The documents are in ${path.join(kit, 'docs').replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}\\.`));
     for (const line of page.stdout.split('\n')) assert.ok(line.length <= 80, `over 80 columns: ${line}`);
     assert.deepEqual(await readdir(directory), []);

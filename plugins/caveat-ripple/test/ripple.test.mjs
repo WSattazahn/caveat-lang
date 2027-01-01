@@ -5,14 +5,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname, resolve, isAbsolute } from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { marksByLine, valueMarks, hook, display, inside, shellPath, shellParts, placesIn, lineKey, replayRecord, noEdits, mcpSends } from '../scripts/ripple.mjs';
+import { parseNotes, compile, replay } from '../scripts/notes-core.mjs';
+import { findRepository } from '../scripts/repository.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'ripple.mjs');
-const { marksByLine, valueMarks, hook, display, inside, shellPath, shellParts, placesIn, lineKey, replayRecord, noEdits, mcpSends } = await import(SCRIPT);
-const { parseNotes, compile, replay } = await import(join(dirname(SCRIPT), 'notes-core.mjs'));
-const { findRepository } = await import(join(dirname(SCRIPT), 'repository.mjs'));
 
 const PAGE = 'https://docs.example.com/limits';
 const PAGE_TEXT = 'The Example API allows 600 requests per minute per API key. When you go over, it answers 429 and sends a Retry-After header.';
@@ -61,7 +61,7 @@ function agent(ws, sid, helper = null, load = []) {
       return call('Read', { file_path: path }, () => ({ type: 'text', file: { filePath: path, content, numLines: content.split('\n').length, startLine: 1, totalLines: content.split('\n').length } }));
     },
     write: (rel, content) => {
-      const path = rel.startsWith('/') ? rel : join(ws.repo, rel);
+      const path = isAbsolute(rel) ? rel : join(ws.repo, rel);
       return call('Write', { file_path: path, content }, () => ({ type: 'create', filePath: path, content }), () => {
         mkdirSync(dirname(path), { recursive: true });
         writeFileSync(path, content);
@@ -305,6 +305,52 @@ test('after marking, whatif shows what still carries it, including changes made 
   assert.doesNotMatch(after.out, /src\/limits\.ts:\d/);
   assert.match(after.out, /test\/gap\.test\.ts:2 /, 'the hard-coded 100 still carries it');
   assert.match(after.out, /no longer do/);
+});
+
+test('appending to an older session keeps update positions across reads and writes', async () => {
+  const ws = workspace();
+  const a = agent(ws, 'mixed');
+  await a.fetch(PAGE, PAGE_TEXT);
+  await a.write('first.ts', 'export const RATE_LIMIT = 600;\n');
+  const file = join(ws.rec, 'sessions', 'mixed.jsonl');
+  const rows = () => readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  let index = 0;
+  const legacy = rows().map(row => JSON.stringify('u' in row ? row : { ...row, i: index++ })).join('\n') + '\n';
+  writeFileSync(file, legacy);
+  await a.fetch('https://docs.example.com/bursts', 'Allow bursts of 1200.');
+  await a.write('second.ts', 'export const BURST_LIMIT = 1200; // default 600\n');
+  assert.ok(readFileSync(file, 'utf8').startsWith(legacy), 'an append leaves older rows alone');
+  assert.deepEqual(rows().filter(row => row.set?.fact).map(row => row.u), [0, 2]);
+  assert.match(cli(ws, 'whatif', ws.rec, 'docs.example.com/limits', '600').out, /second\.ts:1 /);
+  assert.match(cli(ws, 'whatif', ws.rec, 'docs.example.com/bursts', '1200').out, /second\.ts:1 /);
+  const marked = cli(ws, 'withdraw', ws.rec, 'docs.example.com/bursts', '1200', 'because', 'outdated burst size');
+  assert.equal(marked.code, 0, marked.err);
+  const pending = await a.tool('mcp__slack__slack_post_message', { channel_id: 'C0123', text: 'Allow bursts of 1200.' }, {});
+  assert.match(pending.asked, /this message carries what was marked wrong/);
+});
+
+test('source lookup follows the latest matching file, including escaped keys and replaced history', async () => {
+  const ws = workspace();
+  const a = agent(ws, 'lookup');
+  const text = 'export const RATE_LIMIT = 600;';
+  const path = join(ws.repo, 'limits.ts');
+  writeFileSync(path, text);
+  mkdirSync(ws.rec, { recursive: true });
+  const file = realpathSync.native(path);
+  const key = lineKey(text);
+  const escaped = '\\u' + key.charCodeAt(0).toString(16).padStart(4, '0') + key.slice(1);
+  for (const latest of ['d_2', 'd_3']) {
+    writeFileSync(join(ws.rec, 'lines.jsonl'), [
+      JSON.stringify([key, 'd_1', file]),
+      JSON.stringify([key, latest, file]).replace(key, escaped),
+      JSON.stringify([key, 'd_4', join(ws.repo, 'other.ts')]),
+      JSON.stringify([key + 'z', 'd_5', file]),
+      'broken row',
+    ].join('\n') + '\n');
+    await a.read('limits.ts');
+    const last = readFileSync(join(ws.rec, 'sessions', 'lookup.jsonl'), 'utf8').trim().split('\n').at(-1);
+    assert.deepEqual(JSON.parse(last).marks['n:600'], [latest]);
+  }
 });
 
 test('a later session that reads the file and builds on its names is followed', async () => {

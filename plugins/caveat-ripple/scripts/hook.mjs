@@ -1,15 +1,14 @@
 #!/usr/bin/env node
 // The plugin's hook. Claude Code runs it on SessionStart, UserPromptSubmit, PreToolUse, PostToolUse and
-// PostToolUseFailure, with the event as JSON on stdin. It keeps one record per repository in the
+// PostToolUseFailure and optionally checks Stop, with the event as JSON on stdin. It keeps one record per repository in the
 // plugin's data folder (never in the repository), names the memory files Claude Code loads at session
-// start so that ripple follows edits to them, and hands the event to ripple.mjs. It never stops the
-// agent's work: a failure is one line on stderr and in errors.log beside the record.
+// start so that ripple follows edits to them, and hands tracking events to ripple.mjs.
 import { readFileSync, realpathSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import nodeModule from 'node:module';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findRepository } from './repository.mjs';
 
@@ -106,11 +105,71 @@ function missing(error) {
     : `Caveat ripple is off: it could not start (${String(error?.message ?? error).split('\n')[0].slice(0, 200)}).`;
 }
 
+// The launcher's environment selects a trusted local CLI and receipt. Never
+// run a command from a project file or infer approval from the receipt.
+function checkReceipt(place, env, uncovered) {
+  const { CAVEAT_RIPPLE_CLI: cli, CAVEAT_RIPPLE_RECEIPT: file, CAVEAT_RIPPLE_APPROVED_SCOPE: scope } = env;
+  if (!isAbsolute(cli || '') || !isAbsolute(file || '')) {
+    return 'Set CAVEAT_RIPPLE_CLI and CAVEAT_RIPPLE_RECEIPT to absolute paths in the trusted launcher.';
+  }
+  if (scope && !/^[0-9a-f]{64}$/.test(scope)) return 'The separately approved scope is invalid.';
+  const { CAVEAT_RIPPLE_LEDGER: ledger, CAVEAT_RIPPLE_FACT: fact } = env;
+  if ((ledger !== undefined || fact !== undefined) && (!isAbsolute(ledger || '') || !/^[a-z][a-z0-9_]{0,47}$/.test(fact || ''))) {
+    return 'Supply an absolute CAVEAT_RIPPLE_LEDGER path together with a CAVEAT_RIPPLE_FACT ID.';
+  }
+  const invalid = 'Completion could not be verified. Check the local CLI and receipt with completion check.';
+  try {
+    const args = [cli, 'completion', 'check', file, ...(scope ? ['--approved', scope] : []),
+      ...(ledger ? ['--ledger', ledger, '--fact', fact] : []), '--json'];
+    const result = spawnSync(process.execPath, args, {
+      cwd: dirname(cli), encoding: 'utf8', windowsHide: true, timeout: 40_000, maxBuffer: 4 * 1024 * 1024,
+    });
+    if (result.error || result.signal || ![0, 1].includes(result.status)) return invalid;
+    const report = JSON.parse(result.stdout);
+    if (result.status === 1 && report.status === 'held') return 'Completion held. Obtain separate reviewer approval for this exact delivery.';
+    if (result.status === 1 && report.status === 'reopened') {
+      const changed = ['source', 'suite', 'artifact', 'runtime'].filter(name =>
+        report.receipt?.[name + 'Sha256'] !== report.observed?.[name + 'Sha256']);
+      const ids = report.reconsideration?.affected ?? [];
+      const redo = ids.length ? ` Revisit decisions ${ids.slice(0, 10).join(', ')}${ids.length > 10 ? ' and others' : ''}.` : '';
+      return `Completion reopened. Recheck ${changed.join(', ') || 'required scenarios and the delivered file'} against the reviewed receipt.${redo}`;
+    }
+    if (result.status !== 0 || report.status !== 'ready' || !scope || report.approved !== scope ||
+        report.receipt?.scope !== scope || report.strict !== true ||
+        !Array.isArray(report.problems) || report.problems.length !== 0) return invalid;
+    // Repository records are shared by worktrees. Delivery receipts are not.
+    const path = relative(realpathSync.native(place.start), realpathSync.native(report.receipt.program));
+    if (path === '..' || path.startsWith('..' + sep) || isAbsolute(path)) return 'The checked program belongs to another project or worktree.';
+    return uncovered(report.receipt.program);
+  } catch { return invalid; }
+}
+
+async function stop(input, env) {
+  const checking = ['RECEIPT', 'APPROVED_SCOPE', 'LEDGER', 'FACT'].some(key => env['CAVEAT_RIPPLE_' + key] !== undefined);
+  if (!checking && env.CAVEAT_RIPPLE_STOP !== '1') return;
+  const warnings = [];
+  try {
+    const place = placeOf(input, env);
+    const ripple = await import('./ripple.mjs');
+    const ctx = { dir: recordDir(place, env) };
+    if (checking) warnings.push(checkReceipt(place, env, program =>
+      ripple.uncoveredEdits(ctx, String(input.session_id ?? 'unknown'), place.start, program)));
+    warnings.push(await ripple.pendingReview(ctx));
+  } catch { warnings.push('Ripple could not check pending corrections. Review the local record.'); }
+  const details = warnings.filter(Boolean).join(' ');
+  if (!details) return;
+  const reason = `Ripple: ${details} Fix the issue or report the outstanding check explicitly. Do not claim completion.`;
+  // A second continuation can cause a loop. Recheck but only warn the user on retry.
+  const feedback = input.stop_hook_active === false ? { decision: 'block', reason } : { systemMessage: reason };
+  process.stdout.write(`${JSON.stringify(feedback)}\n`);
+}
+
 // One event. ripple.mjs prints what Claude Code should read, and notes its own failures.
 async function run(text, env = process.env) {
   let input;
   try { input = JSON.parse(text); } catch { return; }
   if (!input || typeof input !== 'object') return;
+  if (input.hook_event_name === 'Stop') return stop(input, env);
   // Each hook call is a new process: where Node can (22.1 and later), ripple's compiled code is kept in
   // the data folder for the next call.
   try { nodeModule.enableCompileCache?.(join(dataDir(env), 'compile-cache')); } catch { /* the cache is optional */ }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { unstable_dev } from 'wrangler';
+import { checkRipple } from './ripple-probe.mjs';
 import { runAuthoringOperation } from '../node_modules/caveat-lang/lib/authoring.mjs';
 
 const pkg = new URL('../node_modules/caveat-lang/', import.meta.url);
@@ -52,6 +53,8 @@ async function rpc(method, params) {
   assert.ok(!body.error, JSON.stringify(body.error));
   return body.result;
 }
+
+test('the bundled HTTP server advertises and runs only the installed Ripple operations', () => checkRipple(rpc));
 
 const run = async (name, args) => {
   const result = await rpc('tools/call', { name, arguments: args });

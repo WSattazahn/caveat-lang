@@ -33,6 +33,7 @@
 // command, a session id. The agent's own change to a file matches by the file's path too.
 import { readFileSync, readdirSync, appendFileSync, existsSync, mkdirSync, rmdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import path, { resolve, relative, isAbsolute, basename, dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -458,19 +459,35 @@ function withLock(path, fn) {
 }
 
 // Written lines, by key: [decision, file] in the order they were written.
-function loadLines(dir) {
+function loadLines(dir, wanted) {
   const map = new Map();
+  if (wanted?.size === 0) return map;
   const path = linesFile(dir);
   if (!existsSync(path)) return map;
   for (const raw of readFileSync(path, 'utf8').split('\n')) {
     if (!raw) continue;
-    try { const [k, node, file] = JSON.parse(raw); push(map, k, [node, file]); } catch { /* skip */ }
+    // For a read, skip unrelated keys in the format appendLines writes. Fall back to JSON
+    // parsing for other spellings (whitespace, escaped keys, etc.).
+    if (wanted) {
+      const key = /^\["([a-z0-9]+)"/.exec(raw)?.[1];
+      if (key && !wanted.has(key)) continue;
+    }
+    try {
+      const [k, node, file] = JSON.parse(raw);
+      if (!wanted || wanted.has(k)) push(map, k, [node, file]);
+    } catch { /* skip */ }
   }
   return map;
 }
 const appendLines = (dir, entries) => { if (entries.length) appendFileSync(linesFile(dir), entries.map(e => `${JSON.stringify(e)}\n`).join('')); };
 
-// What one session saw and wrote, in order. Nodes are only appended; later facts about a node are update lines.
+// Called under the record lock. A node's index is its position among non-update rows. Older
+// rows include a redundant "i" field. Replay has always used position, so appending a source
+// or helper message needs no read of the session, even when old and new rows are mixed.
+function appendNode(dir, sid, node) {
+  appendFileSync(sessionFile(dir, sid), `${JSON.stringify(node)}\n`);
+}
+
 function loadSession(dir, sid) {
   const file = sessionFile(dir, sid);
   const nodes = [];
@@ -487,14 +504,6 @@ function loadSession(dir, sid) {
   return {
     sid,
     nodes,
-    add(node) {
-      const i = nodes.length;
-      const stored = { ...node, i };
-      delete stored.has;
-      appendFileSync(file, `${JSON.stringify(stored)}\n`);
-      nodes.push({ ...stored, has: Array.isArray(stored.marks) ? new Set(stored.marks) : new Map(Object.entries(stored.marks ?? {})) });
-      return i;
-    },
     update(i, set) { Object.assign(nodes[i], set); appendFileSync(file, `${JSON.stringify({ u: i, set })}\n`); },
   };
 }
@@ -631,28 +640,33 @@ const commit = (c, record) => {
 
 // What a tool brought in: per mark, the recorded changes whose lines it showed, or the source itself.
 function addSource(ctx, sid, src) {
-  const session = loadSession(ctx.dir, sid);
-  const lm = loadLines(ctx.dir);
   const byLine = marksByLine(src.text);
   const lines = String(src.text).split(/\r?\n/);
-  const marks = {};
+  const keyed = [];
+  const wanted = new Set();
   let count = 0;
   byLine.forEach((set, n) => {
     if (!set.size || count > MAX_MARKS) return;
+    count += set.size;
     const k = lineKey(lines[n]);
+    keyed.push([n, k]);
+    if (k) wanted.add(k);
+  });
+  const lm = loadLines(ctx.dir, wanted);
+  const marks = {};
+  for (const [n, k] of keyed) {
     let entries = k ? lm.get(k) ?? [] : [];
     const at = /^((?:[A-Za-z]:)?[^\s:]+):\d+[:-]/.exec(lines[n])?.[1];
     const file = src.path ?? (at ? canon(resolve(src.cwd ?? process.cwd(), at)) : null);
     if (file) entries = entries.filter(([, p]) => p === file);
     const origins = entries.length ? [entries[entries.length - 1][0]] : ['#'];
-    for (const m of set) {
-      count += 1;
+    for (const m of byLine[n]) {
       const was = marks[m] ?? [];
       for (const o of origins) if (!was.includes(o)) was.push(o);
       marks[m] = was;
     }
-  });
-  session.add({ kind: src.kind, desc: src.desc, id: src.id, outside: Boolean(src.outside), agent: src.agent ?? '', marks, at: now() });
+  }
+  appendNode(ctx.dir, sid, { kind: src.kind, desc: src.desc, id: src.id, outside: Boolean(src.outside), agent: src.agent ?? '', marks, at: now() });
   return null;
 }
 
@@ -728,6 +742,53 @@ function describeSource(input, root) {
   return { kind: 'tool', desc: `${tool} result in session ${sid}${by}`, id: `tool:${tool}`, outside: false };
 }
 
+// A passing receipt covers one program. Keep the initial content hashes of
+// other edited programs per session and worktree, including deletion-only
+// edits that produce no new marks in the source record. Null means absent.
+const caveatFile = path => process.env.CAVEAT_RIPPLE_RECEIPT && /\.(cav|scenarios\.json)$/.test(path);
+const digest = text => text === null ? null : createHash('sha256').update(text).digest('hex');
+const changesFile = (ctx, sid, root) => join(ctx.dir, 'sessions', digest(JSON.stringify([sid, root])) + '.coverage.json');
+function rememberEdit(ctx, sid, root, path, before, after) {
+  if (!sid || sid === 'unknown' || before === after || !within(path, root)) return;
+  const file = changesFile(ctx, sid, root);
+  const data = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { edits: {} };
+  const sibling = path.replace(/\.scenarios\.json$/, '.cav');
+  if (sibling !== path && !existsSync(sibling) && !Object.hasOwn(data.edits, sibling)) return;
+  if (Object.hasOwn(data.edits, path)) {
+    if (data.edits[path] !== digest(after)) return;
+    delete data.edits[path];
+  } else if (Object.keys(data.edits).length < 96) data.edits[path] = digest(before);
+  else data.overflow = true;
+  writeFileSync(file, JSON.stringify(data));
+}
+
+export function uncoveredEdits(ctx, sid, start, program) {
+  const root = rootOf(start);
+  const file = changesFile(ctx, sid, root);
+  if (!existsSync(file)) return null;
+  return withLock(recordFile(ctx.dir), () => {
+    const { edits, overflow } = JSON.parse(readFileSync(file, 'utf8'));
+    if (overflow) return 'More than 96 Caveat inputs changed. Review files outside this single-program receipt separately.';
+    const covered = [canon(program), canon(program.slice(0, -4) + '.scenarios.json')];
+    const other = [];
+    let remaining = 4 << 20;
+    for (const [file, before] of Object.entries(edits)) {
+      if (covered.includes(file) || !within(file, root)) continue;
+      const sibling = file.replace(/\.scenarios\.json$/, '.cav');
+      if (sibling !== file && !existsSync(sibling) && !Object.hasOwn(edits, sibling)) continue;
+      if (!existsSync(file) && before === null) continue;
+      const st = statOf(file);
+      if (st && st.size <= BIG && st.size <= remaining && within(canon(file), root)) {
+        remaining -= st.size;
+        if (digest(readFileSync(file)) === before) continue;
+      }
+      other.push(clip(display(file, root), 128));
+    }
+    if (!other.length) return null;
+    return `This receipt covers only ${JSON.stringify(clip(display(program, root), 128))} and its suite. Check edited inputs separately: ${JSON.stringify(other.slice(0, 5))}${other.length > 5 ? ' and others' : ''}.`;
+  });
+}
+
 // A file change made with a file tool.
 function recordWrite(ctx, sid, agent, input) {
   const path = targetOf(input);
@@ -742,7 +803,9 @@ function recordWrite(ctx, sid, agent, input) {
     else if (typeof ti.new_string === 'string' && typeof ti.old_string === 'string' && after.includes(ti.new_string)) before = after.replace(ti.new_string, ti.old_string);
     else before = '';
   }
-  return recordChange(ctx, sid, agent, { path, before, after, root: rootOf(input.cwd), tool: input.tool_name, how: input.tool_name });
+  const root = rootOf(input.cwd);
+  if (caveatFile(path)) rememberEdit(ctx, sid, root, path, pending?.present === false ? null : before, existsSync(path) ? after : null);
+  return recordChange(ctx, sid, agent, { path, before, after, root, tool: input.tool_name, how: input.tool_name });
 }
 
 // A file change: its new marks, linked to what they came from. It also rests on the recorded changes
@@ -786,7 +849,7 @@ function recordChange(ctx, sid, agent, { path, before, after, root, tool, how, o
   const name = c.batch.decide('d', [own, ...grounds.keys()], `changed ${show} +${added.length} lines in session ${short(sid)}${by}`);
   c.batch.meta({ node: name, own, kind: 'write', path, show, session: sid, agent, tool, added: added.slice(0, 400).map(l => [l.n, l.text.slice(0, 300)]), links: linksOf(grounds), unsourced: lk.unsourced.slice(0, 20) });
   commit(c, record);
-  session.add({ kind: 'write', desc: `your change to ${show}`, agent, derived: name, marks: [...fresh], at: now() });
+  appendNode(ctx.dir, sid, { kind: 'write', desc: `your change to ${show}`, agent, derived: name, marks: [...fresh], at: now() });
   appendLines(ctx.dir, added.map(l => [lineKey(l.text), name, path]).filter(e => e[0]));
   if (!within(path, root)) appendFileSync(outsideFile(ctx.dir), `${path}\n`);
   return name;
@@ -798,14 +861,14 @@ function recordChange(ctx, sid, agent, { path, before, after, root, tool, how, o
 // the agent wrote: their changes are not recorded as the agent's.
 const HISTORY = /\bgit\s+(checkout|switch|restore|reset|stash|pull|merge|rebase|cherry-pick|revert|am|apply|clone|fetch|worktree|submodule|bisect)\b/;
 const GENERATED = /(^|[\\/])(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|Gemfile\.lock|composer\.lock|go\.sum)$|[\\/](node_modules|\.git)[\\/]/;
-// A command made only of cd, git's own commands (git mv aside) and programs that only read changes no
+// A command made only of cd, git's own commands (git mv/rm aside) and programs that only read changes no
 // file's content: no snapshot is taken, which saves two git calls (about 35 ms) per such command. A
 // redirect or a command substitution anywhere in it means it may write, and so does any other program.
 const CD = /^(cd|pushd|popd|Set-Location|sl|Push-Location|Pop-Location)$/i;
 const READS = /^(ls|dir|cat|head|tail|grep|egrep|fgrep|rg|wc|pwd|echo|printf|which|where|type|file|stat|du|df|tree|date|whoami|hostname|uname|true|false|jq|diff|cmp|realpath|basename|dirname|nl|Get-ChildItem|gci|Get-Content|gc|Select-String|sls|Get-Location|gl|Get-Item|gi|Test-Path|Resolve-Path|Write-Output|Write-Host|Measure-Object|measure)$/i;
 export const noEdits = (command, dialect = 'bash') => !/[>`]|\$\(|<\(/.test(command) && shellParts(command, dialect).every(w => {
   const program = basename(w[0].replace(/\\/g, '/')).replace(/\.exe$/i, '');
-  return CD.test(program) || (program === 'git' && w[1] !== 'mv') || READS.test(program);
+  return CD.test(program) || (program === 'git' && !['mv', 'rm'].includes(w[1])) || READS.test(program);
 });
 const KEEP = 256 << 10;
 const BIG = 1 << 20;
@@ -867,11 +930,19 @@ function recordShell(ctx, sid, agent, input, snap) {
     if (n >= 50 || GENERATED.test(path) || within(path, ctx.dir)) continue;
     const was = snap.files[path];
     const st = statOf(path);
+    if (!st && was !== null && caveatFile(path)) {
+      rememberEdit(ctx, sid, root, path, was?.text ?? atHead(path), null);
+    }
     if (!st || st.size > BIG) continue;
     if (was && was.text === null && was.size === st.size && was.mtime === st.mtime) continue;
     const after = readText(path);
     if (after === null) continue;
     const before = was === undefined ? atHead(path) : was === null ? '' : was.text ?? atHead(path);
+    if (caveatFile(path)) {
+      const created = was === null || (was === undefined && !before &&
+        !(snap.head && git(['ls-tree', '-z', snap.head, '--', relative(root, path)], root)));
+      rememberEdit(ctx, sid, root, path, created ? null : before, after);
+    }
     if (before === after) continue;
     if (recordChange(ctx, sid, agent, { path, before, after, root, tool: how, how, outside: NETWORK.test(command) })) n += 1;
   }
@@ -1215,7 +1286,7 @@ function recordEffect(ctx, sid, agent, input, pending) {
   const name = c.batch.decide('d', [own, ...[...grounds.keys()].slice(0, MAX_GROUNDS * 2)], text);
   c.batch.meta({ node: name, own, kind, show: text, session: sid, agent, links: linksOf(grounds), ...extra });
   commit(c, record);
-  session.add({ kind, desc: text, agent, derived: name, marks, at: now() });
+  appendNode(ctx.dir, sid, { kind, desc: text, agent, derived: name, marks, at: now() });
   // The push of a commit-and-push command, once the new commit is on a remote.
   if (kind === 'commit' && pending?.push && extra.sha && git(['branch', '-r', '--contains', extra.sha], root).trim()) {
     recordEffect(ctx, sid, agent, input, { kind: 'push', shas: [extra.sha, ...pending.push.shas], commits: [name, ...pending.push.commits], nodes: pending.push.nodes, unrecorded: pending.push.unrecorded });
@@ -1651,6 +1722,21 @@ async function openWork(ctx, only = null, read = reader()) {
 }
 const openItems = async (ctx, only, read) => (await openWork(ctx, only, read)).items;
 
+// Stop feedback deliberately omits file contents and the text of past messages.
+// The agent can inspect the matching sources with the session's whatif command.
+export async function pendingReview(ctx) {
+  const file = recordFile(ctx.dir);
+  if (!existsSync(file)) return null;
+  return withLock(file, async () => {
+    const { items, sends } = await openWork(ctx);
+    if (!items.length && !sends.length) return null;
+    const ids = [...new Set([...items, ...sends].flatMap(row => row.bad))];
+    const lines = new Set(items.flatMap(item => [...item.hot, ...item.stale].map(h => JSON.stringify([item.meta.path, h.n]))));
+    const count = [lines.size && plural(lines.size, 'line'), sends.length && plural(sends.length, 'message')].filter(Boolean).join(' and ');
+    return `Review ${count} linked to withdrawn evidence. Use whatif on ${ids.slice(0, 5).join(', ')} before claiming a correction. Do not send anything without permission.`;
+  });
+}
+
 // ---------- the hook ----------
 
 // Claude Code shows an ask's reason to the user only, so what the agent should know goes with it as
@@ -1694,13 +1780,15 @@ export async function hook(ctx, input) {
       if (FILE_TOOLS.has(tool)) {
         const path = targetOf(input);
         if (path && within(path, ctx.dir)) return ask('Ripple: the agent is about to edit the ripple record by hand. Only ripple.mjs writes it; approve only if you asked for this.', 'Ripple: only ripple.mjs writes the record, so Claude Code asked the user before this edit.');
-        if (path) writePending(ctx.dir, sid, input.tool_use_id, { path, before: existsSync(path) ? readFileSync(path, 'utf8') : '' });
+        if (path) {
+          const present = existsSync(path);
+          writePending(ctx.dir, sid, input.tool_use_id, { path, present, before: present ? readFileSync(path, 'utf8') : '' });
+        }
         return null;
       }
       if (HELPERS.has(tool)) {
-        const session = loadSession(ctx.dir, sid);
         const words = String(ti.prompt ?? '');
-        session.add({ kind: 'brief', desc: `brief to a helper agent [${ti.subagent_type ?? 'agent'}] "${clip(ti.description ?? words, 70)}" in session ${short(sid)}`, agent, tu: input.tool_use_id, lazy: true, marks: [...union(marksByLine(words))], text: words.slice(0, 8000), at: now() });
+        appendNode(ctx.dir, sid, { kind: 'brief', desc: `brief to a helper agent [${ti.subagent_type ?? 'agent'}] "${clip(ti.description ?? words, 70)}" in session ${short(sid)}`, agent, tu: input.tool_use_id, lazy: true, marks: [...union(marksByLine(words))], text: words.slice(0, 8000), at: now() });
         return null;
       }
       if (COMMIT.test(command) || PUSH.test(command) || sending) {
@@ -1733,9 +1821,8 @@ export async function hook(ctx, input) {
     const told = [];
     if (FILE_TOOLS.has(tool)) { if (!failed) recordWrite(ctx, sid, agent, input); return null; }
     if (HELPERS.has(tool)) {
-      const session = loadSession(ctx.dir, sid);
       const text = textOf(input.tool_response ?? input.error);
-      session.add({ kind: 'report', desc: `report of a helper agent [${ti.subagent_type ?? 'agent'}] "${clip(ti.description ?? '', 70)}" in session ${short(sid)}`, agent, tu: input.tool_use_id, lazy: true, marks: [...union(marksByLine(text))], text: text.slice(0, 8000), at: now() });
+      appendNode(ctx.dir, sid, { kind: 'report', desc: `report of a helper agent [${ti.subagent_type ?? 'agent'}] "${clip(ti.description ?? '', 70)}" in session ${short(sid)}`, agent, tu: input.tool_use_id, lazy: true, marks: [...union(marksByLine(text))], text: text.slice(0, 8000), at: now() });
       return null;
     }
     // What a command changed in the files goes in first: a commit in the same command rests on it.

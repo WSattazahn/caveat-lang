@@ -502,6 +502,7 @@ test('source, data, event, scenario, step, expanded-send and depth limits apply 
   let nested = {};
   for (let i = 0; i < 65; i++) nested = { nested };
   const over = [
+    ['caveat_record', { entries: [{ kind: 'fact', id: 'test', text: 'x'.repeat(AUTHORING_LIMITS.dataBytes) }] }],
     ['caveat_validate', { source: 'é'.repeat(AUTHORING_LIMITS.sourceBytes / 2 + 1) }],
     ['caveat_explain', { source, events: [{ event: 'read', payload: { value: 'x'.repeat(AUTHORING_LIMITS.dataBytes) } }] }],
     ['caveat_explain', { source, events: Array.from({ length: 1001 }, () => ({ event: 'assess' })) }],
