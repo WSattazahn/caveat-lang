@@ -12,7 +12,7 @@
     "deploy": "wrangler deploy"
   },
   "dependencies": {
-    "caveat-lang": "2.1.0"
+    "caveat-lang": "2.2.0"
   },
   "devDependencies": {
     "wrangler": "4.151.1"

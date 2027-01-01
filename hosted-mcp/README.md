@@ -1,9 +1,9 @@
 # Hosted Caveat MCP server
 
 The `caveat-lang` MCP tools (`caveat_validate`, `caveat_check`, `caveat_test`,
-`caveat_explain`, `caveat_dependents`, `caveat_dispatch`, `caveat_find`) over
-Streamable HTTP, as a Cloudflare
-Worker at `https://caveat-mcp.waltersattazahn.workers.dev/mcp`. ChatGPT and
+`caveat_explain`, `caveat_dependents`, `caveat_dispatch`, `caveat_find`,
+`caveat_record`, `caveat_what_if`, `caveat_reconsider`) over Streamable HTTP
+run as a Cloudflare Worker at `https://caveat-mcp.waltersattazahn.workers.dev/mcp`. ChatGPT and
 Codex reach it through the Caveat plugin (`plugins/caveat/.codex-plugin/mcp.json`).
 
 It serves the published npm package, pinned in `package.json`, not this
@@ -54,14 +54,20 @@ Reopening requires an authored rule. See
 [`src/onboarding.mjs`](src/onboarding.mjs) for the exact example that the
 local Worker test loads and executes from the actual MCP responses.
 
-## Local 2.2.0 candidate check
+## Record and correct decisions
 
-The published 2.1.0 pin has seven tools. A package that supplies
-`caveat_record`, `caveat_what_if` and `caveat_reconsider` also advertises
-the JSON workflow in discovery. In that workflow the kit supplies the
-reopening rule. Check the server's tool list before use.
+The [verified npm package](../docs/releases/v2.2.0-npm-publication.json) pinned
+here supplies ten tools. The Worker deploys separately. Check `initialize`
+and `tools/list` on the endpoint before relying on the new tools.
 
-From this directory, run the following against a trusted 2.2.0 tarball.
+Use [the JSON example](../kit/docs/MCP.md#record-a-decision-without-writing-a-program)
+to try the three Ripple tools. Send facts and decisions to `caveat_record`
+and keep `report.ledger`. Pass that ledger and a fact ID to `caveat_what_if`
+to preview a correction. To confirm it, send the original ledger, fact ID
+and reason to `caveat_reconsider`. Keep the updated ledger. Passing it to
+`caveat_record` reproduces the corrected decisions in a fresh request.
+
+To check a trusted 2.2.0 tarball locally, run this from the Worker directory.
 
 ```sh
 node scripts/check-ripple-candidate.mjs /path/to/caveat-lang-2.2.0.tgz
@@ -137,7 +143,7 @@ sampling is a reason to review usage and limits.
 
 The free plan allows 3 MB compressed script and 10 ms CPU per request.
 
-- Bundle: 5,561 KiB, 1,460 KiB gzip (`npm run check` dry run on `caveat-lang@2.1.0`).
+- Bundle: 5,594 KiB, 1,473 KiB gzip (`npm run check` dry run on `caveat-lang@2.2.0` with Wrangler 4.151.1 on Windows).
 - Local timings (`npm run measure`, 2.1.0 on Node 22.24.0, Linux):
   warm median times for validate, check, explain and dependents were under
   1 ms each for the starter program. For its two scenarios (12 steps),
@@ -166,5 +172,9 @@ and `npm run check`. The local Worker tests cover selective
 reopening and evidence reinstatement. They also check that a save returned
 with a brief, current-only explanation restores the full decision history.
 Deployment is separate.
-After deployment, verify the hosted version and all seven advertised tools
-as described in the [release procedure](../docs/CONSOLIDATION_PLAN.md).
+After deployment, verify the hosted version and call all ten tools under
+both supported discovery profiles. Check the reported runtime revision,
+WebAssembly digest, exit codes and results. Confirm that preview preserves
+the original ledger and replay preserves the correction. Record the times
+and number of test calls separately from usage as described in the
+[release procedure](../docs/CONSOLIDATION_PLAN.md#distribution-closeout).
