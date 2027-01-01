@@ -833,3 +833,12 @@
 {"event":"approve","payload":{"item":639}}
 {"event":"ci_run","payload":{"green":1}}
 {"event":"approve","payload":{"item":640}}
+{"event":"ci_run","payload":{"green":1}}
+{"event":"approve","payload":{"item":641}}
+{"event":"ci_run","payload":{"green":1}}
+{"event":"approve","payload":{"item":642}}
+{"event":"ci_run","payload":{"green":1}}
+{"event":"approve","payload":{"item":644}}
+{"event":"main_run","payload":{"green":1}}
+{"event":"approve","payload":{"item":20200}}
+{"event":"ship_minor","payload":{"version":20200}}

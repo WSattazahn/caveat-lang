@@ -4,7 +4,7 @@ caveat-lang's decisions about caveat-lang, kept in Caveat. `project.cav` is
 the program, `events.jsonl` the record of what happened in the order it
 happened, `project.scenarios.json` the tests of what the ledger must say,
 and `replay-check.mjs` the check that the record still replays.
-The 2.1.0 runtime replayed all 835 events through the 2.1.0 release.
+The 2.2.0 runtime replayed all 844 events through the 2.2.0 release.
 Run `npm run test:ledger` to check the current record on your build.
 
 This exists because the language's claim is that a decision should carry
@@ -79,7 +79,7 @@ The withdrawn inference reads the same way:
 | claims | `divergences_were_runtime`, `fix_complete`, `patch_safe`, `minor_safe`, `runtime_correct`, `approved_by_owner`, `plugin_listable` | what evidence bears on |
 | caveats | `inferred_not_traced`, `changes_saves`, `uncovered_windows`, `latent_since_1_0_0`, `fix_regressed`, `notes_name_old_runtime`, `chosen_by_team` | what a reader must see next to a piece of evidence |
 | evidence | the all-nine inference, the D012 repro, the 1.0.0 bisect, fuzz reruns (a stream of divergence counts), CI runs (renewable), release trees (renewable), main runs at a minor release (renewable), findings (a stream of D-numbers), named findings decisions rest on, the randomized checks, the reports decisions rest on, OpenAI's plugin review, owner approvals (a stream of item codes) | sources, each declared with where it comes from |
-| decisions | `merge_259`, `release` (value: the version), `scope_1_0_2`, `record_fix`, `gaps_1_1`, `latest_gap_1_1`, `next_1_2`, `openai_listing`, `minor_release` (value: the 1.x release that stands, 110 for 1.1.0, 11000 for 1.10.0), `release_2x` (value: the 2.x release that stands, 20000 for 2.0.0, 20100 for 2.1.0), `restore_size` (value: the option chosen for restore's 16 MiB limit) | series: each may be reopened and revised, never overwritten |
+| decisions | `merge_259`, `release` (value: the version), `scope_1_0_2`, `record_fix`, `gaps_1_1`, `latest_gap_1_1`, `next_1_2`, `openai_listing`, `minor_release` (value: the 1.x release that stands, 110 for 1.1.0, 11000 for 1.10.0), `release_2x` (value: the 2.x release that stands, 20000 for 2.0.0, 20100 for 2.1.0, 20200 for 2.2.0), `restore_size` (value: the option chosen for restore's 16 MiB limit) | series: each may be reopened and revised, never overwritten |
 | events | one per thing that happens: `rerun`, `ci_run`, `approve`, `merge`, `cherry_pick`, `ship`, `main_run`, `ship_minor`, `find`, `release_build_shows`, `review`, the `report_*` reports and `decide_*` cards, `plugin_review`, `publish_plugin` | what gets appended to the record |
 
 A decision is refused until its grounds exist and the owner has approved

@@ -12,21 +12,15 @@ If you know these fields: Caveat addresses a problem shared by truth maintenance
 
 [Limits](docs/LIMITS.md) states up front what Caveat does **not** do (verify that evidence is true, sign saves, or authenticate who sent an event) and what it costs.
 
-> **Published release `caveat-lang@2.1.0`** · [Compatibility commitment](docs/COMPATIBILITY.md)
+> **Published release `caveat-lang@2.2.0`** · [Compatibility commitment](docs/COMPATIBILITY.md)
 > `caveat-lang guide` teaches Caveat from the installed package, offline, and `caveat-lang demo ripple` shows one wrong fact reopening every decision that rests on it. Coming from 1.x, run `caveat check --caveat-2` on your programs and read [Upgrading to 2.0](docs/UPGRADING_TO_2.0.md).
-> [2.1.0 release record](docs/releases/v2.1.0.md) · [npm receipt](docs/releases/v2.1.0-npm-publication.json) · [PyPI receipt](docs/releases/v2.1.0-pypi-publication.json) · [What Caveat is for (one page)](https://wsattazahn.github.io/caveat-lang/about.html)
+> [2.2.0 release record](docs/releases/v2.2.0.md) · [npm verification](https://github.com/WSattazahn/caveat-lang/actions/runs/53096682470) · [PyPI verification](https://github.com/WSattazahn/caveat-lang/actions/runs/53096686560) · [What Caveat is for (one page)](https://wsattazahn.github.io/caveat-lang/about.html)
 
-**Try a correction in one command** with Node 20 or later.
-
-```sh
-npx --yes --package=caveat-lang@2.1.0 caveat-lang demo ripple
-```
-
-**[2.2.0 candidate](docs/releases/v2.2.0.md) · local only.** Run these commands from this checkout after `npm run build`. For a registry install, use the verified 2.1.0 release above.
+**Try a correction with Node 20 or later.**
 
 ```sh
-node kit/bin/caveat.mjs demo correction
-node kit/bin/caveat.mjs completion demo
+npx --yes --package=caveat-lang@2.2.0 caveat-lang demo correction
+npx --yes --package=caveat-lang@2.2.0 caveat-lang completion demo
 ```
 
 The first demo follows a test result into a claim that the fix is ready. The second actually changes a program, reruns the tests and shows how two passing scenarios can still cover the wrong copy. Use [completion checks](kit/docs/COMPLETION.md) to require the right scenario IDs and a separate approval for the delivery. Run `completion watch` while editing to hear when the evidence changes.
@@ -53,7 +47,7 @@ In an empty directory with Node 20 or later (no Rust installation needed):
 
 ```sh
 npm init -y
-npm install caveat-lang@2.1.0
+npm install caveat-lang@2.2.0
 ```
 
 From Python 3.9 or later, `pip install caveat-lang` installs the same runtime at the same version ([Python guide](python/README.md)).
@@ -216,14 +210,14 @@ Read [Why Caveat](docs/WHY_CAVEAT.md) for side-by-side TypeScript and Caveat cod
 
 ## MCP server
 
-The published 2.1.0 package includes a local MCP server, `caveat-lang mcp`, that gives an agent Caveat's seven authoring and ledger operations as tools. It runs over stdio, needs Node 20 or later and no Rust, and is listed in the MCP Registry as `io.github.WSattazahn/caveat-lang` ([2.1.0 descriptor](https://github.com/WSattazahn/caveat-lang/blob/v2.1.0/server.json)). Add it to an MCP client's configuration:
+The 2.2.0 npm package includes a local MCP server, `caveat-lang mcp`, with seven authoring and ledger tools and three tools for working directly with facts and decisions. It runs over stdio and needs Node 20 or later. Add it to an MCP client's configuration:
 
 ```json
 {
   "mcpServers": {
     "caveat-language": {
       "command": "npx",
-      "args": ["-y", "caveat-lang@2.1.0", "mcp"]
+      "args": ["-y", "caveat-lang@2.2.0", "mcp"]
     }
   }
 }
@@ -243,7 +237,7 @@ The [distribution record](docs/releases/v2.1.0-distribution.json) tracks the MCP
 
 From 1.9.0, `brief: true` requests a shorter explanation. Add `currentOnly: true` to focus on current revisions and the evidence they use. From 1.10.0, `undoList: true` adds the decisions that went out on evidence withdrawn later, and `caveat2: true` flags the lines Caveat 2.0 reads differently.
 
-The seven tools above use inline source and supplied data. The local 2.2.0 candidate also accepts JSON facts and decisions through `caveat_record`, `caveat_what_if` and `caveat_reconsider`. Check `tools/list` before relying on them. The server has no file, network, or persistent-session tools, and runs each call in a fresh subprocess with a 10-second limit. It speaks MCP `2026-07-28` and `2025-11-25`. [MCP setup and limits](kit/docs/MCP.md) covers the protocol, result format, limits, and host configs. A tool's report does not authorize an external action or authenticate its evidence.
+The seven tools above use inline source and supplied data. The local 2.2.0 server also accepts JSON facts and decisions through `caveat_record`, `caveat_what_if` and `caveat_reconsider`. Check `tools/list` before relying on them. The server has no file, network, or persistent-session tools, and runs each call in a fresh subprocess with a 10-second limit. It speaks MCP `2026-07-28` and `2025-11-25`. [MCP setup and limits](kit/docs/MCP.md) covers the protocol, result format, limits, and host configs. A tool's report does not authorize an external action or authenticate its evidence.
 
 ## Interactive demos and games
 
@@ -328,6 +322,7 @@ and a place where help is welcome.
 
 All releases from 1.0.0 honor the [compatibility commitment](docs/COMPATIBILITY.md): within 1.x and within 2.x a minor only adds, and every 2.x release restores the saves of 1.x and earlier 2.x releases. 1.10 gets security fixes until June 30, 2027. Full verification receipts and checksums live in [`docs/releases/`](docs/releases/).
 
+- **2.2.0** ([release record](docs/releases/v2.2.0.md)) adds offline `lookup`, single-command `verify`, Ripple tools for correcting evidence, and `completion` checks that can catch a passing test against the wrong file.
 - **2.1.0** ([release record](docs/releases/v2.1.0.md)) adds `caveat-lang guide`, which prints a first page and the package's own documents by topic, offline, and `caveat-lang demo ripple`, which shows one wrong fact reopening the decisions built on it, several steps away included. [SECURITY.md](SECURITY.md#what-caveat-can-access-and-why) says what the package can access, and why. The runtime is 2.0.0's.
 - **2.0.0** ([release record](docs/releases/v2.0.0.md)) makes the four defaults 1.10.0 announced what a program and a host get where they do not say otherwise: a rule passed over by its route costs no work, an irreversible commit checks everything it read, `min` and `max` rest on the value they return, and the JavaScript kit's `dispatchView` returns the reused, read-only view. Saves from 1.x keep the 1.x reading, and `defaults: 1` asks for it. See [Upgrading to 2.0](docs/UPGRADING_TO_2.0.md).
 - **2.0.0-rc.1** ([release record](docs/releases/v2.0.0-rc.1.md)) was the release candidate for 2.0.0, with the same runtime and libraries.
