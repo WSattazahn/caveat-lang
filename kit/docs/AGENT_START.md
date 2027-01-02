@@ -16,6 +16,12 @@ when the correction is confirmed. See [the JSON example](MCP.md#record-a-decisio
 These tools and `caveat-lang demo correction` are available from 2.2.0.
 With 2.1.0, try `caveat-lang demo ripple`.
 
+**Already have IDs such as `W` and `Win.zip`?** In a development checkout,
+run `node kit/bin/caveat.mjs ripple handoff --help`. The
+[compact JSON handoff](MCP.md#compact-cli-handoffs) preserves those IDs
+across processes. This CLI addition is unreleased and separate from the
+2.2.0 MCP tools.
+
 **Before reporting success**, run `caveat-lang verify --strict PROGRAM.cav`
 from 2.2.0. If specific scenarios must cover that exact program and a
 delivered file must still match its review, use the

@@ -173,7 +173,7 @@ try {
   const dry = JSON.parse(npm(['pack', '--dry-run', '--json'], kit))[0];
   const files = dry.files.map(file => file.path).sort();
   assert.deepEqual(files, [
-    'LICENSE', 'THIRD_PARTY_NOTICES.md', 'bin/caveat.mjs', 'bin/completion.mjs', 'package.json',
+    'LICENSE', 'THIRD_PARTY_NOTICES.md', 'bin/caveat.mjs', 'bin/completion.mjs', 'bin/ripple-handoff.mjs', 'package.json',
     ...LIBRARY.flatMap(name => [`lib/${name}.mjs`, `lib/${name}.d.mts`]),
     'templates/events.jsonl', 'templates/umbrella.cav', 'templates/umbrella.scenarios.json',
     'runtime/build-info.json', ...RUNTIME_FILES.map(file => `runtime/${file}`),
@@ -277,6 +277,18 @@ const replayedHandoff = installedCommand(consumer, 'caveat-lang', ['ripple', 're
 assert.equal(replayedHandoff.status, 0, replayedHandoff.stdout + replayedHandoff.stderr);
 assert.deepEqual(JSON.parse(replayedHandoff.stdout).decisions, corrected.decisions);
 report.checks.rippleHandoff = { replayed: corrected.decisions.length };
+await writeFile(path.join(consumer, 'compact.json'), JSON.stringify({
+  facts: { W: 'Windows passed', w: 'Web passed' }, because: { 'Win.zip': ['W'], Web: ['w'] },
+  withdrawals: [{ fact: 'W', reason: 'Stale binary' }],
+}));
+const compact = installedCommand(consumer, 'caveat-lang', ['ripple', 'handoff', 'compact.json', '--json']);
+assert.equal(compact.status, 0, compact.stdout + compact.stderr);
+assert.deepEqual(JSON.parse(compact.stdout).reopened, ['Win.zip']);
+assert.deepEqual(JSON.parse(compact.stdout).standing, ['Web']);
+await writeFile(path.join(consumer, 'compact-report.json'), compact.stdout);
+const again = installedCommand(consumer, 'caveat-lang', ['ripple', 'replay', 'compact-report.json', '--json']);
+assert.equal(again.status, 0, again.stdout + again.stderr);
+assert.deepEqual(JSON.parse(again.stdout), JSON.parse(compact.stdout));
 const completion = installedCommand(consumer, 'caveat-lang', ['completion', 'demo', '--json']);
 assert.equal(completion.status, 0, completion.stdout + completion.stderr);
 const delivery = JSON.parse(completion.stdout);
