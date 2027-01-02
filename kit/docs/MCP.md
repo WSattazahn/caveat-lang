@@ -147,6 +147,44 @@ reuses its runtime but opens a fresh session for each request. It keeps
 no ledgers. An invalid line receives an error and the next line can run.
 This is local JSON over pipes, separate from the isolated MCP server.
 
+### Compact CLI handoffs
+
+In a built development checkout, save this object as `task.json` and run
+`node kit/bin/caveat.mjs ripple handoff task.json --json`. This is an
+unreleased local CLI command. The 2.2.0 MCP tools still use ledger entries.
+
+```json
+{
+  "facts": {"W": "Windows passed", "L": "Linux passed", "N": "Notes approved"},
+  "because": {"Ship": ["Win.zip", "Linux.zip", "N"], "Win.zip": ["W"], "Linux.zip": ["L"], "Trailer": ["N"]},
+  "withdrawals": [{"fact": "W", "reason": "The check ran on yesterday's build"}],
+  "preview": "N"
+}
+```
+
+The first correction reopens `Win.zip` and `Ship`. The preview shows that
+withdrawing `N` would additionally reopen `Trailer`. Both `Trailer` and
+`Linux.zip` still stand. Each `changes[i].affected` lists just the new
+impact of that withdrawal. A correction can affect zero decisions.
+
+Pass only the resulting `handoff` object to the next session. It contains
+the original descriptions, direct dependencies and ordered withdrawals.
+Append a confirmed correction to its `withdrawals` and run the command
+again. To check the current status, `ripple replay` accepts the object
+or the whole report. It recomputes from the record, ignoring reported
+statuses and hypothetical results. It cannot authenticate the inputs.
+
+- Use unique case-sensitive IDs, up to 128 UTF-16 code units each, without
+  control characters. The maps share one namespace. `W` and `w` are distinct.
+- List 1–16 distinct direct dependencies per decision. All are required.
+  Decisions may appear in any order. Missing or circular references fail.
+- Supply nonblank fact descriptions and withdrawal reasons of at most 1024
+  UTF-16 code units each. Withdraw a fact at most once. Both `withdrawals`
+  and `preview` are optional. The preview follows all confirmed corrections.
+- Keep the request under 1 MiB and the combined count of facts, decisions,
+  withdrawals and preview at most 96. For decisions recorded **after** a
+  correction, use the ordered Ripple ledger above.
+
 ## Work with a Caveat program
 
 Choose `caveat_validate` for a load/declaration check, `caveat_check` for static

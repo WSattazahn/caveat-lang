@@ -38,10 +38,12 @@ import { declarations, pythonDeclarations } from '../lib/types.mjs';
 import { doctor, formatDoctor } from '../lib/doctor.mjs';
 import { runAgentDemo, formatAgentDemo, runRippleDemo, formatRippleDemo } from '../lib/demo.mjs';
 import { runRipple } from '../lib/ripple.mjs';
+import { checkHandoffKeys, runHandoff, help as handoffHelp, schema as handoffSchema } from './ripple-handoff.mjs';
 import { serveMcp } from '../lib/mcp.mjs';
 import { describeValidation, hasBindingMarker } from '../lib/authoring.mjs';
 
 const RIPPLE_HELP = `ripple reads JSON arguments from a file or stdin. No .cav file is needed.
+  handoff     Keep your IDs and replay corrections. See ripple handoff --help.
   record      {"entries":[{"kind":"fact","id":"ci","text":"CI passed"},
                {"kind":"decision","id":"ship","text":"Ship","because":["ci"]}]}
   record      {"ledger":[...]} replays a saved ledger including withdrawals
@@ -103,7 +105,7 @@ Usage:
   caveat-lang demo ripple [--runtime <dir>] [--json]
   caveat-lang demo correction [--runtime <dir>] [--json]
   caveat-lang completion <demo|propose|check|watch> [arguments] [--json]
-  caveat-lang ripple <record|what-if|reconsider|replay> [request.json|-] [--runtime <dir>] [--json]
+  caveat-lang ripple <record|what-if|reconsider|replay|handoff> [request.json|-] [--runtime <dir>] [--json]
   caveat-lang ripple stream [--runtime <dir>]
   caveat-lang mcp [--runtime <dir>]
   caveat-lang --version
@@ -396,7 +398,7 @@ const COMMANDS = {
   doctor: [0, 0, 'doctor takes no positional arguments'],
   mcp: [0, 0, 'mcp takes no positional arguments'],
   demo: [1, 1, 'name the demonstration: agent or ripple or correction'],
-  ripple: [1, 2, 'use ripple record, what-if, reconsider, replay or stream'],
+  ripple: [1, 2, 'use ripple record, what-if, reconsider, replay, handoff or stream'],
 };
 
 // The commands that open sessions of a program a host names and send them
@@ -1761,8 +1763,8 @@ async function ripple(options) {
   const [mode, file] = options.files;
   const names = { record: 'caveat_record', replay: 'caveat_record', 'what-if': 'caveat_what_if', reconsider: 'caveat_reconsider' };
   const stream = mode === 'stream';
-  if (stream ? file !== undefined : !Object.hasOwn(names, mode)) {
-    console.error('Use ripple record, what-if, reconsider or replay [request.json], or ripple stream on stdin.');
+  if (stream ? file !== undefined : mode !== 'handoff' && !Object.hasOwn(names, mode)) {
+    console.error('Use ripple record, what-if, reconsider, replay or handoff [request.json], or ripple stream on stdin.');
     return 2;
   }
   const runtime = await loadRuntime(options);
@@ -1783,7 +1785,12 @@ async function ripple(options) {
           !Object.hasOwn(data, 'arguments') || Object.keys(data).length !== 2)) {
           throw new Error('expected {operation, arguments}');
         }
-        if (mode === 'replay') {
+        const report = mode === 'replay' && data?.schema === handoffSchema;
+        const compact = mode === 'replay' && data && Object.hasOwn(data, 'facts') && !Object.hasOwn(data, 'ledger');
+        if (mode === 'handoff' || report || compact) {
+          checkHandoffKeys(line, data);
+          output = runHandoff(runtime, report ? data.handoff : data);
+        } else if (mode === 'replay') {
           // Recompute from history, even if the input is a hypothetical
           // preview or its derived statuses were edited after the call.
           const ledger = Array.isArray(data) ? data : data?.ledger;
@@ -2611,6 +2618,10 @@ async function main() {
   if (argv[0] === 'completion') {
     const { completion } = await import('./completion.mjs');
     return completion(argv.slice(1), verifyForCompletion);
+  }
+  if (argv[0] === 'ripple' && argv[1] === 'handoff' && argv.length === 3 && ['help', '--help', '-h'].includes(argv[2])) {
+    console.log(handoffHelp);
+    return 0;
   }
   if (argv[0] === 'ripple' && argv.length === 2 && ['help', '--help', '-h'].includes(argv[1])) {
     console.log(RIPPLE_HELP);

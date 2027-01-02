@@ -27,6 +27,12 @@ The first demo follows a test result into a claim that the fix is ready. The sec
 
 For a decision you might need to revisit, send facts and reasons to [the local Ripple tools](kit/docs/MCP.md#record-a-decision-without-writing-a-program). Keep the returned ledger, preview a correction and apply it only when confirmed. There is no Caveat source to write. See [the handoff trial](experiments/ripple-handoff/README.md) for the first replay failure and how a fresh agent handled the correction.
 
+**From a built checkout** run `npm run demo:agent-release`. Two test runs
+pass, then one file changes under the same name. A fresh process checks
+which release decisions still stand. Try the [release demo](experiments/agent-release/README.md)
+or [measure voluntary tool use](experiments/agent-adoption/README.md).
+The compact handoff command in this demo is unreleased.
+
 ## When Caveat is useful
 
 Use Caveat when decisions get revisited and someone — a user, a reviewer, or another agent — will later ask *"why was this done, and what changes now that this reading was wrong?"*
